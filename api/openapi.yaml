@@ -1,0 +1,4809 @@
+openapi: 3.0.3
+info:
+  title: 亲亲宝贝（Qinqin Baby / dear-baby）API 契约
+  version: 3.0.0
+  description: |
+    「亲亲宝贝（Qinqin Baby）」V1.0 移动端（Flutter iOS/Android）与管理后台（v3.0）统一 RESTful OpenAPI 3.0 契约。
+    - 技术栈：Go Backend + PostgreSQL 16.2 + Redis 7.2 + S3/MinIO
+    - 规范说明：
+      1. 所有业务主键与记录幂等键均采用 UUID。
+      2. 护理记录体积统一按 `ml`、体温统一按 `℃` 落库，客户端按本机偏好（ml/oz、℃/℉）展示与换算。
+      3. 跨夜睡眠整段归属到醒来时间（`end_time`）所在的家庭日历日。
+      4. 敏感凭据（密码、访问密钥、Token）永不在响应中回显明文（一次性临时密码/重置链接仅在生成当次响应返回）。
+servers:
+  - url: https://api.dearbaby.app
+    description: 生产环境
+  - url: http://localhost:8080
+    description: 本地开发环境
+
+tags:
+  - name: Public
+    description: 登录前准入策略与邀请/重置 H5 落地页数据
+  - name: Auth
+    description: 家庭注册建家、双轨登录、一次性链接登录与会话管理
+  - name: Family
+    description: 家庭空间信息、协同权限设置与注销
+  - name: Members
+    description: 家庭成员管理、称呼排重、一次性邀请与成员改密
+  - name: CustomTags
+    description: 全家共用自定义标签池（最长8字，最多20个）
+  - name: Babies
+    description: 单宝宝档案与头像上传（预留多宝宝扩展）
+  - name: CareRecords
+    description: 聚焦首页汇总、喂养/尿布/睡眠/日常状况记录、5分钟防重与增量同步
+  - name: Sleep
+    description: 全家庭同步实时睡眠计时（开始/结束/短睡眠丢弃）
+  - name: Vaccines
+    description: 宝宝 0~6 岁疫苗计划、接种登记、预约、跳过与自定义疫苗
+  - name: Exports
+    description: 就医长图报告数据聚合（3~14天）
+  - name: Feedback
+    description: 用户端问题反馈提交与回复查看
+  - name: AdminAuth
+    description: 管理后台员工登录、验证码与平台概览
+  - name: AdminInfra
+    description: 服务状态、数据库、对象存储与邮件/短信通道监控与受控修改
+  - name: AdminFamilies
+    description: 家庭管理、停用恢复、超管密码重置（账号救援）与成员邀请监控
+  - name: AdminRegistration
+    description: 开放注册开关、验证策略开关与注册邀请管理
+  - name: AdminAdmins
+    description: 平台管理员账号、角色权限矩阵与强踢下线
+  - name: AdminVaccines
+    description: 后台 0~6 岁标准疫苗目录维护与 CSV 批量导入
+  - name: AdminFeedback
+    description: 后台用户反馈工单流转、内部备注与回复
+  - name: AdminAudit
+    description: 操作日志筛选导出与系统保留策略设置
+
+security:
+  - MemberBearerAuth: []
+
+paths:
+  # ===========================================================================
+  # Public (Pre-Auth & H5 Landing)
+  # ===========================================================================
+  /api/v1/public/registration-policy:
+    get:
+      operationId: getPublicRegistrationPolicy
+      tags: [Public]
+      summary: 获取注册准入公开策略
+      description: App 登录页初始化调用，用于决定是否显示「创建家庭」入口、关闭提示文案以及注册是否需要邮箱/短信验证码。
+      security: []
+      responses:
+        "200":
+          description: 成功返回注册准入策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicRegistrationPolicy"
+
+  /api/v1/public/invite/{token}:
+    get:
+      operationId: getPublicInviteToken
+      tags: [Public]
+      summary: 获取家庭成员邀请 H5 落地页信息
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 有效邀请摘要（不含敏感凭证）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicInvitePreview"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+
+  /api/v1/public/password-reset/{token}:
+    get:
+      operationId: getPublicPasswordResetToken
+      tags: [Public]
+      summary: 只读预览超管密码重置链接信息
+      description: |
+        只读接口：不消耗查看次数、不产生副作用，可安全被邮件安全扫描器/链接预览机器人请求。
+        响应必须设置 `Cache-Control: no-store`。
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 有效重置链接摘要（不改变 view_count）
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: "no-store"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicPasswordResetInfo"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/public/password-reset/{token}/views:
+    post:
+      operationId: postPublicPasswordResetTokenViews
+      tags: [Public]
+      summary: 明确登记一次重置链接查看（消耗 1 次查看额度）
+      description: |
+        仅在用户主动点击「继续重置」时调用；每次成功调用 `view_count + 1`，累计最多 3 次。
+        建议以 `token + device_id` 做客户端幂等，避免重复点击消耗额度。
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 登记成功，返回剩余查看次数
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [remaining_views]
+                properties:
+                  remaining_views:
+                    type: integer
+                    minimum: 0
+                    maximum: 3
+        "410":
+          $ref: "#/components/responses/Gone"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/public/password-reset/{token}/confirm:
+    post:
+      operationId: postPublicPasswordResetTokenConfirm
+      tags: [Public]
+      summary: 通过一次性重置链接直接设置新密码
+      description: 消费重置链接并设置新密码，链接立即作废并写入高风险审计日志。
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                new_password:
+                  type: string
+                  minLength: 6
+                  maxLength: 64
+      responses:
+        "200":
+          description: 密码已重置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # Auth (Mobile App)
+  # ===========================================================================
+  /api/v1/auth/verification-codes:
+    post:
+      operationId: postAuthVerificationCodes
+      tags: [Auth]
+      summary: 发送邮箱或短信验证码
+      description: 当平台开启邮箱或短信验证时使用；同 IP 24 小时限流，按邮箱/手机号限流。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, target, purpose]
+              properties:
+                channel:
+                  type: string
+                  enum: [email, sms]
+                target:
+                  type: string
+                  maxLength: 255
+                purpose:
+                  type: string
+                  enum: [register_family]
+                  description: |
+                    仅注册建家使用。成员忘记密码不支持自助重置，须联系家庭管理员（普通成员）
+                    或平台客服/后台（超级管理员）重置，因此不再提供 reset_password 验证码用途。
+      responses:
+        "200":
+          description: 验证码已发送（或测试模式跳过）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sent, cooldown_seconds]
+                properties:
+                  sent:
+                    type: boolean
+                  cooldown_seconds:
+                    type: integer
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/register-family:
+    post:
+      operationId: postAuthRegisterFamily
+      tags: [Auth]
+      summary: 管理员邮箱注册建家（含宝宝初始化）
+      description: |
+        开放注册开启时可直接创建；关闭注册时必须携带有效 `registration_invite_code`。
+        成功后生成 6 位数字 `family_code`、创建超级管理员账号与单宝宝档案，并按宝宝出生日期生成 0~6 岁初始疫苗计划。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterFamilyRequest"
+      responses:
+        "201":
+          description: 建家并登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/login/family:
+    post:
+      operationId: postAuthLoginFamily
+      tags: [Auth]
+      summary: 6位家庭ID + 身份称呼 + 密码登录
+      description: 连续失败 5 次触发图形验证码或临时锁定（429）。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [family_code, username, password]
+              properties:
+                family_code:
+                  type: string
+                  pattern: "^[1-9][0-9]{5}$"
+                username:
+                  type: string
+                  minLength: 2
+                  maxLength: 12
+                password:
+                  type: string
+                  minLength: 6
+                captcha_id:
+                  type: string
+                captcha_code:
+                  type: string
+                device_name:
+                  type: string
+                  maxLength: 80
+                platform:
+                  type: string
+                  enum: [ios, android, web]
+                  default: ios
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/login/invite:
+    post:
+      operationId: postAuthLoginInvite
+      tags: [Auth]
+      summary: 一次性加密链接/口令登录
+      description: 原子消费家庭成员一次性邀请 Token，签发成员多端 Session。支持传入完整邀请 URL 或口令码。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token_or_link]
+              properties:
+                token_or_link:
+                  type: string
+                  minLength: 6
+                  maxLength: 512
+                device_name:
+                  type: string
+                  maxLength: 80
+                platform:
+                  type: string
+                  enum: [ios, android, web]
+                  default: ios
+      responses:
+        "200":
+          description: 一键登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/refresh:
+    post:
+      operationId: postAuthRefresh
+      tags: [Auth]
+      summary: 刷新 Access Token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: 刷新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/logout:
+    post:
+      operationId: postAuthLogout
+      tags: [Auth]
+      summary: 退出登录并吊销当前设备会话
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: 已退出登录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/password:
+    put:
+      operationId: putAuthPassword
+      tags: [Auth]
+      summary: 当前成员修改自己的登录密码
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                current_password:
+                  type: string
+                  description: 强制改密状态下（must_change_password=true）可不传旧密码，常规改密必填
+                new_password:
+                  type: string
+                  minLength: 6
+                  maxLength: 64
+      responses:
+        "200":
+          description: 密码修改成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # Family, Members & Custom Tags
+  # ===========================================================================
+  /api/v1/family:
+    get:
+      operationId: getFamily
+      tags: [Family]
+      summary: 获取当前家庭详情、成员身份及宝宝列表
+      responses:
+        "200":
+          description: 成功返回家庭信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FamilyDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: patchFamily
+      tags: [Family]
+      summary: 更新家庭名称或协同互改权限开关
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+                allow_mutual_edit:
+                  type: boolean
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FamilySummary"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/family/purge:
+    post:
+      operationId: postFamilyPurge
+      tags: [Family]
+      summary: 立即硬删除家庭并清空全部数据（仅超级管理员）
+      description: |
+        同步执行 `DELETE FROM families`，数据库通过 `ON DELETE CASCADE` 立即硬删除成员、宝宝、
+        护理记录、疫苗、自定义标签、会话、反馈等全部家庭业务数据；对象存储文件由异步任务在
+        数据库提交后清理；操作审计日志（不含家庭业务数据）按 180 天保留。
+        需重新输入密码、二次确认 6 位家庭 ID 并显式 `ack`。该操作不可恢复。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, confirm_family_code, ack]
+              properties:
+                password:
+                  type: string
+                confirm_family_code:
+                  type: string
+                  pattern: "^[1-9][0-9]{5}$"
+                ack:
+                  type: boolean
+                  enum: [true]
+                  description: 必须为 true，表示已知晓数据不可恢复
+      responses:
+        "200":
+          description: 家庭已硬删除并吊销全部会话
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 存在进行中的注销/导出等冲突任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/family/members:
+    get:
+      operationId: getFamilyMembers
+      tags: [Members]
+      summary: 获取家庭成员列表与已占用称呼
+      responses:
+        "200":
+          description: 成员列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, taken_usernames, preset_usernames]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MemberSummary"
+                  taken_usernames:
+                    type: array
+                    items:
+                      type: string
+                  preset_usernames:
+                    type: array
+                    items:
+                      type: string
+                    example: ["爸爸", "妈妈", "爷爷", "奶奶", "姥姥", "姥爷", "月嫂"]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postFamilyMembers
+      tags: [Members]
+      summary: 新增家庭成员并生成首张一次性邀请链接
+      description: 仅超级管理员 / 普通管理员可操作。V1 称呼 2-12 字家庭内唯一，创建后不可修改称呼。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, role]
+              properties:
+                username:
+                  type: string
+                  minLength: 2
+                  maxLength: 12
+                role:
+                  type: string
+                  enum: [admin, editor, viewer]
+                initial_password:
+                  type: string
+                  minLength: 6
+                  maxLength: 32
+                  description: 不填则由服务端生成 6 位随机数字密码
+      responses:
+        "201":
+          description: 成员已创建并返回初始密码与一次性邀请链接
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [member, invite, initial_password]
+                properties:
+                  member:
+                    $ref: "#/components/schemas/MemberSummary"
+                  invite:
+                    $ref: "#/components/schemas/MemberInviteResult"
+                  initial_password:
+                    type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/family/members/{memberId}:
+    patch:
+      operationId: patchFamilyMembersMemberId
+      tags: [Members]
+      summary: 修改成员角色或启用/停用成员
+      description: 普通管理员不可操作超级管理员。停用成员后立即吊销该成员所有设备登录态，历史记录保留。
+      parameters:
+        - $ref: "#/components/parameters/MemberIdPath"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum: [admin, editor, viewer]
+                is_active:
+                  type: boolean
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberSummary"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: deleteFamilyMembersMemberId
+      tags: [Members]
+      summary: 移除家庭成员
+      description: 吊销该成员全部会话，保留其创建的历史护理记录并标注已停用。
+      parameters:
+        - $ref: "#/components/parameters/MemberIdPath"
+      responses:
+        "200":
+          description: 成员已移除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/family/members/{memberId}/invite-token:
+    post:
+      operationId: postFamilyMembersMemberIdInviteToken
+      tags: [Members]
+      summary: 生成或刷新成员一次性登录链接（72小时有效）
+      description: 生成新链接时同步作废该成员之前的未消费旧链接。
+      parameters:
+        - $ref: "#/components/parameters/MemberIdPath"
+      responses:
+        "201":
+          description: 生成成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberInviteResult"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/family/members/{memberId}/reset-password:
+    post:
+      operationId: postFamilyMembersMemberIdResetPassword
+      tags: [Members]
+      summary: 家庭管理员重置普通成员临时密码
+      parameters:
+        - $ref: "#/components/parameters/MemberIdPath"
+      responses:
+        "200":
+          description: 返回新生成的临时密码（仅展示一次）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [temp_password]
+                properties:
+                  temp_password:
+                    type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/family/tags:
+    get:
+      operationId: getFamilyTags
+      tags: [CustomTags]
+      summary: 获取预设标签与全家共用自定义标签池
+      responses:
+        "200":
+          description: 标签列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preset_tags, custom_tags, max_custom_tags]
+                properties:
+                  preset_tags:
+                    type: array
+                    items:
+                      type: string
+                    example: ["随手记", "吐奶", "体温", "吃药", "情绪", "皮肤", "其他"]
+                  custom_tags:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CustomTag"
+                  max_custom_tags:
+                    type: integer
+                    example: 20
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postFamilyTags
+      tags: [CustomTags]
+      summary: 新增全家共用自定义标签（最长8字，每家庭最多20个）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 8
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomTag"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/family/tags/{tagId}:
+    delete:
+      operationId: deleteFamilyTagsTagId
+      tags: [CustomTags]
+      summary: 删除自定义标签
+      parameters:
+        - name: tagId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # Babies & Avatar
+  # ===========================================================================
+  /api/v1/babies/{babyId}:
+    get:
+      operationId: getBabiesBabyId
+      tags: [Babies]
+      summary: 获取宝宝档案
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      responses:
+        "200":
+          description: 宝宝档案详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyProfile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: patchBabiesBabyId
+      tags: [Babies]
+      summary: 编辑宝宝档案（仅管理员）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBabyRequest"
+      responses:
+        "200":
+          description: 更新后的宝宝档案
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyProfile"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/avatar/upload-url:
+    post:
+      operationId: postBabiesBabyIdAvatarUploadUrl
+      tags: [Babies]
+      summary: 申请宝宝头像直传签名 URL（限 JPG/PNG/WebP，≤5MB）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_type, size_bytes]
+              properties:
+                content_type:
+                  type: string
+                  enum: [image/jpeg, image/png, image/webp]
+                size_bytes:
+                  type: integer
+                  minimum: 1
+                  maximum: 5242880
+      responses:
+        "200":
+          description: 预签名上传地址与对象 Key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload_url, object_key, expires_in_seconds]
+                properties:
+                  upload_url:
+                    type: string
+                    format: uri
+                  object_key:
+                    type: string
+                  expires_in_seconds:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/avatar:
+    put:
+      operationId: putBabiesBabyIdAvatar
+      tags: [Babies]
+      summary: 绑定已上传宝宝头像或恢复默认插画
+      description: |
+        上传完成 512x512 裁剪图后传入 `object_key`；传 `null` 恢复内置默认插画，全家同步生效。
+        服务端校验该对象必须属于当前家庭、`purpose='baby_avatar'` 且 `status='active'`，
+        否则返回 `403`；数据库以 `storage_objects.id` 关联，阻断跨家庭对象绑定（IDOR）。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                object_key:
+                  type: string
+                  nullable: true
+      responses:
+        "200":
+          description: 更新后的宝宝档案
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyProfile"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: 对象不属于当前家庭或用途/状态不匹配
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # Care Records, Home Summary, Sleep & Sync
+  # ===========================================================================
+  /api/v1/babies/{babyId}/home-summary:
+    get:
+      operationId: getBabiesBabyIdHomeSummary
+      tags: [CareRecords]
+      summary: 聚焦首页聚合数据
+      description: 返回指定日历日（默认今天）的状态 4 卡、状态双卡（上次喂奶/睡眠）、条件横幅（疫苗3天倒计时/逾期、72h新辅食过敏观察）与最近时间轴记录。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: date
+          in: query
+          description: 日历日期 YYYY-MM-DD（默认按 `tz` 的今天）
+          schema:
+            type: string
+            format: date
+        - name: tz
+          in: query
+          description: IANA 时区，默认 Asia/Shanghai
+          schema:
+            type: string
+            default: Asia/Shanghai
+      responses:
+        "200":
+          description: 聚焦首页完整渲染数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomeSummaryResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/care-records:
+    get:
+      operationId: getBabiesBabyIdCareRecords
+      tags: [CareRecords]
+      summary: 按日期与专项分类查询护理记录
+      description: |
+        支持首页时间轴与 4 个状态专项页（milk / pee / poop / sleep）及日常状况页。
+        - `pee` 与 `poop` 各自独立查询时均包含 `sub_type=both`（嘘嘘+便便）记录并计入统计。
+        - `sleep` 按 `end_time` 所在日历日归属（跨夜整段归属醒来日）。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: date
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: tz
+          in: query
+          schema:
+            type: string
+            default: Asia/Shanghai
+        - name: view
+          in: query
+          description: 专项视图过滤
+          schema:
+            type: string
+            enum: [all, milk, pee, poop, sleep, daily]
+            default: all
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 护理记录列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, summary]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CareRecord"
+                  next_cursor:
+                    type: string
+                    nullable: true
+                  summary:
+                    $ref: "#/components/schemas/DayCareStats"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: postBabiesBabyIdCareRecords
+      tags: [CareRecords]
+      summary: 创建护理记录（客户端 UUID 幂等 + 5分钟防重检测）
+      description: |
+        - 5 分钟防重为**全家庭同大类**检测：同 `family_id` 下已有 `feeding` 或 `diaper` 记录且 `force=false` 时，
+          返回 `409 Conflict`（`code=DUPLICATE_WITHIN_5_MINUTES`），`details.previous_record` 与
+          `details.minutes_ago` 供前端确认弹窗；用户点「仍要保存」后传 `force=true` 重新提交。
+        - `family_id` 永远从 JWT 派生，客户端不得传入。若同 `id` 已存在且属于当前家庭，按幂等重放返回 `200`；
+          若 `id` 已被其他家庭占用，返回 `409 Conflict`（`code=RECORD_ID_CONFLICT`），不得回显其他家庭数据。
+        - `detail_payload` 按 `sub_type` 校验，字段契约见 `CareDetailPayload` 的 `x-subtype-required`。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCareRecordRequest"
+      responses:
+        "200":
+          description: 同 `id` 幂等重放，返回已存在的记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CareRecord"
+        "201":
+          description: 记录已保存
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CareRecord"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: |
+            两种可区分冲突：
+            - `code=DUPLICATE_WITHIN_5_MINUTES`：全家庭 5 分钟内已有同大类记录，`details.previous_record` / `details.minutes_ago`
+            - `code=RECORD_ID_CONFLICT`：客户端 UUID 已被其他家庭占用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/care-records/{recordId}:
+    patch:
+      operationId: patchBabiesBabyIdCareRecordsRecordId
+      tags: [CareRecords]
+      summary: 编辑护理记录或更新标签（最多3个）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - $ref: "#/components/parameters/RecordIdPath"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCareRecordRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CareRecord"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: deleteBabiesBabyIdCareRecordsRecordId
+      tags: [CareRecords]
+      summary: 删除护理记录（软删写墓碑，同步全家庭）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - $ref: "#/components/parameters/RecordIdPath"
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/sync:
+    get:
+      operationId: getBabiesBabyIdSync
+      tags: [CareRecords]
+      summary: 多端增量同步拉取（含墓碑与进行中睡眠）
+      description: |
+        游标为 `(updated_at, id)` 元组，避免同一 `updated_at` 的多行被漏掉或重复：
+        - 首次同步不传 `since` / `since_id`，服务端返回最近 7 天数据；
+        - 后续把上次响应的 `next_since` 与 `next_since_id` 原样回传；
+        - 服务端按 `updated_at > since OR (updated_at = since AND id > since_id)` 排序分页；
+        - 建议客户端保留 5 秒重叠窗口并对记录做 upsert，天然幂等。
+        服务端 `updated_at` 由 `clock_timestamp()` 生成，不受事务开始时间影响。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: since
+          in: query
+          description: 上次响应的 `next_since`（RFC3339）
+          schema:
+            type: string
+            format: date-time
+        - name: since_id
+          in: query
+          description: 上次响应的 `next_since_id`，用于同一时间戳内的并列排序
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+      responses:
+        "200":
+          description: 增量变更包
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server_time, next_since, next_since_id, has_more, upserted_records, deleted_record_ids, custom_tags]
+                properties:
+                  server_time:
+                    type: string
+                    format: date-time
+                    description: 本次响应生成时间，仅用于展示/诊断
+                  next_since:
+                    type: string
+                    format: date-time
+                    description: 下一页游标；无更多数据时等于本次最大 updated_at
+                  next_since_id:
+                    type: string
+                    format: uuid
+                    description: 下一页并列游标
+                  has_more:
+                    type: boolean
+                  upserted_records:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CareRecord"
+                  deleted_record_ids:
+                    type: array
+                    items:
+                      type: string
+                      format: uuid
+                  active_sleep:
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/CareRecord"
+                  custom_tags:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CustomTag"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/sleep/start:
+    post:
+      operationId: postBabiesBabyIdSleepStart
+      tags: [Sleep]
+      summary: 开始全家庭同步睡眠计时
+      description: |
+        基于数据库部分唯一索引防并发重复开启；若已在睡眠中则返回 `409`（`code=ACTIVE_SLEEP_EXISTS`，
+        `details.active_sleep` 为当前进行中记录）。同 `id` 重试按幂等重放返回 `200`。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                start_time:
+                  type: string
+                  format: date-time
+                  description: 默认服务端当前时间
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: 同 `id` 幂等重放，返回已存在的睡眠记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CareRecord"
+        "201":
+          description: 睡眠计时已开始
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CareRecord"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: 已存在进行中的睡眠
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/sleep/stop:
+    post:
+      operationId: postBabiesBabyIdSleepStop
+      tags: [Sleep]
+      summary: 结束全家庭同步睡眠计时（支持 <5分钟短睡眠丢弃）
+      description: 任意有权限成员均可结束他人发起的睡眠；当 `discard=true` 时删除该进行中记录并回到清醒态，不计入汇总。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [record_id]
+              properties:
+                record_id:
+                  type: string
+                  format: uuid
+                end_time:
+                  type: string
+                  format: date-time
+                discard:
+                  type: boolean
+                  default: false
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: 已结束或已丢弃
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [discarded]
+                properties:
+                  discarded:
+                    type: boolean
+                  record:
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/CareRecord"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # Vaccines (App)
+  # ===========================================================================
+  /api/v1/babies/{babyId}/vaccines:
+    get:
+      operationId: getBabiesBabyIdVaccines
+      tags: [Vaccines]
+      summary: 获取宝宝疫苗接种计划清单与状态计数
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      responses:
+        "200":
+          description: 疫苗清单
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [counts, items]
+                properties:
+                  counts:
+                    type: object
+                    required: [overdue, pending, scheduled, completed, skipped]
+                    properties:
+                      overdue: { type: integer }
+                      pending: { type: integer }
+                      scheduled: { type: integer }
+                      completed: { type: integer }
+                      skipped: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VaccineRecord"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: postBabiesBabyIdVaccines
+      tags: [Vaccines]
+      summary: 新增自定义疫苗或额外剂次（仅管理员）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vaccine_name, is_free, dose_number, total_doses, scheduled_date]
+              properties:
+                client_ref:
+                  type: string
+                  maxLength: 64
+                  description: 客户端生成的幂等键；同一宝宝重复提交同一 client_ref 返回同一条自定义疫苗记录
+                vaccine_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+                is_free:
+                  type: boolean
+                dose_number:
+                  type: integer
+                  minimum: 1
+                  maximum: 12
+                total_doses:
+                  type: integer
+                  minimum: 1
+                  maximum: 12
+                scheduled_date:
+                  type: string
+                  format: date
+      responses:
+        "201":
+          description: 已添加自定义疫苗
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaccineRecord"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/vaccines/{vaccineRecordId}:
+    patch:
+      operationId: patchBabiesBabyIdVaccinesVaccineRecordId
+      tags: [Vaccines]
+      summary: 接种登记 / 预约 / 取消预约 / 跳过 / 恢复待接种
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: vaccineRecordId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/VaccineRegisterRequest"
+                - $ref: "#/components/schemas/VaccineBookRequest"
+                - $ref: "#/components/schemas/VaccineSimpleActionRequest"
+              discriminator:
+                propertyName: action
+      responses:
+        "200":
+          description: 更新后的疫苗记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaccineRecord"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # Medical Report Export & User Feedback (App)
+  # ===========================================================================
+  /api/v1/babies/{babyId}/medical-report:
+    get:
+      operationId: getBabiesBabyIdMedicalReport
+      tags: [Exports]
+      summary: 获取就医报告长图渲染数据（3~14天）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: start_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: end_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: tz
+          in: query
+          schema:
+            type: string
+            default: Asia/Shanghai
+      responses:
+        "200":
+          description: 聚合报告数据，由客户端本地渲染为高清长图保存相册
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MedicalReportResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/feedback:
+    get:
+      operationId: getFeedback
+      tags: [Feedback]
+      summary: 查看当前家庭提交的反馈与平台回复
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 反馈分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, page, page_size, items]
+                properties:
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FeedbackTicket"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postFeedback
+      tags: [Feedback]
+      summary: 提交意见反馈
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, content]
+              properties:
+                category:
+                  type: string
+                  enum: [record_bug, feature_request, usage_question, vaccine_reminder, data_export, account_issue, other]
+                content:
+                  type: string
+                  minLength: 2
+                  maxLength: 1000
+                contact_name:
+                  type: string
+                  maxLength: 40
+                  description: 选填联系人称呼；不填则默认为当前成员称呼
+                screenshot_object_ids:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: string
+                    format: uuid
+                  description: |
+                    由 `POST /api/v1/feedback/screenshot-upload-url` 返回的 `storage_object.id`；
+                    服务端校验必须属于当前家庭且 `purpose='feedback_screenshot'`。
+      responses:
+        "201":
+          description: 提交成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackTicket"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/feedback/screenshot-upload-url:
+    post:
+      operationId: postFeedbackScreenshotUploadUrl
+      tags: [Feedback]
+      summary: 申请反馈截图直传签名 URL（限 JPG/PNG/WebP，≤5MB，最多4张）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_type, size_bytes]
+              properties:
+                content_type:
+                  type: string
+                  enum: [image/jpeg, image/png, image/webp]
+                size_bytes:
+                  type: integer
+                  minimum: 1
+                  maximum: 5242880
+      responses:
+        "200":
+          description: 预签名上传地址与对象 ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload_url, object_key, storage_object_id, expires_in_seconds]
+                properties:
+                  upload_url: { type: string, format: uri }
+                  object_key: { type: string }
+                  storage_object_id: { type: string, format: uuid }
+                  expires_in_seconds: { type: integer }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ===========================================================================
+  # Admin Console APIs (v3.0)
+  # ===========================================================================
+  /api/v1/admin/auth/captcha:
+    get:
+      operationId: getAdminAuthCaptcha
+      tags: [AdminAuth]
+      summary: 获取管理后台登录图形验证码
+      security: []
+      responses:
+        "200":
+          description: 图形验证码图片与标识
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [captcha_id, image_data_url, expires_in_seconds]
+                properties:
+                  captcha_id: { type: string }
+                  image_data_url: { type: string }
+                  expires_in_seconds: { type: integer }
+
+  /api/v1/admin/auth/login:
+    post:
+      operationId: postAdminAuthLogin
+      tags: [AdminAuth]
+      summary: 管理后台员工登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, captcha_id, captcha_code]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 6 }
+                captcha_id: { type: string }
+                captcha_code: { type: string }
+                totp_code: { type: string, minLength: 6, maxLength: 6 }
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAuthResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/auth/refresh:
+    post:
+      operationId: postAdminAuthRefresh
+      tags: [AdminAuth]
+      summary: 刷新管理后台 Access Token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: 刷新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/auth/setup:
+    post:
+      operationId: postAdminAuthSetup
+      tags: [AdminAuth]
+      summary: 使用一次性管理员邀请链接设置密码并首次登录
+      description: 平台超管创建管理员后返回 24h 一次性 `setup_url`；本接口消费该 Token 并设置密码。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token: { type: string }
+                new_password: { type: string, minLength: 8, maxLength: 64 }
+      responses:
+        "200":
+          description: 密码已设置并登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAuthResponse"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/auth/2fa:
+    get:
+      operationId: getAdminAuth2fa
+      tags: [AdminAuth]
+      summary: 获取当前管理员 2FA 状态
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 2FA 状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, forced]
+                properties:
+                  enabled: { type: boolean }
+                  forced: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postAdminAuth2fa
+      tags: [AdminAuth]
+      summary: 初始化 2FA（返回 TOTP 密钥与 otpauth URL）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "201":
+          description: 2FA 初始化信息；需再调用 enable 确认
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_url]
+                properties:
+                  secret: { type: string }
+                  otpauth_url: { type: string, format: uri }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/auth/2fa/enable:
+    post:
+      operationId: postAdminAuth2faEnable
+      tags: [AdminAuth]
+      summary: 提交 TOTP 验证码启用 2FA
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [totp_code]
+              properties:
+                totp_code: { type: string, minLength: 6, maxLength: 6 }
+      responses:
+        "200":
+          description: 2FA 已启用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/auth/2fa/disable:
+    post:
+      operationId: postAdminAuth2faDisable
+      tags: [AdminAuth]
+      summary: 关闭 2FA（需密码 + TOTP）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [admin_password, totp_code]
+              properties:
+                admin_password: { type: string, minLength: 6 }
+                totp_code: { type: string, minLength: 6, maxLength: 6 }
+      responses:
+        "200":
+          description: 2FA 已关闭
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/auth/logout:
+    post:
+      operationId: postAdminAuthLogout
+      tags: [AdminAuth]
+      summary: 管理后台登出
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 已退出
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/dashboard:
+    get:
+      operationId: getAdminDashboard
+      tags: [AdminAuth]
+      summary: 平台概览 KPI、服务健康条与趋势数据
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            enum: [7, 14, 30]
+            default: 14
+      responses:
+        "200":
+          description: 概览看板数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDashboardResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/services:
+    get:
+      operationId: getAdminServices
+      tags: [AdminInfra]
+      summary: 服务状态、版本卡与定时任务监控
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 服务与定时任务状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminServicesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/services/restart-requests:
+    post:
+      operationId: postAdminServicesRestartRequests
+      tags: [AdminInfra]
+      summary: 申请重启服务（平台超管 / 运维；需重验密码与原因）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "201":
+          description: 重启申请已提交待审批
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/services/cache-clear:
+    post:
+      operationId: postAdminServicesCacheClear
+      tags: [AdminInfra]
+      summary: 清理 Redis 缓存（不清理 Session 黑名单）
+      description: 敏感操作，需重新输入管理员密码、二次确认并填写原因；严禁删除 `auth:member_ver:*` 与 `auth:admin_ver:*`。
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "200":
+          description: 缓存已清理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/database:
+    get:
+      operationId: getAdminDatabase
+      tags: [AdminInfra]
+      summary: 数据库只读监控配置、运行指标与备份列表
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 数据库监控详情（密码永不回显）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDatabaseResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: patchAdminDatabase
+      tags: [AdminInfra]
+      summary: 受控修改数据库连接配置（标记待重启生效）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SensitiveActionGuard"
+                - type: object
+                  required: [host, port, db_name, db_user]
+                  properties:
+                    host: { type: string }
+                    port: { type: integer, minimum: 1, maximum: 65535 }
+                    db_name: { type: string }
+                    db_user: { type: string }
+                    pool_min: { type: integer, minimum: 1, maximum: 1000 }
+                    pool_max: { type: integer, minimum: 1, maximum: 1000 }
+                    new_password: { type: string, description: 留空表示不修改 }
+      responses:
+        "200":
+          description: 已保存并测试连接成功，标记 pending_restart=true
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDatabaseResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/database/test:
+    post:
+      operationId: postAdminDatabaseTest
+      tags: [AdminInfra]
+      summary: 测试数据库连接
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 连接测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfraTestResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/database/backups:
+    post:
+      operationId: postAdminDatabaseBackups
+      tags: [AdminInfra]
+      summary: 申请手动全量备份
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "202":
+          description: 备份任务已提交
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/database/backups/{backupId}/download-requests:
+    post:
+      operationId: postAdminDatabaseBackupsBackupIdDownloadRequests
+      tags: [AdminInfra]
+      summary: 申请下载备份（需工单审批并留痕）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: backupId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "201":
+          description: 下载申请已提交
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/storage:
+    get:
+      operationId: getAdminStorage
+      tags: [AdminInfra]
+      summary: 对象存储配置（密钥脱敏）、容量分布与孤儿统计
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 对象存储信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminStorageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: patchAdminStorage
+      tags: [AdminInfra]
+      summary: 受控修改对象存储配置（新写入立即生效，历史不迁移）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SensitiveActionGuard"
+                - type: object
+                  required: [bucket, endpoint, max_file_mb]
+                  properties:
+                    bucket: { type: string }
+                    endpoint: { type: string }
+                    region: { type: string }
+                    cdn_domain: { type: string, nullable: true }
+                    max_file_mb: { type: integer, minimum: 1, maximum: 50 }
+                    signed_url_ttl_minutes: { type: integer, minimum: 1, maximum: 1440 }
+                    allowed_types: { type: string, maxLength: 120 }
+                    new_secret_key: { type: string }
+      responses:
+        "200":
+          description: 配置已保存并测试读写通过
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminStorageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/storage/test:
+    post:
+      operationId: postAdminStorageTest
+      tags: [AdminInfra]
+      summary: 测试对象存储读写
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 读写测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfraTestResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/storage/orphans:
+    get:
+      operationId: getAdminStorageOrphans
+      tags: [AdminInfra]
+      summary: 查询孤儿文件清单（仅对象路径与元数据，不预览内容）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 孤儿对象列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total_count, total_bytes, items]
+                properties:
+                  total_count: { type: integer }
+                  total_bytes: { type: integer, format: int64 }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, object_key, size_bytes, created_at]
+                      properties:
+                        id: { type: string, format: uuid }
+                        family_name: { type: string, nullable: true }
+                        object_key: { type: string }
+                        size_bytes: { type: integer, format: int64 }
+                        created_at: { type: string, format: date-time }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/storage/orphans/clean:
+    post:
+      operationId: postAdminStorageOrphansClean
+      tags: [AdminInfra]
+      summary: 清理无引用孤儿文件（二次确认）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SensitiveActionGuard"
+                - type: object
+                  properties:
+                    object_ids:
+                      type: array
+                      items: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 清理完成
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted_count, freed_bytes]
+                properties:
+                  deleted_count: { type: integer }
+                  freed_bytes: { type: integer, format: int64 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/messaging:
+    get:
+      operationId: getAdminMessaging
+      tags: [AdminInfra]
+      summary: 邮件与短信通道配置（密钥脱敏）、统计与发送日志
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: logs_page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: logs_page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: 发信通道信息与脱敏发送日志
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminMessagingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/messaging/test:
+    post:
+      operationId: postAdminMessagingTest
+      tags: [AdminInfra]
+      summary: 测试邮件或短信通道发送
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, recipient]
+              properties:
+                channel: { type: string, enum: [email, sms] }
+                recipient: { type: string }
+      responses:
+        "200":
+          description: 测试发送结果（写入脱敏发送日志）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/families:
+    get:
+      operationId: getAdminFamilies
+      tags: [AdminFamilies]
+      summary: 家庭管理列表（支持搜索与状态筛选）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, active, attention, disabled]
+            default: all
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 家庭分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, page, page_size, items]
+                properties:
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminFamilyListItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/families/{familyCode}:
+    get:
+      operationId: getAdminFamiliesFamilyCode
+      tags: [AdminFamilies]
+      summary: 获取家庭详情抽屉（成员、周统计、邀请与超管重置记录）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyCodePath"
+      responses:
+        "200":
+          description: 家庭详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminFamilyDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/admin/families/{familyCode}/status:
+    post:
+      operationId: postAdminFamiliesFamilyCodeStatus
+      tags: [AdminFamilies]
+      summary: 停用或恢复家庭（平台超管 / 客服）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyCodePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SensitiveActionGuard"
+                - type: object
+                  required: [status]
+                  properties:
+                    status: { type: string, enum: [active, attention, disabled] }
+      responses:
+        "200":
+          description: 状态已变更
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/families/{familyCode}/export:
+    post:
+      operationId: postAdminFamiliesFamilyCodeExport
+      tags: [AdminFamilies]
+      summary: 申请导出家庭近90天数据摘要（高风险留痕）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyCodePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "202":
+          description: 导出任务已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/families/{familyCode}/reset-super-admin-password:
+    post:
+      operationId: postAdminFamiliesFamilyCodeResetSuperAdminPassword
+      tags: [AdminFamilies]
+      summary: 重置家庭超级管理员密码（账号救援）
+      description: |
+        核对 6 位家庭 ID + 重验当前管理员密码 + 必填原因。
+        生成 16 位随机临时密码（仅本次返回，库中只存哈希）与 24h 一次性链接，并立即吊销该家庭超管全部设备 Session。
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyCodePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm_family_code, admin_password, reason, ack]
+              properties:
+                confirm_family_code:
+                  type: string
+                  pattern: "^[1-9][0-9]{5}$"
+                admin_password:
+                  type: string
+                  minLength: 6
+                reason:
+                  type: string
+                  enum: [forgot_password, phone_or_email_changed, suspected_compromise, other]
+                reason_detail:
+                  type: string
+                  maxLength: 200
+                ack:
+                  type: boolean
+                  enum: [true]
+      responses:
+        "201":
+          description: 重置成功（仅本次返回明文临时密码与一次性重置链接）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasswordResetResult"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/password-resets/{resetId}/send-email:
+    post:
+      operationId: postAdminPasswordResetsResetIdSendEmail
+      tags: [AdminFamilies]
+      summary: 将重置链接发送到家庭超管绑定邮箱
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: resetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 已触发邮件发送并记录高风险审计日志
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/member-invites:
+    get:
+      operationId: getAdminMemberInvites
+      tags: [AdminFamilies]
+      summary: 家庭内成员一次性邀请 Token 监控列表
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, unused, used, expired, revoked]
+            default: all
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 成员邀请分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, page, page_size, items]
+                properties:
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminMemberInviteItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/registration/policy:
+    get:
+      operationId: getAdminRegistrationPolicy
+      tags: [AdminRegistration]
+      summary: 获取注册与准入设置及最近变更记录
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 准入策略详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRegistrationPolicy"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: patchAdminRegistrationPolicy
+      tags: [AdminRegistration]
+      summary: 更新开放注册、关闭文案与邮箱/短信验证开关
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                open_registration: { type: boolean }
+                closed_tip: { type: string, maxLength: 40 }
+                keep_issued_invites: { type: boolean }
+                keep_join_entry: { type: boolean }
+                email_verify_enabled: { type: boolean }
+                sms_verify_enabled: { type: boolean }
+      responses:
+        "200":
+          description: 已保存并写入日志
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRegistrationPolicy"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/registration/invites:
+    get:
+      operationId: getAdminRegistrationInvites
+      tags: [AdminRegistration]
+      summary: 注册邀请列表与兑换统计
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, active, exhausted, expired, revoked]
+            default: all
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 注册邀请分页列表与指标汇总
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stats, total, page, page_size, items]
+                properties:
+                  stats:
+                    type: object
+                    required: [usable_count, redeemed_families, remaining_uses, expiring_24h]
+                    properties:
+                      usable_count: { type: integer }
+                      redeemed_families: { type: integer }
+                      remaining_uses: { type: integer }
+                      expiring_24h: { type: integer }
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RegistrationInviteItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postAdminRegistrationInvites
+      tags: [AdminRegistration]
+      summary: 生成新家庭注册邀请
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expiry_hours, max_uses, note]
+              properties:
+                expiry_hours:
+                  type: integer
+                  minimum: 1
+                  maximum: 720
+                  description: 常用 24 / 72 / 168，自定义 1-30 天对应 24-720 小时
+                max_uses:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                  default: 1
+                note:
+                  type: string
+                  minLength: 1
+                  maxLength: 60
+      responses:
+        "201":
+          description: 生成成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationInviteItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/registration/invites/{inviteId}/extend:
+    post:
+      operationId: postAdminRegistrationInvitesInviteIdExtend
+      tags: [AdminRegistration]
+      summary: 延长注册邀请有效期（不增加生效次数）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: inviteId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [extend_hours]
+              properties:
+                extend_hours:
+                  type: integer
+                  enum: [24, 72, 168]
+      responses:
+        "200":
+          description: 延期成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationInviteItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/registration/invites/{inviteId}/revoke:
+    post:
+      operationId: postAdminRegistrationInvitesInviteIdRevoke
+      tags: [AdminRegistration]
+      summary: 撤销注册邀请（已创建的家庭不受影响）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: inviteId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 已撤销
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationInviteItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/admins:
+    get:
+      operationId: getAdminAdmins
+      tags: [AdminAdmins]
+      summary: 平台管理员列表（仅平台超管 / 运维只读）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 管理员账号列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminUserItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postAdminAdmins
+      tags: [AdminAdmins]
+      summary: 新增平台管理员（仅平台超级管理员）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, role]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 20 }
+                email: { type: string, format: email }
+                role: { type: string, enum: [platform_super, ops, support] }
+                force_twofa_setup: { type: boolean, default: true }
+      responses:
+        "201":
+          description: 已创建并发送一次性登录链接
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCreateResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/admins/{adminId}/role:
+    patch:
+      operationId: patchAdminAdminsAdminIdRole
+      tags: [AdminAdmins]
+      summary: 修改平台管理员角色
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: adminId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [platform_super, ops, support] }
+      responses:
+        "200":
+          description: 角色已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/admins/{adminId}/kick:
+    post:
+      operationId: postAdminAdminsAdminIdKick
+      tags: [AdminAdmins]
+      summary: 强制下线管理员全设备会话
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: adminId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 已强制下线
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/admins/{adminId}/status:
+    post:
+      operationId: postAdminAdminsAdminIdStatus
+      tags: [AdminAdmins]
+      summary: 停用或启用管理员账号
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: adminId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, disabled] }
+      responses:
+        "200":
+          description: 状态已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/ops-requests:
+    get:
+      operationId: getAdminOpsRequests
+      tags: [AdminInfra]
+      summary: 敏感运维申请单列表
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: request_type
+          in: query
+          schema: { type: string, enum: [all, service_restart, backup_download, family_export, manual_backup], default: all }
+        - name: status
+          in: query
+          schema: { type: string, enum: [all, pending, approved, rejected, completed], default: all }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 申请单分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, page, page_size, items]
+                properties:
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/OpsRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/ops-requests/{requestId}:
+    get:
+      operationId: getAdminOpsRequestsRequestId
+      tags: [AdminInfra]
+      summary: 查看单条运维申请
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OpsRequestIdPath"
+      responses:
+        "200":
+          description: 申请单详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/ops-requests/{requestId}/approve:
+    post:
+      operationId: postAdminOpsRequestsRequestIdApprove
+      tags: [AdminInfra]
+      summary: 审批通过运维申请（不可自批）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OpsRequestIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "200":
+          description: 已通过
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 状态不允许审批或审批人等于申请人
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/ops-requests/{requestId}/reject:
+    post:
+      operationId: postAdminOpsRequestsRequestIdReject
+      tags: [AdminInfra]
+      summary: 驳回运维申请
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OpsRequestIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 4, maxLength: 300 }
+      responses:
+        "200":
+          description: 已驳回
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "409":
+          description: 状态不允许驳回
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/ops-requests/{requestId}/complete:
+    post:
+      operationId: postAdminOpsRequestsRequestIdComplete
+      tags: [AdminInfra]
+      summary: 标记运维申请已完成
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OpsRequestIdPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                result_note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: 已完成
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpsRequest"
+        "409":
+          description: 状态不允许完成
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/vaccines:
+    get:
+      operationId: getAdminVaccines
+      tags: [AdminVaccines]
+      summary: 0~6 岁标准疫苗目录列表
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string, enum: [all, free, paid], default: all }
+        - name: enabled
+          in: query
+          schema: { type: string, enum: [all, true, false], default: all }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 标准疫苗目录分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, page, page_size, items]
+                properties:
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VaccineCatalogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postAdminVaccines
+      tags: [AdminVaccines]
+      summary: 新增标准疫苗条目
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateVaccineCatalogRequest"
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaccineCatalogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/vaccines/{vaccineId}:
+    patch:
+      operationId: patchAdminVaccinesVaccineId
+      tags: [AdminVaccines]
+      summary: 编辑或启停标准疫苗条目
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: vaccineId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateVaccineCatalogRequest"
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VaccineCatalogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/vaccines/import:
+    post:
+      operationId: postAdminVaccinesImport
+      tags: [AdminVaccines]
+      summary: CSV 批量导入疫苗（≤2MB，最多200行，重复名称跳过）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: 导入结果统计
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imported_count, skipped_count]
+                properties:
+                  imported_count: { type: integer }
+                  skipped_count: { type: integer }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/feedback:
+    get:
+      operationId: getAdminFeedback
+      tags: [AdminFeedback]
+      summary: 用户反馈处理列表
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [all, pending, in_progress, resolved], default: all }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 反馈分页列表与状态计数
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [counts, total, page, page_size, items]
+                properties:
+                  counts:
+                    type: object
+                    required: [all, pending, in_progress, resolved]
+                    properties:
+                      all: { type: integer }
+                      pending: { type: integer }
+                      in_progress: { type: integer }
+                      resolved: { type: integer }
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminFeedbackTicket"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/feedback/{ticketId}:
+    patch:
+      operationId: patchAdminFeedbackTicketId
+      tags: [AdminFeedback]
+      summary: 更新反馈处理状态或内部备注
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [pending, in_progress, resolved] }
+                internal_note: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminFeedbackTicket"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/feedback/{ticketId}/replies:
+    post:
+      operationId: postAdminFeedbackTicketIdReplies
+      tags: [AdminFeedback]
+      summary: 回复用户反馈
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        "201":
+          description: 回复已发送
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminFeedbackTicket"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/audit-logs:
+    get:
+      operationId: getAdminAuditLogs
+      tags: [AdminAudit]
+      summary: 操作日志分页查询（按模块、风险等级、关键词筛选）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: module
+          in: query
+          schema: { type: string, enum: [all, account, family, invite, config, content], default: all }
+        - name: risk_level
+          in: query
+          schema: { type: string, enum: [all, low, medium, high], default: all }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 审计日志分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, page, page_size, items]
+                properties:
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditLogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/audit-logs/export:
+    get:
+      operationId: getAdminAuditLogsExport
+      tags: [AdminAudit]
+      summary: 导出操作日志 CSV
+      description: |
+        导出为流式 CSV。所有以 `= + - @` 开头的单元格必须以单引号前缀转义，防止 CSV 公式注入；
+        单次最多导出 10000 行，超过请缩小时间范围。
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: module
+          in: query
+          schema: { type: string, enum: [all, account, family, invite, config, content], default: all }
+        - name: risk_level
+          in: query
+          schema: { type: string, enum: [all, low, medium, high], default: all }
+        - name: start_date
+          in: query
+          schema: { type: string, format: date }
+        - name: end_date
+          in: query
+          schema: { type: string, format: date }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10000, default: 10000 }
+      responses:
+        "200":
+          description: CSV 文件下载
+          content:
+            text/csv:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/settings:
+    get:
+      operationId: getAdminSettings
+      tags: [AdminAudit]
+      summary: 获取管理后台系统设置（通知与停用家庭保留时长）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 系统设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSystemSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: patchAdminSettings
+      tags: [AdminAudit]
+      summary: 更新系统设置
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAdminSystemSettingsRequest"
+      responses:
+        "200":
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSystemSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+# =============================================================================
+# Reusable Components
+# =============================================================================
+components:
+  securitySchemes:
+    MemberBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 移动端家庭成员 JWT（Payload 含 member_id, family_id, role, token_version）
+    AdminBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 管理后台员工 JWT（Payload 含 admin_user_id, role, token_version）
+
+  parameters:
+    BabyIdPath:
+      name: babyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MemberIdPath:
+      name: memberId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RecordIdPath:
+      name: recordId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    FamilyCodePath:
+      name: familyCode
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[1-9][0-9]{5}$"
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSizeParam:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: 期望的资源版本号（取自响应 `version`）；不匹配返回 `412 Precondition Failed`
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 可选的请求幂等键；与客户端 UUID 主键共同保证弱网重试不重复落库
+      schema:
+        type: string
+        maxLength: 128
+    OpsRequestIdPath:
+      name: requestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: 请求参数校验失败
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: 未认证或凭据无效/已吊销
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: 无操作权限或账号/家庭已停用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: 资源冲突或重复状态
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Gone:
+      description: 一次性链接/口令已使用、已撤销或已过期
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: 请求过于频繁或触发防爆破验证码（`code` 可为 `RATE_LIMITED` / `CAPTCHA_REQUIRED`）
+      headers:
+        Retry-After:
+          description: 建议重试等待秒数
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PreconditionFailed:
+      description: 资源版本与 `If-Match` 不一致（并发编辑冲突）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: INVALID_ARGUMENT
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+
+    PublicRegistrationPolicy:
+      type: object
+      required:
+        - open_registration
+        - closed_tip
+        - keep_issued_invites
+        - keep_join_entry
+        - email_verify_enabled
+        - sms_verify_enabled
+      properties:
+        open_registration: { type: boolean }
+        closed_tip: { type: string }
+        keep_issued_invites: { type: boolean }
+        keep_join_entry: { type: boolean }
+        email_verify_enabled: { type: boolean }
+        sms_verify_enabled: { type: boolean }
+
+    PublicInvitePreview:
+      type: object
+      required: [family_name, inviter_label, baby_nickname, baby_age_label, expires_at]
+      properties:
+        family_name: { type: string }
+        inviter_label: { type: string }
+        member_username: { type: string }
+        baby_nickname: { type: string }
+        baby_age_label: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    PublicPasswordResetInfo:
+      type: object
+      required: [family_name, member_username, expires_at, remaining_views]
+      properties:
+        family_name: { type: string }
+        member_username: { type: string }
+        expires_at: { type: string, format: date-time }
+        remaining_views:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: 当前剩余查看次数（GET 只读返回；真正扣减需调用 `/views`）
+
+    RegisterFamilyRequest:
+      type: object
+      required:
+        - email
+        - password
+        - family_name
+        - admin_username
+        - baby
+        - privacy_consent
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 6, maxLength: 64 }
+        email_code: { type: string, description: 开启邮箱验证时必填 }
+        phone: { type: string, description: 开启短信验证时必填 }
+        sms_code: { type: string }
+        registration_invite_code:
+          type: string
+          description: 关闭开放注册时必填，来自后台「注册邀请」
+        family_name: { type: string, minLength: 1, maxLength: 40 }
+        admin_username:
+          type: string
+          minLength: 2
+          maxLength: 12
+          description: 管理员自身称呼（如 妈妈）
+        privacy_consent:
+          type: boolean
+          description: 必须为 true，代表已同意《儿童个人信息保护规则及监护人须知》
+        baby:
+          type: object
+          required: [nickname, birthday]
+          properties:
+            nickname: { type: string, minLength: 1, maxLength: 12 }
+            full_name: { type: string, maxLength: 20 }
+            gender: { type: string, enum: [boy, girl, unknown], default: unknown }
+            birthday: { type: string, format: date }
+            expected_birthday: { type: string, format: date }
+            allergies: { type: string, maxLength: 120 }
+      x-conditional-required:
+        registration_invite_code: "registration.open = false 时必填"
+        email_code: "registration.email_verify_enabled = true 时必填"
+        phone: "registration.sms_verify_enabled = true 时必填"
+        sms_code: "registration.sms_verify_enabled = true 且提供 phone 时必填"
+
+    AuthTokens:
+      type: object
+      required: [access_token, refresh_token, expires_in_seconds]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in_seconds: { type: integer }
+
+    AuthSessionResponse:
+      type: object
+      required: [tokens, member, family, babies, must_change_password]
+      properties:
+        tokens:
+          $ref: "#/components/schemas/AuthTokens"
+        member:
+          $ref: "#/components/schemas/MemberSummary"
+        family:
+          $ref: "#/components/schemas/FamilySummary"
+        babies:
+          type: array
+          items:
+            $ref: "#/components/schemas/BabyProfile"
+        must_change_password:
+          type: boolean
+
+    FamilySummary:
+      type: object
+      required: [id, family_code, name, status, allow_mutual_edit]
+      properties:
+        id: { type: string, format: uuid }
+        family_code: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        name: { type: string }
+        status: { type: string, enum: [active, attention, disabled] }
+        allow_mutual_edit: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    FamilyDetail:
+      type: object
+      required: [family, current_member, babies, members_count]
+      properties:
+        family:
+          $ref: "#/components/schemas/FamilySummary"
+        current_member:
+          $ref: "#/components/schemas/MemberSummary"
+        babies:
+          type: array
+          items:
+            $ref: "#/components/schemas/BabyProfile"
+        members_count:
+          type: integer
+
+    MemberSummary:
+      type: object
+      required: [id, username, role, is_active, status_label, tone, version, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        role: { type: string, enum: [super_admin, admin, editor, viewer] }
+        is_active: { type: boolean }
+        status_label: { type: string, enum: [online, offline, pending, disabled] }
+        tone: { type: string, enum: [coral, blue, sage, amber, muted] }
+        last_active_at: { type: string, format: date-time, nullable: true }
+        version: { type: integer, format: int64, description: 乐观锁版本号，PATCH 时可作为 If-Match }
+        updated_at: { type: string, format: date-time }
+
+    MemberInviteResult:
+      type: object
+      required: [invite_url, invite_code, expires_at]
+      properties:
+        invite_url: { type: string, format: uri }
+        invite_code: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    CustomTag:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 8 }
+        created_at: { type: string, format: date-time }
+
+    BabyProfile:
+      type: object
+      required: [id, family_id, nickname, gender, birthday, age_months, age_label, version, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        family_id: { type: string, format: uuid }
+        nickname: { type: string, maxLength: 12 }
+        full_name: { type: string, nullable: true, maxLength: 20 }
+        avatar_url: { type: string, nullable: true }
+        gender: { type: string, enum: [boy, girl, unknown] }
+        birthday: { type: string, format: date }
+        expected_birthday: { type: string, format: date, nullable: true }
+        age_months:
+          type: integer
+          description: 精确月龄整数，用于前端判断 <6 个月辅食默认折叠规则
+        age_label: { type: string, example: 3个月12天 }
+        blood_type: { type: string, nullable: true }
+        allergies: { type: string, nullable: true }
+        birth_weight_kg: { type: number, nullable: true }
+        birth_length_cm: { type: number, nullable: true }
+        feeding_mode: { type: string, nullable: true, enum: [mixed, breast, formula, solid_milk] }
+        note: { type: string, nullable: true }
+        version: { type: integer, format: int64, description: 乐观锁版本号，PATCH 时可作为 If-Match }
+        updated_at: { type: string, format: date-time }
+
+    UpdateBabyRequest:
+      type: object
+      properties:
+        nickname: { type: string, minLength: 1, maxLength: 12 }
+        full_name: { type: string, maxLength: 20, nullable: true }
+        gender: { type: string, enum: [boy, girl, unknown] }
+        birthday: { type: string, format: date }
+        expected_birthday: { type: string, format: date, nullable: true }
+        blood_type: { type: string, maxLength: 16, nullable: true }
+        allergies: { type: string, maxLength: 120, nullable: true }
+        birth_weight_kg: { type: number, nullable: true }
+        birth_length_cm: { type: number, nullable: true }
+        feeding_mode: { type: string, enum: [mixed, breast, formula, solid_milk], nullable: true }
+        note: { type: string, maxLength: 200, nullable: true }
+
+    CareCategory:
+      type: string
+      enum: [feeding, diaper, sleep, status_note]
+
+    CareSubType:
+      type: string
+      enum:
+        - formula
+        - breast_direct
+        - bottle
+        - food
+        - dry
+        - pee
+        - poop
+        - both
+        - nap
+        - night_sleep
+        - temp
+        - med
+        - spit_up
+        - mood
+        - skin
+        - other
+
+    CareDetailPayload:
+      type: object
+      description: |
+        按 `sub_type` 取用的差异化字段超集。服务端按 `x-subtype-required` 做条件必填校验，
+        并按字段级 `enum` / 范围校验；未知字段默认拒绝（`additionalProperties: false`）。
+      additionalProperties: false
+      x-subtype-required:
+        formula: [amount_ml]
+        bottle: [amount_ml]
+        breast_direct: [left_sec, right_sec]
+        food: [food_type, food_name]
+        dry: []
+        pee: [pee_amount]
+        poop: [poop_amount, stool_color, consistency]
+        both: [pee_amount, poop_amount, stool_color, consistency]
+        nap: []
+        night_sleep: []
+        temp: [temp_c]
+        med: [medicine_name]
+        spit_up: [severity]
+        mood: [mood]
+        skin: [skin_status]
+        other: [text]
+      properties:
+        amount_ml: { type: integer, minimum: 0, maximum: 500 }
+        brand: { type: string, maxLength: 40 }
+        stage: { type: string, maxLength: 20 }
+        left_sec: { type: integer, minimum: 0 }
+        right_sec: { type: integer, minimum: 0 }
+        duration_min: { type: integer, minimum: 0, description: 睡眠结束后由服务端计算 }
+        last_side: { type: string, enum: [left, right] }
+        food_type: { type: string, enum: [solid, water] }
+        food_name: { type: string, maxLength: 40 }
+        amount: { type: number, minimum: 0 }
+        unit: { type: string, enum: [ml, g, spoon] }
+        is_first_try: { type: boolean }
+        allergy_watch_until: { type: string, format: date-time }
+        acceptance: { type: string, enum: [like, neutral, reject] }
+        red_butt: { type: boolean }
+        diaper_cream: { type: boolean }
+        pee_amount: { type: string, enum: [small, medium, large] }
+        pee_color: { type: string, enum: [clear, light_yellow, dark_yellow] }
+        poop_amount: { type: string, enum: [small, medium, large] }
+        stool_color:
+          type: string
+          enum: [golden_yellow, yellow_green, dark_green, gray_white, red_blood, black]
+        is_abnormal_color: { type: boolean }
+        consistency:
+          type: array
+          items:
+            type: string
+            enum: [watery, mushy, soft, formed, hard, mucus, curds, foamy]
+        temp_c: { type: number, minimum: 34, maximum: 43 }
+        site: { type: string, enum: [axillary, oral, rectal, ear, forehead] }
+        medicine_name: { type: string, maxLength: 30 }
+        dose: { type: string, maxLength: 30 }
+        severity: { type: string, enum: [small, large, projectile] }
+        mood: { type: string, enum: [happy, fussy, crying, sleepy] }
+        skin_status: { type: string, maxLength: 20 }
+        is_custom: { type: boolean }
+        text: { type: string, maxLength: 100 }
+
+    CareRecord:
+      type: object
+      required:
+        - id
+        - baby_id
+        - creator_id
+        - creator_name
+        - creator_is_active
+        - category
+        - sub_type
+        - start_time
+        - status
+        - detail_payload
+        - detail_schema_version
+        - tags
+        - is_backfill
+        - source
+        - is_deleted
+        - version
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        baby_id: { type: string, format: uuid }
+        creator_id: { type: string, format: uuid }
+        creator_name: { type: string }
+        creator_is_active: { type: boolean, description: "false 时列表标注「已停用」" }
+        ended_by_id: { type: string, format: uuid, nullable: true }
+        ended_by_name: { type: string, nullable: true }
+        updated_by_id: { type: string, format: uuid, nullable: true }
+        category:
+          $ref: "#/components/schemas/CareCategory"
+        sub_type:
+          $ref: "#/components/schemas/CareSubType"
+        start_time: { type: string, format: date-time }
+        end_time: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [completed, in_progress] }
+        detail_payload:
+          $ref: "#/components/schemas/CareDetailPayload"
+        detail_schema_version:
+          type: integer
+          minimum: 1
+          description: detail_payload 的结构版本，V1 固定为 1
+        note: { type: string, nullable: true, maxLength: 500 }
+        tags:
+          type: array
+          maxItems: 3
+          items: { type: string }
+        is_backfill: { type: boolean }
+        source: { type: string, enum: [manual, voice_v11] }
+        is_deleted: { type: boolean }
+        version: { type: integer, format: int64, description: 乐观锁版本号，PATCH 时可作为 If-Match }
+        updated_at: { type: string, format: date-time }
+
+    CreateCareRecordRequest:
+      type: object
+      required: [id, category, sub_type, start_time, detail_payload]
+      properties:
+        id: { type: string, format: uuid }
+        category:
+          $ref: "#/components/schemas/CareCategory"
+        sub_type:
+          $ref: "#/components/schemas/CareSubType"
+        start_time: { type: string, format: date-time }
+        end_time:
+          type: string
+          format: date-time
+          nullable: true
+          description: 仅睡眠记录允许；非睡眠记录必须为空
+        detail_payload:
+          $ref: "#/components/schemas/CareDetailPayload"
+        detail_schema_version:
+          type: integer
+          minimum: 1
+          default: 1
+        note: { type: string, maxLength: 500 }
+        tags:
+          type: array
+          maxItems: 3
+          items: { type: string }
+        is_backfill: { type: boolean, default: false }
+        force:
+          type: boolean
+          default: false
+          description: 忽略 5 分钟防重警告强行保存
+
+    UpdateCareRecordRequest:
+      type: object
+      properties:
+        sub_type:
+          $ref: "#/components/schemas/CareSubType"
+        start_time: { type: string, format: date-time }
+        end_time:
+          type: string
+          format: date-time
+          nullable: true
+          description: 仅睡眠记录允许；非睡眠记录必须为空
+        detail_payload:
+          $ref: "#/components/schemas/CareDetailPayload"
+        detail_schema_version:
+          type: integer
+          minimum: 1
+        note: { type: string, maxLength: 500, nullable: true }
+        tags:
+          type: array
+          maxItems: 3
+          items: { type: string }
+
+    DayCareStats:
+      type: object
+      required: [date, total_milk_ml, pee_count, poop_count, total_sleep_minutes, record_count]
+      properties:
+        date: { type: string, format: date }
+        total_milk_ml: { type: integer }
+        pee_count: { type: integer }
+        poop_count: { type: integer }
+        total_sleep_minutes: { type: integer }
+        record_count: { type: integer }
+
+    HomeReminder:
+      type: object
+      required: [kind, title, copy]
+      properties:
+        kind: { type: string, enum: [vaccine, food] }
+        title: { type: string }
+        copy: { type: string }
+        target_id: { type: string, nullable: true }
+
+    HomeSummaryResponse:
+      type: object
+      required: [selected_date, is_today, stats, recent_records, reminders]
+      properties:
+        selected_date: { type: string, format: date }
+        is_today: { type: boolean }
+        stats:
+          $ref: "#/components/schemas/DayCareStats"
+        last_feed:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/CareRecord"
+        active_sleep:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/CareRecord"
+        last_completed_sleep:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/CareRecord"
+        last_wake_at:
+          type: string
+          format: date-time
+          nullable: true
+        reminders:
+          type: array
+          items:
+            $ref: "#/components/schemas/HomeReminder"
+        recent_records:
+          type: array
+          items:
+            $ref: "#/components/schemas/CareRecord"
+
+    VaccineRecord:
+      type: object
+      required:
+        - id
+        - baby_id
+        - vaccine_name
+        - is_free
+        - dose_number
+        - total_doses
+        - is_custom
+        - status
+        - display_status
+        - scheduled_date
+      properties:
+        id: { type: string, format: uuid }
+        baby_id: { type: string, format: uuid }
+        catalog_id: { type: string, format: uuid, nullable: true }
+        vaccine_name: { type: string }
+        is_free: { type: boolean }
+        dose_number: { type: integer }
+        total_doses: { type: integer }
+        is_custom: { type: boolean }
+        status: { type: string, enum: [pending, scheduled, completed, skipped] }
+        display_status:
+          type: string
+          enum: [overdue, pending, scheduled, completed, skipped]
+          description: 服务端结合当日日期计算后的展示状态
+        scheduled_date: { type: string, format: date }
+        actual_date: { type: string, format: date, nullable: true }
+        clinic_name: { type: string, nullable: true }
+        batch_number: { type: string, nullable: true }
+        reaction_note: { type: string, nullable: true }
+        special_reminder: { type: string, nullable: true }
+        client_ref: { type: string, nullable: true, description: 自定义疫苗客户端幂等键 }
+        updated_at: { type: string, format: date-time }
+
+    VaccineRegisterRequest:
+      type: object
+      required: [action, actual_date]
+      properties:
+        action: { type: string, enum: [register] }
+        actual_date: { type: string, format: date }
+        clinic_name: { type: string, maxLength: 80 }
+        batch_number: { type: string, maxLength: 64 }
+        reaction_note: { type: string, maxLength: 255 }
+
+    VaccineBookRequest:
+      type: object
+      required: [action, scheduled_date]
+      properties:
+        action: { type: string, enum: [book] }
+        scheduled_date: { type: string, format: date }
+        clinic_name: { type: string, maxLength: 80 }
+
+    VaccineSimpleActionRequest:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [unbook, skip, restore] }
+
+    MedicalReportResponse:
+      type: object
+      required:
+        - baby
+        - start_date
+        - end_date
+        - generated_at
+        - daily_milk
+        - daily_sleep
+        - stool_color_summary
+        - temperature_records
+        - skin_records
+        - recorder_names
+      properties:
+        baby:
+          $ref: "#/components/schemas/BabyProfile"
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        generated_at: { type: string, format: date-time }
+        recorder_names:
+          type: array
+          items: { type: string }
+        daily_milk:
+          type: array
+          items:
+            type: object
+            required: [date, total_ml, breast_minutes]
+            properties:
+              date: { type: string, format: date }
+              total_ml: { type: integer }
+              breast_minutes: { type: integer }
+        daily_sleep:
+          type: array
+          items:
+            type: object
+            required: [date, total_minutes]
+            properties:
+              date: { type: string, format: date }
+              total_minutes: { type: integer }
+        stool_color_summary:
+          type: array
+          items:
+            type: object
+            required: [color, count, is_abnormal]
+            properties:
+              color: { type: string }
+              count: { type: integer }
+              is_abnormal: { type: boolean }
+        temperature_records:
+          type: array
+          items:
+            type: object
+            required: [at, temp_c, note]
+            properties:
+              at: { type: string, format: date-time }
+              temp_c: { type: number }
+              note: { type: string, nullable: true }
+        skin_records:
+          type: array
+          items:
+            type: object
+            required: [at, text, is_custom]
+            properties:
+              at: { type: string, format: date-time }
+              text: { type: string }
+              is_custom: { type: boolean }
+
+    FeedbackTicket:
+      type: object
+      required: [id, ticket_no, category, content, status, replies, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        ticket_no: { type: string }
+        category: { type: string }
+        content: { type: string }
+        status: { type: string, enum: [pending, in_progress, resolved] }
+        replies:
+          type: array
+          items:
+            type: object
+            required: [id, author_label, content, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              author_label: { type: string }
+              content: { type: string }
+              created_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    # --- Admin Schemas ---
+    SensitiveActionGuard:
+      type: object
+      required: [reason, admin_password, ack]
+      properties:
+        reason: { type: string, minLength: 6, maxLength: 300 }
+        admin_password: { type: string, minLength: 6 }
+        ack: { type: boolean, enum: [true] }
+
+    AdminUserItem:
+      type: object
+      required: [id, name, email, role, twofa_enabled, status]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [platform_super, ops, support] }
+        twofa_enabled: { type: boolean }
+        status: { type: string, enum: [active, disabled] }
+        last_login_at: { type: string, format: date-time, nullable: true }
+        last_login_ip: { type: string, nullable: true }
+
+    AdminCreateResult:
+      type: object
+      required: [admin, setup_url, expires_at]
+      properties:
+        admin:
+          $ref: "#/components/schemas/AdminUserItem"
+        setup_url:
+          type: string
+          format: uri
+          description: 24 小时一次性管理员设置密码链接
+        expires_at: { type: string, format: date-time }
+
+    AdminAuthResponse:
+      type: object
+      required: [tokens, admin]
+      properties:
+        tokens:
+          $ref: "#/components/schemas/AuthTokens"
+        admin:
+          $ref: "#/components/schemas/AdminUserItem"
+
+    ServiceHealthNode:
+      type: object
+      required: [key, name, state, meta]
+      properties:
+        key: { type: string, enum: [api, postgres, redis, storage, messaging, cron] }
+        name: { type: string }
+        state: { type: string, enum: [healthy, warning, down] }
+        meta: { type: string }
+        latency_ms: { type: integer, nullable: true }
+
+    AdminDashboardResponse:
+      type: object
+      required: [kpis, services, record_distribution, daily_trends]
+      properties:
+        kpis:
+          type: object
+          required: [total_families, active_7d_families, today_records, pending_feedback]
+          properties:
+            total_families: { type: integer }
+            active_7d_families: { type: integer }
+            today_records: { type: integer }
+            pending_feedback: { type: integer }
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceHealthNode"
+        record_distribution:
+          type: array
+          items:
+            type: object
+            required: [category, count]
+            properties:
+              category: { type: string }
+              count: { type: integer }
+        daily_trends:
+          type: array
+          items:
+            type: object
+            required: [date, records_count, active_families]
+            properties:
+              date: { type: string, format: date }
+              records_count: { type: integer }
+              active_families: { type: integer }
+
+    AdminServicesResponse:
+      type: object
+      required: [version_info, nodes, cron_jobs]
+      properties:
+        version_info:
+          type: object
+          required: [version, build_time, migration_version, last_deployer]
+          properties:
+            version: { type: string }
+            build_time: { type: string }
+            migration_version: { type: string }
+            last_deployer: { type: string }
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceHealthNode"
+        cron_jobs:
+          type: array
+          items:
+            type: object
+            required: [name, frequency, last_run_at, next_run_at, duration_ms, status]
+            properties:
+              name: { type: string }
+              frequency: { type: string }
+              last_run_at: { type: string, format: date-time, nullable: true }
+              next_run_at: { type: string, format: date-time, nullable: true }
+              duration_ms: { type: integer, nullable: true }
+              status: { type: string }
+
+    OpsRequest:
+      type: object
+      required: [id, request_type, status, reason, requested_by, requested_by_name, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        request_type: { type: string, enum: [service_restart, backup_download, family_export, manual_backup] }
+        target_id: { type: string, nullable: true }
+        reason: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, completed] }
+        requested_by: { type: string, format: uuid }
+        requested_by_name: { type: string }
+        approved_by: { type: string, format: uuid, nullable: true }
+        approved_by_name: { type: string, nullable: true }
+        approved_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    InfraTestResult:
+      type: object
+      required: [ok, latency_ms, message]
+      properties:
+        ok: { type: boolean }
+        latency_ms: { type: integer }
+        message: { type: string }
+
+    AdminDatabaseResponse:
+      type: object
+      required: [config, metrics, backups]
+      properties:
+        config:
+          type: object
+          required: [engine, engine_version, host, port, db_name, db_user, pool_min, pool_max, pool_summary, migration_version, pending_restart, password_configured]
+          properties:
+            engine: { type: string, example: postgresql }
+            engine_version: { type: string, example: "16.2" }
+            host: { type: string }
+            port: { type: integer }
+            db_name: { type: string }
+            db_user: { type: string }
+            pool_min: { type: integer }
+            pool_max: { type: integer }
+            pool_summary: { type: string }
+            migration_version: { type: string }
+            pending_restart: { type: boolean }
+            password_configured: { type: boolean }
+            updated_summary: { type: string }
+        metrics:
+          type: object
+          required: [active_connections, max_connections, db_size_bytes, avg_query_ms, slow_queries_24h]
+          properties:
+            active_connections: { type: integer }
+            max_connections: { type: integer }
+            db_size_bytes: { type: integer, format: int64 }
+            avg_query_ms: { type: integer }
+            slow_queries_24h: { type: integer }
+        backups:
+          type: array
+          items:
+            type: object
+            required: [id, backup_type, size_bytes, duration_ms, status, started_at]
+            properties:
+              id: { type: string, format: uuid }
+              backup_type: { type: string, enum: [full, manual] }
+              size_bytes: { type: integer, format: int64 }
+              duration_ms: { type: integer }
+              status: { type: string }
+              started_at: { type: string, format: date-time }
+
+    AdminStorageResponse:
+      type: object
+      required: [config, metrics]
+      properties:
+        config:
+          type: object
+          required: [vendor, bucket, endpoint, region, signed_url_ttl_minutes, max_file_mb, allowed_types, secret_configured]
+          properties:
+            vendor: { type: string }
+            bucket: { type: string }
+            endpoint: { type: string }
+            region: { type: string }
+            cdn_domain: { type: string, nullable: true }
+            signed_url_ttl_minutes: { type: integer }
+            max_file_mb: { type: integer }
+            allowed_types: { type: string }
+            secret_configured: { type: boolean }
+            updated_summary: { type: string }
+        metrics:
+          type: object
+          required: [used_bytes, quota_bytes, total_files, uploads_24h_ok, uploads_24h_fail, avatar_files, export_files, orphan_count, orphan_bytes]
+          properties:
+            used_bytes: { type: integer, format: int64 }
+            quota_bytes: { type: integer, format: int64 }
+            total_files: { type: integer }
+            uploads_24h_ok: { type: integer }
+            uploads_24h_fail: { type: integer }
+            avatar_files: { type: integer }
+            export_files: { type: integer }
+            orphan_count: { type: integer }
+            orphan_bytes: { type: integer, format: int64 }
+
+    AdminMessagingResponse:
+      type: object
+      required: [smtp, sms, stats_24h, recent_logs_total, recent_logs]
+      properties:
+        smtp:
+          type: object
+          required: [host, port, encryption, sender_email, sender_name, configured]
+          properties:
+            host: { type: string }
+            port: { type: integer }
+            encryption: { type: string }
+            sender_email: { type: string }
+            sender_name: { type: string }
+            bounce_email: { type: string }
+            configured: { type: boolean }
+        sms:
+          type: object
+          required: [provider, sign_name, template_code, configured]
+          properties:
+            provider: { type: string }
+            sign_name: { type: string }
+            template_code: { type: string }
+            configured: { type: boolean }
+        stats_24h:
+          type: object
+          required: [email_sent, email_failed, sms_sent, avg_latency_ms]
+          properties:
+            email_sent: { type: integer }
+            email_failed: { type: integer }
+            sms_sent: { type: integer }
+            avg_latency_ms: { type: integer }
+        recent_logs_total: { type: integer }
+        recent_logs:
+          type: array
+          items:
+            type: object
+            required: [id, channel, recipient_masked, template_code, status, latency_ms, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              channel: { type: string, enum: [email, sms] }
+              recipient_masked: { type: string }
+              template_code: { type: string }
+              status: { type: string }
+              latency_ms: { type: integer, nullable: true }
+              created_at: { type: string, format: date-time }
+
+    AdminFamilyListItem:
+      type: object
+      required: [family_code, name, members_count, records_count, status, registered_at, last_active_at]
+      properties:
+        family_code: { type: string }
+        name: { type: string }
+        baby_nickname: { type: string, nullable: true }
+        baby_age_label: { type: string, nullable: true }
+        members_count: { type: integer }
+        records_count: { type: integer }
+        status: { type: string, enum: [active, attention, disabled] }
+        registered_at: { type: string, format: date-time }
+        last_active_at: { type: string, format: date-time }
+
+    AdminFamilyDetail:
+      type: object
+      required: [summary, members, week_stats, recent_resets]
+      properties:
+        summary:
+          $ref: "#/components/schemas/AdminFamilyListItem"
+        baby:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/BabyProfile"
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberSummary"
+        week_stats:
+          type: object
+          required: [feed_count, diaper_count, sleep_hours, temp_count]
+          properties:
+            feed_count: { type: integer }
+            diaper_count: { type: integer }
+            sleep_hours: { type: number }
+            temp_count: { type: integer }
+        latest_member_invite:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/AdminMemberInviteItem"
+        recent_resets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PasswordResetSummary"
+
+    PasswordResetSummary:
+      type: object
+      required: [id, reset_no, member_username, reason, status, created_by_name, expires_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        reset_no: { type: string }
+        member_username: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [pending, used, expired, revoked] }
+        created_by_name: { type: string }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    PasswordResetResult:
+      type: object
+      required: [summary, temp_password, reset_url]
+      properties:
+        summary:
+          $ref: "#/components/schemas/PasswordResetSummary"
+        temp_password:
+          type: string
+          description: 16位随机临时密码，仅在生成当次响应展示
+        reset_url:
+          type: string
+          format: uri
+          description: 24小时一次性重置链接
+
+    AdminMemberInviteItem:
+      type: object
+      required: [id, token_preview, family_name, family_code, member_username, status, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        token_preview: { type: string }
+        family_name: { type: string }
+        family_code: { type: string }
+        member_username: { type: string }
+        status: { type: string, enum: [unused, used, expired, revoked] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
+    AdminRegistrationPolicy:
+      type: object
+      required:
+        - open_registration
+        - closed_tip
+        - keep_issued_invites
+        - keep_join_entry
+        - email_verify_enabled
+        - sms_verify_enabled
+        - recent_logs
+      properties:
+        open_registration: { type: boolean }
+        closed_tip: { type: string }
+        keep_issued_invites: { type: boolean }
+        keep_join_entry: { type: boolean }
+        email_verify_enabled: { type: boolean }
+        sms_verify_enabled: { type: boolean }
+        recent_logs:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLogItem"
+
+    RegistrationInviteItem:
+      type: object
+      required: [id, invite_no, code, invite_url, note, max_uses, used_count, remaining_uses, state, display_status, created_by_name, expires_at, created_at, redeemed_families]
+      properties:
+        id: { type: string, format: uuid }
+        invite_no: { type: string }
+        code: { type: string }
+        invite_url: { type: string, format: uri }
+        note: { type: string }
+        max_uses: { type: integer }
+        used_count: { type: integer }
+        remaining_uses: { type: integer }
+        state: { type: string, enum: [active, revoked] }
+        display_status: { type: string, enum: [active, exhausted, expired, revoked] }
+        created_by_name: { type: string }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        redeemed_families:
+          type: array
+          items: { type: string }
+
+    VaccineCatalogItem:
+      type: object
+      required: [id, code, name, is_free, total_doses, recommended_age_desc, applicable_population, is_enabled]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, pattern: "^[a-z0-9_]{2,40}$" }
+        name: { type: string }
+        is_free: { type: boolean }
+        total_doses: { type: integer }
+        recommended_age_desc: { type: string }
+        dose_schedule_months:
+          type: array
+          items: { type: integer }
+        applicable_population: { type: string }
+        is_enabled: { type: boolean }
+        note: { type: string, nullable: true }
+        special_reminder: { type: string, nullable: true }
+
+    CreateVaccineCatalogRequest:
+      type: object
+      required: [code, name, is_free, total_doses, recommended_age_desc]
+      properties:
+        code:
+          type: string
+          pattern: "^[a-z0-9_]{2,40}$"
+          description: 稳定业务编码，创建后不可修改
+        name: { type: string, minLength: 1, maxLength: 40 }
+        is_free: { type: boolean }
+        total_doses: { type: integer, minimum: 1, maximum: 12 }
+        recommended_age_desc: { type: string, minLength: 1, maxLength: 40 }
+        dose_schedule_months:
+          type: array
+          items: { type: integer, minimum: 0 }
+        applicable_population: { type: string, maxLength: 40 }
+        is_enabled: { type: boolean, default: true }
+        note: { type: string, maxLength: 120 }
+        special_reminder: { type: string }
+
+    UpdateVaccineCatalogRequest:
+      type: object
+      description: PATCH 局部更新；未传字段保持不变，`code` 不可修改
+      properties:
+        name: { type: string, minLength: 1, maxLength: 40 }
+        is_free: { type: boolean }
+        total_doses: { type: integer, minimum: 1, maximum: 12 }
+        recommended_age_desc: { type: string, minLength: 1, maxLength: 40 }
+        dose_schedule_months:
+          type: array
+          items: { type: integer, minimum: 0 }
+        applicable_population: { type: string, maxLength: 40 }
+        is_enabled: { type: boolean }
+        note: { type: string, maxLength: 120, nullable: true }
+        special_reminder: { type: string, nullable: true }
+
+    AdminFeedbackTicket:
+      type: object
+      required: [id, ticket_no, family_name, family_code, category, content, status, replies, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        ticket_no: { type: string }
+        contact_name: { type: string, nullable: true }
+        family_name: { type: string }
+        family_code: { type: string }
+        category: { type: string }
+        content: { type: string }
+        has_screenshots: { type: boolean }
+        screenshot_object_ids:
+          type: array
+          maxItems: 4
+          items: { type: string, format: uuid }
+        status: { type: string, enum: [pending, in_progress, resolved] }
+        internal_note: { type: string, nullable: true }
+        replies:
+          type: array
+          items:
+            type: object
+            required: [id, author_label, content, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              author_label: { type: string }
+              content: { type: string }
+              created_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    AuditLogItem:
+      type: object
+      required: [id, actor_label, module, target_label, action, risk_level, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_label: { type: string }
+        module: { type: string, enum: [account, family, invite, config, content] }
+        target_label: { type: string }
+        action: { type: string }
+        risk_level: { type: string, enum: [low, medium, high] }
+        reason: { type: string, nullable: true }
+        ip_address: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    AdminSystemSettings:
+      type: object
+      required: [notify_feedback, notify_invite, notify_family, disabled_family_retention_days]
+      properties:
+        notify_feedback: { type: boolean }
+        notify_invite: { type: boolean }
+        notify_family: { type: boolean }
+        disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
+
+    UpdateAdminSystemSettingsRequest:
+      type: object
+      description: PATCH 局部更新；未传字段保持原值
+      properties:
+        notify_feedback: { type: boolean }
+        notify_invite: { type: boolean }
+        notify_family: { type: boolean }
+        disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
