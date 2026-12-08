@@ -415,3 +415,20 @@ BEGIN
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected wrong-purpose screenshot';
   END;
 END $$;
+
+\echo 'T33 runtime sequences exist and increment monotonically'
+DO $$
+DECLARE
+  v_fc1 BIGINT; v_fc2 BIGINT;
+  v_fb BIGINT; v_reg BIGINT; v_rst BIGINT;
+BEGIN
+  SELECT nextval('family_code_seq') INTO v_fc1;
+  SELECT nextval('family_code_seq') INTO v_fc2;
+  SELECT nextval('feedback_ticket_no_seq') INTO v_fb;
+  SELECT nextval('reg_invite_no_seq') INTO v_reg;
+  SELECT nextval('pwd_reset_no_seq') INTO v_rst;
+  IF v_fc2 <> v_fc1 + 1 OR v_fb < 1 OR v_reg < 1 OR v_rst < 1 THEN
+    RAISE EXCEPTION 'FAILED: runtime sequences invalid (% % % % %)', v_fc1, v_fc2, v_fb, v_reg, v_rst;
+  END IF;
+  RAISE NOTICE 'PASS runtime sequences increment monotonically';
+END $$;

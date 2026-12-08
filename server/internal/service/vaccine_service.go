@@ -1,0 +1,93 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/HW618/dear-baby/server/internal/domain"
+	"github.com/HW618/dear-baby/server/internal/repo"
+)
+
+type VaccineService struct {
+	vaccineRepo *repo.VaccineRepo
+	careRepo    *repo.CareRepo
+}
+
+func NewVaccineService(vaccineRepo *repo.VaccineRepo, careRepo *repo.CareRepo) *VaccineService {
+	return &VaccineService{vaccineRepo: vaccineRepo, careRepo: careRepo}
+}
+
+func (s *VaccineService) ListVaccines(ctx context.Context, p domain.MemberPrincipal, babyID string) (domain.VaccineCounts, []domain.VaccineRecord, error) {
+	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+		return domain.VaccineCounts{}, nil, err
+	}
+	return s.vaccineRepo.ListVaccines(ctx, p.FamilyID, babyID, time.Now().UTC())
+}
+
+func (s *VaccineService) CreateCustomVaccine(ctx context.Context, p domain.MemberPrincipal, babyID string, clientRef *string, name string, isFree bool, doseNum, totalDoses int, schedDateStr string) (domain.VaccineRecord, error) {
+	if !isFamilyAdminRole(p.Role) {
+		return domain.VaccineRecord{}, domain.ErrForbidden("仅家庭管理员可添加自定义疫苗")
+	}
+	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+		return domain.VaccineRecord{}, err
+	}
+	name = strings.TrimSpace(name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > 40 {
+		return domain.VaccineRecord{}, domain.ErrValidation("疫苗名称长度需在 1–40 字之间")
+	}
+	if doseNum < 1 || totalDoses > 12 || doseNum > totalDoses {
+		return domain.VaccineRecord{}, domain.ErrValidation("剂次与总针数范围无效")
+	}
+	schedDate, err := time.Parse("2006-01-02", strings.TrimSpace(schedDateStr))
+	if err != nil {
+		return domain.VaccineRecord{}, domain.ErrValidation("scheduled_date 须为 YYYY-MM-DD")
+	}
+	return s.vaccineRepo.CreateCustomVaccine(ctx, p.FamilyID, babyID, p.MemberID, clientRef, name, isFree, doseNum, totalDoses, schedDate, time.Now().UTC())
+}
+
+type VaccinePatchInput struct {
+	Action        string  `json:"action"`
+	ActualDate    *string `json:"actual_date"`
+	ScheduledDate *string `json:"scheduled_date"`
+	ClinicName    *string `json:"clinic_name"`
+	BatchNumber   *string `json:"batch_number"`
+	ReactionNote  *string `json:"reaction_note"`
+}
+
+func (s *VaccineService) PatchVaccine(ctx context.Context, p domain.MemberPrincipal, babyID, recordID string, in VaccinePatchInput) (domain.VaccineRecord, error) {
+	if !isFamilyAdminRole(p.Role) {
+		return domain.VaccineRecord{}, domain.ErrForbidden("仅家庭管理员可修改疫苗计划")
+	}
+	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+		return domain.VaccineRecord{}, err
+	}
+
+	var actualDate, schedDate *time.Time
+	switch in.Action {
+	case "register":
+		if in.ActualDate == nil || strings.TrimSpace(*in.ActualDate) == "" {
+			return domain.VaccineRecord{}, domain.ErrValidation("接种登记必须提供 actual_date")
+		}
+		d, err := time.Parse("2006-01-02", strings.TrimSpace(*in.ActualDate))
+		if err != nil {
+			return domain.VaccineRecord{}, domain.ErrValidation("actual_date 须为 YYYY-MM-DD")
+		}
+		actualDate = &d
+	case "book":
+		if in.ScheduledDate == nil || strings.TrimSpace(*in.ScheduledDate) == "" {
+			return domain.VaccineRecord{}, domain.ErrValidation("预约必须提供 scheduled_date")
+		}
+		d, err := time.Parse("2006-01-02", strings.TrimSpace(*in.ScheduledDate))
+		if err != nil {
+			return domain.VaccineRecord{}, domain.ErrValidation("scheduled_date 须为 YYYY-MM-DD")
+		}
+		schedDate = &d
+	case "unbook", "skip", "restore":
+	default:
+		return domain.VaccineRecord{}, domain.ErrValidation("无效的疫苗操作 action")
+	}
+
+	return s.vaccineRepo.UpdateVaccineAction(ctx, p.FamilyID, babyID, recordID, p.MemberID, in.Action, actualDate, schedDate, in.ClinicName, in.BatchNumber, in.ReactionNote, time.Now().UTC())
+}

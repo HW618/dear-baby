@@ -7,23 +7,105 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/HW618/dear-baby/server/internal/api"
 	"github.com/HW618/dear-baby/server/internal/config"
+	"github.com/HW618/dear-baby/server/internal/repo"
+	"github.com/HW618/dear-baby/server/internal/service"
 )
 
 func main() {
 	cfg := config.LoadFromEnv()
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}))
+	level := slog.LevelInfo
+	if strings.EqualFold(cfg.LogLevel, "debug") {
+		level = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
+
+	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelBoot()
+
+	pg, err := repo.NewPostgres(bootCtx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("postgres initialization failed", "err", err)
+		os.Exit(1)
+	}
+	defer pg.Close()
+
+	rdb, err := repo.NewRedis(bootCtx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+	if err != nil {
+		logger.Error("redis initialization failed", "err", err)
+		os.Exit(1)
+	}
+	defer rdb.Close()
+
+	storage, err := repo.NewStorage(bootCtx, repo.StorageConfigParams{
+		Endpoint:       cfg.S3Endpoint,
+		PublicEndpoint: cfg.S3PublicEndpoint,
+		Region:         cfg.S3Region,
+		Bucket:         cfg.S3Bucket,
+		AccessKey:      cfg.S3AccessKey,
+		SecretKey:      cfg.S3SecretKey,
+		UsePathStyle:   cfg.S3UsePathStyle,
+		SignedURLTTL:   15 * time.Minute,
+	})
+	if err != nil {
+		logger.Error("s3 storage initialization failed", "err", err)
+		os.Exit(1)
+	}
+
+	authRepo := repo.NewAuthRepo(pg)
+	familyRepo := repo.NewFamilyRepo(pg)
+	babyRepo := repo.NewBabyRepo(pg)
+	careRepo := repo.NewCareRepo(pg)
+	vaccineRepo := repo.NewVaccineRepo(pg)
+	feedbackRepo := repo.NewFeedbackRepo(pg)
+	adminAuthRepo := repo.NewAdminAuthRepo(pg)
+	adminInfraRepo := repo.NewAdminInfraRepo(pg)
+	adminOpsRepo := repo.NewAdminOpsRepo(pg)
+
+	if err := service.Bootstrap(bootCtx, cfg, adminAuthRepo, adminInfraRepo); err != nil {
+		logger.Error("bootstrap failed", "err", err)
+		os.Exit(1)
+	}
+
+	jwtSvc := service.NewJWTService(cfg)
+	cronSched := service.NewCronScheduler(pg, storage)
+	cronSched.Start(bootCtx)
+	defer cronSched.Stop()
+
+	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, jwtSvc)
+	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, rdb, storage)
+	babySvc := service.NewBabyService(cfg, babyRepo, storage)
+	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo)
+	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
+	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
+	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
+	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
+
+	handler := api.NewRouterWithDeps(api.AppDeps{
+		Config:       cfg,
+		PG:           pg,
+		Redis:        rdb,
+		Storage:      storage,
+		JWT:          jwtSvc,
+		AuthSvc:      authSvc,
+		FamilySvc:    familySvc,
+		BabySvc:      babySvc,
+		CareSvc:      careSvc,
+		VaccineSvc:   vaccineSvc,
+		FeedbackSvc:  feedbackSvc,
+		AdminAuthSvc: adminAuthSvc,
+		AdminSvc:     adminSvc,
+	})
 
 	srv := &http.Server{
 		Addr:              cfg.ServerAddr,
-		Handler:           api.NewRouter(cfg),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

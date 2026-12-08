@@ -1,0 +1,225 @@
+package repo
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/HW618/dear-baby/server/internal/domain"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// DBTX abstracts *pgxpool.Pool and pgx.Tx.
+type DBTX interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// AuditEntry carries parameters for appending an immutable audit_logs row.
+type AuditEntry struct {
+	ActorType   string
+	ActorID     *string
+	ActorLabel  string
+	Module      string
+	TargetType  string
+	TargetID    string
+	TargetLabel string
+	Action      string
+	RiskLevel   string
+	Reason      *string
+	Metadata    map[string]any
+	IPAddress   string
+}
+
+// InsertAuditLog inserts an append-only record into audit_logs.
+func InsertAuditLog(ctx context.Context, db DBTX, entry AuditEntry) error {
+	metaBytes := []byte("{}")
+	if len(entry.Metadata) > 0 {
+		if b, err := json.Marshal(entry.Metadata); err == nil {
+			metaBytes = b
+		}
+	}
+	var actorUUID any
+	if entry.ActorID != nil && strings.TrimSpace(*entry.ActorID) != "" {
+		actorUUID = *entry.ActorID
+	}
+	var ipVal any
+	if addr := parseClientIP(entry.IPAddress); addr != nil {
+		ipVal = addr.String()
+	}
+	var targetType, targetID any
+	if entry.TargetType != "" {
+		targetType = entry.TargetType
+	}
+	if entry.TargetID != "" {
+		targetID = entry.TargetID
+	}
+	_, err := db.Exec(ctx, `
+		INSERT INTO audit_logs (
+			actor_type, actor_id, actor_label, module, target_type, target_id,
+			target_label, action, risk_level, reason, metadata, ip_address
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::inet)
+	`, entry.ActorType, actorUUID, truncateRunes(entry.ActorLabel, 60), entry.Module,
+		targetType, targetID, truncateRunes(entry.TargetLabel, 120),
+		truncateRunes(entry.Action, 120), entry.RiskLevel, entry.Reason, string(metaBytes), ipVal)
+	return err
+}
+
+func parseClientIP(raw string) *netip.Addr {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if i := strings.IndexByte(s, ','); i > 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		a := ap.Addr()
+		return &a
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return &a
+	}
+	return nil
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
+func scanMemberSummary(row pgx.Row, now time.Time) (domain.MemberSummary, error) {
+	var m domain.MemberSummary
+	err := row.Scan(
+		&m.ID, &m.Username, &m.Role, &m.IsActive, &m.Tone,
+		&m.LastActiveAt, &m.Version, &m.UpdatedAt,
+	)
+	if err != nil {
+		return m, err
+	}
+	m.StatusLabel = domain.MemberStatusLabel(m.IsActive, m.LastActiveAt, now)
+	return m, nil
+}
+
+func scanBabyProfile(row pgx.Row, now time.Time) (domain.BabyProfile, error) {
+	var b domain.BabyProfile
+	var birthday time.Time
+	var expected *time.Time
+	err := row.Scan(
+		&b.ID, &b.FamilyID, &b.Nickname, &b.FullName, &b.AvatarURL,
+		&b.Gender, &birthday, &expected, &b.BloodType, &b.Allergies,
+		&b.BirthWeightKg, &b.BirthLengthCm, &b.FeedingMode, &b.Note,
+		&b.Version, &b.UpdatedAt,
+	)
+	if err != nil {
+		return b, err
+	}
+	b.Birthday = birthday.Format("2006-01-02")
+	if expected != nil {
+		s := expected.Format("2006-01-02")
+		b.ExpectedBirthday = &s
+	}
+	b.AgeMonths, b.AgeLabel = domain.CalcBabyAge(birthday, now)
+	return b, nil
+}
+
+func scanCareRecord(row pgx.Row) (domain.CareRecord, error) {
+	var rec domain.CareRecord
+	var payloadBytes []byte
+	var tags []string
+	err := row.Scan(
+		&rec.ID, &rec.BabyID, &rec.CreatorID, &rec.CreatorName, &rec.CreatorIsActive,
+		&rec.EndedByID, &rec.EndedByName, &rec.UpdatedByID,
+		&rec.Category, &rec.SubType, &rec.StartTime, &rec.EndTime, &rec.Status,
+		&payloadBytes, &rec.DetailSchemaVersion, &rec.Note, &tags,
+		&rec.IsBackfill, &rec.Source, &rec.IsDeleted, &rec.Version, &rec.UpdatedAt,
+	)
+	if err != nil {
+		return rec, err
+	}
+	rec.DetailPayload = map[string]any{}
+	if len(payloadBytes) > 0 {
+		_ = json.Unmarshal(payloadBytes, &rec.DetailPayload)
+	}
+	if tags == nil {
+		rec.Tags = []string{}
+	} else {
+		rec.Tags = tags
+	}
+	return rec, nil
+}
+
+// GetPlatformPolicy loads the public/admin registration policy from platform_settings.
+func GetPlatformPolicy(ctx context.Context, db DBTX) (domain.PublicRegistrationPolicy, error) {
+	pol := domain.PublicRegistrationPolicy{
+		OpenRegistration:  true,
+		ClosedTip:         "当前仅限邀请注册，请联系客服获取邀请链接",
+		KeepIssuedInvites: true,
+		KeepJoinEntry:     true,
+	}
+	rows, err := db.Query(ctx, `
+		SELECT key, value FROM platform_settings
+		WHERE key IN (
+			'registration.open',
+			'registration.closed_tip',
+			'registration.keep_issued_invites',
+			'registration.keep_join_entry',
+			'registration.email_verify_enabled',
+			'registration.sms_verify_enabled'
+		)
+	`)
+	if err != nil {
+		return pol, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var raw []byte
+		if err := rows.Scan(&k, &raw); err != nil {
+			return pol, err
+		}
+		switch k {
+		case domain.SettingRegistrationOpen:
+			_ = json.Unmarshal(raw, &pol.OpenRegistration)
+		case domain.SettingRegistrationClosedTip:
+			_ = json.Unmarshal(raw, &pol.ClosedTip)
+		case domain.SettingRegistrationKeepInvites:
+			_ = json.Unmarshal(raw, &pol.KeepIssuedInvites)
+		case domain.SettingRegistrationKeepJoinEntry:
+			_ = json.Unmarshal(raw, &pol.KeepJoinEntry)
+		case domain.SettingRegistrationEmailVerify:
+			_ = json.Unmarshal(raw, &pol.EmailVerifyEnabled)
+		case domain.SettingRegistrationSMSVerify:
+			_ = json.Unmarshal(raw, &pol.SMSVerifyEnabled)
+		}
+	}
+	return pol, rows.Err()
+}
+
+func upsertPlatformSetting(ctx context.Context, db DBTX, key string, val any, adminID *string) error {
+	raw, err := json.Marshal(val)
+	if err != nil {
+		return fmt.Errorf("marshal setting %s: %w", key, err)
+	}
+	var aid any
+	if adminID != nil && *adminID != "" {
+		aid = *adminID
+	}
+	_, err = db.Exec(ctx, `
+		INSERT INTO platform_settings (key, value, updated_by, updated_at)
+		VALUES ($1, $2::jsonb, $3, clock_timestamp())
+		ON CONFLICT (key) DO UPDATE
+		SET value = EXCLUDED.value,
+		    updated_by = EXCLUDED.updated_by,
+		    updated_at = clock_timestamp()
+	`, key, string(raw), aid)
+	return err
+}
