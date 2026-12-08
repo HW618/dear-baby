@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>亲亲宝贝 · 产品原型总览</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23E9895B'/%3E%3Ccircle cx='32' cy='36' r='14' fill='%232B1A12'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#FDF4E8; --card:#FFFDF9; --coral:#E9895B; --coral-soft:#FBE7DA; --coral-ink:#B85C33;
+    --ink:#3E2C23; --ink-soft:#5C4638; --muted:#8A7566; --muted-2:#A89483;
+    --sage:#9CB380; --sage-soft:#EDF2E6; --yellow:#F6C667; --yellow-soft:#FCF2D9;
+    --line:rgba(62,44,35,.10); --line-strong:rgba(62,44,35,.18);
+    --shadow:0 18px 48px -18px rgba(92,62,40,.28);
+    --font:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    font-family:var(--font); color:var(--ink); background:var(--bg);
+    background-image:radial-gradient(circle at 50% 0%,rgba(255,252,247,.95),transparent 46%);
+    min-height:100vh; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1120px;margin:0 auto;padding:56px 32px 64px}
+  header{display:flex;align-items:center;gap:14px;margin-bottom:44px}
+  .mark{width:46px;height:46px;border-radius:15px;background:var(--coral);display:grid;place-items:center;
+    box-shadow:0 10px 22px -8px rgba(217,119,69,.55)}
+  .mark svg{width:24px;height:24px;color:#fff}
+  .brand h1{font-size:17px;font-weight:750;margin:0;letter-spacing:-.01em}
+  .brand p{margin:2px 0 0;font-size:10.5px;letter-spacing:.14em;color:var(--muted-2);font-weight:650}
+  .tag{margin-left:auto;font-size:11px;font-weight:700;color:var(--coral-ink);background:var(--coral-soft);
+    border:1px solid rgba(217,119,69,.18);padding:7px 13px;border-radius:999px}
+  .hero{max-width:640px;margin-bottom:40px}
+  .hero h2{font-size:clamp(30px,4.4vw,46px);line-height:1.18;letter-spacing:-.035em;margin:0 0 14px;font-weight:780}
+  .hero h2 em{font-style:normal;color:var(--coral-ink)}
+  .hero p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.8}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  .card{position:relative;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);
+    border-radius:26px;padding:26px;text-decoration:none;color:inherit;overflow:hidden;
+    box-shadow:0 2px 0 rgba(255,255,255,.8) inset,0 10px 30px -22px rgba(92,62,40,.35);
+    transition:transform .24s cubic-bezier(.22,.61,.36,1),box-shadow .24s,border-color .24s}
+  .card:hover{transform:translateY(-4px);box-shadow:var(--shadow);border-color:rgba(217,119,69,.28)}
+  .card:focus-visible{outline:3px solid var(--coral);outline-offset:4px}
+  .kicker{display:flex;align-items:center;gap:8px;font-size:10.5px;font-weight:750;letter-spacing:.1em;color:var(--muted-2)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--coral)}
+  .card h3{font-size:23px;margin:12px 0 8px;letter-spacing:-.02em;font-weight:770}
+  .card .desc{margin:0 0 18px;font-size:12.5px;line-height:1.75;color:var(--muted);max-width:38ch}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:22px}
+  .chip{font-size:10.5px;font-weight:650;color:var(--ink-soft);background:var(--bg);
+    border:1px solid var(--line);border-radius:999px;padding:5px 10px}
+  .preview{margin-top:auto;height:210px;border-radius:18px;background:linear-gradient(160deg,#F7EBDD,#FBF3E8);
+    border:1px solid var(--line);position:relative;overflow:hidden;display:flex;align-items:flex-end;justify-content:center}
+  .open{display:flex;align-items:center;justify-content:space-between;margin-top:18px;font-size:12.5px;font-weight:750;color:var(--coral-ink)}
+  .open span{display:inline-flex;align-items:center;gap:6px}
+  .arrow{width:30px;height:30px;border-radius:50%;background:var(--coral-soft);display:grid;place-items:center;transition:transform .24s}
+  .card:hover .arrow{transform:translateX(4px)}
+  /* phone mock */
+  .phone{width:118px;height:190px;border-radius:22px 22px 0 0;background:#2C2622;padding:5px 5px 0;
+    box-shadow:0 18px 30px -14px rgba(62,44,35,.45);transform:translateY(6px)}
+  .phone .scr{width:100%;height:100%;background:#FFF9F2;border-radius:17px 17px 0 0;overflow:hidden;padding:9px 8px}
+  .p-bar{height:5px;border-radius:3px;background:#EADACB;margin-bottom:6px}
+  .p-hero{height:26px;border-radius:8px;background:var(--coral-soft);margin-bottom:6px;display:flex;align-items:center;gap:4px;padding:0 6px}
+  .p-av{width:10px;height:10px;border-radius:50%;background:var(--coral)}
+  .p-line{height:3px;border-radius:2px;background:#E7D5C5;width:34px}
+  .p-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-bottom:6px}
+  .p-stat{height:20px;border-radius:5px;background:#fff;border:1px solid #F0E2D4}
+  .p-row{height:15px;border-radius:5px;background:#fff;border:1px solid #F0E2D4;margin-bottom:4px;display:flex;align-items:center;padding:0 5px;gap:4px}
+  .p-ico{width:7px;height:7px;border-radius:50%;background:var(--sage-soft)}
+  .p-row i{display:block;height:3px;width:40px;border-radius:2px;background:#E7D5C5}
+  .p-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:6px}
+  .p-actions b{height:13px;border-radius:4px;background:var(--coral-soft)}
+  /* browser mock */
+  .browser{width:100%;height:190px;border-radius:12px 12px 0 0;background:#fff;border:1px solid var(--line);
+    border-bottom:0;box-shadow:0 18px 30px -16px rgba(62,44,35,.35);overflow:hidden;display:flex;transform:translateY(4px)}
+  .bside{width:52px;background:#FBF3E9;border-right:1px solid var(--line);padding:8px 6px}
+  .bside b{display:block;height:5px;border-radius:2px;background:#E3CFBC;margin-bottom:7px}
+  .bside b.on{background:var(--coral)}
+  .bmain{flex:1;padding:8px;background:#FFFDF9}
+  .btop{display:flex;gap:4px;margin-bottom:8px}
+  .btop i{display:block;height:6px;border-radius:3px;background:#EFE1D3;flex:1}
+  .btop i:first-child{flex:0 0 44px;background:#E7D5C5}
+  .bkpi{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:8px}
+  .bkpi b{height:30px;border-radius:6px;background:#fff;border:1px solid #F0E2D4;position:relative}
+  .bkpi b::after{content:"";position:absolute;left:5px;bottom:5px;width:14px;height:3px;border-radius:2px;background:#E7D5C5}
+  .bchart{display:flex;gap:5px;height:56px}
+  .bchart .area{flex:1.7;border-radius:6px;background:#fff;border:1px solid #F0E2D4;position:relative;overflow:hidden}
+  .bchart .area svg{position:absolute;inset:0;width:100%;height:100%}
+  .bchart .donut{flex:1;border-radius:6px;background:#fff;border:1px solid #F0E2D4;display:grid;place-items:center}
+  .bchart .donut u{display:block;width:32px;height:32px;border-radius:50%;
+    background:conic-gradient(var(--coral) 0 42%,#A9C4D4 42% 73%,var(--sage) 73% 91%,var(--yellow) 91% 100%);
+    position:relative}
+  .bchart .donut u::after{content:"";position:absolute;inset:8px;border-radius:50%;background:#fff}
+  footer{margin-top:38px;display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;
+    font-size:11px;color:var(--muted-2);line-height:1.7}
+  .pal{display:flex;gap:7px;align-items:center}
+  .sw{width:16px;height:16px;border-radius:5px;border:1px solid rgba(62,44,35,.12)}
+  .note{margin-left:auto}
+  @media (max-width:860px){
+    .wrap{padding:36px 20px 48px}
+    .grid{grid-template-columns:1fr}
+    .tag{display:none}
+    .hero h2{font-size:32px}
+    .preview{height:200px}
+    .note{margin-left:0}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20.5s-7.2-4.4-7.2-9.6a4 4 0 0 1 7.2-2.3 4 4 0 0 1 7.2 2.3c0 5.2-7.2 9.6-7.2 9.6Z"/>
+      </svg>
+    </div>
+    <div class="brand">
+      <h1>亲亲宝贝</h1>
+      <p>QINQIN BABY · PROTOTYPE</p>
+    </div>
+    <span class="tag">V1.0 产品原型 · 后台 v3.0</span>
+  </header>
+
+  <section class="hero">
+    <h2>把每一次成长，<br>轻轻<em>记下来</em>。</h2>
+    <p>基于 PRD v3.0 与架构定稿产出的两套高保真原型：一套给抱着娃单手操作的家人，一套给照看家庭与平台基础设施的管理伙伴。同一套奶油暖色与柔和圆角，点击即可完整走通。</p>
+  </section>
+
+  <div class="grid">
+    <a class="card" href="mobile/index.html">
+      <div class="kicker"><span class="dot"></span>移动端 · ANDROID 优先</div>
+      <h3>宝宝养成 App</h3>
+      <p class="desc">开屏即记录。聚焦首页、4 个状态专项页、上次喂奶与睡眠双卡、大号悬浮速选项、左滑扩展与底部随手记、奶瓶刻度与键盘输入。</p>
+      <div class="chips">
+        <span class="chip">聚焦首页</span><span class="chip">状态专项页</span><span class="chip">左滑扩展</span>
+        <span class="chip">奶瓶刻度</span><span class="chip">随手记</span><span class="chip">自定义身份</span>
+      </div>
+      <div class="preview" aria-hidden="true">
+        <div class="phone"><div class="scr">
+          <div class="p-bar"></div>
+          <div class="p-hero"><span class="p-av"></span><span class="p-line"></span></div>
+          <div class="p-stats"><span class="p-stat"></span><span class="p-stat"></span><span class="p-stat"></span><span class="p-stat"></span></div>
+          <div class="p-row"><span class="p-ico"></span><i></i></div>
+          <div class="p-row"><span class="p-ico"></span><i style="width:52px"></i></div>
+          <div class="p-row"><span class="p-ico"></span><i style="width:34px"></i></div>
+          <div class="p-actions"><b></b><b></b><b></b></div>
+        </div></div>
+      </div>
+      <div class="open"><span>打开移动端原型</span><span class="arrow">→</span></div>
+    </a>
+
+    <a class="card" href="admin/index.html">
+      <div class="kicker"><span class="dot" style="background:var(--sage)"></span>网页端 · 管理后台</div>
+      <h3>管理后台</h3>
+      <p class="desc">服务器配置、用户与家庭、注册准入与全量审计一屏管理。平台概览、服务健康、数据库与对象存储、受控修改与风险日志。</p>
+      <div class="chips">
+        <span class="chip">平台概览</span><span class="chip">服务状态</span><span class="chip">数据库</span>
+        <span class="chip">对象存储</span><span class="chip">注册邀请</span><span class="chip">超管密码重置</span>
+        <span class="chip">管理员角色</span><span class="chip">操作日志</span>
+      </div>
+      <div class="preview" aria-hidden="true">
+        <div class="browser">
+          <div class="bside"><b class="on"></b><b></b><b></b><b></b><b></b><b></b></div>
+          <div class="bmain">
+            <div class="btop"><i></i><i></i></div>
+            <div class="bkpi"><b></b><b></b><b></b><b></b></div>
+            <div class="bchart">
+              <div class="area">
+                <svg viewBox="0 0 120 56" preserveAspectRatio="none">
+                  <path d="M0 40 L14 34 L28 37 L42 28 L56 31 L70 24 L84 27 L98 20 L120 23 L120 56 L0 56 Z" fill="rgba(156,179,128,.18)"/>
+                  <path d="M0 40 L14 34 L28 37 L42 28 L56 31 L70 24 L84 27 L98 20 L120 23" fill="none" stroke="#9CB380" stroke-width="1.6"/>
+                </svg>
+              </div>
+              <div class="donut"><u></u></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="open"><span>打开管理后台原型</span><span class="arrow">→</span></div>
+    </a>
+  </div>
+
+  <footer>
+    <div class="pal" aria-label="配色">
+      <span class="sw" style="background:#FDF4E8"></span>
+      <span class="sw" style="background:#E9895B"></span>
+      <span class="sw" style="background:#9CB380"></span>
+      <span class="sw" style="background:#F6C667"></span>
+      <span class="sw" style="background:#3E2C23"></span>
+      <span>奶油暖色 · 大圆角 · 低对比阴影</span>
+    </div>
+    <span class="note">演示数据仅存于内存，刷新即重置。原型导航按钮仅用于浏览页面。</span>
+  </footer>
+</div>
+</body>
+</html>

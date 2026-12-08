@@ -1,4 +1,4 @@
-# 「亲爱宝贝（Dear Baby）」系统技术架构定稿
+# 「亲亲宝贝（Qinqin Baby）」系统技术架构定稿
 
 > **文档状态**：技术选型已定稿（不急于编码，用于指导下一步接口设计与原型/脚手架搭建）  
 > **关联文档**：[PRD.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/PRD.md)（v2.1）、[FLUTTER-GO-FEASIBILITY.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/FLUTTER-GO-FEASIBILITY.md)

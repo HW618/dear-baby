@@ -1,4 +1,4 @@
-# 「亲爱宝贝（Dear Baby）」跨端技术选型与工程脚手架评估报告
+# 「亲亲宝贝（Qinqin Baby）」跨端技术选型与工程脚手架评估报告
 
 > **依据文档**：[PRD.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/PRD.md)（v2.0）  
 > **评估目标**：满足 **iOS App + Android App + 微信小程序** 三端覆盖，支撑 V1.0 高频交互打磨及 V1.1（AI 语音）/ M2（扫码与图床）/ M3（微信绑定与多宝宝）平滑演进。
