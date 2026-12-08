@@ -1,25 +1,48 @@
 package api
 
 import (
-	"encoding/json"
+	"context"
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/HW618/dear-baby/server/internal/config"
 	"github.com/HW618/dear-baby/server/internal/domain"
+	"github.com/HW618/dear-baby/server/internal/repo"
+	"github.com/HW618/dear-baby/server/internal/service"
 	"github.com/HW618/dear-baby/server/internal/web"
 )
 
-// ErrorResponse matches components.schemas.ErrorResponse in api/openapi.yaml.
-type ErrorResponse struct {
-	Code    string         `json:"code"`
-	Message string         `json:"message"`
-	Details map[string]any `json:"details,omitempty"`
+// AppDeps holds wired dependencies for the production HTTP router.
+type AppDeps struct {
+	Config       config.Config
+	PG           *repo.Postgres
+	Redis        *repo.Redis
+	Storage      *repo.Storage
+	JWT          *service.JWTService
+	AuthSvc      *service.AuthService
+	FamilySvc    *service.FamilyService
+	BabySvc      *service.BabyService
+	CareSvc      *service.CareService
+	VoiceSvc     *service.VoiceService
+	GrowthSvc    *service.GrowthService
+	AlbumSvc     *service.AlbumService
+	VaccineSvc   *service.VaccineService
+	FeedbackSvc  *service.FeedbackService
+	AdminAuthSvc *service.AdminAuthService
+	AdminSvc     *service.AdminService
+	RegisterWeb  func(mux *http.ServeMux)
 }
 
-// NewRouter constructs the root HTTP handler for API, SSR, and .well-known routes.
+// NewRouter constructs a minimal router without DB dependencies (used by lightweight health tests).
 func NewRouter(cfg config.Config) http.Handler {
+	return NewRouterWithDeps(AppDeps{Config: cfg})
+}
+
+// NewRouterWithDeps constructs the full HTTP handler for API, SSR, and .well-known routes.
+func NewRouterWithDeps(deps AppDeps) http.Handler {
+	cfg := deps.Config
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -30,7 +53,27 @@ func NewRouter(cfg config.Config) http.Handler {
 		})
 	})
 
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if deps.PG != nil {
+			if _, err := deps.PG.Ping(ctx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{
+					Code:    domain.ErrCodeInternal,
+					Message: "PostgreSQL 未就绪",
+				})
+				return
+			}
+		}
+		if deps.Redis != nil {
+			if _, err := deps.Redis.Ping(ctx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{
+					Code:    domain.ErrCodeInternal,
+					Message: "Redis 未就绪",
+				})
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status": "ready",
 		})
@@ -54,13 +97,17 @@ func NewRouter(cfg config.Config) http.Handler {
 	})
 
 	mux.HandleFunc("GET /.well-known/assetlinks.json", func(w http.ResponseWriter, _ *http.Request) {
+		fingerprints := cfg.AndroidCertSHA256
+		if fingerprints == nil {
+			fingerprints = []string{}
+		}
 		payload := []map[string]any{
 			{
 				"relation": []string{"delegate_permission/common.handle_all_urls"},
 				"target": map[string]any{
 					"namespace":                "android_app",
 					"package_name":             cfg.AndroidPackageName,
-					"sha256_cert_fingerprints": cfg.AndroidCertSHA256,
+					"sha256_cert_fingerprints": fingerprints,
 				},
 			},
 		}
@@ -71,14 +118,39 @@ func NewRouter(cfg config.Config) http.Handler {
 		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	}
 
-	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusNotImplemented, ErrorResponse{
-			Code:    domain.ErrCodeNotImplemented,
-			Message: "API endpoint scaffolded but not yet implemented: " + r.Method + " " + r.URL.Path,
-		})
-	})
+	if deps.AuthSvc != nil && deps.JWT != nil {
+		registerPublicAndAuthRoutes(mux, deps.AuthSvc, deps.JWT)
+		registerFamilyAndBabyRoutes(mux, deps.JWT, deps.AuthSvc, deps.FamilySvc, deps.BabySvc)
+		registerCareVaccineFeedbackRoutes(mux, deps.JWT, deps.AuthSvc, deps.CareSvc, deps.VoiceSvc, deps.VaccineSvc, deps.FeedbackSvc)
+		if deps.GrowthSvc != nil && deps.AlbumSvc != nil {
+			registerGrowthAndAlbumRoutes(mux, deps.JWT, deps.AuthSvc, deps.GrowthSvc, deps.AlbumSvc)
+		}
+		registerAdminAuthAndInfraRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)
+		registerAdminOpsRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)
 
-	return withCORS(cfg.CORSAllowedOrigins, mux)
+		if deps.RegisterWeb != nil {
+			deps.RegisterWeb(mux)
+		}
+
+		mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusNotFound, ErrorResponse{
+				Code:    domain.ErrCodeNotFound,
+				Message: "API endpoint not found: " + r.Method + " " + r.URL.Path,
+			})
+		})
+	} else {
+		mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusNotImplemented, ErrorResponse{
+				Code:    domain.ErrCodeNotImplemented,
+				Message: "API endpoint scaffolded but not yet implemented: " + r.Method + " " + r.URL.Path,
+			})
+		})
+	}
+
+	handler := withWriteRateLimit(deps.Redis, mux)
+	handler = withClientIP(cfg.TrustedProxyCIDRs, handler)
+	handler = withCORS(cfg.CORSAllowedOrigins, handler)
+	return withRecoverAndLog(handler)
 }
 
 func withCORS(allowedOrigins []string, next http.Handler) http.Handler {
@@ -105,6 +177,7 @@ func withCORS(allowedOrigins []string, next http.Handler) http.Handler {
 				"Authorization",
 				"Content-Type",
 				"If-Match",
+				"Idempotency-Key",
 				"X-Request-Id",
 			}, ", "))
 		}
@@ -115,10 +188,4 @@ func withCORS(allowedOrigins []string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
 }

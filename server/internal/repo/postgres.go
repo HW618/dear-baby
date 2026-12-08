@@ -1,0 +1,123 @@
+package repo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/HW618/dear-baby/server/internal/domain"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Postgres wraps a pgxpool.Pool and shared query helpers.
+type Postgres struct {
+	Pool *pgxpool.Pool
+}
+
+// NewPostgres opens and verifies a PostgreSQL 16 connection pool.
+func NewPostgres(ctx context.Context, databaseURL string) (*Postgres, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	cfg.MaxConns = 30
+	cfg.MinConns = 4
+	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.MaxConnIdleTime = 5 * time.Minute
+
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create pgx pool: %w", err)
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := pool.Ping(pingCtx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping postgres: %w", err)
+	}
+	return &Postgres{Pool: pool}, nil
+}
+
+// Close releases the underlying pool.
+func (p *Postgres) Close() {
+	if p != nil && p.Pool != nil {
+		p.Pool.Close()
+	}
+}
+
+// Ping checks PostgreSQL health and returns latency in milliseconds.
+func (p *Postgres) Ping(ctx context.Context) (int, error) {
+	start := time.Now()
+	var one int
+	err := p.Pool.QueryRow(ctx, `SELECT 1`).Scan(&one)
+	return int(time.Since(start).Milliseconds()), err
+}
+
+// QueryDBMetrics returns runtime connection/size metrics for GET /api/v1/admin/database.
+func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsView, error) {
+	var m domain.DatabaseMetricsView
+	start := time.Now()
+	err := p.Pool.QueryRow(ctx, `
+		SELECT
+			(SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database()),
+			(SELECT setting::int FROM pg_settings WHERE name = 'max_connections'),
+			pg_database_size(current_database())
+	`).Scan(&m.ActiveConnections, &m.MaxConnections, &m.DBSizeBytes)
+	m.AvgQueryMs = int(time.Since(start).Milliseconds())
+	if m.AvgQueryMs == 0 {
+		m.AvgQueryMs = 1
+	}
+	m.SlowQueries24h = 0
+	return m, err
+}
+
+// CurrentMigrationVersion reports the highest detected migration baseline.
+func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
+	var hasAlbum bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'baby_album_items')`).Scan(&hasAlbum)
+	if hasAlbum {
+		return "000006_v11_growth_voice_m2_m3"
+	}
+	var hasSeq bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_class WHERE relkind = 'S' AND relname = 'family_code_seq')`).Scan(&hasSeq)
+	if hasSeq {
+		return "000005_runtime_sequences"
+	}
+	var hasFS bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'feedback_screenshots')`).Scan(&hasFS)
+	if hasFS {
+		return "000004_storage_audit_hardening"
+	}
+	return "000001_init_schema"
+}
+
+// PgError helpers.
+func IsUniqueViolation(err error) (string, bool) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return pgErr.ConstraintName, true
+	}
+	return "", false
+}
+
+func IsForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}
+
+func IsCheckViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514"
+}
+
+func IsInvalidTextRep(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "22P02"
+}
+
+func IsNoRows(err error) bool {
+	return errors.Is(err, pgx.ErrNoRows)
+}

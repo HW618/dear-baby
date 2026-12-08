@@ -39,6 +39,12 @@ tags:
     description: 就医长图报告数据聚合（3~14天）
   - name: Feedback
     description: 用户端问题反馈提交与回复查看
+  - name: VoiceQuickRecord
+    description: V1.1 AI 语音快记与智能文本解析
+  - name: GrowthDiary
+    description: V1.1 成长日记（WHO 生长曲线、里程碑目录与记录、家人寄语及日记同步）
+  - name: BabyAlbum
+    description: M3 宝贝相册（照片/视频上传、分页浏览、收藏与同步）
   - name: AdminAuth
     description: 管理后台员工登录、验证码与平台概览
   - name: AdminInfra
@@ -55,6 +61,8 @@ tags:
     description: 后台用户反馈工单流转、内部备注与回复
   - name: AdminAudit
     description: 操作日志筛选导出与系统保留策略设置
+  - name: AdminMilestones
+    description: V1.1 后台里程碑参考目录与语音配额/统计管理
 
 security:
   - MemberBearerAuth: []
@@ -321,8 +329,12 @@ paths:
                   maxLength: 80
                 platform:
                   type: string
-                  enum: [ios, android, web]
+                  enum: [ios, android, web, wechat_miniapp]
                   default: ios
+                wechat_code:
+                  type: string
+                  maxLength: 128
+                  description: 可选 M3 微信小程序登录 code，登录同时自动绑定当前成员
       responses:
         "200":
           description: 登录成功
@@ -361,8 +373,12 @@ paths:
                   maxLength: 80
                 platform:
                   type: string
-                  enum: [ios, android, web]
+                  enum: [ios, android, web, wechat_miniapp]
                   default: ios
+                wechat_code:
+                  type: string
+                  maxLength: 128
+                  description: 可选 M3 微信小程序登录 code，登录同时自动绑定当前成员
       responses:
         "200":
           description: 一键登录成功
@@ -462,6 +478,232 @@ paths:
                 $ref: "#/components/schemas/MessageResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # M2 QR Scan Login & M3 WeChat Ecosystem Auth
+  # ===========================================================================
+  /api/v1/public/auth/qr/sessions:
+    post:
+      operationId: createQRLoginSession
+      tags: [Auth]
+      summary: 创建二维码扫码登录会话（M2）
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_name: { type: string, maxLength: 80 }
+                platform: { type: string, enum: [ios, android, web, wechat_miniapp], default: web }
+      responses:
+        "201":
+          description: 成功创建扫码会话
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRLoginSessionCreated"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/public/auth/qr/sessions/{qrSessionId}:
+    get:
+      operationId: pollQRLoginSession
+      tags: [Auth]
+      summary: 轮询二维码扫码登录状态并在确认后原子换取登录会话（M2）
+      security: []
+      parameters:
+        - name: qrSessionId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: qr_token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 当前扫码状态（status=confirmed 时附带 auth_session 并置为 consumed）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRLoginPollResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+
+  /api/v1/auth/qr/scan:
+    post:
+      operationId: scanQRLoginSession
+      tags: [Auth]
+      summary: 已登录成员扫码标记会话为已扫描（M2）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qr_session_id, qr_token]
+              properties:
+                qr_session_id: { type: string }
+                qr_token: { type: string }
+      responses:
+        "200":
+          description: 扫码预览信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRScanPreviewResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/qr/confirm:
+    post:
+      operationId: confirmQRLoginSession
+      tags: [Auth]
+      summary: 已登录成员确认或拒绝扫码授权登录（M2）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qr_session_id, qr_token, action]
+              properties:
+                qr_session_id: { type: string }
+                qr_token: { type: string }
+                action: { type: string, enum: [approve, reject] }
+                target_member_id:
+                  type: string
+                  format: uuid
+                  description: 可选，家庭管理员可指定授权登录的家庭成员（普通成员只能授权自身）
+      responses:
+        "200":
+          description: 已完成确认或拒绝
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/public/auth/wechat-login:
+    post:
+      operationId: wechatMiniappLogin
+      tags: [Auth]
+      summary: 微信小程序一键登录（M3）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, minLength: 1, maxLength: 128 }
+                family_code: { type: string, pattern: "^[1-9][0-9]{5}$" }
+                member_id: { type: string, format: uuid }
+                device_name: { type: string, maxLength: 80 }
+      responses:
+        "200":
+          description: 登录成功（若同一微信绑定多账号且未指定，返回 candidates）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WechatLoginResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/wechat/bindings:
+    get:
+      operationId: listWechatBindings
+      tags: [Auth]
+      summary: 查询当前成员微信绑定状态（M3）
+      responses:
+        "200":
+          description: 绑定列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WechatBindingItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/auth/wechat/bind:
+    post:
+      operationId: bindWechatAccount
+      tags: [Auth]
+      summary: 当前成员绑定微信号（M3）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code: { type: string, maxLength: 128 }
+                bind_ticket: { type: string, maxLength: 128 }
+      responses:
+        "200":
+          description: 绑定成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WechatBindingItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: unbindWechatAccount
+      tags: [Auth]
+      summary: 解绑当前成员微信号（M3）
+      responses:
+        "200":
+          description: 解绑成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -853,9 +1095,107 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
 
   # ===========================================================================
-  # Babies & Avatar
+  # Babies & Avatar & Multi-Baby (M3)
   # ===========================================================================
+  /api/v1/babies:
+    get:
+      operationId: listBabies
+      tags: [Babies]
+      summary: 获取家庭宝宝列表（M3 多宝宝）
+      parameters:
+        - name: include_archived
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: 宝宝列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BabyProfile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createBaby
+      tags: [Babies]
+      summary: 新增宝宝档案并自动生成 0~6 岁标准疫苗计划（M3 多宝宝）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBabyRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/set-default:
+    post:
+      operationId: setDefaultBaby
+      tags: [Babies]
+      summary: 切换家庭默认展示宝宝（M3 多宝宝）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      responses:
+        "200":
+          description: 已设为默认宝宝
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyProfile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/v1/babies/{babyId}:
+    delete:
+      operationId: archiveBaby
+      tags: [Babies]
+      summary: 归档宝宝档案（家庭至少保留 1 个未归档宝宝）（M3）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      responses:
+        "200":
+          description: 已归档
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
     get:
       operationId: getBabiesBabyId
       tags: [Babies]
@@ -1151,6 +1491,624 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/care-records/photo-upload-url:
+    post:
+      operationId: createCarePhotoUploadURL
+      tags: [CareRecords]
+      summary: 申请尿布记录拍照预签名上传 URL（M2）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ObjectUploadURLRequest"
+      responses:
+        "200":
+          description: 预签名上传信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectUploadURLResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/voice-records:
+    post:
+      operationId: parseAndCreateVoiceCareRecord
+      tags: [VoiceQuickRecord]
+      summary: V1.1 AI 语音/智能文本快记解析与落库
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VoiceQuickRecordRequest"
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                audio:
+                  type: string
+                  format: binary
+                transcript:
+                  type: string
+                tz:
+                  type: string
+                auto_save:
+                  type: boolean
+                force:
+                  type: boolean
+      responses:
+        "200":
+          description: 解析完成（已自动落库或返回 needs_confirmation 预览草稿）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceQuickRecordResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  # ===========================================================================
+  # V1.1 Growth Diary (Measurements, WHO Curves, Milestones & Wishes)
+  # ===========================================================================
+  /api/v1/babies/{babyId}/growth/measurements:
+    get:
+      operationId: listGrowthMeasurements
+      tags: [GrowthDiary]
+      summary: 获取宝宝生长测量记录列表（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        "200":
+          description: 生长测量列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GrowthMeasurement"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createGrowthMeasurement
+      tags: [GrowthDiary]
+      summary: 新增宝宝身高/体重/头围测量记录（客户端 UUID 幂等）（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGrowthMeasurementRequest"
+      responses:
+        "200":
+          description: 幂等重放已有测量记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthMeasurement"
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthMeasurement"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/growth/measurements/{measurementId}:
+    patch:
+      operationId: updateGrowthMeasurement
+      tags: [GrowthDiary]
+      summary: 编辑宝宝生长测量记录（支持 If-Match）（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: measurementId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGrowthMeasurementRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthMeasurement"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: deleteGrowthMeasurement
+      tags: [GrowthDiary]
+      summary: 软删除生长测量记录（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: measurementId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/growth/curves:
+    get:
+      operationId: getGrowthCurves
+      tags: [GrowthDiary]
+      summary: 获取 WHO 0~6 岁生长曲线与宝宝百分位评估（支持矫正月龄）（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: metric
+          in: query
+          schema: { type: string, enum: [weight, height, head], default: weight }
+        - name: use_corrected_age
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: WHO 曲线与测量点评估
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthCurvesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/diary/photo-upload-url:
+    post:
+      operationId: createDiaryPhotoUploadURL
+      tags: [GrowthDiary]
+      summary: 申请成长日记配图预签名上传 URL（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ObjectUploadURLRequest"
+      responses:
+        "200":
+          description: 预签名上传信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectUploadURLResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/diary:
+    get:
+      operationId: listDiaryEntries
+      tags: [GrowthDiary]
+      summary: 获取成长日记（里程碑目录完成态 + 里程碑/家人寄语时间轴）（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: entry_type
+          in: query
+          schema: { type: string, enum: [all, milestone, wish], default: all }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 成长日记列表与里程碑目录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiaryListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createDiaryEntry
+      tags: [GrowthDiary]
+      summary: 创建里程碑或家人寄语（客户端 UUID 幂等）（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDiaryEntryRequest"
+      responses:
+        "200":
+          description: 幂等重放
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthDiaryEntry"
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthDiaryEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/diary/{entryId}:
+    patch:
+      operationId: updateDiaryEntry
+      tags: [GrowthDiary]
+      summary: 编辑里程碑或家人寄语（支持 If-Match）（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: entryId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDiaryEntryRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthDiaryEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: deleteDiaryEntry
+      tags: [GrowthDiary]
+      summary: 软删除成长日记条目（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: entryId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/growth/sync:
+    get:
+      operationId: syncGrowthDiary
+      tags: [GrowthDiary]
+      summary: 成长测量与成长日记增量同步（(updated_at, id) 游标）（V1.1）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: since
+          in: query
+          schema: { type: string, format: date-time }
+        - name: since_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        "200":
+          description: 成长增量同步结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrowthSyncResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ===========================================================================
+  # M3 Baby Album
+  # ===========================================================================
+  /api/v1/babies/{babyId}/album/upload-url:
+    post:
+      operationId: createAlbumUploadURL
+      tags: [BabyAlbum]
+      summary: 申请宝贝相册照片/视频预签名上传 URL（M3）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ObjectUploadURLRequest"
+      responses:
+        "200":
+          description: 预签名上传信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectUploadURLResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/album:
+    get:
+      operationId: listAlbumItems
+      tags: [BabyAlbum]
+      summary: 分页浏览宝贝相册（支持月龄/收藏/标签筛选）（M3）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: favorite_only
+          in: query
+          schema: { type: boolean, default: false }
+        - name: tag
+          in: query
+          schema: { type: string }
+        - name: month
+          in: query
+          description: YYYY-MM 按拍摄月份筛选
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 相册列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BabyAlbumItem"
+                  next_cursor: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createAlbumItem
+      tags: [BabyAlbum]
+      summary: 确认上传并创建宝贝相册条目（客户端 UUID 幂等）（M3）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAlbumItemRequest"
+      responses:
+        "200":
+          description: 幂等重放
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyAlbumItem"
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyAlbumItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/album/{itemId}:
+    patch:
+      operationId: updateAlbumItem
+      tags: [BabyAlbum]
+      summary: 更新宝贝相册配文、拍摄时间、标签或收藏（If-Match）（M3）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: itemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAlbumItemRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BabyAlbumItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: deleteAlbumItem
+      tags: [BabyAlbum]
+      summary: 软删除宝贝相册条目并标记底层对象待清理（M3）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: itemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/album/sync:
+    get:
+      operationId: syncAlbumItems
+      tags: [BabyAlbum]
+      summary: 宝贝相册增量同步（M3）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: since
+          in: query
+          schema: { type: string, format: date-time }
+        - name: since_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        "200":
+          description: 相册增量同步结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlbumSyncResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -3543,6 +4501,141 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/admin/milestones:
+    get:
+      operationId: adminListMilestoneCatalog
+      tags: [AdminMilestones]
+      summary: 管理后台获取里程碑参考目录（V1.1）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 里程碑目录列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MilestoneCatalogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: adminCreateMilestoneCatalog
+      tags: [AdminMilestones]
+      summary: 新增里程碑参考项（V1.1）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMilestoneCatalogRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MilestoneCatalogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/milestones/{milestoneId}:
+    patch:
+      operationId: adminUpdateMilestoneCatalog
+      tags: [AdminMilestones]
+      summary: 编辑或启停里程碑参考项（V1.1）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: milestoneId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMilestoneCatalogRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MilestoneCatalogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/voice/stats:
+    get:
+      operationId: adminGetVoiceStats
+      tags: [AdminMilestones]
+      summary: 查看 V1.1 AI 语音快记开关、配额与 24h 解析统计
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 语音配置与统计
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminVoiceStatsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/voice/settings:
+    patch:
+      operationId: adminUpdateVoiceSettings
+      tags: [AdminMilestones]
+      summary: 修改 AI 语音快记开关与每日配额
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                daily_quota_per_family: { type: integer, minimum: 1, maximum: 5000 }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminVoiceStatsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
 # =============================================================================
 # Reusable Components
 # =============================================================================
@@ -3889,8 +4982,29 @@ components:
         birth_length_cm: { type: number, nullable: true }
         feeding_mode: { type: string, nullable: true, enum: [mixed, breast, formula, solid_milk] }
         note: { type: string, nullable: true }
+        is_default: { type: boolean }
+        is_archived: { type: boolean }
+        display_order: { type: integer }
         version: { type: integer, format: int64, description: 乐观锁版本号，PATCH 时可作为 If-Match }
         updated_at: { type: string, format: date-time }
+
+    CreateBabyRequest:
+      type: object
+      required: [nickname, birthday, privacy_consent]
+      properties:
+        nickname: { type: string, minLength: 1, maxLength: 12 }
+        full_name: { type: string, maxLength: 20, nullable: true }
+        gender: { type: string, enum: [boy, girl, unknown], default: unknown }
+        birthday: { type: string, format: date }
+        expected_birthday: { type: string, format: date, nullable: true }
+        blood_type: { type: string, maxLength: 16, nullable: true }
+        allergies: { type: string, maxLength: 120, nullable: true }
+        birth_weight_kg: { type: number, nullable: true }
+        birth_length_cm: { type: number, nullable: true }
+        feeding_mode: { type: string, enum: [mixed, breast, formula, solid_milk], nullable: true }
+        note: { type: string, maxLength: 200, nullable: true }
+        set_default: { type: boolean, default: false }
+        privacy_consent: { type: boolean }
 
     UpdateBabyRequest:
       type: object
@@ -4042,6 +5156,10 @@ components:
           items: { type: string }
         is_backfill: { type: boolean }
         source: { type: string, enum: [manual, voice_v11] }
+        photos:
+          type: array
+          items:
+            $ref: "#/components/schemas/MediaAttachment"
         is_deleted: { type: boolean }
         version: { type: integer, format: int64, description: 乐观锁版本号，PATCH 时可作为 If-Match }
         updated_at: { type: string, format: date-time }
@@ -4077,6 +5195,11 @@ components:
           type: boolean
           default: false
           description: 忽略 5 分钟防重警告强行保存
+        photo_object_ids:
+          type: array
+          maxItems: 3
+          items: { type: string, format: uuid }
+          description: M2 仅尿布记录支持附带最多 3 张照片对象 ID
 
     UpdateCareRecordRequest:
       type: object
@@ -4099,6 +5222,10 @@ components:
           type: array
           maxItems: 3
           items: { type: string }
+        photo_object_ids:
+          type: array
+          maxItems: 3
+          items: { type: string, format: uuid }
 
     DayCareStats:
       type: object
@@ -4279,6 +5406,10 @@ components:
               at: { type: string, format: date-time }
               text: { type: string }
               is_custom: { type: boolean }
+        latest_growth:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/MedicalGrowthSummary"
 
     FeedbackTicket:
       type: object
@@ -4515,6 +5646,9 @@ components:
             uploads_24h_fail: { type: integer }
             avatar_files: { type: integer }
             export_files: { type: integer }
+            diaper_photo_files: { type: integer }
+            diary_photo_files: { type: integer }
+            album_files: { type: integer }
             orphan_count: { type: integer }
             orphan_bytes: { type: integer, format: int64 }
 
@@ -4807,3 +5941,450 @@ components:
         notify_invite: { type: boolean }
         notify_family: { type: boolean }
         disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
+
+    MediaAttachment:
+      type: object
+      required: [storage_object_id, content_type, url]
+      properties:
+        storage_object_id: { type: string, format: uuid }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        url: { type: string }
+
+    ObjectUploadURLRequest:
+      type: object
+      required: [content_type, size_bytes]
+      properties:
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64, minimum: 1 }
+
+    ObjectUploadURLResponse:
+      type: object
+      required: [storage_object_id, object_key, upload_url, expires_in_seconds]
+      properties:
+        storage_object_id: { type: string, format: uuid }
+        object_key: { type: string }
+        upload_url: { type: string }
+        expires_in_seconds: { type: integer }
+
+    QRLoginSessionCreated:
+      type: object
+      required: [qr_session_id, qr_token, qr_payload, status, expires_in_seconds, expires_at]
+      properties:
+        qr_session_id: { type: string }
+        qr_token: { type: string }
+        qr_payload: { type: string }
+        status: { type: string, enum: [pending] }
+        expires_in_seconds: { type: integer }
+        expires_at: { type: string, format: date-time }
+
+    QRLoginPollResponse:
+      type: object
+      required: [qr_session_id, status]
+      properties:
+        qr_session_id: { type: string }
+        status: { type: string, enum: [pending, scanned, confirmed, rejected, expired] }
+        scanned_by_username: { type: string, nullable: true }
+        auth_session:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/AuthSessionResponse"
+
+    QRScanPreviewResponse:
+      type: object
+      required: [qr_session_id, status, device_name, platform, allowed_members]
+      properties:
+        qr_session_id: { type: string }
+        status: { type: string }
+        device_name: { type: string }
+        platform: { type: string }
+        allowed_members:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberSummary"
+
+    WechatBindingItem:
+      type: object
+      required: [id, provider, open_id_masked, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        provider: { type: string, enum: [wechat_miniapp, wechat_open] }
+        open_id_masked: { type: string }
+        nickname: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    WechatLoginResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [logged_in, choose_account] }
+        auth_session:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/AuthSessionResponse"
+        candidates:
+          type: array
+          items:
+            type: object
+            required: [family_id, family_code, family_name, member_id, username, role]
+            properties:
+              family_id: { type: string, format: uuid }
+              family_code: { type: string }
+              family_name: { type: string }
+              member_id: { type: string, format: uuid }
+              username: { type: string }
+              role: { type: string }
+
+    VoiceQuickRecordRequest:
+      type: object
+      required: [transcript]
+      properties:
+        transcript: { type: string, minLength: 1, maxLength: 500 }
+        tz: { type: string, default: Asia/Shanghai }
+        auto_save: { type: boolean, default: true }
+        force: { type: boolean, default: false }
+        client_record_ids:
+          type: array
+          maxItems: 3
+          items: { type: string, format: uuid }
+
+    VoiceParsedDraft:
+      type: object
+      required: [category, sub_type, start_time, detail_payload, confidence, summary]
+      properties:
+        client_record_id: { type: string, format: uuid }
+        action: { type: string, enum: [create_care, start_sleep, stop_sleep], default: create_care }
+        category: { $ref: "#/components/schemas/CareCategory" }
+        sub_type: { $ref: "#/components/schemas/CareSubType" }
+        start_time: { type: string, format: date-time }
+        end_time: { type: string, format: date-time, nullable: true }
+        detail_payload: { type: object }
+        note: { type: string, nullable: true }
+        tags:
+          type: array
+          items: { type: string }
+        confidence: { type: number }
+        summary: { type: string }
+        needs_confirmation: { type: boolean }
+        confirm_reason: { type: string, nullable: true }
+
+    VoiceQuickRecordResponse:
+      type: object
+      required: [transcript, provider, status, saved_records, pending_drafts]
+      properties:
+        transcript: { type: string }
+        provider: { type: string }
+        status: { type: string, enum: [saved, needs_confirmation, partial] }
+        saved_records:
+          type: array
+          items:
+            $ref: "#/components/schemas/CareRecord"
+        pending_drafts:
+          type: array
+          items:
+            $ref: "#/components/schemas/VoiceParsedDraft"
+
+    GrowthMeasurement:
+      type: object
+      required: [id, baby_id, creator_id, creator_name, measured_at, version, is_deleted, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        baby_id: { type: string, format: uuid }
+        creator_id: { type: string, format: uuid }
+        creator_name: { type: string }
+        measured_at: { type: string, format: date-time }
+        age_months: { type: number }
+        weight_kg: { type: number, nullable: true }
+        height_cm: { type: number, nullable: true }
+        head_cm: { type: number, nullable: true }
+        weight_percentile: { type: number, nullable: true }
+        height_percentile: { type: number, nullable: true }
+        head_percentile: { type: number, nullable: true }
+        note: { type: string, nullable: true }
+        version: { type: integer, format: int64 }
+        is_deleted: { type: boolean }
+        updated_at: { type: string, format: date-time }
+
+    CreateGrowthMeasurementRequest:
+      type: object
+      required: [id, measured_at]
+      properties:
+        id: { type: string, format: uuid }
+        measured_at: { type: string, format: date-time }
+        weight_kg: { type: number, minimum: 0.3, maximum: 50, nullable: true }
+        height_cm: { type: number, minimum: 25, maximum: 150, nullable: true }
+        head_cm: { type: number, minimum: 20, maximum: 65, nullable: true }
+        note: { type: string, maxLength: 300, nullable: true }
+
+    UpdateGrowthMeasurementRequest:
+      type: object
+      properties:
+        measured_at: { type: string, format: date-time }
+        weight_kg: { type: number, minimum: 0.3, maximum: 50, nullable: true }
+        height_cm: { type: number, minimum: 25, maximum: 150, nullable: true }
+        head_cm: { type: number, minimum: 20, maximum: 65, nullable: true }
+        note: { type: string, maxLength: 300, nullable: true }
+
+    WHOCurvePoint:
+      type: object
+      required: [age_months, p3, p15, p50, p85, p97]
+      properties:
+        age_months: { type: number }
+        p3: { type: number }
+        p15: { type: number }
+        p50: { type: number }
+        p85: { type: number }
+        p97: { type: number }
+
+    BabyCurvePoint:
+      type: object
+      required: [measurement_id, measured_at, age_months, value]
+      properties:
+        measurement_id: { type: string }
+        measured_at: { type: string, format: date-time }
+        age_months: { type: number }
+        value: { type: number }
+        z_score: { type: number, nullable: true }
+        percentile: { type: number, nullable: true }
+        is_birth_baseline: { type: boolean }
+
+    GrowthCurvesResponse:
+      type: object
+      required: [baby_id, gender, metric, unit, use_corrected_age, corrected_age_applied, who_reference, baby_points]
+      properties:
+        baby_id: { type: string, format: uuid }
+        gender: { type: string }
+        metric: { type: string, enum: [weight, height, head] }
+        unit: { type: string }
+        use_corrected_age: { type: boolean }
+        corrected_age_applied: { type: boolean }
+        notice: { type: string, nullable: true }
+        who_reference:
+          type: array
+          items:
+            $ref: "#/components/schemas/WHOCurvePoint"
+        baby_points:
+          type: array
+          items:
+            $ref: "#/components/schemas/BabyCurvePoint"
+
+    MedicalGrowthSummary:
+      type: object
+      required: [measured_at]
+      properties:
+        measured_at: { type: string, format: date-time }
+        weight_kg: { type: number, nullable: true }
+        weight_percentile: { type: number, nullable: true }
+        height_cm: { type: number, nullable: true }
+        height_percentile: { type: number, nullable: true }
+        head_cm: { type: number, nullable: true }
+        head_percentile: { type: number, nullable: true }
+
+    MilestoneCatalogItem:
+      type: object
+      required: [id, code, title, stage_label, min_month, max_month, sort_order, is_enabled]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        stage_label: { type: string }
+        min_month: { type: integer }
+        max_month: { type: integer }
+        description: { type: string, nullable: true }
+        sort_order: { type: integer }
+        is_enabled: { type: boolean }
+        achieved_entry_id: { type: string, format: uuid, nullable: true }
+        achieved_date: { type: string, format: date, nullable: true }
+
+    CreateMilestoneCatalogRequest:
+      type: object
+      required: [code, title, stage_label, min_month, max_month]
+      properties:
+        code: { type: string, pattern: "^[a-z0-9_]{2,40}$" }
+        title: { type: string, minLength: 1, maxLength: 40 }
+        stage_label: { type: string, minLength: 1, maxLength: 32 }
+        min_month: { type: integer, minimum: 0, maximum: 72 }
+        max_month: { type: integer, minimum: 0, maximum: 72 }
+        description: { type: string, maxLength: 200, nullable: true }
+        sort_order: { type: integer, default: 100 }
+        is_enabled: { type: boolean, default: true }
+
+    UpdateMilestoneCatalogRequest:
+      type: object
+      properties:
+        title: { type: string, minLength: 1, maxLength: 40 }
+        stage_label: { type: string, minLength: 1, maxLength: 32 }
+        min_month: { type: integer, minimum: 0, maximum: 72 }
+        max_month: { type: integer, minimum: 0, maximum: 72 }
+        description: { type: string, maxLength: 200, nullable: true }
+        sort_order: { type: integer }
+        is_enabled: { type: boolean }
+
+    GrowthDiaryEntry:
+      type: object
+      required: [id, baby_id, creator_id, creator_name, entry_type, entry_date, title, photos, version, is_deleted, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        baby_id: { type: string, format: uuid }
+        creator_id: { type: string, format: uuid }
+        creator_name: { type: string }
+        entry_type: { type: string, enum: [milestone, wish] }
+        catalog_code: { type: string, nullable: true }
+        entry_date: { type: string, format: date }
+        title: { type: string }
+        content: { type: string, nullable: true }
+        photos:
+          type: array
+          items:
+            $ref: "#/components/schemas/MediaAttachment"
+        version: { type: integer, format: int64 }
+        is_deleted: { type: boolean }
+        updated_at: { type: string, format: date-time }
+
+    DiaryListResponse:
+      type: object
+      required: [milestones, entries]
+      properties:
+        milestones:
+          type: array
+          items:
+            $ref: "#/components/schemas/MilestoneCatalogItem"
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/GrowthDiaryEntry"
+        next_cursor: { type: string, nullable: true }
+
+    CreateDiaryEntryRequest:
+      type: object
+      required: [id, entry_type, entry_date, title]
+      properties:
+        id: { type: string, format: uuid }
+        entry_type: { type: string, enum: [milestone, wish] }
+        catalog_code: { type: string, nullable: true }
+        entry_date: { type: string, format: date }
+        title: { type: string, minLength: 1, maxLength: 40 }
+        content: { type: string, maxLength: 500, nullable: true }
+        photo_object_ids:
+          type: array
+          maxItems: 3
+          items: { type: string, format: uuid }
+
+    UpdateDiaryEntryRequest:
+      type: object
+      properties:
+        entry_date: { type: string, format: date }
+        title: { type: string, minLength: 1, maxLength: 40 }
+        content: { type: string, maxLength: 500, nullable: true }
+        photo_object_ids:
+          type: array
+          maxItems: 3
+          items: { type: string, format: uuid }
+
+    GrowthSyncResponse:
+      type: object
+      required: [server_time, next_since, next_since_id, has_more, upserted_measurements, deleted_measurement_ids, upserted_diary_entries, deleted_diary_entry_ids]
+      properties:
+        server_time: { type: string, format: date-time }
+        next_since: { type: string, format: date-time }
+        next_since_id: { type: string, format: uuid }
+        has_more: { type: boolean }
+        upserted_measurements:
+          type: array
+          items:
+            $ref: "#/components/schemas/GrowthMeasurement"
+        deleted_measurement_ids:
+          type: array
+          items: { type: string, format: uuid }
+        upserted_diary_entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/GrowthDiaryEntry"
+        deleted_diary_entry_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    BabyAlbumItem:
+      type: object
+      required: [id, baby_id, uploader_id, uploader_name, storage_object_id, media_type, content_type, size_bytes, url, taken_at, age_label_at_taken, tags, is_favorite, version, is_deleted, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        baby_id: { type: string, format: uuid }
+        uploader_id: { type: string, format: uuid }
+        uploader_name: { type: string }
+        storage_object_id: { type: string, format: uuid }
+        media_type: { type: string, enum: [image, video] }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        url: { type: string }
+        taken_at: { type: string, format: date-time }
+        age_label_at_taken: { type: string }
+        caption: { type: string, nullable: true }
+        tags:
+          type: array
+          maxItems: 5
+          items: { type: string }
+        width: { type: integer, nullable: true }
+        height: { type: integer, nullable: true }
+        duration_sec: { type: integer, nullable: true }
+        is_favorite: { type: boolean }
+        version: { type: integer, format: int64 }
+        is_deleted: { type: boolean }
+        updated_at: { type: string, format: date-time }
+
+    CreateAlbumItemRequest:
+      type: object
+      required: [id, storage_object_id, media_type, taken_at]
+      properties:
+        id: { type: string, format: uuid }
+        storage_object_id: { type: string, format: uuid }
+        media_type: { type: string, enum: [image, video] }
+        taken_at: { type: string, format: date-time }
+        caption: { type: string, maxLength: 200, nullable: true }
+        tags:
+          type: array
+          maxItems: 5
+          items: { type: string }
+        width: { type: integer, minimum: 1, nullable: true }
+        height: { type: integer, minimum: 1, nullable: true }
+        duration_sec: { type: integer, minimum: 0, nullable: true }
+        is_favorite: { type: boolean, default: false }
+
+    UpdateAlbumItemRequest:
+      type: object
+      properties:
+        taken_at: { type: string, format: date-time }
+        caption: { type: string, maxLength: 200, nullable: true }
+        tags:
+          type: array
+          maxItems: 5
+          items: { type: string }
+        is_favorite: { type: boolean }
+
+    AlbumSyncResponse:
+      type: object
+      required: [server_time, next_since, next_since_id, has_more, upserted_items, deleted_item_ids]
+      properties:
+        server_time: { type: string, format: date-time }
+        next_since: { type: string, format: date-time }
+        next_since_id: { type: string, format: uuid }
+        has_more: { type: boolean }
+        upserted_items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BabyAlbumItem"
+        deleted_item_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    AdminVoiceStatsResponse:
+      type: object
+      required: [enabled, daily_quota_per_family, total_24h, saved_24h, needs_confirmation_24h, failed_24h, avg_latency_ms]
+      properties:
+        enabled: { type: boolean }
+        daily_quota_per_family: { type: integer }
+        total_24h: { type: integer }
+        saved_24h: { type: integer }
+        needs_confirmation_24h: { type: integer }
+        failed_24h: { type: integer }
+        avg_latency_ms: { type: integer }

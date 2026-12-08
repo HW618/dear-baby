@@ -415,3 +415,147 @@ BEGIN
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected wrong-purpose screenshot';
   END;
 END $$;
+
+\echo 'T33 runtime sequences exist and increment monotonically'
+DO $$
+DECLARE
+  v_fc1 BIGINT; v_fc2 BIGINT;
+  v_fb BIGINT; v_reg BIGINT; v_rst BIGINT;
+BEGIN
+  SELECT nextval('family_code_seq') INTO v_fc1;
+  SELECT nextval('family_code_seq') INTO v_fc2;
+  SELECT nextval('feedback_ticket_no_seq') INTO v_fb;
+  SELECT nextval('reg_invite_no_seq') INTO v_reg;
+  SELECT nextval('pwd_reset_no_seq') INTO v_rst;
+  IF v_fc2 <> v_fc1 + 1 OR v_fb < 1 OR v_reg < 1 OR v_rst < 1 THEN
+    RAISE EXCEPTION 'FAILED: runtime sequences invalid (% % % % %)', v_fc1, v_fc2, v_fb, v_reg, v_rst;
+  END IF;
+  RAISE NOTICE 'PASS runtime sequences increment monotonically';
+END $$;
+
+\echo 'T34 multi-baby single default constraint'
+DO $$ BEGIN
+  UPDATE babies SET is_default = TRUE WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  BEGIN
+    INSERT INTO babies (family_id,nickname,birthday,privacy_consent_at,is_default)
+    VALUES ('22222222-2222-2222-2222-222222222222','二宝','2026-01-01',NOW(),TRUE);
+    RAISE EXCEPTION 'FAILED: second default baby accepted';
+  EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS rejected second default baby';
+  END;
+END $$;
+
+\echo 'T35 wechat oauth binding tenant & openid uniqueness'
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO member_oauth_bindings (family_id,member_id,provider,open_id)
+    VALUES ('11111111-1111-1111-1111-111111111111','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','wechat_miniapp','oid_cross');
+    RAISE EXCEPTION 'FAILED: cross-family oauth binding accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected cross-family oauth binding';
+  END;
+END $$;
+
+\echo 'T36 diaper photos: reject feeding record, wrong purpose, and 4th photo'
+DO $$
+DECLARE
+  f_rec UUID := gen_random_uuid();
+  d_rec UUID := gen_random_uuid();
+  o_av  UUID; o1 UUID; o2 UUID; o3 UUID; o4 UUID;
+BEGIN
+  INSERT INTO care_records (id,family_id,baby_id,creator_id,category,sub_type,start_time,status)
+  VALUES (f_rec,'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','feeding','formula',NOW(),'completed');
+  INSERT INTO care_records (id,family_id,baby_id,creator_id,category,sub_type,start_time,status)
+  VALUES (d_rec,'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','diaper','poop',NOW(),'completed');
+
+  INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
+  VALUES ('22222222-2222-2222-2222-222222222222','diaper/wrong','bucket-a','baby_avatar','image/png',10) RETURNING id INTO o_av;
+  INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
+  VALUES ('22222222-2222-2222-2222-222222222222','diaper/1','bucket-a','diaper_photo','image/png',10) RETURNING id INTO o1;
+  INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
+  VALUES ('22222222-2222-2222-2222-222222222222','diaper/2','bucket-a','diaper_photo','image/png',10) RETURNING id INTO o2;
+  INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
+  VALUES ('22222222-2222-2222-2222-222222222222','diaper/3','bucket-a','diaper_photo','image/png',10) RETURNING id INTO o3;
+  INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
+  VALUES ('22222222-2222-2222-2222-222222222222','diaper/4','bucket-a','diaper_photo','image/png',10) RETURNING id INTO o4;
+
+  BEGIN
+    INSERT INTO care_record_photos (record_id,storage_object_id,family_id,sort_order)
+    VALUES (f_rec,o1,'22222222-2222-2222-2222-222222222222',0);
+    RAISE EXCEPTION 'FAILED: feeding care photo accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected non-diaper care photo';
+  END;
+
+  BEGIN
+    INSERT INTO care_record_photos (record_id,storage_object_id,family_id,sort_order)
+    VALUES (d_rec,o_av,'22222222-2222-2222-2222-222222222222',0);
+    RAISE EXCEPTION 'FAILED: wrong purpose care photo accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected wrong-purpose care photo';
+  END;
+
+  INSERT INTO care_record_photos (record_id,storage_object_id,family_id,sort_order)
+  VALUES (d_rec,o1,'22222222-2222-2222-2222-222222222222',0),
+         (d_rec,o2,'22222222-2222-2222-2222-222222222222',1),
+         (d_rec,o3,'22222222-2222-2222-2222-222222222222',2);
+  BEGIN
+    INSERT INTO care_record_photos (record_id,storage_object_id,family_id,sort_order)
+    VALUES (d_rec,o4,'22222222-2222-2222-2222-222222222222',0);
+    RAISE EXCEPTION 'FAILED: 4th diaper photo accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected 4th diaper photo';
+  END;
+END $$;
+
+\echo 'T37 growth measurements bounds and empty check'
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO growth_measurements (id,family_id,baby_id,creator_id,measured_at)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',NOW());
+    RAISE EXCEPTION 'FAILED: empty measurement accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected empty measurement';
+  END;
+  BEGIN
+    INSERT INTO growth_measurements (id,family_id,baby_id,creator_id,measured_at,weight_kg)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',NOW(),99.9);
+    RAISE EXCEPTION 'FAILED: out-of-range weight accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected out-of-range weight';
+  END;
+END $$;
+
+\echo 'T38 growth diary milestone constraints & seed verification'
+DO $$
+DECLARE
+  m_cnt INT;
+  e1 UUID := gen_random_uuid();
+BEGIN
+  SELECT count(*) INTO m_cnt FROM milestone_catalog;
+  IF m_cnt < 16 THEN
+    RAISE EXCEPTION 'FAILED: milestone_catalog seed missing (%)', m_cnt;
+  END IF;
+  BEGIN
+    INSERT INTO growth_diary_entries (id,family_id,baby_id,creator_id,entry_type,catalog_code,entry_date,title)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','wish','first_smile',CURRENT_DATE,'寄语');
+    RAISE EXCEPTION 'FAILED: wish with catalog_code accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected wish with catalog_code';
+  END;
+
+  INSERT INTO growth_diary_entries (id,family_id,baby_id,creator_id,entry_type,catalog_code,entry_date,title)
+  VALUES (e1,'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','milestone','first_smile',CURRENT_DATE,'第一次微笑');
+  BEGIN
+    INSERT INTO growth_diary_entries (id,family_id,baby_id,creator_id,entry_type,catalog_code,entry_date,title)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','milestone','first_smile',CURRENT_DATE,'重复微笑');
+    RAISE EXCEPTION 'FAILED: duplicate milestone catalog accepted';
+  EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS rejected duplicate milestone catalog';
+  END;
+END $$;
+
+\echo 'T39 baby album purpose validation'
+DO $$
+DECLARE o_wrong UUID;
+BEGIN
+  INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
+  VALUES ('22222222-2222-2222-2222-222222222222','album/wrong','bucket-a','diaper_photo','image/png',10) RETURNING id INTO o_wrong;
+  BEGIN
+    INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o_wrong,'image',NOW());
+    RAISE EXCEPTION 'FAILED: wrong purpose album item accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected wrong-purpose album item';
+  END;
+END $$;

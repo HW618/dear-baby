@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>{{if .Valid}}加入「{{.FamilyName}}」· 亲亲宝贝{{else}}邀请链接已失效 · 亲亲宝贝{{end}}</title>
+<link rel="stylesheet" href="/static/admin.css" />
+</head>
+<body>
+<main class="h5-page">
+  <article class="h5-standalone">
+    <div class="h5-hero">
+      <div class="h5-brand">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/></svg>
+        <span>亲亲宝贝 · 家庭成员邀请</span>
+      </div>
+      {{if .Valid}}
+      <div class="h5-avatar">{{.AvatarChar}}</div>
+      <h3>一起记录 {{.BabyNickname}} 的成长</h3>
+      <p>{{.FamilyName}} 邀请你加入家庭空间</p>
+      {{else}}
+      <div class="h5-avatar" style="background:var(--danger-soft);color:var(--danger)">!</div>
+      <h3>邀请链接已失效</h3>
+      <p>{{.ErrorMessage}}</p>
+      {{end}}
+    </div>
+
+    {{if .Valid}}
+    <div class="h5-body">
+      <div class="h5-card">
+        <div class="h5-row"><span>邀请人</span><strong>{{.InviterLabel}}</strong></div>
+        {{if .MemberUsername}}
+        <div class="h5-row"><span>受邀身份</span><strong>{{.MemberUsername}}</strong></div>
+        {{end}}
+        <div class="h5-row"><span>宝宝</span><strong>{{.BabyNickname}}{{if .BabyAgeLabel}} · {{.BabyAgeLabel}}{{end}}</strong></div>
+        <div class="h5-row"><span>链接有效期</span><strong>至 {{.ExpiresAtLabel}}</strong></div>
+      </div>
+
+      <a class="h5-primary" style="display:grid;place-items:center" href="{{.DeepLink}}">打开亲亲宝贝 App 加入家庭</a>
+      <button class="h5-secondary" type="button" id="copyCodeBtn" data-code="{{.Token}}">复制口令 {{.TokenPreview}}</button>
+
+      <p class="h5-tip" id="copyTip">一次性链接，加入后自动失效。若微信内无法直接拉起 App，请点击上方按钮复制口令后，打开「亲亲宝贝」App 选择「链接 / 口令登录」粘贴即可。</p>
+
+      <div class="h5-perks">
+        <div class="h5-perk"><span class="num">01</span><div><strong>共同照看</strong><span>家人在各自手机上同步记录喂奶、换尿布与睡眠</span></div></div>
+        <div class="h5-perk"><span class="num">02</span><div><strong>睡眠实时同步</strong><span>一人点击开始睡觉，全家人首页同步看到计时状态</span></div></div>
+        <div class="h5-perk"><span class="num">03</span><div><strong>疫苗提醒</strong><span>0~6 岁免费与自费疫苗计划自动按月龄提醒</span></div></div>
+      </div>
+    </div>
+    {{else}}
+    <div class="h5-status-card is-err">
+      <p style="font-size:13px;font-weight:700;margin-bottom:6px">无法加入家庭</p>
+      <p style="font-size:12px">{{.ErrorMessage}}</p>
+    </div>
+    <p class="h5-tip" style="padding:0 20px 24px">请联系家庭管理员在「我的家 → 成员与权限」中重新为您生成一条一次性邀请链接。</p>
+    {{end}}
+  </article>
+</main>
+<script>
+(function(){
+  var btn = document.getElementById('copyCodeBtn');
+  if (!btn) return;
+  btn.addEventListener('click', function(){
+    var code = btn.getAttribute('data-code') || '';
+    var done = function(){ btn.textContent = '已复制口令，快去打开 App 粘贴吧'; };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(code).then(done).catch(function(){ fallback(code, done); });
+    } else {
+      fallback(code, done);
+    }
+  });
+  function fallback(text, cb){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch(e){}
+    document.body.removeChild(ta); cb();
+  }
+})();
+</script>
+</body>
+</html>

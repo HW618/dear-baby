@@ -1,0 +1,128 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/HW618/dear-baby/server/internal/domain"
+	"github.com/HW618/dear-baby/server/internal/repo"
+	"github.com/google/uuid"
+)
+
+func ensureStorageAvailable(storage *repo.Storage) error {
+	if storage == nil {
+		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "对象存储服务尚未配置")
+	}
+	return nil
+}
+
+func resolvePresignedTTL(storage *repo.Storage, ttlMin int) time.Duration {
+	ttl := time.Duration(ttlMin) * time.Minute
+	if ttl <= 0 && storage != nil {
+		ttl = time.Duration(storage.SignedTTLSeconds()) * time.Second
+	}
+	if ttl <= 0 {
+		ttl = 15 * time.Minute
+	}
+	return ttl
+}
+
+func resolveMediaAttachmentURLs(ctx context.Context, storage *repo.Storage, attachments []domain.MediaAttachment) {
+	if storage == nil {
+		return
+	}
+	for i := range attachments {
+		if attachments[i].ObjectKey != "" {
+			if u, err := storage.PresignGetObject(ctx, attachments[i].Bucket, attachments[i].ObjectKey, 0); err == nil {
+				attachments[i].URL = u
+			}
+		}
+	}
+}
+
+func isAllowedMediaMIME(ct string, allowImage, allowVideo bool) bool {
+	return (allowImage && domain.IsAllowedImageMIME(ct)) || (allowVideo && domain.IsAllowedAlbumVideoMIME(ct))
+}
+
+func verifyUploadedMediaObject(ctx context.Context, storage *repo.Storage, bucket, objectKey string, declaredSize, maxBytes int64, allowImage, allowVideo bool) (int64, string, error) {
+	if storage == nil {
+		return declaredSize, "", nil
+	}
+	info, err := storage.StatObject(ctx, bucket, objectKey)
+	if err != nil {
+		return 0, "", domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
+	}
+	if info.Size < 1 || info.Size > maxBytes {
+		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		return 0, "", domain.ErrValidation("上传文件大小超出限制")
+	}
+	if declaredSize > 0 && info.Size != declaredSize {
+		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		return 0, "", domain.ErrValidation("上传文件大小与申请声明不一致")
+	}
+	ct := strings.TrimSpace(strings.Split(info.ContentType, ";")[0])
+	if ct != "" && !isAllowedMediaMIME(ct, allowImage, allowVideo) {
+		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		return 0, "", domain.ErrValidation("上传文件格式不支持或与媒体类型不匹配")
+	}
+	return info.Size, ct, nil
+}
+
+func buildMediaObjectKey(familyID, babyID, scope, contentType string) string {
+	ext := mimeExt(contentType)
+	if ext == "bin" {
+		switch contentType {
+		case "video/mp4":
+			ext = "mp4"
+		case "video/quicktime":
+			ext = "mov"
+		}
+	}
+	return fmt.Sprintf("families/%s/babies/%s/%s-%s.%s", familyID, babyID, scope, uuid.NewString(), ext)
+}
+
+func validateOwnedActiveObjects(
+	ctx context.Context,
+	storage *repo.Storage,
+	lookup func(context.Context, string) (repo.StorageObjectMeta, error),
+	familyID, expectedPurpose string,
+	maxBytes int64,
+	allowImage, allowVideo bool,
+	currentEntityID string,
+	objectIDs []string,
+) error {
+	seen := make(map[string]struct{}, len(objectIDs))
+	for _, id := range objectIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return domain.ErrValidation("附件对象 ID 须为合法 UUID")
+		}
+		if _, dup := seen[id]; dup {
+			return domain.ErrValidation("附件对象 ID 不能重复")
+		}
+		seen[id] = struct{}{}
+		meta, err := lookup(ctx, id)
+		if err != nil {
+			return err
+		}
+		if meta.FamilyID != familyID {
+			return domain.ErrForbidden("无权绑定其他家庭的存储对象")
+		}
+		if meta.Purpose != expectedPurpose || meta.Status != domain.StorageStatusActive {
+			return domain.ErrUnprocessable("存储对象用途或状态不符合要求")
+		}
+		if meta.RefEntityID != nil && *meta.RefEntityID != "" && *meta.RefEntityID != currentEntityID {
+			return domain.ErrConflict(domain.ErrCodeConflict, "该存储对象已被其他记录占用，请重新上传")
+		}
+		metaCT := strings.TrimSpace(strings.Split(meta.ContentType, ";")[0])
+		if metaCT != "" && !isAllowedMediaMIME(metaCT, allowImage, allowVideo) {
+			return domain.ErrValidation("文件 MIME 类型与目标媒体类型不匹配")
+		}
+		if _, _, err := verifyUploadedMediaObject(ctx, storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes, allowImage, allowVideo); err != nil {
+			return err
+		}
+	}
+	return nil
+}
