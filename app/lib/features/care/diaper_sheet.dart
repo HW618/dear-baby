@@ -92,7 +92,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
   Future<bool> _confirmDuplicate() async {
     final duplicate = _store.findRecentDuplicate(CareType.diaper, _at);
     if (duplicate == null || widget.existing != null) return true;
-    final minutes = DateTime.now().difference(duplicate.at).inMinutes.clamp(1, 5);
+    final minutes = _at.difference(duplicate.at).abs().inMinutes.clamp(1, 5);
     return showConfirmDialog(
       context,
       title: '刚刚记录过一次',
@@ -105,6 +105,10 @@ class _DiaperSheetState extends State<DiaperSheet> {
   Future<void> _save() async {
     if (_kind != DiaperKind.dry && _needsPoop && _consistency.isEmpty) {
       showToast(context, '请选择至少一种便便性状');
+      return;
+    }
+    if (_note.text.trim().length > 500) {
+      showToast(context, '备注最多 500 字');
       return;
     }
     final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
@@ -121,7 +125,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
       at: _at,
       recorder: existing?.recorder ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: !isSameDate(_store.selectedDate, DateTime.now()),
+      isBackfill: existing?.isBackfill ?? !isSameDate(_store.selectedDate, DateTime.now()),
       createdAt: existing?.createdAt,
       diaperKind: _kind,
       urineAmount: _needsPee ? _urineAmount : null,

@@ -114,11 +114,18 @@ class _DailySheetState extends State<DailySheet> {
       } else {
         celsius =
             inputToCelsius(value, _store.settings.temperatureUnit);
-        if (celsius < 30 || celsius > 45) error = '体温超出合理范围（30–45℃）';
+        if (celsius < 34 || celsius > 43) error = '体温超出合理范围（34–43℃）';
       }
     }
-    if (_type == CareType.medicine && _medicineName.text.trim().isEmpty) {
-      error = '请填写药品名称';
+    if (_type == CareType.medicine) {
+      final med = _medicineName.text.trim();
+      if (med.isEmpty) {
+        error = '请填写药品名称';
+      } else if (med.length > 30) {
+        error = '药品名称最多 30 字';
+      } else if (_medicineDose.text.trim().length > 30) {
+        error = '剂量最多 30 字';
+      }
     }
     if (_type == CareType.skin && _customSkinFormOpen) {
       final raw = _customSkin.text.trim();
@@ -128,8 +135,15 @@ class _DailySheetState extends State<DailySheet> {
         _applyCustomSkin(raw);
       }
     }
-    if (_type == CareType.note && _note.text.trim().isEmpty) {
-      error = '写点什么再保存吧';
+    if (_type == CareType.note) {
+      final text = _note.text.trim();
+      if (text.isEmpty) {
+        error = '写点什么再保存吧';
+      } else if (text.length > 100) {
+        error = '随手记最多 100 字';
+      }
+    } else if (error == null && _note.text.trim().length > 500) {
+      error = '备注最多 500 字';
     }
     if (error != null) {
       setState(() => _error = error);
@@ -149,7 +163,7 @@ class _DailySheetState extends State<DailySheet> {
       at: _at,
       recorder: existing?.recorder ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: !isSameDate(_store.selectedDate, DateTime.now()),
+      isBackfill: existing?.isBackfill ?? !isSameDate(_store.selectedDate, DateTime.now()),
       createdAt: existing?.createdAt,
       temperatureC: _type == CareType.temperature ? celsius : null,
       medicineName:

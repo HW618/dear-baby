@@ -91,7 +91,7 @@ class _SleepSheetState extends State<SleepSheet> {
   }
 
   String _sleepKind(DateTime start, int minutes) {
-    if (start.hour >= 18 || start.hour < 6) return '夜间睡眠';
+    if (start.hour >= 20 || start.hour < 6) return '夜间睡眠';
     return minutes >= 60 ? '午睡' : '小睡';
   }
 
@@ -187,7 +187,7 @@ class _SleepSheetState extends State<SleepSheet> {
       recorder: existing?.recorder ?? _store.currentMemberName,
       endedBy: existing?.endedBy ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: true,
+      isBackfill: existing?.isBackfill ?? true,
       createdAt: existing?.createdAt,
       sleepKind: _sleepKind(_start, minutes),
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),

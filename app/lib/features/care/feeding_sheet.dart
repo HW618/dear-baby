@@ -196,7 +196,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
   Future<bool> _confirmDuplicate() async {
     final duplicate = _store.findRecentDuplicate(CareType.feeding, _at);
     if (duplicate == null || widget.existing != null) return true;
-    final minutes = DateTime.now().difference(duplicate.at).inMinutes.clamp(1, 5);
+    final minutes = _at.difference(duplicate.at).abs().inMinutes.clamp(1, 5);
     final result = await showConfirmDialog(
       context,
       title: '刚刚记录过一次',
@@ -210,7 +210,12 @@ class _FeedingSheetState extends State<FeedingSheet> {
   Future<void> _save() async {
     String? error;
     if (_method == FeedingMethod.formula || _method == FeedingMethod.bottle) {
-      if (_amountMl <= 0 || _amountMl > 1000) error = '请填写有效的奶量';
+      if (_amountMl <= 0 || _amountMl > 500) error = '请填写有效的奶量（1–500ml）';
+      if (error == null &&
+          _method == FeedingMethod.formula &&
+          _brand.text.trim().length > 40) {
+        error = '奶粉品牌最多 40 字';
+      }
     } else if (_method == FeedingMethod.breast) {
       final total = _breastBackfill
           ? ((int.tryParse(_leftMinutes.text) ?? 0) +
@@ -219,7 +224,15 @@ class _FeedingSheetState extends State<FeedingSheet> {
           : _leftSeconds + _rightSeconds;
       if (total <= 0) error = '请先开始计时，或切换到补录填写时长';
     } else {
-      if (_foodName.text.trim().isEmpty) error = '请填写食物名称';
+      final foodName = _foodName.text.trim();
+      if (foodName.isEmpty) {
+        error = '请填写食物名称';
+      } else if (foodName.length > 40) {
+        error = '食物名称最多 40 字';
+      }
+    }
+    if (error == null && _note.text.trim().length > 500) {
+      error = '备注最多 500 字';
     }
     if (error != null) {
       setState(() => _error = error);
@@ -241,11 +254,11 @@ class _FeedingSheetState extends State<FeedingSheet> {
       at: _at,
       recorder: existing?.recorder ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: !isSameDate(_store.selectedDate, DateTime.now()),
+      isBackfill: existing?.isBackfill ?? !isSameDate(_store.selectedDate, DateTime.now()),
       createdAt: existing?.createdAt,
       feedingMethod: _method,
       amountMl: _method == FeedingMethod.formula || _method == FeedingMethod.bottle
-          ? unitValue
+          ? unitValue.roundToDouble()
           : null,
       leftSeconds: _method == FeedingMethod.breast
           ? (_breastBackfill

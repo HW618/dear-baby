@@ -373,7 +373,7 @@ class AppStore extends ChangeNotifier {
   Future<void> startSleep({DateTime? at}) async {
     if (isSleeping) return;
     final start = at ?? DateTime.now();
-    final night = start.hour >= 18 || start.hour < 6;
+    final night = start.hour >= 20 || start.hour < 6;
     final record = CareRecord(
       id: _uuid.v4(),
       type: CareType.sleep,
