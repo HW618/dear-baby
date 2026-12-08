@@ -1164,4 +1164,67 @@ func TestBugfixes_V11M2M3_Regression(t *testing.T) {
 	if ver := h.pg.CurrentMigrationVersion(context.Background()); ver != "000006_v11_growth_voice_m2_m3" {
 		t.Fatalf("expected migration version 000006_v11_growth_voice_m2_m3, got %q", ver)
 	}
+
+	// 6. Email login failure rate-limit is isolated per email (does not trigger CAPTCHA for another family)
+	for i := 0; i < 6; i++ {
+		body, _ := json.Marshal(map[string]any{
+			"username": "fam-bugfix-reg@it-test.local",
+			"password": "WrongPassword!",
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login/family", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = fmt.Sprintf("10.10.0.%d:1234", i+1)
+		rec := httptest.NewRecorder()
+		h.handler.ServeHTTP(rec, req)
+		if i < 5 && rec.Code != 401 {
+			t.Fatalf("expected 401 on failed email login #%d, got %d %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	_, _, _, _ = h.registerTestFamily("bugfix-email2")
+	body2, _ := json.Marshal(map[string]any{
+		"username": "fam-bugfix-email2@it-test.local",
+		"password": "Pass123456!",
+	})
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login/family", bytes.NewReader(body2))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.RemoteAddr = "10.10.0.99:1234"
+	rec2 := httptest.NewRecorder()
+	h.handler.ServeHTTP(rec2, req2)
+	if rec2.Code != 200 {
+		t.Fatalf("expected 200 for another family email login, got %d %s", rec2.Code, rec2.Body.String())
+	}
+
+	// 7. Vaccine non-UUID returns 404 and overlong clinic_name returns 400 (not 500)
+	vBadUUID := h.doReq("PATCH", "/api/v1/babies/"+babyID+"/vaccines/not-a-uuid", map[string]any{
+		"action": "skip",
+	}, map[string]string{"Authorization": "Bearer " + tokAdmin})
+	if vBadUUID.Code != 404 {
+		t.Fatalf("expected 404 for non-UUID vaccine recordId, got %d %s", vBadUUID.Code, vBadUUID.Body.String())
+	}
+	vList := h.doReq("GET", "/api/v1/babies/"+babyID+"/vaccines", nil, map[string]string{"Authorization": "Bearer " + tokAdmin})
+	var vOut struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal(vList.Body.Bytes(), &vOut)
+	if len(vOut.Items) == 0 {
+		t.Fatalf("expected seeded vaccines for baby")
+	}
+	vLong := h.doReq("PATCH", "/api/v1/babies/"+babyID+"/vaccines/"+vOut.Items[0].ID, map[string]any{
+		"action":         "book",
+		"scheduled_date": "2026-12-20",
+		"clinic_name":    strings.Repeat("医院", 50),
+	}, map[string]string{"Authorization": "Bearer " + tokAdmin})
+	if vLong.Code != 400 {
+		t.Fatalf("expected 400 for overlong clinic_name, got %d %s", vLong.Code, vLong.Body.String())
+	}
+
+	// 8. Baby overlong full_name returns 400 (not 500)
+	bLong := h.doReq("PATCH", "/api/v1/babies/"+babyID, map[string]any{
+		"full_name": strings.Repeat("名", 45),
+	}, map[string]string{"Authorization": "Bearer " + tokAdmin})
+	if bLong.Code != 400 {
+		t.Fatalf("expected 400 for overlong baby full_name, got %d %s", bLong.Code, bLong.Body.String())
+	}
 }

@@ -184,6 +184,12 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 	if n := utf8.RuneCountInString(req.Baby.Nickname); n < 1 || n > 12 {
 		return out, domain.ErrValidation("宝宝小名长度需在 1–12 字之间")
 	}
+	if req.Baby.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Baby.FullName)) > 40 {
+		return out, domain.ErrValidation("宝宝姓名最多 40 字")
+	}
+	if req.Baby.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Baby.Allergies)) > 200 {
+		return out, domain.ErrValidation("过敏原描述最多 200 字")
+	}
 	if req.Baby.Gender == "" {
 		req.Baby.Gender = "unknown"
 	}
@@ -338,7 +344,10 @@ func (s *AuthService) LoginFamily(ctx context.Context, in FamilyLoginInput, clie
 	}
 
 	ipFailKey := "rl:login:member:" + clientIP
-	famFailKey := "rl:login:family:" + in.FamilyCode
+	famFailKey := "rl:login:email:" + domain.SHA256Hex(strings.ToLower(in.Username))
+	if in.FamilyCode != "" {
+		famFailKey = "rl:login:family:" + in.FamilyCode
+	}
 	ipFails, _ := s.redis.GetInt(ctx, ipFailKey)
 	famFails, _ := s.redis.GetInt(ctx, famFailKey)
 	maxFails := ipFails
@@ -373,9 +382,7 @@ func (s *AuthService) LoginFamily(ctx context.Context, in FamilyLoginInput, clie
 
 	if err != nil || !domain.VerifyPassword(rec.PasswordHash, in.Password) {
 		_, _ = s.redis.IncrWithTTL(ctx, ipFailKey, 15*time.Minute)
-		if in.FamilyCode != "" {
-			_, _ = s.redis.IncrWithTTL(ctx, famFailKey, 15*time.Minute)
-		}
+		_, _ = s.redis.IncrWithTTL(ctx, famFailKey, 15*time.Minute)
 		return out, domain.ErrUnauthorized("家庭 ID、身份称呼或密码错误")
 	}
 	if !rec.Member.IsActive || rec.Family.Status == domain.FamilyStatusDisabled {

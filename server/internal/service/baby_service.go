@@ -92,6 +92,18 @@ func (s *BabyService) UpdateBaby(ctx context.Context, p domain.MemberPrincipal, 
 	if req.BirthLengthCm != nil && (*req.BirthLengthCm < 25.0 || *req.BirthLengthCm > 120.0) {
 		return domain.BabyProfile{}, domain.ErrValidation("出生身长须在 25.0–120.0 cm 之间")
 	}
+	if req.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.FullName)) > 40 {
+		return domain.BabyProfile{}, domain.ErrValidation("宝宝姓名最多 40 字")
+	}
+	if req.BloodType != nil && utf8.RuneCountInString(strings.TrimSpace(*req.BloodType)) > 10 {
+		return domain.BabyProfile{}, domain.ErrValidation("血型字段最多 10 字")
+	}
+	if req.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Allergies)) > 200 {
+		return domain.BabyProfile{}, domain.ErrValidation("过敏原描述最多 200 字")
+	}
+	if req.Note != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Note)) > 200 {
+		return domain.BabyProfile{}, domain.ErrValidation("照护备注最多 200 字")
+	}
 
 	loc := domain.LoadLocation(domain.DefaultTimeZone)
 	var bday, expBday *time.Time
@@ -99,6 +111,11 @@ func (s *BabyService) UpdateBaby(ctx context.Context, p domain.MemberPrincipal, 
 		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(*req.Birthday), loc)
 		if err != nil {
 			return domain.BabyProfile{}, domain.ErrValidation("出生日期格式需为 YYYY-MM-DD")
+		}
+		todayLocal := time.Now().In(loc)
+		todayDate := time.Date(todayLocal.Year(), todayLocal.Month(), todayLocal.Day(), 0, 0, 0, 0, loc)
+		if parsed.After(todayDate) {
+			return domain.BabyProfile{}, domain.ErrValidation("宝宝出生日期不能晚于今天")
 		}
 		bday = &parsed
 	}
@@ -243,6 +260,18 @@ func (s *BabyService) CreateBaby(ctx context.Context, p domain.MemberPrincipal, 
 	}
 	if req.BirthLengthCm != nil && (*req.BirthLengthCm < 25.0 || *req.BirthLengthCm > 120.0) {
 		return domain.BabyProfile{}, domain.ErrValidation("出生身长须在 25.0–120.0 cm 之间")
+	}
+	if req.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.FullName)) > 40 {
+		return domain.BabyProfile{}, domain.ErrValidation("宝宝姓名最多 40 字")
+	}
+	if req.BloodType != nil && utf8.RuneCountInString(strings.TrimSpace(*req.BloodType)) > 10 {
+		return domain.BabyProfile{}, domain.ErrValidation("血型字段最多 10 字")
+	}
+	if req.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Allergies)) > 200 {
+		return domain.BabyProfile{}, domain.ErrValidation("过敏原描述最多 200 字")
+	}
+	if req.Note != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Note)) > 200 {
+		return domain.BabyProfile{}, domain.ErrValidation("照护备注最多 200 字")
 	}
 
 	loc := domain.LoadLocation(domain.DefaultTimeZone)

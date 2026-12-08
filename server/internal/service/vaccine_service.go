@@ -33,6 +33,9 @@ func (s *VaccineService) CreateCustomVaccine(ctx context.Context, p domain.Membe
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return domain.VaccineRecord{}, err
 	}
+	if clientRef != nil && utf8.RuneCountInString(strings.TrimSpace(*clientRef)) > 64 {
+		return domain.VaccineRecord{}, domain.ErrValidation("client_ref 最多 64 字符")
+	}
 	name = strings.TrimSpace(name)
 	if n := utf8.RuneCountInString(name); n < 1 || n > 40 {
 		return domain.VaccineRecord{}, domain.ErrValidation("疫苗名称长度需在 1–40 字之间")
@@ -87,6 +90,15 @@ func (s *VaccineService) PatchVaccine(ctx context.Context, p domain.MemberPrinci
 	case "unbook", "skip", "restore":
 	default:
 		return domain.VaccineRecord{}, domain.ErrValidation("无效的疫苗操作 action")
+	}
+	if in.ClinicName != nil && utf8.RuneCountInString(strings.TrimSpace(*in.ClinicName)) > 80 {
+		return domain.VaccineRecord{}, domain.ErrValidation("接种单位名称最多 80 字")
+	}
+	if in.BatchNumber != nil && utf8.RuneCountInString(strings.TrimSpace(*in.BatchNumber)) > 64 {
+		return domain.VaccineRecord{}, domain.ErrValidation("疫苗批号最多 64 字符")
+	}
+	if in.ReactionNote != nil && utf8.RuneCountInString(strings.TrimSpace(*in.ReactionNote)) > 255 {
+		return domain.VaccineRecord{}, domain.ErrValidation("接种反应备注最多 255 字")
 	}
 
 	return s.vaccineRepo.UpdateVaccineAction(ctx, p.FamilyID, babyID, recordID, p.MemberID, in.Action, actualDate, schedDate, in.ClinicName, in.BatchNumber, in.ReactionNote, time.Now().UTC())

@@ -92,7 +92,7 @@ func (r *VaccineRepo) GetVaccineRecord(ctx context.Context, familyID, babyID, re
 		LEFT JOIN vaccine_catalog vc ON vc.id = vr.catalog_id
 		WHERE vr.id = $1 AND vr.family_id = $2 AND vr.baby_id = $3 AND vr.is_deleted = FALSE
 	`, recordID, familyID, babyID), now)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return rec, domain.ErrNotFound("疫苗记录不存在")
 	}
 	return rec, err
@@ -163,6 +163,9 @@ func (r *VaccineRepo) UpdateVaccineAction(
 			    updated_by_id = $8
 			WHERE id = $1 AND family_id = $2 AND baby_id = $3 AND is_deleted = FALSE
 		`, recordID, familyID, babyID, actualDate, clinicName, batchNumber, reactionNote, memberID)
+		if IsInvalidTextRep(err) {
+			return domain.VaccineRecord{}, domain.ErrNotFound("疫苗记录不存在")
+		}
 		if err != nil {
 			return domain.VaccineRecord{}, err
 		}
@@ -176,6 +179,9 @@ func (r *VaccineRepo) UpdateVaccineAction(
 			    updated_by_id = $6
 			WHERE id = $1 AND family_id = $2 AND baby_id = $3 AND is_deleted = FALSE
 		`, recordID, familyID, babyID, scheduledDate, clinicName, memberID)
+		if IsInvalidTextRep(err) {
+			return domain.VaccineRecord{}, domain.ErrNotFound("疫苗记录不存在")
+		}
 		if err != nil {
 			return domain.VaccineRecord{}, err
 		}
@@ -188,6 +194,9 @@ func (r *VaccineRepo) UpdateVaccineAction(
 			    updated_by_id = $4
 			WHERE id = $1 AND family_id = $2 AND baby_id = $3 AND is_deleted = FALSE
 		`, recordID, familyID, babyID, memberID)
+		if IsInvalidTextRep(err) {
+			return domain.VaccineRecord{}, domain.ErrNotFound("疫苗记录不存在")
+		}
 		if err != nil {
 			return domain.VaccineRecord{}, err
 		}
@@ -199,6 +208,9 @@ func (r *VaccineRepo) UpdateVaccineAction(
 			    updated_by_id = $4
 			WHERE id = $1 AND family_id = $2 AND baby_id = $3 AND is_deleted = FALSE
 		`, recordID, familyID, babyID, memberID)
+		if IsInvalidTextRep(err) {
+			return domain.VaccineRecord{}, domain.ErrNotFound("疫苗记录不存在")
+		}
 		if err != nil {
 			return domain.VaccineRecord{}, err
 		}
