@@ -1,0 +1,1051 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="theme-color" content="#E9895B" />
+<title>亲亲宝贝 · 管理后台</title>
+<link rel="stylesheet" href="/static/admin.css" />
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.8 12 3l9 7.8V21H3z"/><path d="M9.5 21v-6h5v6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5.2c0 4.4-3 7.6-7 9.8-4-2.2-7-5.4-7-9.8V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3 8.8 8.8 0 0 1-3.8-.9L3 20l1.2-5.2a8 8 0 0 1-1.2-4.3A8.4 8.4 0 0 1 11.5 2 8.4 8.4 0 0 1 21 9.5z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 21h14"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M21 3 10 14"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.8 20h18.4z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m6 6 1 15h10l1-15"/><path d="M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v7l-4-2v-5z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-trend-up" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol>
+  <symbol id="i-trend-down" viewBox="0 0 24 24"><path d="m3 7 6 6 4-4 8 8"/><path d="M15 17h6v-6"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></symbol>
+  <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/><path d="M4 11.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .6-8 6 6 0 0 0-11.5 1.4A3.4 3.4 0 0 0 7 18z"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.4-6 4.2 12 2.4-6h5"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 9V6h18v3a3 3 0 0 0 0 6v3H3v-3a3 3 0 0 0 0-6z"/><path d="M12 7v2M12 12v2M12 17v1"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 20c0-3.4 2.9-5.4 6.5-5.4s6.5 2 6.5 5.4"/><path d="M16 5.2A3.4 3.4 0 0 1 16 11"/><path d="M17.5 14.8c2.4.5 4 2.3 4 5.2"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="8" r="4"/><path d="m11 11 9 9"/><path d="m17 17 2-2M20 20l2-2"/></symbol>
+</svg>
+
+<!-- ============ 登录 ============ -->
+<div class="login-screen" id="loginScreen">
+  <section class="login-brand">
+    <div class="brand-top">
+      <span class="brand-mark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/><path d="M12 7c-1.2-1.8-3-2.4-5.2-1.8.8 2.2 2.6 3.3 5.2 1.8z" fill="#EDF2E5"/></svg>
+      </span>
+      <div class="brand-name"><strong>亲亲宝贝</strong><span>QINQIN BABY · OPERATIONS</span></div>
+      <span class="brand-badge">管理后台</span>
+    </div>
+    <div class="brand-art-wrap">
+      <svg class="brand-art" viewBox="0 0 560 440" role="img" aria-label="一位家长抱着宝宝，旁边有暖色太阳和叶子的插画">
+        <circle cx="290" cy="206" r="166" fill="#FBE8DD"/>
+        <circle cx="290" cy="206" r="132" fill="#FDF4E8"/>
+        <path d="M118 120a54 54 0 0 1 54-54" fill="none" stroke="#F6C667" stroke-width="14" stroke-linecap="round"/>
+        <circle cx="118" cy="120" r="7" fill="#F6C667"/>
+        <ellipse cx="286" cy="382" rx="182" ry="24" fill="#EADBCB" opacity=".55"/>
+        <path d="M166 372c0-92 44-146 124-146s124 54 124 146z" fill="#E9895B"/>
+        <path d="M196 372c0-70 36-116 94-116s94 46 94 116z" fill="#FBE8DD" opacity=".28"/>
+        <circle cx="290" cy="172" r="58" fill="#F2C3A2"/>
+        <path d="M232 166c2-42 26-66 58-66s56 24 58 66c-12-14-26-22-42-24-8 16-30 26-58 28z" fill="#5A4437"/>
+        <path d="M262 174q9 7 18 0" fill="none" stroke="#5A4437" stroke-width="4" stroke-linecap="round"/>
+        <path d="M300 174q9 7 18 0" fill="none" stroke="#5A4437" stroke-width="4" stroke-linecap="round"/>
+        <path d="M280 198q10 8 20 0" fill="none" stroke="#B85E33" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="252" cy="192" r="7" fill="#E9895B" opacity=".28"/>
+        <circle cx="328" cy="192" r="7" fill="#E9895B" opacity=".28"/>
+        <path d="M206 250c14 64 56 98 112 104" fill="none" stroke="#D97745" stroke-width="38" stroke-linecap="round"/>
+        <ellipse cx="314" cy="300" rx="86" ry="62" fill="#EDF2E5" transform="rotate(-10 314 300)"/>
+        <circle cx="356" cy="264" r="42" fill="#F6D2B6"/>
+        <path d="M322 252c6-22 22-32 40-28 14 3 24 14 28 28-10-7-20-9-30-8-10 1-24 4-38 8z" fill="#8A5A3B"/>
+        <path d="M340 266q6 4 12 0" fill="none" stroke="#5A4437" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M368 266q6 4 12 0" fill="none" stroke="#5A4437" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M352 284q8 6 16 0" fill="none" stroke="#B85E33" stroke-width="3.4" stroke-linecap="round"/>
+        <circle cx="386" cy="286" r="5" fill="#E9895B" opacity=".3"/>
+        <path d="M74 306c26-8 44-2 54 18-24 8-44 2-54-18z" fill="#9CB380"/>
+        <path d="M88 296c14-22 34-30 54-22-6 24-28 36-54 22z" fill="#B7C99F"/>
+        <path d="M80 306c16 4 34 10 48 20" fill="none" stroke="#5F7546" stroke-width="3" stroke-linecap="round"/>
+        <path d="M456 146l4 12 12 4-12 4-4 12-4-12-12-4 12-4z" fill="#F6C667"/>
+        <path d="M470 236l3 9 9 3-9 3-3 9-3-9-9-3 9-3z" fill="#E9895B" opacity=".8"/>
+        <circle cx="144" cy="220" r="5" fill="#E9895B" opacity=".6"/>
+        <circle cx="438" cy="330" r="6" fill="#9CB380" opacity=".7"/>
+      </svg>
+    </div>
+    <div class="brand-copy">
+      <span class="eyebrow">For every small beginning</span>
+      <h1>把每一次成长，<br>轻轻记下。</h1>
+      <p>家庭、记录、疫苗、基础设施与操作审计，在这里被认真照看。让每位管理伙伴都能快速找到需要回应的那个家庭。</p>
+      <div class="brand-points">
+        <span class="brand-point"><i class="p-dot"></i>Go 单体 + PostgreSQL 16.2</span>
+        <span class="brand-point"><i class="p-dot"></i>全链路操作审计留痕</span>
+        <span class="brand-point"><i class="p-dot"></i>支持 2FA 与双人运维审批</span>
+      </div>
+    </div>
+    <div class="brand-foot"><span>© 2026 亲亲宝贝</span><span>为每一个家庭，守住细小的成长</span></div>
+  </section>
+
+  <section class="login-panel">
+    <div class="login-card">
+      <div class="mobile-brand">
+        <span class="logo-mark" style="width:38px;height:38px">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/></svg>
+        </span>
+        <div class="logo-text"><strong>亲亲宝贝</strong><span>管理后台</span></div>
+      </div>
+      <span class="login-eyebrow">Operations Console</span>
+      <h2>欢迎回来</h2>
+      <p class="login-sub">登录后查看服务运行状态、家庭数据、处理反馈与维护疫苗库。</p>
+      <form class="login-form" id="loginForm" novalidate>
+        <div class="field">
+          <label class="field-label" for="loginEmail">管理员账号邮箱</label>
+          <div class="input-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>
+            <input class="input" id="loginEmail" type="email" autocomplete="username" placeholder="name@example.com" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="loginPassword">登录密码</label>
+          <div class="input-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+            <input class="input" id="loginPassword" type="password" autocomplete="current-password" placeholder="输入登录密码" />
+            <button class="trail-btn" type="button" id="togglePassword" aria-label="显示密码">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="loginCaptcha">图形验证码</label>
+          <div class="captcha-row">
+            <div class="input-wrap">
+              <input class="input" id="loginCaptcha" type="text" inputmode="text" autocomplete="off" maxlength="4" placeholder="输入右侧 4 位字符" />
+            </div>
+            <div class="captcha-box" id="captchaBox" aria-label="图形验证码"></div>
+            <button class="captcha-refresh" type="button" id="refreshCaptcha" aria-label="刷新验证码">
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field" id="totpField" hidden>
+          <label class="field-label" for="loginTotp">两步验证码（6 位 TOTP）</label>
+          <div class="input-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
+            <input class="input" id="loginTotp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="输入验证器 6 位数字" />
+          </div>
+        </div>
+        <div class="login-row">
+          <label class="checkbox"><input type="checkbox" id="rememberMe" /><span class="box"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span>记住邮箱</label>
+          <button class="login-link" type="button" id="forgotBtn">忘记密码？</button>
+        </div>
+        <div class="login-error" id="loginError" hidden></div>
+        <button class="btn btn-primary btn-lg" type="submit" id="loginBtn">登录后台</button>
+      </form>
+      <div class="login-foot">
+        <strong>仅限授权管理员使用。</strong>登录行为会写入操作日志；若账号已开启两步验证，请同时准备 6 位动态验证码。
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ============ 后台 ============ -->
+<div class="app-shell" id="appShell" hidden>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <span class="logo-mark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/><path d="M12 7c-1.2-1.8-3-2.4-5.2-1.8.8 2.2 2.6 3.3 5.2 1.8z" fill="#EDF2E5"/></svg>
+      </span>
+      <div class="logo-text"><strong>亲亲宝贝</strong><span>管理后台</span></div>
+    </div>
+    <nav class="sidebar-scroll" aria-label="主导航">
+      <div class="nav-group">
+        <button class="nav-group-label" type="button" data-group-toggle aria-expanded="true"><span>平台</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg></button>
+        <button class="nav-item is-active" data-view="dashboard">
+          <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg><span class="label">平台概览</span>
+        </button>
+        <button class="nav-item" data-view="services">
+          <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg><span class="label">服务状态</span>
+        </button>
+        <button class="nav-item" data-view="database">
+          <svg class="icon" aria-hidden="true"><use href="#i-database"></use></svg><span class="label">数据库</span>
+        </button>
+        <button class="nav-item" data-view="storage">
+          <svg class="icon" aria-hidden="true"><use href="#i-cloud"></use></svg><span class="label">对象存储</span>
+        </button>
+        <button class="nav-item" data-view="messaging">
+          <svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg><span class="label">邮件与短信</span>
+        </button>
+      </div>
+      <div class="nav-group">
+        <button class="nav-group-label" type="button" data-group-toggle aria-expanded="true"><span>用户与家庭</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg></button>
+        <button class="nav-item" data-view="families">
+          <svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg><span class="label">家庭管理</span>
+        </button>
+        <button class="nav-item" data-view="registration">
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg><span class="label">注册与准入</span>
+        </button>
+        <button class="nav-item" data-view="reginvites">
+          <svg class="icon" aria-hidden="true"><use href="#i-ticket"></use></svg><span class="label">注册邀请</span>
+          <span class="nav-count soft" id="navRegInviteCount">0</span>
+        </button>
+        <button class="nav-item" data-view="admins">
+          <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg><span class="label">管理员账号</span>
+        </button>
+      </div>
+      <div class="nav-group">
+        <button class="nav-group-label" type="button" data-group-toggle aria-expanded="true"><span>内容与运营</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg></button>
+        <button class="nav-item" data-view="vaccines">
+          <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><span class="label">疫苗库</span>
+        </button>
+        <button class="nav-item" data-view="feedback">
+          <svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span class="label">反馈处理</span>
+          <span class="nav-count" id="navFeedbackCount">0</span>
+        </button>
+        <button class="nav-item" data-view="invites">
+          <svg class="icon" aria-hidden="true"><use href="#i-link"></use></svg><span class="label">成员邀请</span>
+          <span class="nav-count soft" id="navInviteCount">0</span>
+        </button>
+      </div>
+      <div class="nav-group">
+        <button class="nav-group-label" type="button" data-group-toggle aria-expanded="true"><span>系统</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg></button>
+        <button class="nav-item" data-view="audit">
+          <svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg><span class="label">操作日志</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span class="label">系统设置</span>
+        </button>
+        <button class="nav-item" data-h5>
+          <svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span class="label">邀请落地页</span>
+        </button>
+      </div>
+    </nav>
+    <div class="sidebar-foot"><i class="status-dot"></i><span>系统运行正常 · v3.0 管理后台</span></div>
+  </aside>
+
+  <header class="topbar">
+    <button class="icon-btn hamburger" id="menuBtn" aria-label="打开导航">
+      <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+    </button>
+    <div class="crumb"><span>管理后台</span><span class="sep">/</span><strong id="crumbCurrent">平台概览</strong></div>
+    <div class="global-search" id="globalSearch">
+      <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+      <input id="globalSearchInput" type="search" placeholder="搜索家庭、反馈、疫苗…" autocomplete="off" aria-label="全局搜索" />
+      <kbd>⌘K</kbd>
+      <div class="search-pop" id="searchPop" hidden></div>
+    </div>
+    <div class="top-actions">
+      <button class="btn btn-ghost" id="h5PreviewBtn" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span>预览 H5</span>
+      </button>
+      <div class="pop-anchor">
+        <button class="icon-btn" id="notifBtn" type="button" aria-label="通知" aria-expanded="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg>
+          <span class="dot-badge" id="notifDot" hidden></span>
+        </button>
+        <div class="popover" id="notifPop" hidden>
+          <div class="pop-head"><strong>待办提醒</strong><button class="text-btn" type="button" id="refreshNotif">刷新</button></div>
+          <div id="notifList"></div>
+        </div>
+      </div>
+      <div class="pop-anchor">
+        <button class="user-chip" id="userBtn" type="button" aria-expanded="false">
+          <span class="avatar" id="topUserAvatar">管</span>
+          <span class="user-meta"><strong id="topUserName">管理员</strong><span id="topUserRole">平台管理员</span></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+        </button>
+        <div class="popover user-pop" id="userPop" hidden>
+          <div class="user-pop-head"><strong id="popUserName">管理员</strong><span id="popUserEmail">-</span></div>
+          <button class="menu-item" type="button" data-menu="settings">
+            <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>账号与设置
+          </button>
+          <button class="menu-item" type="button" data-menu="help">
+            <svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>系统说明
+          </button>
+          <div style="height:1px;background:var(--line);margin:4px 8px"></div>
+          <button class="menu-item danger" type="button" data-menu="logout">
+            <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>退出登录
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- 平台概览 -->
+    <section class="page-view" data-view="dashboard">
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title">
+            <h1>平台概览</h1>
+            <p id="dashSubtitle">实时业务指标与服务器健康状态一屏看完。</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" id="refreshDash">
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新数据
+            </button>
+            <button class="btn btn-primary" type="button" data-goto="audit">
+              <svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg>查看操作日志
+            </button>
+          </div>
+        </div>
+
+        <div class="health-strip" id="dashHealthStrip"></div>
+
+        <div class="kpi-grid">
+          <article class="card kpi">
+            <div class="kpi-label"><i class="k-dot"></i>家庭总数</div>
+            <div class="kpi-value" id="kpiFamilies">0<small>个</small></div>
+            <div class="kpi-foot"><span class="trend flat">实时</span><span>累计已注册家庭</span></div>
+            <svg class="kpi-spark" viewBox="0 0 76 30" aria-hidden="true"><polyline points="2,24 12,20 22,22 32,16 42,18 52,12 62,13 74,6" fill="none" stroke="#E9895B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </article>
+          <article class="card kpi">
+            <div class="kpi-label"><i class="k-dot"></i>活跃家庭（7 日）</div>
+            <div class="kpi-value" id="kpiActive">0<small>个</small></div>
+            <div class="kpi-foot"><span class="trend">7 日</span><span>近 7 天有活跃行为</span></div>
+            <svg class="kpi-spark" viewBox="0 0 76 30" aria-hidden="true"><polyline points="2,22 12,23 22,19 32,20 42,15 52,16 62,11 74,9" fill="none" stroke="#9CB380" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </article>
+          <article class="card kpi">
+            <div class="kpi-label"><i class="k-dot"></i>记录总数（今日）</div>
+            <div class="kpi-value" id="kpiRecords">0<small>条</small></div>
+            <div class="kpi-foot"><span class="trend">今日</span><span>喂养 / 尿布 / 睡眠 / 状况</span></div>
+            <svg class="kpi-spark" viewBox="0 0 76 30" aria-hidden="true"><polyline points="2,20 12,22 22,17 32,18 42,13 52,15 62,9 74,7" fill="none" stroke="#F6C667" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </article>
+          <article class="card kpi">
+            <div class="kpi-label"><i class="k-dot"></i>待处理反馈</div>
+            <div class="kpi-value" id="kpiPending">0<small>条</small></div>
+            <div class="kpi-foot"><span class="trend flat">工单</span><span>待处理与处理中</span></div>
+            <svg class="kpi-spark" viewBox="0 0 76 30" aria-hidden="true"><polyline points="2,14 12,15 22,13 32,16 42,14 52,15 62,12 74,14" fill="none" stroke="#A9C4D4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </article>
+        </div>
+
+        <div class="dash-grid">
+          <article class="card chart-card">
+            <div class="card-head">
+              <div><h2>每日记录量与日活家庭</h2><p>柱状表示每日护理记录数，折线表示当天活跃家庭数</p></div>
+              <div class="seg" id="rangeSeg" role="group" aria-label="图表时间范围">
+                <button type="button" class="is-active" data-range="7">近 7 天</button>
+                <button type="button" data-range="14">近 14 天</button>
+                <button type="button" data-range="30">近 30 天</button>
+              </div>
+            </div>
+            <div class="chart-legend">
+              <span class="legend-key"><i class="legend-swatch"></i>每日记录数</span>
+              <span class="legend-key"><i class="legend-swatch line"></i>日活家庭</span>
+            </div>
+            <div class="chart-host" id="lineChartHost"></div>
+          </article>
+
+          <article class="card chart-card">
+            <div class="card-head">
+              <div><h2>记录类型分布</h2><p>全库未删除记录占比 · 点击图例可筛选</p></div>
+            </div>
+            <div class="donut-wrap">
+              <div class="donut-hold">
+                <div id="donutHost"></div>
+                <div class="donut-center"><strong id="donutTotal">0</strong><span>累计记录</span></div>
+              </div>
+              <div class="donut-list" id="donutLegend"></div>
+            </div>
+          </article>
+        </div>
+
+        <div class="dash-bottom">
+          <article class="card">
+            <div class="card-head">
+              <div><h2>最近活跃家庭</h2><p>点击条目打开家庭详情抽屉</p></div>
+              <button class="text-btn" type="button" data-goto="families">查看全部<svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+            </div>
+            <div class="mini-list" id="recentFamilies"></div>
+          </article>
+          <article class="card">
+            <div class="card-head">
+              <div><h2>最新反馈</h2><p>点击条目打开反馈处理抽屉</p></div>
+              <button class="text-btn" type="button" data-goto="feedback">去处理<svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+            </div>
+            <div class="mini-list" id="recentFeedback"></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 服务状态 -->
+    <section class="page-view" data-view="services" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>服务状态与运维审批</h1><p>节点健康、版本基线、定时任务与双人运维审批流。敏感操作须复验密码并填写原因。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" id="refreshServices"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新状态</button>
+            <button class="btn btn-primary" type="button" data-action="request-restart"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>申请重启</button>
+          </div>
+        </div>
+        <div class="split-grid">
+          <article class="card config-card">
+            <div class="config-head">
+              <div><h2>服务节点与通道</h2><p>Go 单体服务 · 全量家庭共用</p></div>
+              <span class="badge badge-sage" id="serviceOverallBadge"><i class="dot"></i>运行中</span>
+            </div>
+            <div id="serviceList"></div>
+            <div class="note-strip is-warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div><strong>重启与备份下载均走申请审批制。</strong>提交申请后需由另一位平台超级管理员审批，禁止自批。</div></div>
+          </article>
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head"><div><h2>版本与发布</h2><p>当前服务运行时</p></div><span class="badge badge-blue">运行中</span></div>
+              <dl class="kv-grid" id="servicesVersionKV"></dl>
+              <div class="config-actions" style="margin-top:12px">
+                <button class="btn btn-ghost btn-sm" type="button" data-action="request-restart"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>申请重启</button>
+              </div>
+            </article>
+            <article class="card config-card">
+              <div class="config-head">
+                <div><h2>Redis 安全缓存清理</h2><p>清理限流与查询缓存，严禁删除登录吊销黑名单</p></div>
+                <button class="btn btn-ghost btn-sm" type="button" data-action="clear-cache">清理缓存</button>
+              </div>
+              <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><div>清理范围严格限定为限流与临时缓存键，<code>auth:member_ver:*</code> 与 <code>auth:admin_ver:*</code> 永不清除。</div></div>
+            </article>
+          </div>
+        </div>
+
+        <article class="card table-card" style="margin-top:16px">
+          <div class="card-head"><div><h2>定时任务</h2><p>服务端自动巡检与维护任务。</p></div></div>
+          <div class="table-wrap">
+            <table class="table cron-table">
+              <thead><tr><th>任务</th><th>频率</th><th>上次执行</th><th>下次执行</th><th>耗时</th><th>状态</th></tr></thead>
+              <tbody id="cronTbody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card table-card" style="margin-top:16px" id="opsRequestsCard">
+          <div class="card-head">
+            <div><h2>运维审批申请单</h2><p>服务重启、手动备份、备份下载与家庭导出申请，支持双人审批。</p></div>
+            <div class="pills" id="opsStatusPills">
+              <button class="pill is-active" type="button" data-ops-status="all">全部</button>
+              <button class="pill" type="button" data-ops-status="pending">待审批</button>
+              <button class="pill" type="button" data-ops-status="approved">已批准</button>
+              <button class="pill" type="button" data-ops-status="completed">已完成</button>
+              <button class="pill" type="button" data-ops-status="rejected">已驳回</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>类型</th><th>目标</th><th>申请原因</th><th>申请人</th><th>审批人</th><th>状态</th><th>提交时间</th><th></th></tr></thead>
+              <tbody id="opsTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="opsFoot"></span><div class="pager" id="opsPager"></div></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 数据库 -->
+    <section class="page-view" data-view="database" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>数据库</h1><p>PostgreSQL 16.2 连接信息、运行指标与备份。密钥永不回显，修改需二次认证与变更原因。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" data-action="test-db"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试连接</button>
+            <button class="btn btn-primary" type="button" data-action="edit-db"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>修改连接配置</button>
+          </div>
+        </div>
+        <div class="split-grid">
+          <article class="card config-card">
+            <div class="config-head">
+              <div><h2>连接配置</h2><p>PostgreSQL 16.2 主库</p></div>
+              <span class="badge badge-sage" id="dbStateBadge"><i class="dot"></i>连接正常</span>
+            </div>
+            <dl class="kv-grid" id="dbConfigKV"></dl>
+            <div class="note-strip is-warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div><strong>数据库类型由部署固定为 PostgreSQL 16.2，不支持在线切换。</strong>修改连接参数后会标记「待重启生效」。</div></div>
+          </article>
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head"><div><h2>运行指标</h2><p>PostgreSQL 实时探测</p></div><button class="text-btn" type="button" data-action="refresh-db">刷新</button></div>
+              <div class="stat-strip" style="grid-template-columns:1fr 1fr" id="dbMetricsGrid"></div>
+              <div class="meter" style="margin-top:12px"><i id="dbConnBar" style="width:10%"></i></div>
+              <div class="meter-line" id="dbMetricsMeter"></div>
+            </article>
+            <article class="card config-card">
+              <div class="config-head"><div><h2>手动备份申请</h2><p>提交后由平台超管审批执行</p></div><span class="badge badge-sage"><i class="dot"></i>受控流程</span></div>
+              <div class="config-actions">
+                <button class="btn btn-ghost btn-sm" type="button" data-action="backup-db"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>申请手动备份</button>
+              </div>
+            </article>
+          </div>
+        </div>
+        <article class="card table-card" style="margin-top:16px">
+          <div class="card-head"><div><h2>备份记录</h2><p>申请下载备份需复验密码与原因并走审批流。</p></div></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>备份时间</th><th>类型</th><th>大小</th><th>耗时</th><th>状态</th><th></th></tr></thead>
+              <tbody id="backupTbody"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 对象存储 -->
+    <section class="page-view" data-view="storage" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>对象存储</h1><p>宝宝头像与反馈截图存储配置、聚合统计与孤儿文件治理。不提供文件内容预览。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" data-action="test-storage"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试读写</button>
+            <button class="btn btn-primary" type="button" data-action="edit-storage"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>修改存储配置</button>
+          </div>
+        </div>
+        <div class="split-grid">
+          <article class="card config-card">
+            <div class="config-head">
+              <div><h2>存储配置</h2><p>S3 兼容 / MinIO</p></div>
+              <span class="badge badge-sage" id="storageStateBadge"><i class="dot"></i>读写正常</span>
+            </div>
+            <dl class="kv-grid" id="storageConfigKV"></dl>
+            <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>为严格保护儿童隐私，后台只做聚合统计与孤儿清理，不提供图片文件预览。</div></div>
+          </article>
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head"><div><h2>容量与文件</h2><p>聚合元数据统计</p></div><button class="text-btn" type="button" data-action="refresh-storage">刷新</button></div>
+              <div class="stat-strip" style="grid-template-columns:1fr 1fr" id="storageMetricsGrid"></div>
+              <div class="meter" style="margin-top:12px"><i id="storageUsageBar" style="width:5%"></i></div>
+              <div class="meter-line" id="storageMetricsMeter"></div>
+            </article>
+            <article class="card config-card">
+              <div class="config-head"><div><h2>孤儿文件治理</h2><p>数据库无引用的对象清单</p></div><span class="badge badge-amber" id="orphanBadge"><i class="dot"></i>0 个</span></div>
+              <div class="note-strip is-warn" style="margin-top:6px"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div id="orphanNote">正在检测孤儿对象…</div></div>
+              <div class="config-actions" style="margin-top:12px">
+                <button class="btn btn-ghost btn-sm" type="button" data-action="clean-orphans"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>查看与清理孤儿文件</button>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 邮件与短信 -->
+    <section class="page-view" data-view="messaging" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>邮件与短信</h1><p>密码重置、注册邀请与验证码通道状态。密钥不回显，发送日志仅展示脱敏接收方。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" id="testMessaging"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>测试发送</button>
+          </div>
+        </div>
+        <div class="note-strip" style="margin:0 0 16px">
+          <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+          <div>注册验证开关默认关闭，测试环境无需真实 SMTP/SMS 通道即可走通建家流程。</div>
+          <button class="text-btn" type="button" data-goto="registration">去准入设置</button>
+        </div>
+        <div class="split-grid">
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head"><div><h2>邮件通道</h2><p>SMTP · 密码重置与邀请邮件</p></div><span class="badge badge-muted" id="msgSmtpBadge">检测中</span></div>
+              <dl class="kv-grid" id="msgSmtpKV"></dl>
+              <div class="config-actions" style="margin-top:12px">
+                <button class="btn btn-ghost btn-sm" type="button" data-action="test-email"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>测试邮件</button>
+              </div>
+            </article>
+            <article class="card config-card">
+              <div class="config-head"><div><h2>短信通道</h2><p>验证码兜底</p></div><span class="badge badge-muted" id="msgSmsBadge">检测中</span></div>
+              <dl class="kv-grid" id="msgSmsKV"></dl>
+            </article>
+          </div>
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head"><div><h2>24 小时发送统计</h2><p>脱敏记录聚合</p></div></div>
+              <div class="stat-strip" style="grid-template-columns:1fr 1fr" id="msgStatsGrid"></div>
+              <div class="meter sage" style="margin-top:12px"><i id="msgDeliveryBar" style="width:100%"></i></div>
+              <div class="meter-line" id="msgStatsMeter"></div>
+            </article>
+            <article class="card config-card">
+              <div class="config-head"><div><h2>消息模板</h2><p>内置系统模板</p></div></div>
+              <div class="mini-log">
+                <div class="mini-log-row"><span class="ml-dot"></span><span class="ml-main"><strong>密码重置链接</strong><span>24h 一次性链接</span></span><span class="badge badge-sage">已启用</span></div>
+                <div class="mini-log-row"><span class="ml-dot"></span><span class="ml-main"><strong>注册邀请</strong><span>8 位口令与落地页链接</span></span><span class="badge badge-sage">已启用</span></div>
+                <div class="mini-log-row"><span class="ml-dot"></span><span class="ml-main"><strong>家庭成员邀请</strong><span>72h 一次性登录链接</span></span><span class="badge badge-sage">已启用</span></div>
+                <div class="mini-log-row"><span class="ml-dot"></span><span class="ml-main"><strong>验证码通知</strong><span>注册验证码</span></span><span class="badge badge-sage">已启用</span></div>
+              </div>
+            </article>
+          </div>
+        </div>
+        <article class="card table-card" style="margin-top:16px">
+          <div class="card-head"><div><h2>最近发送日志</h2><p>脱敏展示接收方、模板与延迟，不存储正文、验证码或一次性链接。</p></div></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>时间</th><th>类型</th><th>收件人</th><th>模板</th><th>状态</th><th>耗时</th></tr></thead>
+              <tbody id="msgLogTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="msgLogFoot"></span><div class="pager" id="msgLogPager"></div></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 家庭管理 -->
+    <section class="page-view" data-view="families" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>家庭管理</h1><p>查看家庭状态、宝宝档案、成员与 7 日统计，处理停用恢复、数据导出与超级管理员密码救援。</p></div>
+        </div>
+        <article class="card table-card">
+          <div class="toolbar">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input class="input" id="familySearch" type="search" placeholder="搜索家庭名称、6 位 ID 或宝宝小名" autocomplete="off" aria-label="搜索家庭" />
+            </div>
+            <div class="pills" id="familyPills" role="group" aria-label="家庭状态筛选">
+              <button class="pill is-active" type="button" data-status="all">全部</button>
+              <button class="pill" type="button" data-status="active">正常</button>
+              <button class="pill" type="button" data-status="attention">待关注</button>
+              <button class="pill" type="button" data-status="disabled">已停用</button>
+            </div>
+            <span class="toolbar-note" id="familyCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>家庭</th><th>宝宝月龄</th><th>成员</th><th>累计记录</th><th>状态</th><th>注册时间</th><th>最近活跃</th><th></th></tr></thead>
+              <tbody id="familyTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="familyFoot"></span><div class="pager" id="familyPager"></div></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 注册与准入 -->
+    <section class="page-view" data-view="registration" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>注册与准入</h1><p>控制新家庭能否自助注册，以及邮箱/短信验证开关。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" id="saveRegistration"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>保存准入设置</button>
+          </div>
+        </div>
+        <div class="split-grid">
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head">
+                <div><h2>开放注册</h2><p>只影响「新建家庭」，不影响现有家庭邀请成员。</p></div>
+                <span class="badge badge-sage" id="regBadge"><i class="dot"></i>加载中</span>
+              </div>
+              <div class="reg-switch-card">
+                <div class="reg-state">
+                  <label class="switch switch-lg">
+                    <input type="checkbox" id="regOpenSwitch" aria-label="开放注册" />
+                    <span class="track"></span>
+                  </label>
+                  <div class="reg-copy">
+                    <strong id="regStateLabel">当前开放自助注册</strong>
+                    <span id="regStateDesc">家长可在 App 登录页自助创建新家庭并成为家庭超级管理员。</span>
+                  </div>
+                </div>
+              </div>
+              <div class="note-strip is-warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div>切换后立即生效并写入审计日志。</div></div>
+            </article>
+
+            <article class="card config-card">
+              <div class="config-head"><div><h2>关闭注册时的家长端表现</h2><p>这段文案将显示在 App 登录页提示区域（最多 40 字）。</p></div></div>
+              <div class="field">
+                <label class="field-label" for="regClosedTip">提示文案</label>
+                <input class="input" id="regClosedTip" maxlength="40" />
+              </div>
+              <div class="setting-row" style="margin-top:6px">
+                <div class="setting-copy"><strong>已发出的注册邀请继续有效</strong><span>关闭注册后，未用尽且未过期的邀请仍可兑换</span></div>
+                <label class="switch"><input type="checkbox" id="regKeepIssued" /><span class="track"></span></label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><strong>保留「使用邀请链接加入」入口</strong><span>家长被邀请后仍可从登录页加入现有家庭</span></div>
+                <label class="switch"><input type="checkbox" id="regKeepJoin" /><span class="track"></span></label>
+              </div>
+              <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><div><strong>家长端预览：</strong><span id="regTipPreview">-</span></div></div>
+            </article>
+          </div>
+
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head"><div><h2>准入验证策略</h2><p>注册与登录的基础防护</p></div><span class="badge badge-amber" id="regVerifyBadge"><i class="dot"></i>测试模式</span></div>
+              <div class="setting-row">
+                <div class="setting-copy"><strong>邮箱验证</strong><span>注册时要求校验邮箱验证码；关闭则仅校验邮箱格式</span></div>
+                <label class="switch"><input type="checkbox" id="regEmailVerify" /><span class="track"></span></label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><strong>短信验证</strong><span>注册时要求校验短信验证码；关闭则暂不要求手机验证</span></div>
+                <label class="switch"><input type="checkbox" id="regSmsVerify" /><span class="track"></span></label>
+              </div>
+              <div class="note-strip" id="regVerifyNote" style="margin-top:10px"></div>
+              <div class="setting-row">
+                <div class="setting-copy"><strong>注册频率限制</strong><span>同一 IP 24 小时最多 3 次</span></div>
+                <span class="badge badge-muted">固定策略</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy"><strong>注册后默认角色</strong><span>新家庭创建者自动成为家庭超级管理员</span></div>
+                <span class="badge badge-coral">家庭超管</span>
+              </div>
+            </article>
+
+            <article class="card config-card">
+              <div class="config-head"><div><h2>最近准入变更</h2><p>来自审计日志</p></div></div>
+              <div class="mini-log" id="regLogList"></div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 注册邀请 -->
+    <section class="page-view" data-view="reginvites" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>注册邀请</h1><p>面向新家庭的注册链接与 8 位口令，可设有效期与生效次数。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" id="createRegInvite"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>生成注册邀请</button>
+          </div>
+        </div>
+        <div class="stat-strip">
+          <div class="stat-mini"><strong id="regInviteUsable">0</strong><span>可用邀请</span></div>
+          <div class="stat-mini"><strong id="regInviteRedeemed">0</strong><span>已创建家庭</span></div>
+          <div class="stat-mini"><strong id="regInviteRemain">0</strong><span>剩余可用次数</span></div>
+          <div class="stat-mini"><strong id="regInviteExpiring">0</strong><span>24h 内到期</span></div>
+        </div>
+        <article class="card table-card" style="margin-top:16px">
+          <div class="toolbar">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input class="input" id="regInviteSearch" type="search" placeholder="搜索编号、口令或备注" autocomplete="off" aria-label="搜索注册邀请" />
+            </div>
+            <div class="pills" id="regInvitePills" role="group" aria-label="注册邀请状态筛选">
+              <button class="pill is-active" type="button" data-status="all">全部</button>
+              <button class="pill" type="button" data-status="active">可用</button>
+              <button class="pill" type="button" data-status="exhausted">已用尽</button>
+              <button class="pill" type="button" data-status="expired">已过期</button>
+              <button class="pill" type="button" data-status="revoked">已撤销</button>
+            </div>
+            <span class="toolbar-note" id="regInviteCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>邀请链接 / 口令</th><th>有效期</th><th>剩余次数</th><th>已创建家庭</th><th>创建人</th><th>状态</th><th></th></tr></thead>
+              <tbody id="regInviteTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="regInviteFoot"></span><div class="pager" id="regInvitePager"></div></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 管理员账号 -->
+    <section class="page-view" data-view="admins" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>管理员账号</h1><p>平台员工账号、角色与两步验证治理。仅平台超级管理员可增改账号。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" id="addAdmin"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新增管理员</button>
+          </div>
+        </div>
+        <article class="card table-card">
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>管理员</th><th>角色</th><th>两步验证</th><th>最近登录</th><th>状态</th><th></th></tr></thead>
+              <tbody id="adminTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="adminFoot"></span><span class="cell-muted" id="currentAdminFoot"></span></div>
+        </article>
+        <div class="split-grid" style="margin-top:16px">
+          <article class="card config-card">
+            <div class="config-head"><div><h2>平台角色权限</h2><p>严格执行 API-SPEC §5.2 RBAC 守卫。</p></div></div>
+            <div class="table-wrap">
+              <table class="perm-table">
+                <thead><tr><th>能力</th><th>平台超管</th><th>运维</th><th>客服</th></tr></thead>
+                <tbody>
+                  <tr><td>家庭与成员查看</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td></tr>
+                  <tr><td>重置家庭超管密码</td><td class="perm-yes">✓</td><td class="perm-no">—</td><td class="perm-yes">✓</td></tr>
+                  <tr><td>停用 / 恢复家庭</td><td class="perm-yes">✓</td><td class="perm-no">—</td><td class="perm-yes">✓</td></tr>
+                  <tr><td>注册开关与注册邀请</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td></tr>
+                  <tr><td>数据库 / 存储配置</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-no">—</td></tr>
+                  <tr><td>服务重启与缓存清理</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-no">—</td></tr>
+                  <tr><td>管理员账号与角色</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td><td class="perm-no">—</td></tr>
+                  <tr><td>操作日志导出</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+          <article class="card config-card">
+            <div class="config-head"><div><h2>用户套餐与角色</h2><p>V1.0 预留区，当前所有家庭均按免费用户处理。</p></div><span class="tag-soon">后期规划</span></div>
+            <div class="pkg-chips">
+              <span class="pkg-chip is-on">免费用户 · 当前全部家庭</span>
+              <span class="pkg-chip">付费用户</span>
+              <span class="pkg-chip">家庭版</span>
+            </div>
+            <div class="soon-row">
+              <div class="soon-main"><strong>套餐权益与配额</strong><span>记录条数、导出次数、成员上限、存储空间</span></div>
+              <span class="tag-soon">预留</span>
+            </div>
+            <div class="soon-row">
+              <div class="soon-main"><strong>订阅与账单</strong><span>支付渠道、续费、退款与发票</span></div>
+              <span class="tag-soon">预留</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 疫苗库 -->
+    <section class="page-view" data-view="vaccines" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>疫苗库维护</h1><p>维护 0–6 岁标准疫苗目录，调整启停状态与推荐接种月龄。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" id="importVaccines"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>批量导入</button>
+            <button class="btn btn-primary" type="button" id="addVaccine"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新增疫苗</button>
+          </div>
+        </div>
+        <div class="vax-strip">
+          <div class="card vax-stat"><span class="v-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span><div><strong id="vaxTotal">0</strong><span>目录总条目</span></div></div>
+          <div class="card vax-stat"><span class="v-icon"><svg class="icon" aria-hidden="true"><use href="#i-check-circle"></use></svg></span><div><strong id="vaxEnabled">0</strong><span>当前页启用</span></div></div>
+          <div class="card vax-stat"><span class="v-icon"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg></span><div><strong id="vaxSelf">0</strong><span>当前页二类自费</span></div></div>
+        </div>
+        <article class="card table-card">
+          <div class="toolbar">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input class="input" id="vaccineSearch" type="search" placeholder="搜索疫苗名称、编码或月龄" autocomplete="off" aria-label="搜索疫苗" />
+            </div>
+            <div class="pills" id="vaccinePills" role="group" aria-label="疫苗类别筛选">
+              <button class="pill is-active" type="button" data-category="all">全部</button>
+              <button class="pill" type="button" data-category="free">免费 · 一类</button>
+              <button class="pill" type="button" data-category="paid">自费 · 二类</button>
+            </div>
+            <select class="select" id="vaccineStatus" aria-label="启用状态筛选">
+              <option value="all">全部状态</option>
+              <option value="enabled">启用</option>
+              <option value="disabled">停用</option>
+            </select>
+            <span class="toolbar-note" id="vaccineCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>疫苗名称</th><th>类别</th><th>总针次</th><th>推荐月龄</th><th>适用人群</th><th>启用</th><th></th></tr></thead>
+              <tbody id="vaccineTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="vaccineFoot"></span><div class="pager" id="vaccinePager"></div></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 反馈处理 -->
+    <section class="page-view" data-view="feedback" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>反馈处理</h1><p>来自家庭的真实声音。点击行可回复、备注或更新工单状态。</p></div>
+        </div>
+        <article class="card table-card">
+          <div class="toolbar">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input class="input" id="feedbackSearch" type="search" placeholder="搜索工单号、家庭或反馈内容" autocomplete="off" aria-label="搜索反馈" />
+            </div>
+            <div class="pills" id="feedbackPills" role="group" aria-label="反馈状态筛选">
+              <button class="pill is-active" type="button" data-status="all">全部<span class="pill-num" id="fbAllNum">0</span></button>
+              <button class="pill" type="button" data-status="pending">待处理<span class="pill-num" id="fbPendingNum">0</span></button>
+              <button class="pill" type="button" data-status="in_progress">处理中<span class="pill-num" id="fbDoingNum">0</span></button>
+              <button class="pill" type="button" data-status="resolved">已解决<span class="pill-num" id="fbDoneNum">0</span></button>
+            </div>
+            <span class="toolbar-note" id="feedbackCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>用户</th><th>家庭</th><th>类型</th><th>内容摘要</th><th>提交时间</th><th>状态</th><th></th></tr></thead>
+              <tbody id="feedbackTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="feedbackFoot"></span><div class="pager" id="feedbackPager"></div></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 成员邀请 -->
+    <section class="page-view" data-view="invites" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>成员邀请监控</h1><p>家庭内成员一次性邀请 Token 监控（Token 明文永不落库回显）。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" id="openH5FromInvites"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg>预览邀请页</button>
+          </div>
+        </div>
+        <article class="card table-card">
+          <div class="toolbar">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input class="input" id="inviteSearch" type="search" placeholder="搜索家庭、成员或 Token 预览" autocomplete="off" aria-label="搜索邀请" />
+            </div>
+            <div class="pills" id="invitePills" role="group" aria-label="邀请状态筛选">
+              <button class="pill is-active" type="button" data-status="all">全部</button>
+              <button class="pill" type="button" data-status="unused">未使用</button>
+              <button class="pill" type="button" data-status="used">已使用</button>
+              <button class="pill" type="button" data-status="expired">已过期</button>
+              <button class="pill" type="button" data-status="revoked">已撤销</button>
+            </div>
+            <span class="toolbar-note" id="inviteCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>邀请 Token 预览</th><th>所属家庭</th><th>受邀成员</th><th>生成时间</th><th>过期时间</th><th>状态</th><th></th></tr></thead>
+              <tbody id="inviteTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="inviteFoot"></span><div class="pager" id="invitePager"></div></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 系统设置 -->
+    <section class="page-view" data-view="settings" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>系统设置</h1><p>账号安全（2FA 两步验证）、通知偏好与数据保留策略。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" id="saveSettings"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>保存设置</button>
+          </div>
+        </div>
+        <div class="settings-grid">
+          <article class="card settings-card" id="settingsAccountCard"></article>
+          <article class="card settings-card" id="settings2FACard"></article>
+
+          <article class="card settings-card">
+            <h2>通知设置</h2>
+            <p class="settings-desc">选择需要提醒的管理事件。</p>
+            <div class="setting-row">
+              <div class="setting-copy"><strong>新反馈提醒</strong><span>有家庭提交新反馈时提示待办</span></div>
+              <label class="switch"><input type="checkbox" id="notifyFeedback" /><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy"><strong>邀请即将过期</strong><span>注册邀请 24 小时内到期提醒</span></div>
+              <label class="switch"><input type="checkbox" id="notifyInvite" /><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy"><strong>家庭状态变化</strong><span>家庭被停用或恢复时提醒</span></div>
+              <label class="switch"><input type="checkbox" id="notifyFamily" /><span class="track"></span></label>
+            </div>
+          </article>
+
+          <article class="card settings-card">
+            <h2>数据保留策略</h2>
+            <p class="settings-desc">停用家庭的历史数据保留时长。</p>
+            <div class="setting-row" style="border-bottom:0;padding-bottom:0">
+              <div class="setting-copy"><strong>保留时长</strong><span>仅影响已停用家庭，正常家庭不受影响</span></div>
+              <select class="select" id="retentionSelect">
+                <option value="90">90 天</option>
+                <option value="180">180 天</option>
+                <option value="365">365 天</option>
+              </select>
+            </div>
+            <div class="retention-note" id="retentionNote"></div>
+          </article>
+        </div>
+
+        <article class="card config-card" style="margin-top:16px">
+          <div class="config-head">
+            <div><h2>操作审计摘要</h2><p>append-only 防篡改操作日志保留 180 天，支持按模块与风险等级检索导出。</p></div>
+            <button class="btn btn-ghost btn-sm" type="button" data-goto="audit"><svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg>打开操作日志</button>
+          </div>
+          <div class="stat-strip">
+            <div class="stat-mini"><strong id="settingsLogTotal">0</strong><span>近期审计条数</span></div>
+            <div class="stat-mini"><strong id="settingsHighRiskTotal">0</strong><span>高风险记录</span></div>
+            <div class="stat-mini"><strong>append-only</strong><span>数据库防篡改</span></div>
+            <div class="stat-mini"><strong>180 天</strong><span>日志保留</span></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 操作日志 -->
+    <section class="page-view" data-view="audit" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>操作日志</h1><p>平台操作全量 append-only 留痕，敏感操作单独标记风险等级。日志保留 180 天。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" id="exportAudit"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>导出日志 CSV</button>
+          </div>
+        </div>
+        <article class="card table-card">
+          <div class="toolbar">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input class="input" id="auditSearch" type="search" placeholder="搜索操作人、对象、动作或 IP" autocomplete="off" aria-label="搜索操作日志" />
+            </div>
+            <div class="pills" id="auditPills" role="group" aria-label="模块筛选">
+              <button class="pill is-active" type="button" data-module="all">全部</button>
+              <button class="pill" type="button" data-module="account">账号</button>
+              <button class="pill" type="button" data-module="family">家庭</button>
+              <button class="pill" type="button" data-module="invite">邀请</button>
+              <button class="pill" type="button" data-module="config">配置</button>
+              <button class="pill" type="button" data-module="content">内容</button>
+            </div>
+            <select class="select" id="auditRisk" aria-label="风险筛选">
+              <option value="all">全部风险</option>
+              <option value="high">高风险</option>
+              <option value="medium">中风险</option>
+              <option value="low">常规</option>
+            </select>
+            <span class="toolbar-note" id="auditCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>时间</th><th>操作人</th><th>模块</th><th>对象</th><th>动作</th><th>风险</th><th>IP</th></tr></thead>
+              <tbody id="auditTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="auditFoot"></span><div class="pager" id="auditPager"></div></div>
+        </article>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 详情抽屉 -->
+<div class="drawer-layer" id="drawerLayer" hidden>
+  <div class="drawer-scrim" id="drawerScrim"></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="详情"></aside>
+</div>
+
+<!-- 弹窗 -->
+<dialog class="modal" id="modal" aria-label="对话框"></dialog>
+
+<!-- 轻提示 -->
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="/static/admin.js"></script>
+</body>
+</html>

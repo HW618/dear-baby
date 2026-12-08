@@ -1,0 +1,2628 @@
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'db_admin_auth';
+  const REMEMBER_EMAIL_KEY = 'db_admin_remember_email';
+  const VIEW_TITLES = {
+    dashboard: '平台概览',
+    services: '服务状态',
+    database: '数据库',
+    storage: '对象存储',
+    messaging: '邮件与短信',
+    families: '家庭管理',
+    registration: '注册与准入',
+    reginvites: '注册邀请',
+    admins: '管理员账号',
+    vaccines: '疫苗库维护',
+    feedback: '反馈处理',
+    invites: '成员邀请',
+    audit: '操作日志',
+    settings: '系统设置',
+  };
+
+  const ROLE_LABELS = {
+    platform_super: '平台超级管理员',
+    ops: '平台运维',
+    support: '平台客服',
+  };
+
+  const CATEGORY_LABELS = {
+    feeding: '喂养',
+    diaper: '尿布',
+    sleep: '睡眠',
+    status_note: '日常状况',
+  };
+
+  const CATEGORY_COLORS = {
+    feeding: '#E9895B',
+    diaper: '#A9C4D4',
+    sleep: '#9CB380',
+    status_note: '#F6C667',
+  };
+
+  const FB_CATEGORY_LABELS = {
+    record_bug: '记录异常',
+    feature_request: '功能建议',
+    usage_question: '使用咨询',
+    vaccine_reminder: '疫苗提醒',
+    data_export: '数据导出',
+    account_issue: '账号问题',
+    other: '其他',
+  };
+
+  const MODULE_LABELS = {
+    account: '账号',
+    family: '家庭',
+    invite: '邀请',
+    config: '配置',
+    content: '内容',
+  };
+
+  const OPS_TYPE_LABELS = {
+    service_restart: '服务重启',
+    backup_download: '备份下载',
+    family_export: '家庭导出',
+    manual_backup: '手动备份',
+  };
+
+  const RESET_REASONS = {
+    forgot_password: '用户忘记密码',
+    phone_or_email_changed: '更换手机号/邮箱',
+    suspected_compromise: '账号疑似被盗',
+    other: '其他原因',
+  };
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  function esc(v) {
+    if (v === null || v === undefined) return '';
+    return String(v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function icon(name, cls = '') {
+    return `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+  }
+
+  function fmtDateTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function fmtBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  const state = {
+    auth: null,
+    captchaId: '',
+    currentView: 'dashboard',
+    dashRange: 7,
+    dashData: null,
+    donutOff: new Set(),
+    servicesData: null,
+    opsFilter: { status: 'all', page: 1, pageSize: 10 },
+    opsData: null,
+    dbData: null,
+    storageData: null,
+    msgData: { page: 1, pageSize: 15, data: null },
+    familyFilter: { q: '', status: 'all', page: 1, pageSize: 12 },
+    familiesData: null,
+    regPolicy: null,
+    regInviteFilter: { q: '', status: 'all', page: 1, pageSize: 12 },
+    regInvitesData: null,
+    adminsData: [],
+    vaccineFilter: { q: '', category: 'all', enabled: 'all', page: 1, pageSize: 15 },
+    vaccinesData: null,
+    feedbackFilter: { q: '', status: 'all', page: 1, pageSize: 12 },
+    feedbackData: null,
+    inviteFilter: { q: '', status: 'all', page: 1, pageSize: 12 },
+    invitesData: null,
+    auditFilter: { q: '', module: 'all', risk: 'all', page: 1, pageSize: 20 },
+    auditData: null,
+    settingsData: null,
+    twoFAStatus: { enabled: false, forced: false },
+    activeDrawer: null,
+    toastTimer: null,
+  };
+
+  /* ============ Toast & Dialog & Drawer ============ */
+  function showToast(msg, tone = 'ok') {
+    const el = $('#toast');
+    if (!el) return;
+    el.innerHTML = icon(tone === 'ok' ? 'check-circle' : 'alert', tone === 'ok' ? '' : 'alert') + `<span>${esc(msg)}</span>`;
+    el.classList.add('is-on');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => el.classList.remove('is-on'), 2800);
+  }
+
+  function copyText(text, msg = '已复制到剪贴板') {
+    const done = () => showToast(msg);
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+
+  function fallbackCopy(text, done) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+    } catch (_) {}
+    document.body.removeChild(ta);
+    done();
+  }
+
+  function openModal(title, subtitle, bodyHTML, footHTML, opts = {}) {
+    const dlg = $('#modal');
+    dlg.className = 'modal' + (opts.wide ? ' modal-wide' : '') + (opts.h5 ? ' modal-h5' : '');
+    dlg.innerHTML =
+      `<div class="modal-head">` +
+      `<div class="modal-title"><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>` +
+      `<button class="modal-close" type="button" data-modal-close aria-label="关闭">${icon('close')}</button>` +
+      `</div>` +
+      `<div class="modal-body">${bodyHTML}</div>` +
+      (footHTML ? `<div class="modal-foot">${footHTML}</div>` : '');
+    dlg.querySelectorAll('[data-modal-close]').forEach((btn) => btn.addEventListener('click', closeModal));
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function closeModal() {
+    const dlg = $('#modal');
+    if (dlg && dlg.open) dlg.close();
+  }
+
+  function openDrawer(html) {
+    const layer = $('#drawerLayer');
+    const drawer = $('#drawer');
+    drawer.innerHTML = html;
+    layer.hidden = false;
+    requestAnimationFrame(() => layer.classList.add('is-open'));
+    drawer.querySelectorAll('[data-drawer-close]').forEach((btn) => btn.addEventListener('click', closeDrawer));
+  }
+
+  function closeDrawer() {
+    const layer = $('#drawerLayer');
+    if (!layer || layer.hidden) return;
+    layer.classList.remove('is-open');
+    state.activeDrawer = null;
+    setTimeout(() => {
+      if (!layer.classList.contains('is-open')) layer.hidden = true;
+    }, 220);
+  }
+
+  /* ============ HTTP & Auth ============ */
+  function saveAuth(auth) {
+    state.auth = auth;
+    try {
+      if (auth) localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
+      else localStorage.removeItem(STORAGE_KEY);
+    } catch (_) {}
+  }
+
+  function loadStoredAuth() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.tokens && parsed.tokens.access_token && parsed.admin) {
+          state.auth = parsed;
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  let refreshPromise = null;
+  async function refreshTokens() {
+    if (!state.auth || !state.auth.tokens || !state.auth.tokens.refresh_token) return false;
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      try {
+        const res = await fetch('/api/v1/admin/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: state.auth.tokens.refresh_token }),
+        });
+        if (!res.ok) return false;
+        const tokens = await res.json();
+        state.auth.tokens = tokens;
+        saveAuth(state.auth);
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+    return refreshPromise;
+  }
+
+  async function apiFetch(path, opts = {}, retry = true) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (state.auth && state.auth.tokens && state.auth.tokens.access_token) {
+      headers.Authorization = 'Bearer ' + state.auth.tokens.access_token;
+    }
+    let body = opts.body;
+    if (body && !(body instanceof FormData) && typeof body === 'object') {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(body);
+    }
+    const res = await fetch(path, { method: opts.method || 'GET', headers, body });
+    if (res.status === 401 && retry && !path.startsWith('/api/v1/admin/auth/login') && !path.startsWith('/api/v1/admin/auth/refresh')) {
+      const ok = await refreshTokens();
+      if (ok) return apiFetch(path, opts, false);
+      forceLogout('登录凭证已过期，请重新登录');
+      throw new Error('登录已过期');
+    }
+    if (opts.raw) {
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
+        throw new Error(err.message || `请求失败 (${res.status})`);
+      }
+      return res;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.message || `请求失败 (${res.status})`);
+      err.code = data.code;
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function forceLogout(msg) {
+    saveAuth(null);
+    $('#appShell').hidden = true;
+    $('#loginScreen').hidden = false;
+    closeDrawer();
+    closeModal();
+    loadCaptcha();
+    if (msg) showToast(msg, 'warn');
+  }
+
+  function hasRole(...roles) {
+    return state.auth && state.auth.admin && roles.includes(state.auth.admin.role);
+  }
+
+  function badgeHTML(kind, label) {
+    return `<span class="badge badge-${kind}"><i class="dot"></i>${esc(label)}</span>`;
+  }
+
+  function statusBadge(st) {
+    const map = {
+      active: ['sage', '正常'],
+      attention: ['amber', '待关注'],
+      disabled: ['danger', '已停用'],
+      pending: ['coral', '待处理'],
+      in_progress: ['amber', '处理中'],
+      resolved: ['sage', '已解决'],
+      unused: ['sage', '未使用'],
+      used: ['muted', '已使用'],
+      expired: ['amber', '已过期'],
+      revoked: ['danger', '已撤销'],
+      exhausted: ['muted', '已用尽'],
+      approved: ['blue', '已批准'],
+      rejected: ['danger', '已驳回'],
+      completed: ['sage', '已完成'],
+      healthy: ['sage', '正常'],
+      warning: ['amber', '注意'],
+      down: ['danger', '异常'],
+      ok: ['sage', '正常'],
+      failed: ['danger', '失败'],
+      delivered: ['sage', '已送达'],
+      queued: ['amber', '排队中'],
+    };
+    const [tone, txt] = map[st] || ['muted', st || '—'];
+    return badgeHTML(tone, txt);
+  }
+
+  function pagerHTML(current, total, pageSize) {
+    const pages = Math.max(1, Math.ceil((total || 0) / pageSize));
+    let html = `<button type="button" data-page="${Math.max(1, current - 1)}" ${current <= 1 ? 'disabled' : ''} aria-label="上一页">‹</button>`;
+    const start = Math.max(1, current - 2);
+    const end = Math.min(pages, start + 4);
+    for (let p = start; p <= end; p += 1) {
+      html += `<button type="button" data-page="${p}" class="${p === current ? 'is-active' : ''}">${p}</button>`;
+    }
+    html += `<button type="button" data-page="${Math.min(pages, current + 1)}" ${current >= pages ? 'disabled' : ''} aria-label="下一页">›</button>`;
+    return html;
+  }
+
+  function emptyRow(cols, msg) {
+    return `<tr class="empty-row"><td colspan="${cols}">${icon('list')}<div>${esc(msg)}</div></td></tr>`;
+  }
+
+  /* ============ Login ============ */
+  async function loadCaptcha() {
+    try {
+      const data = await fetch('/api/v1/admin/auth/captcha').then((r) => r.json());
+      state.captchaId = data.captcha_id;
+      const box = $('#captchaBox');
+      if (box && data.image_data_url) {
+        box.innerHTML = `<img src="${data.image_data_url}" alt="验证码" style="width:100%;height:100%;object-fit:cover;border-radius:10px" />`;
+      }
+    } catch (_) {}
+  }
+
+  function showLoginErr(msg) {
+    const el = $('#loginError');
+    el.innerHTML = `<div class="inline-error">${icon('alert')}<span>${esc(msg)}</span></div>`;
+    el.hidden = false;
+    el.classList.remove('is-shake');
+    void el.offsetWidth;
+    el.classList.add('is-shake');
+  }
+
+  async function handleLoginSubmit(e) {
+    e.preventDefault();
+    $('#loginError').hidden = true;
+    const email = $('#loginEmail').value.trim();
+    const password = $('#loginPassword').value;
+    const captchaCode = $('#loginCaptcha').value.trim();
+    const totpCode = $('#loginTotp').value.trim();
+    if (!email || !password || !captchaCode) {
+      showLoginErr('请填写管理员邮箱、密码和 4 位图形验证码');
+      return;
+    }
+    const btn = $('#loginBtn');
+    btn.disabled = true;
+    try {
+      const data = await apiFetch('/api/v1/admin/auth/login', {
+        method: 'POST',
+        body: {
+          email,
+          password,
+          captcha_id: state.captchaId,
+          captcha_code: captchaCode,
+          totp_code: totpCode,
+        },
+      }, false);
+      try {
+        if ($('#rememberMe').checked) localStorage.setItem(REMEMBER_EMAIL_KEY, email);
+        else localStorage.removeItem(REMEMBER_EMAIL_KEY);
+      } catch (_) {}
+      saveAuth(data);
+      enterConsole();
+    } catch (err) {
+      if (err.code === 'TWOFA_REQUIRED') {
+        $('#totpField').hidden = false;
+        $('#loginTotp').focus();
+      }
+      showLoginErr(err.message || '登录失败');
+      $('#loginCaptcha').value = '';
+      await loadCaptcha();
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function enterConsole() {
+    $('#loginScreen').hidden = true;
+    $('#appShell').hidden = false;
+    const admin = state.auth.admin;
+    $('#topUserAvatar').textContent = (admin.name || '管')[0];
+    $('#topUserName').textContent = admin.name;
+    $('#topUserRole').textContent = ROLE_LABELS[admin.role] || admin.role;
+    $('#popUserName').textContent = admin.name;
+    $('#popUserEmail').textContent = admin.email;
+    const curAdmFoot = $('#currentAdminFoot');
+    if (curAdmFoot) curAdmFoot.textContent = `当前登录：${admin.name} · ${ROLE_LABELS[admin.role] || admin.role}`;
+    applyRoleVisibility();
+    navigate(state.currentView || 'dashboard');
+    refreshNavBadges();
+  }
+
+  function applyRoleVisibility() {
+    const canManageAdmins = hasRole('platform_super');
+    const canRegWrite = hasRole('platform_super', 'ops');
+    const canVaccineWrite = hasRole('platform_super', 'ops');
+    const canInfraWrite = hasRole('platform_super', 'ops');
+    if ($('#addAdmin')) $('#addAdmin').hidden = !canManageAdmins;
+    if ($('#saveRegistration')) $('#saveRegistration').hidden = !canRegWrite;
+    if ($('#createRegInvite')) $('#createRegInvite').hidden = !canRegWrite;
+    if ($('#addVaccine')) $('#addVaccine').hidden = !canVaccineWrite;
+    if ($('#importVaccines')) $('#importVaccines').hidden = !canVaccineWrite;
+    if ($('#exportAudit')) $('#exportAudit').hidden = !hasRole('platform_super', 'ops');
+    $$('[data-action="edit-db"],[data-action="edit-storage"],[data-action="request-restart"],[data-action="clean-orphans"],[data-action="clear-cache"],[data-action="backup-db"],#testMessaging,[data-action="test-email"]').forEach((el) => {
+      if (!canInfraWrite) el.disabled = true;
+      else el.disabled = false;
+    });
+  }
+
+  async function refreshNavBadges() {
+    try {
+      const [fb, regInv, memInv] = await Promise.all([
+        apiFetch('/api/v1/admin/feedback?status=pending&page=1&page_size=1'),
+        apiFetch('/api/v1/admin/registration/invites?status=active&page=1&page_size=1'),
+        apiFetch('/api/v1/admin/member-invites?status=unused&page=1&page_size=1'),
+      ]);
+      if ($('#navFeedbackCount')) $('#navFeedbackCount').textContent = fb.counts ? fb.counts.pending : fb.total;
+      if ($('#navRegInviteCount')) $('#navRegInviteCount').textContent = regInv.stats ? regInv.stats.usable_count : regInv.total;
+      if ($('#navInviteCount')) $('#navInviteCount').textContent = memInv.total || 0;
+      const pendingTotal = (fb.counts ? fb.counts.pending : 0) + (regInv.stats ? regInv.stats.expiring_24h : 0);
+      if ($('#notifDot')) $('#notifDot').hidden = pendingTotal === 0;
+    } catch (_) {}
+  }
+
+  /* ============ Navigation ============ */
+  function navigate(view) {
+    if (!VIEW_TITLES[view]) view = 'dashboard';
+    state.currentView = view;
+    $$('.nav-item[data-view]').forEach((el) => el.classList.toggle('is-active', el.dataset.view === view));
+    $$('.page-view').forEach((sec) => {
+      sec.hidden = sec.dataset.view !== view;
+    });
+    $('#crumbCurrent').textContent = VIEW_TITLES[view] || view;
+    $('#sidebar').classList.remove('is-open');
+    loadViewData(view);
+  }
+
+  function loadViewData(view) {
+    switch (view) {
+      case 'dashboard':
+        return loadDashboard();
+      case 'services':
+        return loadServices();
+      case 'database':
+        return loadDatabase();
+      case 'storage':
+        return loadStorage();
+      case 'messaging':
+        return loadMessaging();
+      case 'families':
+        return loadFamilies();
+      case 'registration':
+        return loadRegistration();
+      case 'reginvites':
+        return loadRegInvites();
+      case 'admins':
+        return loadAdmins();
+      case 'vaccines':
+        return loadVaccines();
+      case 'feedback':
+        return loadFeedback();
+      case 'invites':
+        return loadMemberInvites();
+      case 'audit':
+        return loadAuditLogs();
+      case 'settings':
+        return loadSettings();
+    }
+  }
+
+  /* ============ Dashboard ============ */
+  async function loadDashboard() {
+    try {
+      const [dash, fams, fbs] = await Promise.all([
+        apiFetch(`/api/v1/admin/dashboard?days=${state.dashRange}`),
+        apiFetch('/api/v1/admin/families?page=1&page_size=5'),
+        apiFetch('/api/v1/admin/feedback?page=1&page_size=4'),
+      ]);
+      state.dashData = dash;
+      const top4 = (dash.services || []).slice(0, 4);
+      const iconMap = { api: 'activity', postgres: 'database', redis: 'refresh', storage: 'cloud' };
+      $('#dashHealthStrip').innerHTML = top4
+        .map((n) => {
+          const cls = n.state === 'down' ? 'is-down' : n.state === 'warning' ? 'is-warn' : '';
+          const stText = n.state === 'down' ? '异常' : n.state === 'warning' ? '注意' : '正常';
+          const latText = typeof n.latency_ms === 'number' ? ` · ${n.latency_ms}ms` : '';
+          return `<div class="health-card ${cls}">` +
+            `<span class="h-icon">${icon(iconMap[n.key] || 'activity')}</span>` +
+            `<div class="health-main"><strong>${esc(n.name)}</strong><span>${esc(n.meta)}${esc(latText)}</span></div>` +
+            `<span class="health-state"><i></i>${stText}</span></div>`;
+        })
+        .join('');
+
+      $('#kpiFamilies').innerHTML = `${dash.kpis.total_families}<small>个</small>`;
+      $('#kpiActive').innerHTML = `${dash.kpis.active_7d_families}<small>个</small>`;
+      $('#kpiRecords').innerHTML = `${dash.kpis.today_records}<small>条</small>`;
+      $('#kpiPending').innerHTML = `${dash.kpis.pending_feedback}<small>条</small>`;
+      renderDashboardLineChart();
+      renderDashboardDonut();
+
+      const rf = $('#recentFamilies');
+      const famItems = fams.items || [];
+      rf.innerHTML = famItems.length
+        ? famItems
+            .map(
+              (f, i) =>
+                `<button class="mini-row" type="button" data-open-family="${esc(f.family_code)}">` +
+                `<span class="avatar sm ${['', 'sage', 'amber', 'blue'][i % 4]}">${esc((f.baby_nickname || f.name || '家')[0])}</span>` +
+                `<span class="mini-main"><span class="mini-title">${esc(f.name)} (${esc(f.family_code)})</span>` +
+                `<span class="mini-sub">${esc(f.baby_nickname || '未建档')} · ${esc(f.baby_age_label || '—')} · ${f.members_count} 位成员</span></span>` +
+                `<span class="mini-side">${statusBadge(f.status)}<span class="mini-time">${fmtDateTime(f.registered_at)}</span></span></button>`,
+            )
+            .join('')
+        : '<div class="dash-empty">暂无注册家庭</div>';
+
+      const rfb = $('#recentFeedback');
+      const fbItems = fbs.items || [];
+      rfb.innerHTML = fbItems.length
+        ? fbItems
+            .map(
+              (f) =>
+                `<button class="mini-row" type="button" data-open-feedback="${esc(f.id)}">` +
+                `<span class="avatar sm amber">${esc((f.contact_name || f.family_name || '反')[0])}</span>` +
+                `<span class="mini-main"><span class="mini-title">${esc(f.ticket_no)} · ${esc(FB_CATEGORY_LABELS[f.category] || f.category)}</span>` +
+                `<span class="mini-sub">${esc(f.family_name)} · ${esc(f.content)}</span></span>` +
+                `<span class="mini-side">${statusBadge(f.status)}<span class="mini-time">${fmtDateTime(f.created_at)}</span></span></button>`,
+            )
+            .join('')
+        : '<div class="dash-empty">暂无用户反馈</div>';
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function renderDashboardLineChart() {
+    const host = $('#lineChartHost');
+    if (!host || !state.dashData) return;
+    const data = state.dashData.daily_trends || [];
+    if (!data.length) {
+      host.innerHTML = '<div class="dash-empty">暂无趋势数据</div>';
+      return;
+    }
+    const width = 760;
+    const height = 252;
+    const pad = { l: 42, r: 16, t: 20, b: 30 };
+    const plotW = width - pad.l - pad.r;
+    const plotH = height - pad.t - pad.b;
+    const maxVal = Math.max(5, ...data.map((d) => Math.max(d.records_count, d.active_families)));
+    const step = plotW / data.length;
+    const barW = Math.min(18, step * 0.44);
+    const baseY = pad.t + plotH;
+
+    let grid = '';
+    for (let i = 0; i <= 5; i += 1) {
+      const val = Math.round((maxVal * i) / 5);
+      const y = pad.t + plotH - (i / 5) * plotH;
+      grid += `<line x1="${pad.l}" y1="${y}" x2="${width - pad.r}" y2="${y}" stroke="rgba(62,44,35,.08)" stroke-width="1"/>` +
+        `<text x="${pad.l - 8}" y="${y + 3.5}" text-anchor="end" font-size="9.5" fill="#B09A89">${val}</text>`;
+    }
+
+    let bars = '';
+    const linePts = [];
+    let hits = '';
+    data.forEach((d, i) => {
+      const cx = pad.l + step * (i + 0.5);
+      const h = (d.records_count / maxVal) * plotH;
+      if (h > 0) {
+        bars += `<rect x="${cx - barW / 2}" y="${baseY - h}" width="${barW}" height="${h}" rx="3" fill="#E9895B" opacity=".88"/>`;
+        if (d.records_count > 0 && data.length <= 14) {
+          bars += `<text x="${cx}" y="${baseY - h - 5}" text-anchor="middle" font-size="9" font-weight="700" fill="#B85E33">${d.records_count}</text>`;
+        }
+      }
+      const dy = pad.t + plotH - (d.active_families / maxVal) * plotH;
+      linePts.push([cx, dy]);
+      const every = Math.ceil(data.length / 7);
+      if (i % every === 0 || i === data.length - 1) {
+        grid += `<text x="${cx}" y="${height - 8}" text-anchor="middle" font-size="9" fill="#B09A89">${esc(d.date.slice(5))}</text>`;
+      }
+      hits += `<rect class="chart-hit" data-idx="${i}" x="${cx - step / 2}" y="${pad.t}" width="${step}" height="${plotH}" fill="rgba(0,0,0,0)"/>`;
+    });
+
+    const line = linePts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+    const area = `M${linePts[0][0].toFixed(1)},${baseY} L${linePts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L')} L${linePts[linePts.length - 1][0].toFixed(1)},${baseY} Z`;
+    const dots = linePts.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.1" fill="#9CB380" stroke="#fff" stroke-width="1.6"/>`).join('');
+    host.innerHTML =
+      `<svg class="chart-svg" viewBox="0 0 ${width} ${height}">${grid}<path d="${area}" fill="rgba(156,179,128,.13)"/>` +
+      `<polyline points="${line}" fill="none" stroke="#9CB380" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` +
+      `${dots}${bars}${hits}</svg><div class="chart-tip" id="chartTip"></div>`;
+    const tip = $('#chartTip');
+    $$('.chart-hit', host).forEach((hit) => {
+      const show = () => {
+        const d = data[Number(hit.dataset.idx)];
+        const rect = hit.getBoundingClientRect();
+        const hostRect = host.getBoundingClientRect();
+        tip.innerHTML = `<strong>${esc(d.date)}</strong> · 记录 ${d.records_count} 条 · 日活 ${d.active_families} 个家庭`;
+        tip.style.left = Math.max(80, Math.min(hostRect.width - 80, rect.left - hostRect.left + rect.width / 2)) + 'px';
+        tip.style.top = Math.max(40, rect.top - hostRect.top + 8) + 'px';
+        tip.classList.add('is-on');
+      };
+      hit.addEventListener('mouseenter', show);
+      hit.addEventListener('mousemove', show);
+      hit.addEventListener('mouseleave', () => tip.classList.remove('is-on'));
+    });
+  }
+
+  function renderDashboardDonut() {
+    const host = $('#donutHost');
+    const legend = $('#donutLegend');
+    if (!host || !legend || !state.dashData) return;
+    const items = state.dashData.record_distribution || [];
+    const totalAll = items.reduce((s, t) => s + t.count, 0);
+    const visible = items.filter((t) => !state.donutOff.has(t.category));
+    const total = visible.reduce((s, t) => s + t.count, 0);
+    const C = 2 * Math.PI * 54;
+    let offset = 0;
+    const circles = visible
+      .map((t) => {
+        const len = total ? (t.count / total) * C : 0;
+        const seg = Math.max(0, len - 3);
+        const color = CATEGORY_COLORS[t.category] || '#E9895B';
+        const c = `<circle cx="79" cy="79" r="54" fill="none" stroke="${color}" stroke-width="17" stroke-dasharray="${seg} ${C - seg}" stroke-dashoffset="${-offset}" transform="rotate(-90 79 79)"></circle>`;
+        offset += len;
+        return c;
+      })
+      .join('');
+    host.innerHTML = `<svg class="donut-svg" viewBox="0 0 158 158"><circle cx="79" cy="79" r="54" fill="none" stroke="#F8EDDF" stroke-width="17"/>${circles}</svg>`;
+    $('#donutTotal').textContent = total.toLocaleString();
+    legend.innerHTML = items
+      .map((t) => {
+        const pct = totalAll ? Math.round((t.count / totalAll) * 100) : 0;
+        const color = CATEGORY_COLORS[t.category] || '#E9895B';
+        return `<button class="donut-row ${state.donutOff.has(t.category) ? 'is-off' : ''}" type="button" data-donut="${esc(t.category)}">` +
+          `<span class="dot" style="background:${color}"></span>${esc(CATEGORY_LABELS[t.category] || t.category)}` +
+          `<strong>${t.count}</strong><small>${pct}%</small></button>`;
+      })
+      .join('');
+    $$('.donut-row', legend).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.donut;
+        if (state.donutOff.has(k)) state.donutOff.delete(k);
+        else state.donutOff.add(k);
+        renderDashboardDonut();
+      });
+    });
+  }
+
+  /* ============ Sensitive Action Guard Modal ============ */
+  function openSensitiveModal({ title, subtitle, warnText, extraFieldsHTML = '', submitLabel = '确认提交', onSubmit }) {
+    openModal(
+      title,
+      subtitle,
+      `<form id="sensitiveForm" class="guard-form">` +
+        `<div class="guard-warn">${icon('alert')}<div>${esc(warnText)}</div></div>` +
+        extraFieldsHTML +
+        `<div class="field"><label class="field-label">变更/操作原因（4–300 字）<span class="req">*</span></label>` +
+        `<input class="input" name="reason" minlength="4" maxlength="300" required placeholder="请填写操作原因，将记入审计日志" /></div>` +
+        `<div class="field"><label class="field-label">管理员登录密码复验<span class="req">*</span></label>` +
+        `<input class="input" name="admin_password" type="password" required placeholder="重新输入当前管理员密码" /></div>` +
+        `<label class="check-line"><input type="checkbox" name="ack" required /><span>我已核对操作对象并确认承担此变更影响</span></label>` +
+        `<div class="inline-error" id="modalErr" hidden></div>` +
+        `</form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>` +
+        `<button class="btn btn-primary" type="submit" form="sensitiveForm">${esc(submitLabel)}</button>`,
+    );
+    const form = $('#sensitiveForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = $('#modalErr');
+      errEl.hidden = true;
+      const fd = new FormData(form);
+      const reason = String(fd.get('reason') || '').trim();
+      const adminPassword = String(fd.get('admin_password') || '');
+      const ack = Boolean(fd.get('ack'));
+      if (reason.length < 4 || !adminPassword || !ack) {
+        errEl.textContent = '请完整填写原因（至少 4 字）、密码并勾选确认';
+        errEl.hidden = false;
+        return;
+      }
+      try {
+        await onSubmit({ reason, admin_password: adminPassword, ack, formData: fd });
+        closeModal();
+      } catch (err) {
+        errEl.textContent = err.message || '操作失败';
+        errEl.hidden = false;
+      }
+    });
+  }
+
+  /* ============ Services & Ops Requests ============ */
+  async function loadServices() {
+    try {
+      const [svc, ops] = await Promise.all([
+        apiFetch('/api/v1/admin/services'),
+        hasRole('platform_super', 'ops')
+          ? apiFetch(`/api/v1/admin/ops-requests?status=${state.opsFilter.status}&page=${state.opsFilter.page}&page_size=${state.opsFilter.pageSize}`)
+          : Promise.resolve({ total: 0, items: [] }),
+      ]);
+      state.servicesData = svc;
+      state.opsData = ops;
+
+      const hasDown = (svc.nodes || []).some((n) => n.state === 'down');
+      const overallEl = $('#serviceOverallBadge');
+      overallEl.className = 'badge ' + (hasDown ? 'badge-danger' : 'badge-sage');
+      overallEl.innerHTML = `<i class="dot"></i>${hasDown ? '存在异常' : '运行正常'}`;
+
+      $('#serviceList').innerHTML = (svc.nodes || [])
+        .map(
+          (n) =>
+            `<div class="member-row">` +
+            `<div class="member-main"><strong>${esc(n.name)}</strong><span>${esc(n.meta)}${typeof n.latency_ms === 'number' ? ` · ${n.latency_ms}ms` : ''}</span></div>` +
+            `${statusBadge(n.state)}</div>`,
+        )
+        .join('');
+
+      const v = svc.version_info || {};
+      $('#servicesVersionKV').innerHTML =
+        `<div class="kv-item"><dt>服务版本</dt><dd class="mono">${esc(v.version)}</dd></div>` +
+        `<div class="kv-item"><dt>构建时间</dt><dd class="mono">${esc(v.build_time)}</dd></div>` +
+        `<div class="kv-item"><dt>迁移版本</dt><dd class="mono">${esc(v.migration_version)}</dd></div>` +
+        `<div class="kv-item"><dt>发布人</dt><dd>${esc(v.last_deployer)}</dd></div>`;
+
+      $('#cronTbody').innerHTML = (svc.cron_jobs || []).length
+        ? svc.cron_jobs
+            .map(
+              (c) =>
+                `<tr><td>${esc(c.name)}</td><td class="cell-muted">${esc(c.frequency)}</td>` +
+                `<td class="cell-muted mono">${fmtDateTime(c.last_run_at)}</td>` +
+                `<td class="cell-muted mono">${fmtDateTime(c.next_run_at)}</td>` +
+                `<td class="cell-muted mono">${c.duration_ms != null ? `${c.duration_ms} ms` : '—'}</td>` +
+                `<td>${statusBadge(c.status)}</td></tr>`,
+            )
+            .join('')
+        : emptyRow(6, '暂无定时任务');
+
+      renderOpsRequests();
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function renderOpsRequests() {
+    const card = $('#opsRequestsCard');
+    if (!hasRole('platform_super', 'ops')) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    const ops = state.opsData || { total: 0, items: [] };
+    const items = ops.items || [];
+    const curID = state.auth && state.auth.admin ? state.auth.admin.id : '';
+    const isSuper = hasRole('platform_super');
+
+    $('#opsTbody').innerHTML = items.length
+      ? items
+          .map((o) => {
+            const canApprove = isSuper && o.status === 'pending' && o.requested_by !== curID;
+            const canReject = isSuper && o.status === 'pending' && o.requested_by !== curID;
+            const canComplete = o.status === 'approved';
+            return `<tr>` +
+              `<td><strong>${esc(OPS_TYPE_LABELS[o.request_type] || o.request_type)}</strong></td>` +
+              `<td class="mono cell-muted">${esc(o.target_id || '—')}</td>` +
+              `<td class="truncate">${esc(o.reason)}</td>` +
+              `<td>${esc(o.requested_by_name)}</td>` +
+              `<td class="cell-muted">${esc(o.approved_by_name || '—')}</td>` +
+              `<td>${statusBadge(o.status)}</td>` +
+              `<td class="cell-muted mono">${fmtDateTime(o.created_at)}</td>` +
+              `<td><div class="ops-actions">` +
+              (canApprove ? `<button class="btn btn-soft btn-sm" type="button" data-ops-approve="${esc(o.id)}">批准</button>` : '') +
+              (canReject ? `<button class="btn btn-danger btn-sm" type="button" data-ops-reject="${esc(o.id)}">驳回</button>` : '') +
+              (canComplete ? `<button class="btn btn-ghost btn-sm" type="button" data-ops-complete="${esc(o.id)}">标记完成</button>` : '') +
+              `</div></td></tr>`;
+          })
+          .join('')
+      : emptyRow(8, '暂无运维审批申请单');
+
+    $('#opsFoot').textContent = `共 ${ops.total || 0} 条申请单`;
+    $('#opsPager').innerHTML = pagerHTML(state.opsFilter.page, ops.total || 0, state.opsFilter.pageSize);
+  }
+
+  /* ============ Database ============ */
+  async function loadDatabase() {
+    if (!hasRole('platform_super', 'ops')) {
+      $('#dbConfigKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看数据库配置</dd></div>';
+      return;
+    }
+    try {
+      const data = await apiFetch('/api/v1/admin/database');
+      state.dbData = data;
+      const c = data.config;
+      $('#dbStateBadge').className = 'badge ' + (c.pending_restart ? 'badge-amber' : 'badge-sage');
+      $('#dbStateBadge').innerHTML = `<i class="dot"></i>${c.pending_restart ? '配置已改 · 待重启生效' : '连接正常'}`;
+      $('#dbConfigKV').innerHTML =
+        `<div class="kv-item"><dt>数据库引擎</dt><dd class="mono">${esc(c.engine)} ${esc(c.engine_version)}</dd></div>` +
+        `<div class="kv-item"><dt>主机 / 端口</dt><dd class="mono">${esc(c.host)}:${c.port}</dd></div>` +
+        `<div class="kv-item"><dt>数据库名</dt><dd class="mono">${esc(c.db_name)}</dd></div>` +
+        `<div class="kv-item"><dt>账号</dt><dd class="mono">${esc(c.db_user)}</dd></div>` +
+        `<div class="kv-item"><dt>密码</dt><dd><span class="secret">${icon('lock')}${c.password_configured ? '已配置 · 不可查看' : '未配置'}</span></dd></div>` +
+        `<div class="kv-item"><dt>连接池</dt><dd class="mono">${esc(c.pool_summary)}</dd></div>` +
+        `<div class="kv-item"><dt>迁移版本</dt><dd class="mono">${esc(c.migration_version)}</dd></div>` +
+        `<div class="kv-item"><dt>最近修改</dt><dd>${esc(c.updated_summary || '—')}</dd></div>`;
+
+      const m = data.metrics;
+      $('#dbMetricsGrid').innerHTML =
+        `<div class="stat-mini"><strong>${m.active_connections} / ${m.max_connections}</strong><span>活跃连接</span></div>` +
+        `<div class="stat-mini"><strong>${fmtBytes(m.db_size_bytes)}</strong><span>数据库大小</span></div>` +
+        `<div class="stat-mini"><strong>${m.avg_query_ms} ms</strong><span>探活耗时</span></div>` +
+        `<div class="stat-mini"><strong>${m.slow_queries_24h}</strong><span>24h 慢查询</span></div>`;
+      const pct = m.max_connections ? Math.min(100, Math.round((m.active_connections / m.max_connections) * 100)) : 0;
+      $('#dbConnBar').style.width = `${pct}%`;
+      $('#dbMetricsMeter').innerHTML = `<span>连接占用 ${pct}%</span><span>PostgreSQL ${esc(c.engine_version)}</span>`;
+
+      const backups = data.backups || [];
+      $('#backupTbody').innerHTML = backups.length
+        ? backups
+            .map(
+              (b) =>
+                `<tr><td class="cell-muted mono">${fmtDateTime(b.started_at)}</td><td>${b.backup_type === 'manual' ? '手动备份' : '自动全量'}</td>` +
+                `<td class="mono">${fmtBytes(b.size_bytes)}</td><td class="mono">${b.duration_ms} ms</td>` +
+                `<td>${statusBadge(b.status === 'success' ? 'ok' : b.status)}</td>` +
+                `<td style="text-align:right"><button class="text-btn" type="button" data-backup-dl="${esc(b.id)}">申请下载</button></td></tr>`,
+            )
+            .join('')
+        : emptyRow(6, '暂无备份记录');
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Storage ============ */
+  async function loadStorage() {
+    if (!hasRole('platform_super', 'ops')) {
+      $('#storageConfigKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看对象存储</dd></div>';
+      return;
+    }
+    try {
+      const data = await apiFetch('/api/v1/admin/storage');
+      state.storageData = data;
+      const c = data.config;
+      const m = data.metrics;
+      $('#storageConfigKV').innerHTML =
+        `<div class="kv-item"><dt>存储类型</dt><dd>${esc(c.vendor)}</dd></div>` +
+        `<div class="kv-item"><dt>Bucket</dt><dd class="mono">${esc(c.bucket)}</dd></div>` +
+        `<div class="kv-item"><dt>Endpoint</dt><dd class="mono">${esc(c.endpoint)}</dd></div>` +
+        `<div class="kv-item"><dt>Region</dt><dd class="mono">${esc(c.region)}</dd></div>` +
+        `<div class="kv-item"><dt>CDN 域名</dt><dd class="mono">${esc(c.cdn_domain || '未配置')}</dd></div>` +
+        `<div class="kv-item"><dt>签名有效期</dt><dd>${c.signed_url_ttl_minutes} 分钟</dd></div>` +
+        `<div class="kv-item"><dt>单文件上限</dt><dd>${c.max_file_mb} MB</dd></div>` +
+        `<div class="kv-item"><dt>允许类型</dt><dd>${esc(c.allowed_types)}</dd></div>` +
+        `<div class="kv-item"><dt>访问密钥</dt><dd><span class="secret">${icon('lock')}${c.secret_configured ? '已配置 · 不可查看' : '未配置'}</span></dd></div>` +
+        `<div class="kv-item"><dt>最近修改</dt><dd>${esc(c.updated_summary || '—')}</dd></div>`;
+
+      $('#storageMetricsGrid').innerHTML =
+        `<div class="stat-mini"><strong>${fmtBytes(m.used_bytes)}</strong><span>已用 / ${fmtBytes(m.quota_bytes)}</span></div>` +
+        `<div class="stat-mini"><strong>${m.total_files}</strong><span>文件总数</span></div>` +
+        `<div class="stat-mini"><strong>${m.uploads_24h_ok}</strong><span>24h 上传</span></div>` +
+        `<div class="stat-mini"><strong>${m.avatar_files}</strong><span>头像文件</span></div>`;
+      const pct = m.quota_bytes ? Math.min(100, (m.used_bytes / m.quota_bytes) * 100) : 0;
+      $('#storageUsageBar').style.width = `${pct.toFixed(1)}%`;
+      $('#storageMetricsMeter').innerHTML = `<span>容量占用 ${pct.toFixed(2)}%</span><span>孤儿文件 ${m.orphan_count} 个</span>`;
+      $('#orphanBadge').innerHTML = `<i class="dot"></i>${m.orphan_count} 个待清理`;
+      $('#orphanNote').textContent = `当前扫描到 ${m.orphan_count} 个无引用孤儿对象（共 ${fmtBytes(m.orphan_bytes)}）。点击清理前可查看清单并二次确认。`;
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Messaging ============ */
+  async function loadMessaging() {
+    if (!hasRole('platform_super', 'ops')) {
+      $('#msgSmtpKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看发信通道</dd></div>';
+      return;
+    }
+    try {
+      const data = await apiFetch(`/api/v1/admin/messaging?logs_page=${state.msgData.page}&logs_page_size=${state.msgData.pageSize}`);
+      state.msgData.data = data;
+      const smtp = data.smtp;
+      const sms = data.sms;
+      $('#msgSmtpBadge').className = 'badge ' + (smtp.configured ? 'badge-sage' : 'badge-amber');
+      $('#msgSmtpBadge').innerHTML = `<i class="dot"></i>${smtp.configured ? '已配置' : '未配置密钥（测试模式）'}`;
+      $('#msgSmtpKV').innerHTML =
+        `<div class="kv-item"><dt>SMTP 主机</dt><dd class="mono">${esc(smtp.host)}:${smtp.port}</dd></div>` +
+        `<div class="kv-item"><dt>加密方式</dt><dd>${esc(smtp.encryption)}</dd></div>` +
+        `<div class="kv-item"><dt>发件邮箱</dt><dd class="mono">${esc(smtp.sender_email)}</dd></div>` +
+        `<div class="kv-item"><dt>发件名称</dt><dd>${esc(smtp.sender_name)}</dd></div>`;
+
+      $('#msgSmsBadge').className = 'badge ' + (sms.configured ? 'badge-sage' : 'badge-amber');
+      $('#msgSmsBadge').innerHTML = `<i class="dot"></i>${sms.configured ? '已配置' : '未配置密钥'}`;
+      $('#msgSmsKV').innerHTML =
+        `<div class="kv-item"><dt>服务商</dt><dd>${esc(sms.provider)}</dd></div>` +
+        `<div class="kv-item"><dt>签名</dt><dd>${esc(sms.sign_name)}</dd></div>` +
+        `<div class="kv-item"><dt>模板编码</dt><dd class="mono">${esc(sms.template_code)}</dd></div>` +
+        `<div class="kv-item"><dt>AccessKey</dt><dd><span class="secret">${icon('lock')}${sms.configured ? '已配置' : '未配置'}</span></dd></div>`;
+
+      const st = data.stats_24h;
+      $('#msgStatsGrid').innerHTML =
+        `<div class="stat-mini"><strong>${st.email_sent}</strong><span>24h 邮件成功</span></div>` +
+        `<div class="stat-mini"><strong>${st.email_failed}</strong><span>24h 邮件失败</span></div>` +
+        `<div class="stat-mini"><strong>${st.sms_sent}</strong><span>24h 短信发送</span></div>` +
+        `<div class="stat-mini"><strong>${st.avg_latency_ms} ms</strong><span>平均耗时</span></div>`;
+      const totalSend = st.email_sent + st.email_failed;
+      const rate = totalSend ? Math.round((st.email_sent / totalSend) * 100) : 100;
+      $('#msgDeliveryBar').style.width = `${rate}%`;
+      $('#msgStatsMeter').innerHTML = `<span>24h 送达率 ${rate}%</span><span>共 ${data.recent_logs_total} 条历史日志</span>`;
+
+      const logs = data.recent_logs || [];
+      $('#msgLogTbody').innerHTML = logs.length
+        ? logs
+            .map(
+              (l) =>
+                `<tr><td class="cell-muted mono">${fmtDateTime(l.created_at)}</td>` +
+                `<td>${l.channel === 'email' ? '邮件' : '短信'}</td>` +
+                `<td class="mono">${esc(l.recipient_masked)}</td>` +
+                `<td class="mono cell-muted">${esc(l.template_code)}</td>` +
+                `<td>${statusBadge(l.status)}</td>` +
+                `<td class="cell-muted mono">${l.latency_ms != null ? `${l.latency_ms} ms` : '—'}</td></tr>`,
+            )
+            .join('')
+        : emptyRow(6, '暂无发送记录');
+      $('#msgLogFoot').textContent = `共 ${data.recent_logs_total || 0} 条`;
+      $('#msgLogPager').innerHTML = pagerHTML(state.msgData.page, data.recent_logs_total || 0, state.msgData.pageSize);
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Families & Drawer & Super Admin Password Reset ============ */
+  async function loadFamilies() {
+    try {
+      const f = state.familyFilter;
+      const data = await apiFetch(`/api/v1/admin/families?q=${encodeURIComponent(f.q)}&status=${encodeURIComponent(f.status)}&page=${f.page}&page_size=${f.pageSize}`);
+      state.familiesData = data;
+      const items = data.items || [];
+      $('#familyCount').textContent = `共 ${data.total} 个家庭`;
+      $('#familyTbody').innerHTML = items.length
+        ? items
+            .map(
+              (fam, i) =>
+                `<tr class="clickable" data-open-family="${esc(fam.family_code)}">` +
+                `<td><div class="cell-main"><span class="avatar ${['', 'sage', 'amber', 'blue'][i % 4]}">${esc((fam.baby_nickname || fam.name || '家')[0])}</span>` +
+                `<div><div class="cell-title">${esc(fam.name)}</div><div class="cell-sub mono">ID: ${esc(fam.family_code)}</div></div></div></td>` +
+                `<td>${esc(fam.baby_nickname || '—')} · ${esc(fam.baby_age_label || '—')}</td>` +
+                `<td class="cell-strong">${fam.members_count}</td>` +
+                `<td class="cell-strong">${fam.records_count}</td>` +
+                `<td>${statusBadge(fam.status)}</td>` +
+                `<td class="cell-muted mono">${fmtDateTime(fam.registered_at)}</td>` +
+                `<td class="cell-muted mono">${fmtDateTime(fam.last_active_at)}</td>` +
+                `<td>${icon('chevron-right', 'row-arrow')}</td></tr>`,
+            )
+            .join('')
+        : emptyRow(8, '没有符合条件的家庭');
+      $('#familyFoot').textContent = `第 ${f.page} 页 · 共 ${data.total} 个家庭`;
+      $('#familyPager').innerHTML = pagerHTML(f.page, data.total, f.pageSize);
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  async function openFamilyDrawer(familyCode) {
+    try {
+      const d = await apiFetch(`/api/v1/admin/families/${encodeURIComponent(familyCode)}`);
+      state.activeDrawer = { type: 'family', code: familyCode, data: d };
+      const s = d.summary;
+      const b = d.baby;
+      const canSupport = hasRole('platform_super', 'support');
+
+      const membersHTML = (d.members || [])
+        .map(
+          (m) =>
+            `<div class="member-row">` +
+            `<span class="avatar sm ${esc(m.tone)}">${esc(m.username[0])}</span>` +
+            `<div class="member-main"><strong>${esc(m.username)} · ${esc(m.role)}</strong>` +
+            `<span>状态：${esc(m.status_label)} · 最近活跃：${fmtDateTime(m.last_active_at)}</span></div>` +
+            `${m.is_active ? badgeHTML('sage', '正常') : badgeHTML('danger', '已停用')}</div>`,
+        )
+        .join('');
+
+      const resetsHTML = (d.recent_resets || []).length
+        ? d.recent_resets
+            .map(
+              (r) =>
+                `<div class="mini-log-row"><span class="ml-dot"></span>` +
+                `<span class="ml-main"><strong>${esc(r.reset_no)} · ${esc(RESET_REASONS[r.reason] || r.reason)}</strong>` +
+                `<span>操作人：${esc(r.created_by_name)} · 过期：${fmtDateTime(r.expires_at)}</span></span>` +
+                `${statusBadge(r.status)}</div>`,
+            )
+            .join('')
+        : '<p class="cell-muted">暂无超级管理员密码重置记录</p>';
+
+      const html =
+        `<div class="drawer-head">` +
+        `<div class="drawer-title"><h2>${esc(s.name)}</h2><p><span class="mono">家庭 ID: ${esc(s.family_code)}</span>${statusBadge(s.status)}</p></div>` +
+        `<button class="drawer-close" type="button" data-drawer-close aria-label="关闭">${icon('close')}</button></div>` +
+        `<div class="drawer-body">` +
+        `<section class="drawer-section"><div class="drawer-section-head"><h3>宝宝档案</h3></div>` +
+        (b
+          ? `<div class="profile-box"><span class="avatar">${esc(b.nickname[0])}</span><div class="profile-main"><strong>${esc(b.nickname)}${b.full_name ? ` (${esc(b.full_name)})` : ''}</strong><span>${esc(b.age_label)} · 生日 ${esc(b.birthday)}${b.allergies ? ` · 过敏源: ${esc(b.allergies)}` : ''}</span></div></div>`
+          : `<p class="cell-muted">暂无宝宝档案</p>`) +
+        `</section>` +
+        `<section class="drawer-section"><div class="drawer-section-head"><h3>近 7 日活跃统计</h3></div>` +
+        `<div class="week-stats">` +
+        `<div class="week-stat"><strong>${d.week_stats.feed_count}</strong><span>喂养</span></div>` +
+        `<div class="week-stat"><strong>${d.week_stats.diaper_count}</strong><span>尿布</span></div>` +
+        `<div class="week-stat"><strong>${d.week_stats.sleep_hours}h</strong><span>睡眠</span></div>` +
+        `<div class="week-stat"><strong>${d.week_stats.temp_count}</strong><span>测温</span></div>` +
+        `</div></section>` +
+        `<section class="drawer-section"><div class="drawer-section-head"><h3>家庭成员 (${(d.members || []).length})</h3></div>${membersHTML}</section>` +
+        `<section class="drawer-section"><div class="drawer-section-head"><h3>账号救援记录</h3>${canSupport ? `<button class="text-btn" type="button" id="drawerResetPwdBtn">重置超管密码</button>` : ''}</div><div class="mini-log">${resetsHTML}</div></section>` +
+        `</div>` +
+        (canSupport
+          ? `<div class="drawer-foot">` +
+            `<button class="btn btn-ghost" type="button" id="drawerExportFamily">${icon('download')}申请导出</button>` +
+            `<button class="btn ${s.status === 'disabled' ? 'btn-primary' : 'btn-danger'}" type="button" id="drawerToggleFamilyStatus">${s.status === 'disabled' ? '恢复家庭' : '停用家庭'}</button>` +
+            `</div>`
+          : '');
+
+      openDrawer(html);
+
+      if (canSupport) {
+        $('#drawerResetPwdBtn')?.addEventListener('click', () => openResetSuperAdminModal(s.family_code, s.name));
+        $('#drawerExportFamily')?.addEventListener('click', () => {
+          openSensitiveModal({
+            title: '申请导出家庭数据',
+            subtitle: `${s.name} (${s.family_code})`,
+            warnText: '提交后需由平台超级管理员审批方可执行离线打包导出。',
+            submitLabel: '提交导出申请',
+            onSubmit: async ({ reason, admin_password, ack }) => {
+              await apiFetch(`/api/v1/admin/families/${encodeURIComponent(s.family_code)}/export`, {
+                method: 'POST',
+                body: { reason, admin_password, ack },
+              });
+              showToast('家庭导出申请已提交，等待审批');
+            },
+          });
+        });
+        $('#drawerToggleFamilyStatus')?.addEventListener('click', () => {
+          const nextStatus = s.status === 'disabled' ? 'active' : 'disabled';
+          openSensitiveModal({
+            title: nextStatus === 'disabled' ? '确认停用家庭' : '恢复家庭访问',
+            subtitle: `${s.name} (${s.family_code})`,
+            warnText: nextStatus === 'disabled' ? '停用后该家庭全员会话立即失效，需恢复后才能重新登录。' : '恢复后家庭成员可正常登录使用。',
+            submitLabel: nextStatus === 'disabled' ? '确认停用' : '确认恢复',
+            onSubmit: async ({ reason, admin_password, ack }) => {
+              await apiFetch(`/api/v1/admin/families/${encodeURIComponent(s.family_code)}/status`, {
+                method: 'POST',
+                body: { status: nextStatus, reason, admin_password, ack },
+              });
+              showToast(nextStatus === 'disabled' ? '家庭已停用' : '家庭已恢复');
+              await loadFamilies();
+              await openFamilyDrawer(s.family_code);
+            },
+          });
+        });
+      }
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openResetSuperAdminModal(familyCode, familyName) {
+    openModal(
+      '重置家庭超级管理员密码',
+      `${familyName} · 家庭 ID ${familyCode}`,
+      `<form id="resetSuperForm" class="guard-form">` +
+        `<div class="guard-warn">${icon('alert')}<div>生成 16 位临时密码与 24 小时一次性重置链接（最多查看 3 次），提交后立即踢下线超管全部设备。</div></div>` +
+        `<div class="field"><label class="field-label">核对 6 位家庭 ID<span class="req">*</span></label>` +
+        `<input class="input mono" name="confirm_family_code" required placeholder="输入 ${esc(familyCode)}" /></div>` +
+        `<div class="field"><label class="field-label">重置原因<span class="req">*</span></label>` +
+        `<select class="select" name="reason"><option value="forgot_password">用户忘记密码</option><option value="phone_or_email_changed">更换手机号/邮箱</option><option value="suspected_compromise">账号疑似被盗</option><option value="other">其他</option></select></div>` +
+        `<div class="field"><label class="field-label">补充说明（选填）</label><input class="input" name="reason_detail" maxlength="200" placeholder="如：微信语音核实过身份" /></div>` +
+        `<div class="field"><label class="field-label">管理员登录密码复验<span class="req">*</span></label><input class="input" name="admin_password" type="password" required /></div>` +
+        `<label class="check-line"><input type="checkbox" name="ack" required /><span>我已核实家长身份并确认吊销旧登录态</span></label>` +
+        `<div class="inline-error" id="modalErr" hidden></div>` +
+        `</form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>` +
+        `<button class="btn btn-primary" type="submit" form="resetSuperForm">生成一次性重置链接</button>`,
+    );
+    $('#resetSuperForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = $('#modalErr');
+      errEl.hidden = true;
+      const fd = new FormData(e.target);
+      try {
+        const res = await apiFetch(`/api/v1/admin/families/${encodeURIComponent(familyCode)}/reset-super-admin-password`, {
+          method: 'POST',
+          body: {
+            confirm_family_code: String(fd.get('confirm_family_code') || '').trim(),
+            admin_password: String(fd.get('admin_password') || ''),
+            reason: String(fd.get('reason') || 'forgot_password'),
+            reason_detail: String(fd.get('reason_detail') || '').trim() || null,
+            ack: Boolean(fd.get('ack')),
+          },
+        });
+        showToast('重置链接已生成并踢下线原会话');
+        showResetResultModal(res, familyCode);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.hidden = false;
+      }
+    });
+  }
+
+  function showResetResultModal(res, familyCode) {
+    openModal(
+      '重置链接已生成（仅本次展示临时密码）',
+      `单号 ${res.summary.reset_no} · 有效期至 ${fmtDateTime(res.summary.expires_at)}`,
+      `<div class="reset-panel">` +
+        `<div class="secret-box"><div class="sb-label">16 位一次性临时密码</div><div class="secret-value">${esc(res.temp_password)}</div><div class="sb-note">服务端仅保存哈希，关闭弹窗后无法再次查看明文。</div></div>` +
+        `<div class="invite-box"><div class="invite-top"><span class="invite-token truncate">${esc(res.reset_url)}</span><button class="copy-btn" type="button" id="copyResetUrlBtn">${icon('copy')}复制链接</button></div>` +
+        `<div class="invite-meta"><span>仅支持 3 次查看 · 打开链接即可直接重设新密码</span></div></div>` +
+        `<div class="reset-actions">` +
+        `<button class="btn btn-ghost" type="button" id="sendResetEmailBtn">${icon('mail')}发送到超管绑定邮箱</button>` +
+        `<a class="btn btn-soft" target="_blank" rel="noopener" href="${esc(res.reset_url)}">${icon('external')}打开 H5 重置页</a>` +
+        `</div></div>`,
+      `<button class="btn btn-primary" type="button" data-modal-close>完成</button>`,
+    );
+    $('#copyResetUrlBtn').addEventListener('click', () => copyText(`重置链接：${res.reset_url}\n临时密码：${res.temp_password}`, '已复制重置链接与临时密码'));
+    $('#sendResetEmailBtn').addEventListener('click', async () => {
+      try {
+        await apiFetch(`/api/v1/admin/password-resets/${encodeURIComponent(res.summary.id)}/send-email`, { method: 'POST' });
+        showToast('重置通知邮件已发送（已写入脱敏发信日志）');
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+    openFamilyDrawer(familyCode);
+  }
+
+  /* ============ Registration Policy & Invites ============ */
+  async function loadRegistration() {
+    try {
+      const pol = await apiFetch('/api/v1/admin/registration/policy');
+      state.regPolicy = pol;
+      $('#regOpenSwitch').checked = pol.open_registration;
+      $('#regClosedTip').value = pol.closed_tip || '';
+      $('#regKeepIssued').checked = pol.keep_issued_invites;
+      $('#regKeepJoin').checked = pol.keep_join_entry;
+      $('#regEmailVerify').checked = pol.email_verify_enabled;
+      $('#regSmsVerify').checked = pol.sms_verify_enabled;
+      syncRegistrationUI();
+
+      $('#regLogList').innerHTML = (pol.recent_logs || []).length
+        ? pol.recent_logs
+            .slice(0, 6)
+            .map(
+              (l) =>
+                `<div class="mini-log-row"><span class="ml-dot"></span>` +
+                `<span class="ml-main"><strong>${esc(l.action)}</strong><span>${esc(l.actor_label)} · ${esc(l.target_label)}</span></span>` +
+                `<time>${fmtDateTime(l.created_at)}</time></div>`,
+            )
+            .join('')
+        : '<p class="cell-muted">暂无准入策略变更记录</p>';
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function syncRegistrationUI() {
+    const open = $('#regOpenSwitch').checked;
+    $('#regBadge').className = 'badge ' + (open ? 'badge-sage' : 'badge-amber');
+    $('#regBadge').innerHTML = `<i class="dot"></i>${open ? '已开放' : '已关闭'}`;
+    $('#regStateLabel').textContent = open ? '当前开放自助注册' : '当前仅限邀请注册';
+    $('#regStateDesc').textContent = open ? '家长可在 App 登录页自助创建家庭并成为超级管理员。' : '家长无法自助创建家庭，需凭后台生成的注册邀请。';
+    $('#regTipPreview').textContent = $('#regClosedTip').value.trim() || '当前仅限邀请注册，请联系客服获取邀请链接';
+
+    const ev = $('#regEmailVerify').checked;
+    const sv = $('#regSmsVerify').checked;
+    const bothOff = !ev && !sv;
+    $('#regVerifyBadge').className = 'badge ' + (bothOff ? 'badge-amber' : 'badge-sage');
+    $('#regVerifyBadge').innerHTML = `<i class="dot"></i>${bothOff ? '测试模式' : '已启用验证'}`;
+    $('#regVerifyNote').innerHTML = `${icon('info')}<div>${bothOff ? '当前已关闭邮箱与短信验证，测试环境无需配置发信通道即可注册。' : '已开启注册验证码校验，请确保邮箱/短信通道在「邮件与短信」页面测试可用。'}</div>`;
+  }
+
+  async function loadRegInvites() {
+    try {
+      const f = state.regInviteFilter;
+      const data = await apiFetch(`/api/v1/admin/registration/invites?q=${encodeURIComponent(f.q)}&status=${encodeURIComponent(f.status)}&page=${f.page}&page_size=${f.pageSize}`);
+      state.regInvitesData = data;
+      const st = data.stats || {};
+      $('#regInviteUsable').textContent = st.usable_count || 0;
+      $('#regInviteRedeemed').textContent = st.redeemed_families || 0;
+      $('#regInviteRemain').textContent = st.remaining_uses || 0;
+      $('#regInviteExpiring').textContent = st.expiring_24h || 0;
+
+      const items = data.items || [];
+      const canWrite = hasRole('platform_super', 'ops');
+      $('#regInviteCount').textContent = `共 ${data.total} 条`;
+      $('#regInviteTbody').innerHTML = items.length
+        ? items
+            .map((it) => {
+              const canAct = canWrite && it.state === 'active';
+              return `<tr>` +
+                `<td><div class="cell-title mono">${esc(it.code)} · ${esc(it.invite_no)}</div><div class="cell-sub">${esc(it.note)}</div></td>` +
+                `<td class="cell-muted mono">${fmtDateTime(it.expires_at)}</td>` +
+                `<td class="cell-strong">${it.remaining_uses} / ${it.max_uses}</td>` +
+                `<td class="cell-muted">${(it.redeemed_families || []).length ? esc(it.redeemed_families.join('、')) : '尚无'}</td>` +
+                `<td>${esc(it.created_by_name)}</td>` +
+                `<td>${statusBadge(it.display_status)}</td>` +
+                `<td><div class="cell-actions">` +
+                `<button class="btn btn-ghost btn-sm" type="button" data-copy-reg="${esc(it.invite_url)}">复制</button>` +
+                (canAct ? `<button class="btn btn-ghost btn-sm" type="button" data-extend-reg="${esc(it.id)}">延期</button>` : '') +
+                (canAct ? `<button class="btn btn-danger btn-sm" type="button" data-revoke-reg="${esc(it.id)}">撤销</button>` : '') +
+                `</div></td></tr>`;
+            })
+            .join('')
+        : emptyRow(7, '暂无注册邀请');
+      $('#regInviteFoot').textContent = `第 ${f.page} 页 · 共 ${data.total} 条`;
+      $('#regInvitePager').innerHTML = pagerHTML(f.page, data.total, f.pageSize);
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Admins ============ */
+  async function loadAdmins() {
+    if (!hasRole('platform_super', 'ops')) {
+      $('#adminTbody').innerHTML = emptyRow(6, '当前角色无权查看管理员账号列表');
+      return;
+    }
+    try {
+      const data = await apiFetch('/api/v1/admin/admins');
+      state.adminsData = data.items || [];
+      const isSuper = hasRole('platform_super');
+      const curID = state.auth.admin.id;
+      $('#adminTbody').innerHTML = state.adminsData
+        .map((a) => {
+          const isSelf = a.id === curID;
+          return `<tr>` +
+            `<td><div class="cell-main"><span class="avatar sm">${esc(a.name[0])}</span><div><div class="cell-title">${esc(a.name)}${isSelf ? '（我）' : ''}</div><div class="cell-sub">${esc(a.email)}</div></div></div></td>` +
+            `<td>${badgeHTML(a.role === 'platform_super' ? 'coral' : a.role === 'ops' ? 'blue' : 'sage', ROLE_LABELS[a.role] || a.role)}</td>` +
+            `<td>${a.twofa_enabled ? badgeHTML('sage', '已开启') : badgeHTML('muted', '未开启')}</td>` +
+            `<td class="cell-muted mono">${fmtDateTime(a.last_login_at)}${a.last_login_ip ? ` · ${esc(a.last_login_ip)}` : ''}</td>` +
+            `<td>${statusBadge(a.status)}</td>` +
+            `<td><div class="cell-actions">` +
+            (isSuper && !isSelf
+              ? `<button class="btn btn-ghost btn-sm" type="button" data-adm-role="${esc(a.id)}" data-cur="${esc(a.role)}">改角色</button>` +
+                `<button class="btn btn-ghost btn-sm" type="button" data-adm-kick="${esc(a.id)}">强踢</button>` +
+                `<button class="btn ${a.status === 'active' ? 'btn-danger' : 'btn-soft'} btn-sm" type="button" data-adm-status="${esc(a.id)}" data-next="${a.status === 'active' ? 'disabled' : 'active'}">${a.status === 'active' ? '停用' : '启用'}</button>`
+              : '') +
+            `</div></td></tr>`;
+        })
+        .join('');
+      $('#adminFoot').textContent = `共 ${state.adminsData.length} 位管理员`;
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Vaccines ============ */
+  async function loadVaccines() {
+    try {
+      const f = state.vaccineFilter;
+      const data = await apiFetch(`/api/v1/admin/vaccines?q=${encodeURIComponent(f.q)}&category=${f.category}&enabled=${f.enabled}&page=${f.page}&page_size=${f.pageSize}`);
+      state.vaccinesData = data;
+      const items = data.items || [];
+      $('#vaxTotal').textContent = data.total || 0;
+      $('#vaxEnabled').textContent = items.filter((x) => x.is_enabled).length;
+      $('#vaxSelf').textContent = items.filter((x) => !x.is_free).length;
+      const canEdit = hasRole('platform_super', 'ops');
+
+      $('#vaccineCount').textContent = `共 ${data.total} 条`;
+      $('#vaccineTbody').innerHTML = items.length
+        ? items
+            .map(
+              (v) =>
+                `<tr>` +
+                `<td><div class="cell-title">${esc(v.name)}</div><div class="cell-sub mono">${esc(v.code)}</div></td>` +
+                `<td>${v.is_free ? badgeHTML('sage', '免费 · 一类') : badgeHTML('amber', '自费 · 二类')}</td>` +
+                `<td class="cell-strong">${v.total_doses} 针</td>` +
+                `<td class="cell-muted">${esc(v.recommended_age_desc)}</td>` +
+                `<td class="cell-muted">${esc(v.applicable_population)}</td>` +
+                `<td>${v.is_enabled ? badgeHTML('sage', '启用中') : badgeHTML('muted', '已停用')}</td>` +
+                `<td>${canEdit ? `<button class="btn btn-ghost btn-sm" type="button" data-edit-vax="${esc(v.id)}">编辑</button>` : ''}</td></tr>`,
+            )
+            .join('')
+        : emptyRow(7, '暂无符合条件的疫苗条目');
+      $('#vaccineFoot').textContent = `第 ${f.page} 页 · 共 ${data.total} 条`;
+      $('#vaccinePager').innerHTML = pagerHTML(f.page, data.total, f.pageSize);
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Feedback ============ */
+  async function loadFeedback() {
+    try {
+      const f = state.feedbackFilter;
+      const data = await apiFetch(`/api/v1/admin/feedback?q=${encodeURIComponent(f.q)}&status=${f.status}&page=${f.page}&page_size=${f.pageSize}`);
+      state.feedbackData = data;
+      const c = data.counts || {};
+      $('#fbAllNum').textContent = c.all || 0;
+      $('#fbPendingNum').textContent = c.pending || 0;
+      $('#fbDoingNum').textContent = c.in_progress || 0;
+      $('#fbDoneNum').textContent = c.resolved || 0;
+      if ($('#navFeedbackCount')) $('#navFeedbackCount').textContent = c.pending || 0;
+
+      const items = data.items || [];
+      $('#feedbackCount').textContent = `共 ${data.total} 条`;
+      $('#feedbackTbody').innerHTML = items.length
+        ? items
+            .map(
+              (t) =>
+                `<tr class="clickable" data-open-feedback="${esc(t.id)}">` +
+                `<td><div class="cell-title">${esc(t.contact_name || '家庭成员')}</div><div class="cell-sub mono">${esc(t.ticket_no)}</div></td>` +
+                `<td><div>${esc(t.family_name)}</div><div class="cell-sub mono">${esc(t.family_code)}</div></td>` +
+                `<td>${badgeHTML('muted', FB_CATEGORY_LABELS[t.category] || t.category)}</td>` +
+                `<td class="truncate">${esc(t.content)}</td>` +
+                `<td class="cell-muted mono">${fmtDateTime(t.created_at)}</td>` +
+                `<td>${statusBadge(t.status)}</td>` +
+                `<td>${icon('chevron-right', 'row-arrow')}</td></tr>`,
+            )
+            .join('')
+        : emptyRow(7, '暂无用户反馈');
+      $('#feedbackFoot').textContent = `第 ${f.page} 页 · 共 ${data.total} 条`;
+      $('#feedbackPager').innerHTML = pagerHTML(f.page, data.total, f.pageSize);
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openFeedbackDrawer(ticketId) {
+    const list = (state.feedbackData && state.feedbackData.items) || [];
+    let item = list.find((x) => x.id === ticketId);
+    if (!item) {
+      apiFetch(`/api/v1/admin/feedback?page=1&page_size=50`).then((d) => {
+        state.feedbackData = d;
+        const found = (d.items || []).find((x) => x.id === ticketId);
+        if (found) renderFeedbackDrawer(found);
+      });
+      return;
+    }
+    renderFeedbackDrawer(item);
+  }
+
+  function renderFeedbackDrawer(item) {
+    const canHandle = hasRole('platform_super', 'support');
+    const repliesHTML = (item.replies || []).length
+      ? item.replies
+          .map(
+            (r) =>
+              `<div class="thread-item is-op"><div>${esc(r.content)}</div><div class="thread-meta">${esc(r.author_label)} · ${fmtDateTime(r.created_at)}</div></div>`,
+          )
+          .join('')
+      : '<p class="cell-muted">暂无客服回复</p>';
+
+    openDrawer(
+      `<div class="drawer-head">` +
+        `<div class="drawer-title"><h2>${esc(item.ticket_no)} · ${esc(FB_CATEGORY_LABELS[item.category] || item.category)}</h2><p>${esc(item.family_name)} (${esc(item.family_code)}) ${statusBadge(item.status)}</p></div>` +
+        `<button class="drawer-close" type="button" data-drawer-close aria-label="关闭">${icon('close')}</button></div>` +
+        `<div class="drawer-body">` +
+        `<section class="drawer-section"><div class="drawer-section-head"><h3>反馈内容</h3><span class="cell-muted">${fmtDateTime(item.created_at)}</span></div>` +
+        `<div class="fb-message">${esc(item.content)}</div>` +
+        (item.has_screenshots ? `<div class="note-strip" style="margin-top:10px">${icon('info')}<div>附带 ${item.screenshot_object_ids.length} 张截图对象（隐私保护策略：后台不预览用户图片内容）。</div></div>` : '') +
+        `</section>` +
+        (canHandle
+          ? `<section class="drawer-section"><div class="drawer-section-head"><h3>工单状态</h3></div>` +
+            `<div class="fb-actions">` +
+            `<button class="btn btn-sm ${item.status === 'pending' ? 'btn-primary' : 'btn-ghost'}" type="button" data-fb-st="pending">待处理</button>` +
+            `<button class="btn btn-sm ${item.status === 'in_progress' ? 'btn-primary' : 'btn-ghost'}" type="button" data-fb-st="in_progress">处理中</button>` +
+            `<button class="btn btn-sm ${item.status === 'resolved' ? 'btn-primary' : 'btn-ghost'}" type="button" data-fb-st="resolved">已解决</button>` +
+            `</div></section>` +
+            `<section class="drawer-section"><div class="drawer-section-head"><h3>内部备注</h3></div>` +
+            `<div class="note-box"><textarea class="textarea" id="fbInternalNote" placeholder="仅平台人员可见的内部处理备注…">${esc(item.internal_note || '')}</textarea>` +
+            `<div class="note-save"><button class="btn btn-ghost btn-sm" type="button" id="fbSaveNoteBtn">保存备注</button></div></div></section>`
+          : '') +
+        `<section class="drawer-section"><div class="drawer-section-head"><h3>官方回复流水</h3></div><div class="thread">${repliesHTML}</div>` +
+        (canHandle
+          ? `<div class="fb-reply"><textarea class="textarea" id="fbReplyInput" placeholder="输入回复给家长的处理结果…"></textarea>` +
+            `<button class="btn btn-primary" type="button" id="fbSendReplyBtn">发送官方回复</button></div>`
+          : '') +
+        `</section></div>`,
+    );
+
+    if (canHandle) {
+      $$('[data-fb-st]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            const updated = await apiFetch(`/api/v1/admin/feedback/${encodeURIComponent(item.id)}`, {
+              method: 'PATCH',
+              body: { status: btn.dataset.fbSt },
+            });
+            showToast('反馈状态已更新');
+            await loadFeedback();
+            renderFeedbackDrawer(updated);
+          } catch (err) {
+            showToast(err.message, 'warn');
+          }
+        });
+      });
+      $('#fbSaveNoteBtn').addEventListener('click', async () => {
+        try {
+          const updated = await apiFetch(`/api/v1/admin/feedback/${encodeURIComponent(item.id)}`, {
+            method: 'PATCH',
+            body: { internal_note: $('#fbInternalNote').value },
+          });
+          showToast('内部备注已保存');
+          renderFeedbackDrawer(updated);
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+      });
+      $('#fbSendReplyBtn').addEventListener('click', async () => {
+        const content = $('#fbReplyInput').value.trim();
+        if (!content) return showToast('请输入回复内容', 'warn');
+        try {
+          const updated = await apiFetch(`/api/v1/admin/feedback/${encodeURIComponent(item.id)}/replies`, {
+            method: 'POST',
+            body: { content },
+          });
+          showToast('已发送官方回复');
+          await loadFeedback();
+          renderFeedbackDrawer(updated);
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+      });
+    }
+  }
+
+  /* ============ Member Invites ============ */
+  async function loadMemberInvites() {
+    try {
+      const f = state.inviteFilter;
+      const data = await apiFetch(`/api/v1/admin/member-invites?q=${encodeURIComponent(f.q)}&status=${f.status}&page=${f.page}&page_size=${f.pageSize}`);
+      state.invitesData = data;
+      const items = data.items || [];
+      $('#inviteCount').textContent = `共 ${data.total} 条`;
+      $('#inviteTbody').innerHTML = items.length
+        ? items
+            .map(
+              (it) =>
+                `<tr><td class="mono">${esc(it.token_preview)}</td>` +
+                `<td><div>${esc(it.family_name)}</div><div class="cell-sub mono">${esc(it.family_code)}</div></td>` +
+                `<td><strong>${esc(it.member_username)}</strong></td>` +
+                `<td class="cell-muted mono">${fmtDateTime(it.created_at)}</td>` +
+                `<td class="cell-muted mono">${fmtDateTime(it.expires_at)}</td>` +
+                `<td>${statusBadge(it.status)}</td>` +
+                `<td style="text-align:right"><button class="text-btn" type="button" data-open-family="${esc(it.family_code)}">查看家庭</button></td></tr>`,
+            )
+            .join('')
+        : emptyRow(7, '暂无成员邀请记录');
+      $('#inviteFoot').textContent = `第 ${f.page} 页 · 共 ${data.total} 条`;
+      $('#invitePager').innerHTML = pagerHTML(f.page, data.total, f.pageSize);
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Audit Logs ============ */
+  async function loadAuditLogs() {
+    try {
+      const f = state.auditFilter;
+      const data = await apiFetch(`/api/v1/admin/audit-logs?q=${encodeURIComponent(f.q)}&module=${f.module}&risk_level=${f.risk}&page=${f.page}&page_size=${f.pageSize}`);
+      state.auditData = data;
+      const items = data.items || [];
+      $('#auditCount').textContent = `共 ${data.total} 条`;
+      $('#auditTbody').innerHTML = items.length
+        ? items
+            .map((l) => {
+              const riskCls = l.risk_level === 'high' ? 'high' : l.risk_level === 'medium' ? 'mid' : 'low';
+              const riskTxt = l.risk_level === 'high' ? '高风险' : l.risk_level === 'medium' ? '中风险' : '常规';
+              return `<tr>` +
+                `<td class="log-time">${fmtDateTime(l.created_at)}</td>` +
+                `<td><strong>${esc(l.actor_label)}</strong></td>` +
+                `<td>${badgeHTML('muted', MODULE_LABELS[l.module] || l.module)}</td>` +
+                `<td class="truncate">${esc(l.target_label)}</td>` +
+                `<td>${esc(l.action)}${l.reason ? `<div class="cell-sub">原因：${esc(l.reason)}</div>` : ''}</td>` +
+                `<td><span class="audit-risk ${riskCls}">${riskTxt}</span></td>` +
+                `<td class="log-ip">${esc(l.ip_address || '—')}</td></tr>`;
+            })
+            .join('')
+        : emptyRow(7, '暂无审计记录');
+      $('#auditFoot').textContent = `第 ${f.page} 页 · 共 ${data.total} 条`;
+      $('#auditPager').innerHTML = pagerHTML(f.page, data.total, f.pageSize);
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  /* ============ Settings & 2FA ============ */
+  async function loadSettings() {
+    try {
+      const [settings, twofa, logs] = await Promise.all([
+        apiFetch('/api/v1/admin/settings'),
+        apiFetch('/api/v1/admin/auth/2fa'),
+        apiFetch('/api/v1/admin/audit-logs?page=1&page_size=50'),
+      ]);
+      state.settingsData = settings;
+      state.twoFAStatus = twofa;
+      const admin = state.auth.admin;
+
+      $('#settingsAccountCard').innerHTML =
+        `<h2>当前管理员账号</h2><p class="settings-desc">账号信息与权限范围。</p>` +
+        `<div class="account-row"><span class="avatar lg">${esc(admin.name[0])}</span>` +
+        `<div class="account-main"><div class="account-name">${esc(admin.name)}</div><div class="account-sub">${esc(ROLE_LABELS[admin.role] || admin.role)}</div></div>` +
+        `${statusBadge(admin.status)}</div>` +
+        `<dl class="account-meta">` +
+        `<div><dt>登录邮箱</dt><dd>${esc(admin.email)}</dd></div>` +
+        `<div><dt>最近登录</dt><dd class="mono">${fmtDateTime(admin.last_login_at)}</dd></div>` +
+        `<div><dt>登录 IP</dt><dd class="mono">${esc(admin.last_login_ip || '—')}</dd></div>` +
+        `<div><dt>两步验证</dt><dd>${twofa.enabled ? '已开启' : '未开启'}</dd></div></dl>`;
+
+      $('#settings2FACard').innerHTML =
+        `<h2>两步验证 (2FA / TOTP)</h2><p class="settings-desc">使用 Google Authenticator / 1Password 等验证器绑定动态 6 位验证码。</p>` +
+        `<div class="setting-row" style="margin-top:14px"><div class="setting-copy"><strong>当前保护状态</strong><span>${twofa.enabled ? '登录时必须输入 6 位动态验证码' : '当前仅使用密码 + 图形验证码登录'}</span></div>` +
+        `${twofa.enabled ? badgeHTML('sage', '已开启') : badgeHTML('amber', '未开启')}</div>` +
+        `<div class="config-actions" style="margin-top:16px">` +
+        (twofa.enabled
+          ? `<button class="btn btn-danger btn-sm" type="button" id="disable2FABtn">关闭两步验证</button>`
+          : `<button class="btn btn-primary btn-sm" type="button" id="setup2FABtn">配置并开启两步验证</button>`) +
+        `</div>`;
+
+      $('#setup2FABtn')?.addEventListener('click', openEnable2FAModal);
+      $('#disable2FABtn')?.addEventListener('click', openDisable2FAModal);
+
+      $('#notifyFeedback').checked = settings.notify_feedback;
+      $('#notifyInvite').checked = settings.notify_invite;
+      $('#notifyFamily').checked = settings.notify_family;
+      $('#retentionSelect').value = String(settings.disabled_family_retention_days || 180);
+      $('#retentionNote').textContent = `当前策略：停用家庭的数据保留 ${settings.disabled_family_retention_days || 180} 天。`;
+
+      $('#settingsLogTotal').textContent = logs.total || 0;
+      $('#settingsHighRiskTotal').textContent = (logs.items || []).filter((x) => x.risk_level === 'high').length;
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  async function openEnable2FAModal() {
+    try {
+      const res = await apiFetch('/api/v1/admin/auth/2fa', { method: 'POST' });
+      openModal(
+        '启用两步验证 (2FA)',
+        '在验证器 App 中手动输入下方密钥或导入 otpauth URI，然后填写生成的 6 位验证码激活',
+        `<form id="enable2FAForm" class="guard-form">` +
+          `<div class="twofa-qr-box"><strong>密钥：</strong>${esc(res.secret)}<br/><strong>URI：</strong>${esc(res.otpauth_url)}</div>` +
+          `<div class="field"><label class="field-label">6 位验证码<span class="req">*</span></label><input class="input mono" name="totp_code" maxlength="6" required placeholder="输入验证器显示的 6 位数字" /></div>` +
+          `<div class="inline-error" id="modalErr" hidden></div></form>`,
+        `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="enable2FAForm">验证并启用</button>`,
+      );
+      $('#enable2FAForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const code = String(new FormData(e.target).get('totp_code') || '').trim();
+        try {
+          await apiFetch('/api/v1/admin/auth/2fa/enable', { method: 'POST', body: { totp_code: code } });
+          closeModal();
+          showToast('两步验证已开启');
+          loadSettings();
+        } catch (err) {
+          $('#modalErr').textContent = err.message;
+          $('#modalErr').hidden = false;
+        }
+      });
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openDisable2FAModal() {
+    openModal(
+      '关闭两步验证',
+      '需要校验当前登录密码与当前 6 位动态验证码',
+      `<form id="disable2FAForm" class="guard-form">` +
+        `<div class="field"><label class="field-label">当前管理员密码<span class="req">*</span></label><input class="input" name="admin_password" type="password" required /></div>` +
+        `<div class="field"><label class="field-label">6 位验证码<span class="req">*</span></label><input class="input mono" name="totp_code" maxlength="6" required /></div>` +
+        `<div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-danger" type="submit" form="disable2FAForm">确认关闭</button>`,
+    );
+    $('#disable2FAForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await apiFetch('/api/v1/admin/auth/2fa/disable', {
+          method: 'POST',
+          body: { admin_password: String(fd.get('admin_password') || ''), totp_code: String(fd.get('totp_code') || '').trim() },
+        });
+        closeModal();
+        showToast('两步验证已关闭');
+        loadSettings();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+  }
+
+  /* ============ Global Search & H5 Preview Modal ============ */
+  async function openH5PreviewModal() {
+    let sampleReg = null;
+    try {
+      const reg = await apiFetch('/api/v1/admin/registration/invites?status=active&page=1&page_size=1');
+      if (reg.items && reg.items.length) sampleReg = reg.items[0];
+    } catch (_) {}
+    const url = sampleReg ? sampleReg.invite_url : `${window.location.origin}/join/DEMO`;
+    const code = sampleReg ? sampleReg.code : '暂无可用注册邀请';
+    openModal(
+      'H5 落地页与移动端效果预览',
+      '真实服务端 SSR 路由：/invite/{token}、/join/{code}、/reset/{token}',
+      `<div class="h5-preview"><div class="h5-frame"><div class="h5-hero" style="background:linear-gradient(180deg,var(--coral-soft) 0%,var(--bg) 100%)">` +
+        `<div class="h5-brand">${icon('heart')}亲亲宝贝</div>` +
+        `<div class="h5-avatar">家</div><h3>H5 落地页已实时挂载</h3><p>微信内置浏览器秒开，支持口令一键复制与 App Links 唤醒</p></div>` +
+        `<div class="h5-body"><div class="h5-card">` +
+        `<div class="h5-row"><span>成员邀请页</span><strong>/invite/{token}</strong></div>` +
+        `<div class="h5-row"><span>注册邀请页</span><strong>/join/{code}</strong></div>` +
+        `<div class="h5-row"><span>超管密码重置页</span><strong>/reset/{token}</strong></div>` +
+        `<div class="h5-row"><span>当前可用注册口令</span><strong class="mono">${esc(code)}</strong></div></div>` +
+        (sampleReg ? `<a class="h5-primary" style="display:grid;place-items:center" target="_blank" rel="noopener" href="${esc(url)}">在新窗口打开真实 /join/${esc(code)}</a>` : '') +
+        `<p class="h5-tip">您可在「家庭管理」重置超管密码或在「注册邀请」生成邀请后，直接打开对应真实落地页。</p></div></div></div>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>关闭</button>`,
+      { h5: true },
+    );
+  }
+
+  let searchTimer = null;
+  function handleGlobalSearch(q) {
+    const pop = $('#searchPop');
+    const trimmed = q.trim();
+    if (!trimmed) {
+      pop.hidden = true;
+      return;
+    }
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      try {
+        const [fams, fbs, vax] = await Promise.all([
+          apiFetch(`/api/v1/admin/families?q=${encodeURIComponent(trimmed)}&page=1&page_size=4`),
+          apiFetch(`/api/v1/admin/feedback?q=${encodeURIComponent(trimmed)}&page=1&page_size=3`),
+          apiFetch(`/api/v1/admin/vaccines?q=${encodeURIComponent(trimmed)}&page=1&page_size=3`),
+        ]);
+        let html = '';
+        if ((fams.items || []).length) {
+          html += `<div class="search-group-label">家庭</div>` +
+            fams.items.map((f) => `<button class="search-result" type="button" data-sr-family="${esc(f.family_code)}"><span class="avatar">${esc(f.name[0])}</span><div class="sr-main"><div class="sr-title">${esc(f.name)}</div><div class="sr-sub">ID ${esc(f.family_code)} · ${esc(f.baby_nickname || '')}</div></div>${statusBadge(f.status)}</button>`).join('');
+        }
+        if ((fbs.items || []).length) {
+          html += `<div class="search-group-label">反馈</div>` +
+            fbs.items.map((t) => `<button class="search-result" type="button" data-sr-fb="${esc(t.id)}"><span class="avatar amber">反</span><div class="sr-main"><div class="sr-title">${esc(t.ticket_no)}</div><div class="sr-sub">${esc(t.content)}</div></div>${statusBadge(t.status)}</button>`).join('');
+        }
+        if ((vax.items || []).length) {
+          html += `<div class="search-group-label">疫苗目录</div>` +
+            vax.items.map((v) => `<button class="search-result" type="button" data-sr-vax="${esc(v.name)}"><span class="avatar sage">苗</span><div class="sr-main"><div class="sr-title">${esc(v.name)}</div><div class="sr-sub">${esc(v.recommended_age_desc)}</div></div></button>`).join('');
+        }
+        pop.innerHTML = html || '<div class="search-empty">没有找到匹配结果</div>';
+        pop.hidden = false;
+      } catch (_) {}
+    }, 220);
+  }
+
+  /* ============ Event Wiring ============ */
+  function bindEvents() {
+    $('#loginForm').addEventListener('submit', handleLoginSubmit);
+    $('#refreshCaptcha').addEventListener('click', loadCaptcha);
+    $('#togglePassword').addEventListener('click', () => {
+      const inp = $('#loginPassword');
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      $('#togglePassword').innerHTML = icon(show ? 'eye-off' : 'eye');
+    });
+    $('#forgotBtn').addEventListener('click', () => {
+      openModal('忘记管理员密码？', '平台内部员工账号安全规范', '<p class="confirm-copy">请联系另一位<strong>平台超级管理员</strong>，在「管理员账号」页面为您创建或重新初始化账号，或通过部署环境重置数据库中的引导管理员凭证。</p>', '<button class="btn btn-primary" type="button" data-modal-close>知道了</button>');
+    });
+
+    // Sidebar & navigation
+    $$('.nav-item[data-view]').forEach((btn) => btn.addEventListener('click', () => navigate(btn.dataset.view)));
+    $$('[data-group-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const grp = btn.closest('.nav-group');
+        const col = grp.classList.toggle('is-collapsed');
+        btn.setAttribute('aria-expanded', String(!col));
+      });
+    });
+    $('#menuBtn').addEventListener('click', () => $('#sidebar').classList.toggle('is-open'));
+    $('#drawerScrim').addEventListener('click', closeDrawer);
+    $('#h5PreviewBtn').addEventListener('click', openH5PreviewModal);
+    $('#openH5FromInvites').addEventListener('click', openH5PreviewModal);
+    $$('[data-h5]').forEach((el) => el.addEventListener('click', openH5PreviewModal));
+
+    // User & notification popovers
+    $('#userBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      $('#notifPop').hidden = true;
+      $('#userPop').hidden = !$('#userPop').hidden;
+    });
+    $('#notifBtn').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      $('#userPop').hidden = true;
+      const pop = $('#notifPop');
+      pop.hidden = !pop.hidden;
+      if (!pop.hidden) {
+        try {
+          const [fb, reg] = await Promise.all([
+            apiFetch('/api/v1/admin/feedback?status=pending&page=1&page_size=4'),
+            apiFetch('/api/v1/admin/registration/invites?status=active&page=1&page_size=3'),
+          ]);
+          const list = [];
+          (fb.items || []).forEach((t) => list.push(`<button class="notif-item is-unread" type="button" data-open-feedback="${esc(t.id)}"><span class="n-icon">${icon('chat')}</span><div class="n-main"><div class="n-title">${esc(t.family_name)} 提交反馈：${esc(t.ticket_no)}</div><div class="n-time">${fmtDateTime(t.created_at)}</div></div></button>`));
+          if (reg.stats && reg.stats.expiring_24h > 0) {
+            list.push(`<button class="notif-item" type="button" data-goto="reginvites"><span class="n-icon">${icon('ticket')}</span><div class="n-main"><div class="n-title">有 ${reg.stats.expiring_24h} 条注册邀请将在 24h 内过期</div><div class="n-time">点击前往注册邀请管理</div></div></button>`);
+          }
+          $('#notifList').innerHTML = list.length ? list.join('') : '<div class="search-empty">暂无待办通知</div>';
+        } catch (_) {}
+      }
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.pop-anchor')) {
+        $('#userPop').hidden = true;
+        $('#notifPop').hidden = true;
+      }
+      if (!e.target.closest('#globalSearch')) $('#searchPop').hidden = true;
+    });
+
+    $$('[data-menu]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        $('#userPop').hidden = true;
+        const m = btn.dataset.menu;
+        if (m === 'settings') navigate('settings');
+        else if (m === 'help') openModal('系统说明', '亲亲宝贝 v3.0 管理后台', '<p class="confirm-copy">本后台采用 Go SSR 骨架 + RESTful JSON API（/api/v1/admin/*）架构，全部操作写入不可篡改审计日志。App 联调请确保服务端监听 8080 端口。</p>', '<button class="btn btn-primary" type="button" data-modal-close>关闭</button>');
+        else if (m === 'logout') {
+          try {
+            await apiFetch('/api/v1/admin/auth/logout', { method: 'POST' });
+          } catch (_) {}
+          forceLogout('已安全退出');
+        }
+      });
+    });
+
+    // Global search
+    $('#globalSearchInput').addEventListener('input', (e) => handleGlobalSearch(e.target.value));
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        $('#globalSearchInput')?.focus();
+      }
+      if (e.key === 'Escape') {
+        closeDrawer();
+        $('#searchPop').hidden = true;
+      }
+    });
+
+    // Dashboard controls
+    $('#refreshDash').addEventListener('click', loadDashboard);
+    $$('#rangeSeg button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#rangeSeg button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.dashRange = Number(b.dataset.range);
+        loadDashboard();
+      }),
+    );
+
+    // Services & Ops
+    $('#refreshServices').addEventListener('click', loadServices);
+    $$('#opsStatusPills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#opsStatusPills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.opsFilter.status = b.dataset.opsStatus;
+        state.opsFilter.page = 1;
+        loadServices();
+      }),
+    );
+    $('#opsPager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.opsFilter.page = Number(btn.dataset.page);
+        loadServices();
+      }
+    });
+
+    // Registration policy
+    ['#regOpenSwitch', '#regClosedTip', '#regEmailVerify', '#regSmsVerify'].forEach((s) => $(s)?.addEventListener('input', syncRegistrationUI));
+    $('#saveRegistration').addEventListener('click', async () => {
+      try {
+        await apiFetch('/api/v1/admin/registration/policy', {
+          method: 'PATCH',
+          body: {
+            open_registration: $('#regOpenSwitch').checked,
+            closed_tip: $('#regClosedTip').value.trim(),
+            keep_issued_invites: $('#regKeepIssued').checked,
+            keep_join_entry: $('#regKeepJoin').checked,
+            email_verify_enabled: $('#regEmailVerify').checked,
+            sms_verify_enabled: $('#regSmsVerify').checked,
+          },
+        });
+        showToast('注册与准入策略已保存');
+        loadRegistration();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+
+    // Reg invites
+    $('#regInviteSearch').addEventListener('input', (e) => {
+      state.regInviteFilter.q = e.target.value;
+      state.regInviteFilter.page = 1;
+      loadRegInvites();
+    });
+    $$('#regInvitePills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#regInvitePills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.regInviteFilter.status = b.dataset.status;
+        state.regInviteFilter.page = 1;
+        loadRegInvites();
+      }),
+    );
+    $('#regInvitePager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.regInviteFilter.page = Number(btn.dataset.page);
+        loadRegInvites();
+      }
+    });
+    $('#createRegInvite').addEventListener('click', () => {
+      openModal(
+        '生成注册邀请',
+        '面向新家庭的注册链接与 8 位口令（最多 20 次）',
+        `<form id="createRegInvForm" class="guard-form">` +
+          `<div class="form-grid">` +
+          `<div class="field"><label class="field-label">有效期</label><select class="select" name="expiry_hours"><option value="24">24 小时</option><option value="72" selected>72 小时（默认）</option><option value="168">7 天</option><option value="720">30 天</option></select></div>` +
+          `<div class="field"><label class="field-label">生效次数 (1–20)</label><input class="input" type="number" name="max_uses" min="1" max="20" value="1" required /></div>` +
+          `<div class="field span-2"><label class="field-label">用途备注<span class="req">*</span></label><input class="input" name="note" maxlength="60" required placeholder="如：小红书内测家长群" /></div>` +
+          `</div><div class="inline-error" id="modalErr" hidden></div></form>`,
+        `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="createRegInvForm">生成邀请</button>`,
+      );
+      $('#createRegInvForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          const created = await apiFetch('/api/v1/admin/registration/invites', {
+            method: 'POST',
+            body: {
+              expiry_hours: Number(fd.get('expiry_hours')),
+              max_uses: Number(fd.get('max_uses')),
+              note: String(fd.get('note') || '').trim(),
+            },
+          });
+          showToast('注册邀请已生成');
+          openModal(
+            '注册邀请已生成',
+            '只发给确认过的家长',
+            `<div class="secret-box"><div class="sb-label">8 位注册口令</div><div class="secret-value">${esc(created.code)}</div><div class="sb-note">链接：${esc(created.invite_url)}</div></div>`,
+            `<button class="btn btn-ghost" type="button" id="copyNewRegInvBtn">复制链接与口令</button><button class="btn btn-primary" type="button" data-modal-close>完成</button>`,
+          );
+          $('#copyNewRegInvBtn').addEventListener('click', () => copyText(`${created.invite_url} （口令：${created.code}）`));
+          loadRegInvites();
+        } catch (err) {
+          $('#modalErr').textContent = err.message;
+          $('#modalErr').hidden = false;
+        }
+      });
+    });
+
+    // Families
+    $('#familySearch').addEventListener('input', (e) => {
+      state.familyFilter.q = e.target.value;
+      state.familyFilter.page = 1;
+      loadFamilies();
+    });
+    $$('#familyPills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#familyPills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.familyFilter.status = b.dataset.status;
+        state.familyFilter.page = 1;
+        loadFamilies();
+      }),
+    );
+    $('#familyPager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.familyFilter.page = Number(btn.dataset.page);
+        loadFamilies();
+      }
+    });
+
+    // Admins
+    $('#addAdmin').addEventListener('click', () => {
+      openModal(
+        '新增平台管理员',
+        '创建后返回 24h 一次性密码设置链接，不在后台回显密码',
+        `<form id="addAdminForm" class="guard-form">` +
+          `<div class="field"><label class="field-label">姓名<span class="req">*</span></label><input class="input" name="name" maxlength="20" required /></div>` +
+          `<div class="field"><label class="field-label">登录邮箱<span class="req">*</span></label><input class="input" type="email" name="email" required /></div>` +
+          `<div class="field"><label class="field-label">平台角色</label><select class="select" name="role"><option value="support">平台客服</option><option value="ops">平台运维</option><option value="platform_super">平台超级管理员</option></select></div>` +
+          `<label class="check-line"><input type="checkbox" name="force_twofa_setup" checked /><span>建议首次登录后开启 2FA 两步验证</span></label>` +
+          `<div class="inline-error" id="modalErr" hidden></div></form>`,
+        `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="addAdminForm">创建管理员</button>`,
+      );
+      $('#addAdminForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          const res = await apiFetch('/api/v1/admin/admins', {
+            method: 'POST',
+            body: {
+              name: String(fd.get('name') || '').trim(),
+              email: String(fd.get('email') || '').trim(),
+              role: String(fd.get('role') || 'support'),
+              force_twofa_setup: Boolean(fd.get('force_twofa_setup')),
+            },
+          });
+          showToast('管理员账号已创建');
+          openModal(
+            '管理员账号已创建',
+            `请将下方 24h 一次性初始化链接发送给 ${res.admin.name}`,
+            `<div class="invite-box"><div class="invite-top"><span class="invite-token truncate">${esc(res.setup_url)}</span><button class="copy-btn" type="button" id="copySetupBtn">${icon('copy')}复制链接</button></div><div class="invite-meta"><span>有效期至 ${fmtDateTime(res.expires_at)}</span></div></div>`,
+            `<button class="btn btn-primary" type="button" data-modal-close>完成</button>`,
+          );
+          $('#copySetupBtn').addEventListener('click', () => copyText(res.setup_url, '已复制管理员初始化链接'));
+          loadAdmins();
+        } catch (err) {
+          $('#modalErr').textContent = err.message;
+          $('#modalErr').hidden = false;
+        }
+      });
+    });
+
+    // Vaccines
+    $('#vaccineSearch').addEventListener('input', (e) => {
+      state.vaccineFilter.q = e.target.value;
+      state.vaccineFilter.page = 1;
+      loadVaccines();
+    });
+    $$('#vaccinePills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#vaccinePills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.vaccineFilter.category = b.dataset.category;
+        state.vaccineFilter.page = 1;
+        loadVaccines();
+      }),
+    );
+    $('#vaccineStatus').addEventListener('change', (e) => {
+      state.vaccineFilter.enabled = e.target.value;
+      state.vaccineFilter.page = 1;
+      loadVaccines();
+    });
+    $('#vaccinePager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.vaccineFilter.page = Number(btn.dataset.page);
+        loadVaccines();
+      }
+    });
+    $('#addVaccine').addEventListener('click', () => openVaccineModal(null));
+    $('#importVaccines').addEventListener('click', openVaccineImportModal);
+
+    // Feedback
+    $('#feedbackSearch').addEventListener('input', (e) => {
+      state.feedbackFilter.q = e.target.value;
+      state.feedbackFilter.page = 1;
+      loadFeedback();
+    });
+    $$('#feedbackPills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#feedbackPills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.feedbackFilter.status = b.dataset.status;
+        state.feedbackFilter.page = 1;
+        loadFeedback();
+      }),
+    );
+    $('#feedbackPager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.feedbackFilter.page = Number(btn.dataset.page);
+        loadFeedback();
+      }
+    });
+
+    // Member Invites
+    $('#inviteSearch').addEventListener('input', (e) => {
+      state.inviteFilter.q = e.target.value;
+      state.inviteFilter.page = 1;
+      loadMemberInvites();
+    });
+    $$('#invitePills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#invitePills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.inviteFilter.status = b.dataset.status;
+        state.inviteFilter.page = 1;
+        loadMemberInvites();
+      }),
+    );
+    $('#invitePager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.inviteFilter.page = Number(btn.dataset.page);
+        loadMemberInvites();
+      }
+    });
+
+    // Audit Logs
+    $('#auditSearch').addEventListener('input', (e) => {
+      state.auditFilter.q = e.target.value;
+      state.auditFilter.page = 1;
+      loadAuditLogs();
+    });
+    $$('#auditPills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#auditPills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.auditFilter.module = b.dataset.module;
+        state.auditFilter.page = 1;
+        loadAuditLogs();
+      }),
+    );
+    $('#auditRisk').addEventListener('change', (e) => {
+      state.auditFilter.risk = e.target.value;
+      state.auditFilter.page = 1;
+      loadAuditLogs();
+    });
+    $('#auditPager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.auditFilter.page = Number(btn.dataset.page);
+        loadAuditLogs();
+      }
+    });
+    $('#exportAudit').addEventListener('click', async () => {
+      try {
+        const f = state.auditFilter;
+        const res = await apiFetch(`/api/v1/admin/audit-logs/export?q=${encodeURIComponent(f.q)}&module=${f.module}&risk_level=${f.risk}&limit=2000`, { raw: true });
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'dearbaby-audit-logs.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('已导出审计日志 CSV');
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+
+    // Settings
+    $('#saveSettings').addEventListener('click', async () => {
+      try {
+        await apiFetch('/api/v1/admin/settings', {
+          method: 'PATCH',
+          body: {
+            notify_feedback: $('#notifyFeedback').checked,
+            notify_invite: $('#notifyInvite').checked,
+            notify_family: $('#notifyFamily').checked,
+            disabled_family_retention_days: Number($('#retentionSelect').value),
+          },
+        });
+        showToast('系统设置已保存');
+        loadSettings();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+
+    // Messaging pager & test
+    $('#msgLogPager').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-page]');
+      if (btn && !btn.disabled) {
+        state.msgData.page = Number(btn.dataset.page);
+        loadMessaging();
+      }
+    });
+    $('#testMessaging').addEventListener('click', openTestMessagingModal);
+
+    // Global delegated clicks
+    document.addEventListener('click', (e) => {
+      const gotoBtn = e.target.closest('[data-goto]');
+      if (gotoBtn) return navigate(gotoBtn.dataset.goto);
+
+      const famBtn = e.target.closest('[data-open-family]');
+      if (famBtn) return openFamilyDrawer(famBtn.dataset.openFamily);
+
+      const fbBtn = e.target.closest('[data-open-feedback]');
+      if (fbBtn) return openFeedbackDrawer(fbBtn.dataset.openFeedback);
+
+      const srFam = e.target.closest('[data-sr-family]');
+      if (srFam) {
+        $('#searchPop').hidden = true;
+        navigate('families');
+        return openFamilyDrawer(srFam.dataset.srFamily);
+      }
+      const srFb = e.target.closest('[data-sr-fb]');
+      if (srFb) {
+        $('#searchPop').hidden = true;
+        navigate('feedback');
+        return openFeedbackDrawer(srFb.dataset.srFb);
+      }
+      const srVax = e.target.closest('[data-sr-vax]');
+      if (srVax) {
+        $('#searchPop').hidden = true;
+        state.vaccineFilter.q = srVax.dataset.srVax;
+        $('#vaccineSearch').value = srVax.dataset.srVax;
+        return navigate('vaccines');
+      }
+
+      const actEl = e.target.closest('[data-action]');
+      if (actEl) return handleDataAction(actEl.dataset.action, actEl);
+
+      const copyReg = e.target.closest('[data-copy-reg]');
+      if (copyReg) return copyText(copyReg.dataset.copyReg, '已复制注册邀请链接');
+
+      const extReg = e.target.closest('[data-extend-reg]');
+      if (extReg) return openExtendRegModal(extReg.dataset.extendReg);
+
+      const revReg = e.target.closest('[data-revoke-reg]');
+      if (revReg) return handleRevokeReg(revReg.dataset.revokeReg);
+
+      const admRole = e.target.closest('[data-adm-role]');
+      if (admRole) return openAdminRoleModal(admRole.dataset.admRole, admRole.dataset.cur);
+
+      const admKick = e.target.closest('[data-adm-kick]');
+      if (admKick) return handleKickAdmin(admKick.dataset.admKick);
+
+      const admStatus = e.target.closest('[data-adm-status]');
+      if (admStatus) return handleAdminStatus(admStatus.dataset.admStatus, admStatus.dataset.next);
+
+      const editVax = e.target.closest('[data-edit-vax]');
+      if (editVax) {
+        const v = (state.vaccinesData?.items || []).find((x) => x.id === editVax.dataset.editVax);
+        if (v) return openVaccineModal(v);
+      }
+
+      const bkDl = e.target.closest('[data-backup-dl]');
+      if (bkDl) {
+        return openSensitiveModal({
+          title: '申请下载数据库备份',
+          subtitle: `备份 ID ${bkDl.dataset.backupDl}`,
+          warnText: '备份下载申请提交后需平台超级管理员审批。',
+          submitLabel: '提交下载申请',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            await apiFetch(`/api/v1/admin/database/backups/${encodeURIComponent(bkDl.dataset.backupDl)}/download-requests`, {
+              method: 'POST',
+              body: { reason, admin_password, ack },
+            });
+            showToast('备份下载申请已提交');
+          },
+        });
+      }
+
+      const opsApp = e.target.closest('[data-ops-approve]');
+      if (opsApp) {
+        return openSensitiveModal({
+          title: '审批通过运维申请',
+          subtitle: opsApp.dataset.opsApprove,
+          warnText: '审批通过后运维可执行对应变更或备份任务。',
+          submitLabel: '确认批准',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            await apiFetch(`/api/v1/admin/ops-requests/${encodeURIComponent(opsApp.dataset.opsApprove)}/approve`, {
+              method: 'POST',
+              body: { reason, admin_password, ack },
+            });
+            showToast('申请单已批准');
+            loadServices();
+          },
+        });
+      }
+
+      const opsRej = e.target.closest('[data-ops-reject]');
+      if (opsRej) return openRejectOpsModal(opsRej.dataset.opsReject);
+
+      const opsComp = e.target.closest('[data-ops-complete]');
+      if (opsComp) return handleCompleteOps(opsComp.dataset.opsComplete);
+    });
+  }
+
+  async function handleDataAction(action) {
+    switch (action) {
+      case 'request-restart':
+        return openSensitiveModal({
+          title: '提交服务重启申请',
+          subtitle: '影响全部在线家庭',
+          warnText: '提交后进入双人审批流，不会立即重启服务。',
+          submitLabel: '提交申请',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            await apiFetch('/api/v1/admin/services/restart-requests', { method: 'POST', body: { reason, admin_password, ack } });
+            showToast('服务重启申请已提交');
+            loadServices();
+          },
+        });
+      case 'clear-cache':
+        return openSensitiveModal({
+          title: '清理 Redis 安全缓存',
+          subtitle: '仅清理限流与查询缓存',
+          warnText: '严禁且不会删除成员/管理员会话吊销版本号键 (auth:member_ver:* / auth:admin_ver:*)。',
+          submitLabel: '确认清理',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            const res = await apiFetch('/api/v1/admin/services/cache-clear', { method: 'POST', body: { reason, admin_password, ack } });
+            showToast(res.message || '缓存已清理');
+          },
+        });
+      case 'refresh-db':
+        return loadDatabase();
+      case 'test-db':
+        try {
+          const r = await apiFetch('/api/v1/admin/database/test', { method: 'POST' });
+          showToast(`${r.message} (${r.latency_ms}ms)`, r.ok ? 'ok' : 'warn');
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'edit-db':
+        return openEditDBModal();
+      case 'backup-db':
+        return openSensitiveModal({
+          title: '申请手动全量备份',
+          subtitle: 'PostgreSQL 16.2',
+          warnText: '提交后需平台超级管理员审批后执行。',
+          submitLabel: '提交备份申请',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            await apiFetch('/api/v1/admin/database/backups', { method: 'POST', body: { reason, admin_password, ack } });
+            showToast('手动备份申请已提交');
+          },
+        });
+      case 'refresh-storage':
+        return loadStorage();
+      case 'test-storage':
+        try {
+          const r = await apiFetch('/api/v1/admin/storage/test', { method: 'POST' });
+          showToast(`${r.message} (${r.latency_ms}ms)`, r.ok ? 'ok' : 'warn');
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'edit-storage':
+        return openEditStorageModal();
+      case 'clean-orphans':
+        return openCleanOrphansModal();
+      case 'test-email':
+        return openTestMessagingModal('email');
+    }
+  }
+
+  function openEditDBModal() {
+    const c = state.dbData?.config || {};
+    openSensitiveModal({
+      title: '修改受控数据库连接配置',
+      subtitle: 'PostgreSQL 16.2（不可切换数据库类型）',
+      warnText: '保存后将标记「待重启生效」，密码不在此回显。',
+      extraFieldsHTML:
+        `<div class="form-grid">` +
+        `<div class="field"><label class="field-label">主机</label><input class="input mono" name="host" value="${esc(c.host || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">端口</label><input class="input mono" type="number" name="port" value="${esc(c.port || 5433)}" min="1" max="65535" required /></div>` +
+        `<div class="field"><label class="field-label">数据库名</label><input class="input mono" name="db_name" value="${esc(c.db_name || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">账号</label><input class="input mono" name="db_user" value="${esc(c.db_user || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">最小连接数</label><input class="input mono" type="number" name="pool_min" value="${esc(c.pool_min || 4)}" min="1" max="1000" /></div>` +
+        `<div class="field"><label class="field-label">最大连接数</label><input class="input mono" type="number" name="pool_max" value="${esc(c.pool_max || 30)}" min="1" max="1000" /></div>` +
+        `</div>`,
+      submitLabel: '保存配置',
+      onSubmit: async ({ reason, admin_password, ack, formData }) => {
+        await apiFetch('/api/v1/admin/database', {
+          method: 'PATCH',
+          body: {
+            reason,
+            admin_password,
+            ack,
+            host: String(formData.get('host') || '').trim(),
+            port: Number(formData.get('port')),
+            db_name: String(formData.get('db_name') || '').trim(),
+            db_user: String(formData.get('db_user') || '').trim(),
+            pool_min: Number(formData.get('pool_min')),
+            pool_max: Number(formData.get('pool_max')),
+          },
+        });
+        showToast('数据库配置已更新（待重启生效）');
+        loadDatabase();
+      },
+    });
+  }
+
+  function openEditStorageModal() {
+    const c = state.storageData?.config || {};
+    openSensitiveModal({
+      title: '修改对象存储配置',
+      subtitle: 'S3 兼容 / MinIO',
+      warnText: '保存后新写入即时生效，历史文件留在原 Bucket。',
+      extraFieldsHTML:
+        `<div class="form-grid">` +
+        `<div class="field"><label class="field-label">Bucket</label><input class="input mono" name="bucket" value="${esc(c.bucket || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">Endpoint</label><input class="input mono" name="endpoint" value="${esc(c.endpoint || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">Region</label><input class="input mono" name="region" value="${esc(c.region || 'us-east-1')}" /></div>` +
+        `<div class="field"><label class="field-label">单文件上限 (MB)</label><input class="input mono" type="number" name="max_file_mb" min="1" max="50" value="${esc(c.max_file_mb || 5)}" required /></div>` +
+        `<div class="field"><label class="field-label">签名 TTL (分钟)</label><input class="input mono" type="number" name="signed_url_ttl_minutes" min="1" max="1440" value="${esc(c.signed_url_ttl_minutes || 15)}" /></div>` +
+        `<div class="field"><label class="field-label">CDN 域名（选填）</label><input class="input mono" name="cdn_domain" value="${esc(c.cdn_domain || '')}" /></div>` +
+        `</div>`,
+      submitLabel: '保存配置',
+      onSubmit: async ({ reason, admin_password, ack, formData }) => {
+        const cdn = String(formData.get('cdn_domain') || '').trim();
+        await apiFetch('/api/v1/admin/storage', {
+          method: 'PATCH',
+          body: {
+            reason,
+            admin_password,
+            ack,
+            bucket: String(formData.get('bucket') || '').trim(),
+            endpoint: String(formData.get('endpoint') || '').trim(),
+            region: String(formData.get('region') || '').trim(),
+            cdn_domain: cdn || null,
+            max_file_mb: Number(formData.get('max_file_mb')),
+            signed_url_ttl_minutes: Number(formData.get('signed_url_ttl_minutes')),
+          },
+        });
+        showToast('对象存储配置已更新');
+        loadStorage();
+      },
+    });
+  }
+
+  async function openCleanOrphansModal() {
+    try {
+      const data = await apiFetch('/api/v1/admin/storage/orphans');
+      const items = data.items || [];
+      if (!items.length) return showToast('当前没有待清理的孤儿对象');
+      const previewList = items
+        .slice(0, 8)
+        .map((x) => `<li><code class="mono">${esc(x.object_key)}</code> (${fmtBytes(x.size_bytes)})</li>`)
+        .join('');
+      openSensitiveModal({
+        title: '清理孤儿存储对象',
+        subtitle: `共 ${data.total_count} 个对象 · 合计 ${fmtBytes(data.total_bytes)}`,
+        warnText: '只删除数据库无引用的对象（头像重置或注销残留），删除后不可恢复。',
+        extraFieldsHTML: `<ul class="warn-list">${previewList}${items.length > 8 ? `<li>…等共 ${items.length} 个对象</li>` : ''}</ul>`,
+        submitLabel: '确认清理',
+        onSubmit: async ({ reason, admin_password, ack }) => {
+          const res = await apiFetch('/api/v1/admin/storage/orphans/clean', {
+            method: 'POST',
+            body: { reason, admin_password, ack, object_ids: items.map((x) => x.id) },
+          });
+          showToast(`已清理 ${res.deleted_count} 个孤儿对象，释放 ${fmtBytes(res.freed_bytes)}`);
+          loadStorage();
+        },
+      });
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openTestMessagingModal(defaultChannel = 'email') {
+    openModal(
+      '测试消息发送',
+      '写入脱敏发送日志（不存正文与敏感内容）',
+      `<form id="testMsgForm" class="guard-form">` +
+        `<div class="field"><label class="field-label">通道</label><select class="select" name="channel"><option value="email" ${defaultChannel === 'email' ? 'selected' : ''}>邮件 (SMTP)</option><option value="sms" ${defaultChannel === 'sms' ? 'selected' : ''}>短信 (SMS)</option></select></div>` +
+        `<div class="field"><label class="field-label">接收地址<span class="req">*</span></label><input class="input" name="recipient" required placeholder="输入测试邮箱或手机号" /></div>` +
+        `<div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="testMsgForm">立即发送测试</button>`,
+    );
+    $('#testMsgForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await apiFetch('/api/v1/admin/messaging/test', {
+          method: 'POST',
+          body: { channel: String(fd.get('channel')), recipient: String(fd.get('recipient') || '').trim() },
+        });
+        closeModal();
+        showToast('测试消息已发送');
+        loadMessaging();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+  }
+
+  function openExtendRegModal(inviteId) {
+    openModal(
+      '延长注册邀请有效期',
+      '仅延长过期时间，不增加可用次数',
+      `<form id="extRegForm" class="guard-form"><div class="field"><label class="field-label">延长时间</label><select class="select" name="extend_hours"><option value="24">延长 24 小时</option><option value="72">延长 72 小时</option><option value="168">延长 7 天</option></select></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="extRegForm">确认延期</button>`,
+    );
+    $('#extRegForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const hours = Number(new FormData(e.target).get('extend_hours'));
+      try {
+        await apiFetch(`/api/v1/admin/registration/invites/${encodeURIComponent(inviteId)}/extend`, { method: 'POST', body: { extend_hours: hours } });
+        closeModal();
+        showToast('有效期已延长');
+        loadRegInvites();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+  }
+
+  async function handleRevokeReg(inviteId) {
+    try {
+      await apiFetch(`/api/v1/admin/registration/invites/${encodeURIComponent(inviteId)}/revoke`, { method: 'POST' });
+      showToast('注册邀请已撤销');
+      loadRegInvites();
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openAdminRoleModal(adminId, curRole) {
+    openModal(
+      '修改管理员角色',
+      '修改后将刷新该管理员权限版本并踢下线重登',
+      `<form id="admRoleForm" class="guard-form"><div class="field"><label class="field-label">目标角色</label><select class="select" name="role"><option value="support" ${curRole === 'support' ? 'selected' : ''}>平台客服</option><option value="ops" ${curRole === 'ops' ? 'selected' : ''}>平台运维</option><option value="platform_super" ${curRole === 'platform_super' ? 'selected' : ''}>平台超级管理员</option></select></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="admRoleForm">确认修改</button>`,
+    );
+    $('#admRoleForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await apiFetch(`/api/v1/admin/admins/${encodeURIComponent(adminId)}/role`, { method: 'PATCH', body: { role: String(new FormData(e.target).get('role')) } });
+        closeModal();
+        showToast('管理员角色已更新');
+        loadAdmins();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+  }
+
+  async function handleKickAdmin(adminId) {
+    try {
+      await apiFetch(`/api/v1/admin/admins/${encodeURIComponent(adminId)}/kick`, { method: 'POST' });
+      showToast('已强制下线该管理员全设备会话');
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  async function handleAdminStatus(adminId, nextStatus) {
+    try {
+      await apiFetch(`/api/v1/admin/admins/${encodeURIComponent(adminId)}/status`, { method: 'POST', body: { status: nextStatus } });
+      showToast(nextStatus === 'disabled' ? '管理员已停用' : '管理员已启用');
+      loadAdmins();
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openRejectOpsModal(requestId) {
+    openModal(
+      '驳回运维申请单',
+      requestId,
+      `<form id="rejOpsForm" class="guard-form"><div class="field"><label class="field-label">驳回原因 (4–300 字)<span class="req">*</span></label><textarea class="textarea" name="reason" minlength="4" maxlength="300" required></textarea></div><div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-danger" type="submit" form="rejOpsForm">确认驳回</button>`,
+    );
+    $('#rejOpsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const reason = String(new FormData(e.target).get('reason') || '').trim();
+      try {
+        await apiFetch(`/api/v1/admin/ops-requests/${encodeURIComponent(requestId)}/reject`, { method: 'POST', body: { reason } });
+        closeModal();
+        showToast('已驳回申请单');
+        loadServices();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+  }
+
+  async function handleCompleteOps(requestId) {
+    try {
+      await apiFetch(`/api/v1/admin/ops-requests/${encodeURIComponent(requestId)}/complete`, { method: 'POST', body: { result_note: '已在后台标记执行完成' } });
+      showToast('申请单已标记完成');
+      loadServices();
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openVaccineModal(v) {
+    const isEdit = Boolean(v);
+    openModal(
+      isEdit ? `编辑疫苗 · ${v.name}` : '新增标准疫苗',
+      isEdit ? `编码 ${v.code} 创建后不可更改` : '新增至 0~6 岁标准疫苗目录',
+      `<form id="vaxForm" class="guard-form"><div class="form-grid">` +
+        (!isEdit ? `<div class="field"><label class="field-label">业务编码 (小写字母/数字/下划线)<span class="req">*</span></label><input class="input mono" name="code" pattern="[a-z0-9_]{2,40}" required placeholder="如 hib_v2" /></div>` : '') +
+        `<div class="field"><label class="field-label">疫苗名称<span class="req">*</span></label><input class="input" name="name" maxlength="40" value="${esc(v?.name || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">类别</label><select class="select" name="is_free"><option value="true" ${!v || v.is_free ? 'selected' : ''}>免费 · 一类</option><option value="false" ${v && !v.is_free ? 'selected' : ''}>自费 · 二类</option></select></div>` +
+        `<div class="field"><label class="field-label">总针次 (1–12)</label><input class="input mono" type="number" name="total_doses" min="1" max="12" value="${esc(v?.total_doses || 1)}" required /></div>` +
+        `<div class="field"><label class="field-label">推荐月龄说明<span class="req">*</span></label><input class="input" name="recommended_age_desc" maxlength="40" value="${esc(v?.recommended_age_desc || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">各剂次月龄 (逗号分隔)</label><input class="input mono" name="dose_schedule_months" value="${esc((v?.dose_schedule_months || []).join(','))}" placeholder="例如 0,1,6" /></div>` +
+        `<div class="field"><label class="field-label">适用人群</label><input class="input" name="applicable_population" maxlength="40" value="${esc(v?.applicable_population || '全部儿童')}" /></div>` +
+        `<div class="field"><label class="field-label">状态</label><select class="select" name="is_enabled"><option value="true" ${!v || v.is_enabled ? 'selected' : ''}>启用</option><option value="false" ${v && !v.is_enabled ? 'selected' : ''}>停用</option></select></div>` +
+        `<div class="field span-2"><label class="field-label">接种注意事项 / 专属提醒</label><textarea class="textarea" name="special_reminder">${esc(v?.special_reminder || '')}</textarea></div>` +
+        `</div><div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="vaxForm">保存</button>`,
+      { wide: true },
+    );
+    $('#vaxForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const months = String(fd.get('dose_schedule_months') || '')
+        .split(/[,，\s]+/)
+        .filter(Boolean)
+        .map(Number)
+        .filter((n) => !Number.isNaN(n) && n >= 0);
+      const body = {
+        name: String(fd.get('name') || '').trim(),
+        is_free: fd.get('is_free') === 'true',
+        total_doses: Number(fd.get('total_doses')),
+        recommended_age_desc: String(fd.get('recommended_age_desc') || '').trim(),
+        dose_schedule_months: months,
+        applicable_population: String(fd.get('applicable_population') || '全部儿童').trim(),
+        is_enabled: fd.get('is_enabled') === 'true',
+        special_reminder: String(fd.get('special_reminder') || '').trim() || null,
+      };
+      try {
+        if (isEdit) {
+          await apiFetch(`/api/v1/admin/vaccines/${encodeURIComponent(v.id)}`, { method: 'PATCH', body });
+        } else {
+          body.code = String(fd.get('code') || '').trim();
+          await apiFetch('/api/v1/admin/vaccines', { method: 'POST', body });
+        }
+        closeModal();
+        showToast('疫苗条目已保存');
+        loadVaccines();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+  }
+
+  function openVaccineImportModal() {
+    openModal(
+      'CSV 批量导入疫苗目录',
+      '单文件 ≤ 2 MB，最多 200 行，重复编码或名称将跳过',
+      `<div class="import-box">` +
+        `<div class="import-hint">${icon('info')}<div><strong>CSV 列格式：</strong><p class="mono">code,name,is_free,total_doses,recommended_age_desc,dose_schedule_months</p></div></div>` +
+        `<input type="file" id="vaxCsvInput" accept=".csv,text/csv" class="input" style="padding:8px" />` +
+        `<div class="inline-error" id="modalErr" hidden></div></div>`,
+      `<button class="btn btn-ghost" type="button" id="dlVaxTplBtn">下载 CSV 模板</button><button class="btn btn-primary" type="button" id="startVaxImpBtn">开始导入</button>`,
+    );
+    $('#dlVaxTplBtn').addEventListener('click', () => {
+      const csv = '\uFEFFcode,name,is_free,total_doses,recommended_age_desc,dose_schedule_months\nsample_hib,示例Hib疫苗,false,4,2/3/4/18月龄,2|3|4|18\n';
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = 'vaccine-import-template.csv';
+      a.click();
+      URL.revokeObjectURL(u);
+    });
+    $('#startVaxImpBtn').addEventListener('click', async () => {
+      const f = $('#vaxCsvInput').files[0];
+      if (!f) {
+        $('#modalErr').textContent = '请先选择 CSV 文件';
+        $('#modalErr').hidden = false;
+        return;
+      }
+      const fd = new FormData();
+      fd.append('file', f);
+      try {
+        const res = await apiFetch('/api/v1/admin/vaccines/import', { method: 'POST', body: fd });
+        closeModal();
+        showToast(`导入完成：新增 ${res.imported_count} 条，跳过 ${res.skipped_count} 条`);
+        loadVaccines();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+  }
+
+  /* ============ Init ============ */
+  function init() {
+    bindEvents();
+    try {
+      const remembered = localStorage.getItem(REMEMBER_EMAIL_KEY);
+      if (remembered) {
+        $('#loginEmail').value = remembered;
+        $('#rememberMe').checked = true;
+      }
+    } catch (_) {}
+
+    if (loadStoredAuth()) {
+      enterConsole();
+    } else {
+      loadCaptcha();
+    }
+  }
+
+  init();
+})();

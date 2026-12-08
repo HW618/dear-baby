@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>管理员账号初始化 · 亲亲宝贝</title>
+<link rel="stylesheet" href="/static/admin.css" />
+</head>
+<body>
+<main class="setup-screen">
+  <div class="setup-card">
+    <div class="brand-top" style="margin-bottom:20px">
+      <span class="brand-mark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/></svg>
+      </span>
+      <div class="brand-name"><strong>亲亲宝贝</strong><span>QINQIN BABY · ADMIN SETUP</span></div>
+    </div>
+    <span class="login-eyebrow">Admin Onboarding</span>
+    <h2 style="margin-top:6px;font-size:24px;font-weight:750">设置管理员密码</h2>
+    <p class="login-sub" style="margin-bottom:20px">请为您获邀的管理后台账号设置 8–64 位高强度密码，完成后将自动进入后台。</p>
+
+    <form id="setupForm">
+      <div class="field">
+        <label class="field-label" for="setupPwd">登录密码（8–64 位）</label>
+        <input class="input" id="setupPwd" type="password" minlength="8" maxlength="64" required placeholder="输入新密码" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="setupPwd2">确认密码</label>
+        <input class="input" id="setupPwd2" type="password" minlength="8" maxlength="64" required placeholder="再次输入新密码" />
+      </div>
+      <div class="inline-error" id="setupErr" hidden style="margin-top:14px"></div>
+      <button class="btn btn-primary btn-lg" type="submit" id="setupBtn" style="width:100%;margin-top:18px">确认设置并登录后台</button>
+    </form>
+  </div>
+</main>
+<script>
+(function(){
+  var params = new URLSearchParams(window.location.search);
+  var token = (params.get('token') || '').trim();
+  var errBox = document.getElementById('setupErr');
+  var btn = document.getElementById('setupBtn');
+  if (!token) {
+    errBox.textContent = '初始化链接缺少 token 参数，请联系平台超级管理员重新生成。';
+    errBox.hidden = false;
+    btn.disabled = true;
+    return;
+  }
+  document.getElementById('setupForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    errBox.hidden = true;
+    var p1 = document.getElementById('setupPwd').value;
+    var p2 = document.getElementById('setupPwd2').value;
+    if (p1.length < 8 || p1.length > 64) {
+      errBox.textContent = '密码长度需在 8–64 个字符之间';
+      errBox.hidden = false;
+      return;
+    }
+    if (p1 !== p2) {
+      errBox.textContent = '两次输入的密码不一致';
+      errBox.hidden = false;
+      return;
+    }
+    btn.disabled = true;
+    fetch('/api/v1/admin/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: token, new_password: p1 })
+    })
+      .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+      .then(function(res){
+        if (!res.ok) {
+          errBox.textContent = (res.d && res.d.message) || '初始化链接已失效或已使用';
+          errBox.hidden = false;
+          btn.disabled = false;
+          return;
+        }
+        try {
+          localStorage.setItem('db_admin_auth', JSON.stringify(res.d));
+        } catch(err){}
+        window.location.href = '/admin/';
+      })
+      .catch(function(){
+        errBox.textContent = '网络请求异常，请重试';
+        errBox.hidden = false;
+        btn.disabled = false;
+      });
+  });
+})();
+</script>
+</body>
+</html>

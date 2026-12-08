@@ -22,6 +22,7 @@ import (
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
+	"github.com/HW618/dear-baby/server/internal/web"
 	"github.com/google/uuid"
 )
 
@@ -93,6 +94,10 @@ func setupHarness(t *testing.T) *testHarness {
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
+	webHandler, err := web.NewHandler(cfg, authSvc)
+	if err != nil {
+		t.Fatalf("web handler failed: %v", err)
+	}
 
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,
@@ -108,6 +113,7 @@ func setupHarness(t *testing.T) *testHarness {
 		FeedbackSvc:  feedbackSvc,
 		AdminAuthSvc: adminAuthSvc,
 		AdminSvc:     adminSvc,
+		RegisterWeb:  webHandler.RegisterRoutes,
 	})
 
 	h := &testHarness{
@@ -300,6 +306,10 @@ func TestEndToEndBackend(t *testing.T) {
 	if invPrev.BabyNickname != "小橙子" {
 		t.Fatalf("unexpected invite preview: %+v", invPrev)
 	}
+	invSSR := h.doReq("GET", "/invite/"+addNannyResp.Invite.InviteCode, nil, nil)
+	if invSSR.Code != 200 || !strings.Contains(invSSR.Body.String(), "小橙子") || !strings.Contains(invSSR.Body.String(), addNannyResp.Invite.InviteCode) {
+		t.Fatalf("unexpected SSR /invite page: code=%d", invSSR.Code)
+	}
 
 	// Invite login consumes token once
 	invLogin := h.doReq("POST", "/api/v1/auth/login/invite", map[string]any{
@@ -317,6 +327,10 @@ func TestEndToEndBackend(t *testing.T) {
 	}, nil)
 	if replayInv.Code != 410 {
 		t.Fatalf("expected 410 on consumed invite replay, got %d", replayInv.Code)
+	}
+	invConsumedSSR := h.doReq("GET", "/invite/"+addNannyResp.Invite.InviteCode, nil, nil)
+	if invConsumedSSR.Code != 410 || !strings.Contains(invConsumedSSR.Body.String(), "邀请链接已失效") {
+		t.Fatalf("expected 410 SSR /invite after consumption, got %d", invConsumedSSR.Code)
 	}
 
 	// Add viewer member and verify viewer cannot write
@@ -657,6 +671,10 @@ func TestEndToEndBackend(t *testing.T) {
 		"note":         "IT-测试邀请码",
 	}, authAdmin1), 201, &regInv)
 	invCode := regInv.Code
+	joinSSR := h.doReq("GET", "/join/"+invCode, nil, nil)
+	if joinSSR.Code != 200 || !strings.Contains(joinSSR.Body.String(), invCode) {
+		t.Fatalf("expected 200 SSR /join while active, got %d", joinSSR.Code)
+	}
 	h.mustJSON(h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:                  "invited@it-test.local",
 		Password:               "secret123",
@@ -679,6 +697,10 @@ func TestEndToEndBackend(t *testing.T) {
 	if exhaustedReg.Code != 410 {
 		t.Fatalf("expected 410 on exhausted invite, got %d", exhaustedReg.Code)
 	}
+	joinExhaustedSSR := h.doReq("GET", "/join/"+invCode, nil, nil)
+	if joinExhaustedSSR.Code != 410 || !strings.Contains(joinExhaustedSSR.Body.String(), "该注册邀请名额已用尽") {
+		t.Fatalf("expected 410 SSR /join after exhaustion, got %d", joinExhaustedSSR.Code)
+	}
 
 	// Super admin password reset + zero-side-effect public preview + views + confirm
 	var rstRes domain.PasswordResetResult
@@ -696,7 +718,11 @@ func TestEndToEndBackend(t *testing.T) {
 	parts := strings.Split(rstRes.ResetURL, "/reset/")
 	resetToken := parts[len(parts)-1]
 
-	// Read-only preview twice -> remaining_views stays 3, Cache-Control: no-store
+	// Read-only SSR & API preview -> remaining_views stays 3, Cache-Control: no-store
+	rstSSR := h.doReq("GET", "/reset/"+resetToken, nil, nil)
+	if rstSSR.Code != 200 || rstSSR.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rstSSR.Body.String(), "妈妈") {
+		t.Fatalf("unexpected SSR /reset response: code=%d cc=%q", rstSSR.Code, rstSSR.Header().Get("Cache-Control"))
+	}
 	for i := 0; i < 2; i++ {
 		prRec := h.doReq("GET", "/api/v1/public/password-reset/"+resetToken, nil, nil)
 		if prRec.Header().Get("Cache-Control") != "no-store" {
@@ -822,6 +848,22 @@ func TestEndToEndBackend(t *testing.T) {
 	}
 	if !strings.Contains(expRec.Body.String(), "'=HYPERLINK") || !strings.Contains(expRec.Body.String(), "'+SUM") {
 		t.Fatalf("expected formula-injection escaping in CSV export: %s", expRec.Body.String())
+	}
+
+	// Admin SSR & embedded static assets checks
+	for _, tc := range []struct {
+		path   string
+		marker string
+	}{
+		{path: "/admin/", marker: "亲亲宝贝 · 管理后台"},
+		{path: "/admin/setup", marker: "管理员账号初始化"},
+		{path: "/static/admin.css", marker: "--coral"},
+		{path: "/static/admin.js", marker: "/api/v1/admin/auth/login"},
+	} {
+		rec := h.doReq("GET", tc.path, nil, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), tc.marker) {
+			t.Fatalf("expected 200 and marker %q for %s, got %d", tc.marker, tc.path, rec.Code)
+		}
 	}
 
 	// 11. Family hard-delete purge

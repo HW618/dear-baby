@@ -15,6 +15,7 @@ import (
 	"github.com/HW618/dear-baby/server/internal/config"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
+	"github.com/HW618/dear-baby/server/internal/web"
 )
 
 func main() {
@@ -87,6 +88,12 @@ func main() {
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
 
+	webHandler, err := web.NewHandler(cfg, authSvc)
+	if err != nil {
+		logger.Error("web template initialization failed", "err", err)
+		os.Exit(1)
+	}
+
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,
 		PG:           pg,
@@ -101,6 +108,7 @@ func main() {
 		FeedbackSvc:  feedbackSvc,
 		AdminAuthSvc: adminAuthSvc,
 		AdminSvc:     adminSvc,
+		RegisterWeb:  webHandler.RegisterRoutes,
 	})
 
 	srv := &http.Server{
