@@ -1,0 +1,1958 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:uuid/uuid.dart';
+
+import 'package:dear_baby/core/data/app_store.dart';
+import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/quick_actions.dart';
+import 'package:dear_baby/core/store_provider.dart';
+import 'package:dear_baby/core/theme/app_theme.dart';
+import 'package:dear_baby/core/utils/date_helpers.dart';
+import 'package:dear_baby/core/utils/units.dart';
+import 'package:dear_baby/core/widgets/avatar_picker.dart';
+import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/care/daily_sheet.dart';
+import 'package:dear_baby/features/care/diaper_sheet.dart';
+import 'package:dear_baby/features/care/feeding_sheet.dart';
+import 'package:dear_baby/features/care/record_utils.dart';
+import 'package:dear_baby/features/care/sleep_sheet.dart';
+import 'package:dear_baby/features/care/status_page.dart';
+import 'package:dear_baby/features/family/export_page.dart';
+import 'package:dear_baby/features/family/settings_page.dart';
+import 'package:dear_baby/features/family/family_page.dart';
+import 'package:dear_baby/features/vaccine/vaccine_page.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  late AppStore _store;
+  final _noteController = TextEditingController();
+  final _noteFocus = FocusNode();
+  final _quickBarKey = GlobalKey();
+  final _scrollController = ScrollController();
+  OverlayEntry? _quickEntry;
+  String? _quickPanelActionId;
+  Timer? _hintTimer;
+  Timer? _minuteTimer;
+  bool _stripHintVisible = false;
+  bool _composerExpanded = false;
+  String _composerTag = '随手记';
+  int _bannerIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _store = StoreProvider.read(context);
+    _stripHintVisible = !_store.settings.quickStripHintSeen;
+    if (_stripHintVisible) {
+      _hintTimer = Timer(const Duration(seconds: 4), _dismissStripHint);
+    }
+    _noteFocus.addListener(() {
+      if (_noteFocus.hasFocus && !_composerExpanded && mounted) {
+        setState(() => _composerExpanded = true);
+      }
+    });
+    _minuteTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _hintTimer?.cancel();
+    _minuteTimer?.cancel();
+    _quickEntry?.remove();
+    _noteController.dispose();
+    _noteFocus.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _dismissStripHint() {
+    if (!_stripHintVisible) return;
+    if (mounted) setState(() => _stripHintVisible = false);
+    _store.markQuickStripHintSeen();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = StoreProvider.of(context);
+    final palette = AppPalette.of(context);
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _scrollController,
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  children: [
+                    _header(context, store, palette),
+                    if (store.selectedDateIsToday && store.bannerVisible)
+                      _banner(context, store, palette),
+                    _summary(context, store, palette),
+                    _timeline(context, store, palette),
+                  ],
+                ),
+              ),
+            ),
+            _bottomArea(context, store, palette),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ header
+
+  Widget _header(BuildContext context, AppStore store, AppPalette palette) {
+    final past = !store.selectedDateIsToday;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 4),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: () => openBabyAvatarSheet(context, store),
+            child: BabyAvatar(
+              size: 44,
+              avatarPath: store.baby.avatarPath,
+              showRing: true,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => openBabyAvatarSheet(context, store),
+              behavior: HitTestBehavior.opaque,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          store.baby.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: palette.ink,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                      if (store.baby.allergy.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: palette.coralSoft,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            store.baby.allergy,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w600,
+                              color: palette.coralInk,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${formatAge(store.baby.birthday)} · ${store.baby.sex}',
+                    style: TextStyle(fontSize: 11.5, color: palette.muted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              SquareIconButton(
+                icon: Icons.calendar_today_rounded,
+                onTap: () => _pickDate(context, store),
+              ),
+              if (past)
+                Positioned(
+                  right: 9,
+                  top: 9,
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: palette.coral,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: palette.bg, width: 1.5),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          SquareIconButton(
+            icon: store.isDarkNow
+                ? Icons.wb_sunny_rounded
+                : Icons.nightlight_round,
+            onTap: () => store.toggleNightMode(),
+            tooltip: '切换夜间护眼模式',
+          ),
+          SquareIconButton(
+            icon: Icons.more_horiz_rounded,
+            onTap: () => _openMoreSheet(context, store),
+            tooltip: '更多',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickDate(BuildContext context, AppStore store) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: store.selectedDate,
+      firstDate: dateOnly(store.baby.birthday),
+      lastDate: dateOnly(DateTime.now()),
+      helpText: '选择要查看的日期',
+      cancelText: '取消',
+      confirmText: '查看',
+    );
+    if (picked != null) store.selectDate(picked);
+  }
+
+  // ------------------------------------------------------------------ banner
+
+  Widget _banner(BuildContext context, AppStore store, AppPalette palette) {
+    final vaccine = store.bannerVaccine;
+    final observation = store.firstTryObservation;
+    final items = <bool>[
+      if (vaccine != null) true,
+      if (observation != null) false,
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    final isVaccine = items[_bannerIndex % items.length];
+    final hasMore = items.length > 1;
+    final background = isVaccine ? palette.amberSoft : palette.sageSoft;
+    final foreground = isVaccine ? palette.amberInk : palette.sageInk;
+    final title = isVaccine ? '疫苗倒计时' : '辅食观察';
+    String copy;
+    if (isVaccine && vaccine != null) {
+      final days = daysUntil(vaccine.dueDate);
+      final when = days < 0
+          ? '已逾期 ${-days} 天'
+          : days == 0
+              ? '就是今天'
+              : '还有 $days 天';
+      copy =
+          '${vaccine.name}第 ${vaccine.dose} 针$when · ${vaccine.dueDate.month}月${vaccine.dueDate.day}日';
+    } else {
+      copy = '${observation?.foodName ?? '新食材'} 观察期 72 小时，注意皮疹与便便变化';
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Container(
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () {
+                  if (isVaccine) {
+                    _push(context, const VaccinePage());
+                  } else {
+                    _openObservationSheet(context, observation);
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 11, 4, 11),
+                  child: Row(
+                    children: [
+                      SoftIcon(
+                        icon: isVaccine
+                            ? Icons.shield_rounded
+                            : Icons.restaurant_rounded,
+                        background: palette.card.withValues(alpha: .65),
+                        foreground: foreground,
+                        size: 36,
+                        iconSize: 19,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  title,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: foreground,
+                                  ),
+                                ),
+                                if (hasMore) ...[
+                                  const SizedBox(width: 6),
+                                  GestureDetector(
+                                    onTap: () => setState(
+                                        () => _bannerIndex = _bannerIndex + 1),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: palette.card.withValues(alpha: .7),
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text(
+                                        '还有 ${items.length - 1} 条',
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: foreground,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              copy,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: foreground,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            PopupMenuButton<bool>(
+              tooltip: '关闭提醒',
+              icon: Icon(Icons.close_rounded, size: 18, color: foreground),
+              color: palette.card,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              onSelected: (forOneWeek) =>
+                  store.dismissBanner(forOneWeek: forOneWeek),
+              itemBuilder: (_) => const [
+                PopupMenuItem<bool>(
+                  value: false,
+                  child: Text('本次关闭'),
+                ),
+                PopupMenuItem<bool>(
+                  value: true,
+                  child: Text('7 天内不再提醒'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openObservationSheet(
+      BuildContext context, CareRecord? observation) async {
+    await showAppSheet(
+      context,
+      SheetFrame(
+        title: '新辅食 72 小时观察',
+        subtitle: observation?.foodName ?? '新食材',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _tipRow(Icons.schedule_rounded, '从现在起连续观察 72 小时。'),
+            _tipRow(Icons.visibility_rounded, '留意口周与全身皮疹、呕吐、腹泻或便便异常。'),
+            _tipRow(Icons.restaurant_menu_rounded, '观察期内尽量不叠加其他新食材。'),
+            _tipRow(Icons.medical_services_rounded, '出现呼吸急促、面唇肿胀等情况请立即就医。'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tipRow(IconData icon, String text) {
+    final palette = AppPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: palette.coralInk),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 13, color: palette.inkSoft, height: 1.6),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ----------------------------------------------------------------- summary
+
+  Widget _summary(BuildContext context, AppStore store, AppPalette palette) {
+    final date = store.selectedDate;
+    final stats = [
+      _StatData(
+        icon: Icons.local_drink_rounded,
+        label: '奶量',
+        value: formatVolume(store.milkMlOn(date).toDouble(), store.settings.volumeUnit),
+        tone: palette.coral,
+        kind: StatusKind.milk,
+      ),
+      _StatData(
+        icon: Icons.water_drop_rounded,
+        label: '嘘嘘',
+        value: '${store.peeCountOn(date)}',
+        tone: palette.blue,
+        kind: StatusKind.pee,
+      ),
+      _StatData(
+        icon: Icons.water_drop_rounded,
+        label: '便便',
+        value: '${store.poopCountOn(date)}',
+        tone: palette.amber,
+        kind: StatusKind.poop,
+      ),
+      _StatData(
+        icon: Icons.bedtime_rounded,
+        label: '睡眠',
+        value: formatHours(store.sleepMinutesOn(date)),
+        tone: palette.sage,
+        kind: StatusKind.sleep,
+      ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: AppCard(
+        padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                for (var index = 0; index < stats.length; index++) ...[
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => _push(context, StatusPage(kind: stats[index].kind)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          children: [
+                            Icon(stats[index].icon, size: 19, color: stats[index].tone),
+                            const SizedBox(height: 5),
+                            Text(
+                              stats[index].value,
+                              style: TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w800,
+                                color: palette.ink,
+                                height: 1.1,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              stats[index].label,
+                              style: TextStyle(fontSize: 10.5, color: palette.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (index != stats.length - 1)
+                    Container(width: 1, height: 38, color: palette.line),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                children: [
+                  Expanded(child: _feedLiveCard(context, store, palette)),
+                  const SizedBox(width: 9),
+                  Expanded(child: _sleepLiveCard(context, store, palette)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _feedLiveCard(BuildContext context, AppStore store, AppPalette palette) {
+    final last = store.lastFeedOn(store.selectedDate);
+    final past = !store.selectedDateIsToday;
+    final now = DateTime.now();
+    final value = last == null
+        ? '--'
+        : past
+            ? formatClock(last.at)
+            : formatDurationHm(now.difference(last.at).inMinutes);
+    final label = past ? '该日最后一次喂奶' : '距上次喂奶';
+    final sub = last == null
+        ? '还没有喂养记录'
+        : past
+            ? '${feedingMethodLabel(last.feedingMethod)}${last.amountMl == null ? '' : ' ${formatVolume(last.amountMl!, store.settings.volumeUnit)}'}'
+            : '上次 ${formatClock(last.at)} · ${feedingMethodLabel(last.feedingMethod)}${last.amountMl == null ? '' : ' ${formatVolume(last.amountMl!, store.settings.volumeUnit)}'}';
+    return GestureDetector(
+      onTap: () => showLastFeedDrawer(context),
+      child: Container(
+        height: 96,
+        padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
+        decoration: BoxDecoration(
+          color: palette.coralSoft,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.local_drink_rounded, size: 16, color: palette.coralInk),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, color: palette.coralInk),
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, size: 15, color: palette.coralInk),
+              ],
+            ),
+            const Spacer(),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.w800,
+                color: palette.ink,
+                height: 1.1,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              sub,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 9.8, color: palette.muted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sleepLiveCard(
+      BuildContext context, AppStore store, AppPalette palette) {
+    final past = !store.selectedDateIsToday;
+    final active = store.activeSleepRecord;
+    final last = store.lastCompletedSleepEndingOn(store.selectedDate);
+    final now = DateTime.now();
+
+    if (past) {
+      final minutes = store.sleepMinutesOn(store.selectedDate);
+      return GestureDetector(
+        onTap: () => showLastSleepDrawer(context),
+        child: Container(
+          height: 96,
+          padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
+          decoration: BoxDecoration(
+            color: palette.sageSoft,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.wb_sunny_rounded, size: 16, color: palette.sageInk),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      '该日睡眠总时长',
+                      style: TextStyle(fontSize: 10.5, color: palette.sageInk),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 15, color: palette.sageInk),
+                ],
+              ),
+              const Spacer(),
+              Text(
+                formatHours(minutes),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                  color: palette.ink,
+                  height: 1.1,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                last == null
+                    ? '没有已完成睡眠'
+                    : '最后一段 ${formatClock(last.at)}–${formatClock(last.endAt!)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 9.8, color: palette.muted),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (active != null) {
+      final duration = now.difference(active.at);
+      return GestureDetector(
+        onTap: () => showLastSleepDrawer(context),
+        child: Container(
+          height: 96,
+          padding: const EdgeInsets.fromLTRB(11, 8, 8, 8),
+          decoration: BoxDecoration(
+            color: palette.blueSoft,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.bedtime_rounded, size: 16, color: palette.blueInk),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      '正在睡觉',
+                      style: TextStyle(fontSize: 10.5, color: palette.blueInk),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => _stopSleepFlow(context, store),
+                    child: Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: palette.card.withValues(alpha: .8),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        '醒了',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: palette.blueInk,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const Spacer(),
+              Text(
+                formatTimer(duration),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: palette.ink,
+                  height: 1.1,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${active.recorder} ${formatClock(active.at)} 开始',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 9.8, color: palette.muted),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final wake = store.effectiveLastWakeAt;
+    final awakeMinutes = wake == null ? null : now.difference(wake).inMinutes;
+    return GestureDetector(
+      onTap: () => showLastSleepDrawer(context),
+      child: Container(
+        height: 96,
+        padding: const EdgeInsets.fromLTRB(11, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: palette.amberSoft,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.wb_sunny_rounded, size: 16, color: palette.amberInk),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    '已清醒',
+                    style: TextStyle(fontSize: 10.5, color: palette.amberInk),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => _startSleep(context, store),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: palette.card.withValues(alpha: .8),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      '开始睡觉',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: palette.amberInk,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const Spacer(),
+            Text(
+              awakeMinutes == null ? '--' : formatDurationHm(awakeMinutes),
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: palette.ink,
+                height: 1.1,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              last == null
+                  ? '还没有已完成睡眠'
+                  : '上次睡眠 ${formatClock(last.at)}–${formatClock(last.endAt!)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 9.8, color: palette.muted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _startSleep(BuildContext context, AppStore store) async {
+    if (!store.canRecord) {
+      showToast(context, '当前身份为只读，无法新增记录');
+      return;
+    }
+    await store.startSleep();
+    if (context.mounted) showToast(context, '宝宝开始睡觉啦');
+  }
+
+  Future<void> _stopSleepFlow(BuildContext context, AppStore store) async {
+    if (!store.canRecord) {
+      showToast(context, '当前身份为只读，无法结束睡眠');
+      return;
+    }
+    final active = store.activeSleepRecord;
+    if (active == null) return;
+    final duration = DateTime.now().difference(active.at);
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '结束本次睡眠？',
+      message: '本次已睡 ${formatDurationHm(duration.inMinutes, compact: false)}',
+      confirmText: '结束睡眠',
+    );
+    if (!confirmed || !context.mounted) return;
+    if (duration.inMinutes < 5) {
+      final keep = await showConfirmDialog(
+        context,
+        title: '睡眠时间过短',
+        message: '本次睡眠仅 ${duration.inMinutes} 分钟，时间过短，是否仍然记录？',
+        confirmText: '仍然记录',
+        cancelText: '不记录',
+      );
+      await store.stopSleep(keep: keep);
+      if (!context.mounted) return;
+      showToast(context, keep ? '已记录本次短睡眠' : '已丢弃本次短睡眠');
+      return;
+    }
+    await store.stopSleep(keep: true);
+    if (!context.mounted) return;
+    showToast(context, '已记录本次睡眠 · ${formatDurationHm(duration.inMinutes)}');
+  }
+
+  // ---------------------------------------------------------------- timeline
+
+  Widget _timeline(BuildContext context, AppStore store, AppPalette palette) {
+    final records = store.recordsOn(store.selectedDate);
+    final today = store.selectedDateIsToday;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionTitle(
+            title: today
+                ? '今日记录'
+                : '${store.selectedDate.month}月${store.selectedDate.day}日的记录',
+            trailing: Text(
+              '共 ${records.length} 条',
+              style: TextStyle(fontSize: 11.5, color: palette.muted2),
+            ),
+          ),
+          if (records.isEmpty)
+            const AppCard(
+              child: EmptyState(
+                icon: Icons.receipt_long_rounded,
+                title: '这一天还没有记录',
+                message: '从下方快捷区开始记录，或是使用「随手记」写一笔。',
+              ),
+            )
+          else
+            for (final record in records)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _timelineTile(context, store, palette, record),
+              ),
+          if (records.length > 3)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 8),
+              child: Center(
+                child: Text(
+                  '向下滑动查看更早的记录',
+                  style: TextStyle(fontSize: 10.5, color: palette.muted2),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _timelineTile(
+    BuildContext context,
+    AppStore store,
+    AppPalette palette,
+    CareRecord record,
+  ) {
+    final canModify = store.canModifyRecord(record);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Slidable(
+        key: ValueKey(record.id),
+        enabled: canModify,
+        endActionPane: canModify
+            ? ActionPane(
+                motion: const ScrollMotion(),
+                extentRatio: .34,
+                children: [
+                  SlidableAction(
+                    onPressed: (_) => openRecordEditor(context, record),
+                    backgroundColor: palette.sageSoft,
+                    foregroundColor: palette.sageInk,
+                    icon: Icons.edit_rounded,
+                    label: '编辑',
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  SlidableAction(
+                    onPressed: (_) => _deleteRecord(context, store, record),
+                    backgroundColor: palette.dangerSoft,
+                    foregroundColor: palette.danger,
+                    icon: Icons.delete_outline_rounded,
+                    label: '删除',
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ],
+              )
+            : null,
+        child: AppCard(
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+          radius: 18,
+          onTap: () => showRecordDetail(context, record),
+          child: Row(
+            children: [
+              SoftIcon(
+                icon: recordIcon(record),
+                background: recordBackground(record, palette),
+                foreground: recordForeground(record, palette),
+                size: 42,
+                iconSize: 21,
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      recordHeadline(record, store),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      recordSubline(record, store),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.2, color: palette.muted),
+                    ),
+                    if (record.tags.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 4,
+                        children: [
+                          for (final tag in record.tags)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: palette.coralSoft,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                '#$tag',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.coralInk,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    formatClock(record.at),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: palette.muted,
+                    ),
+                  ),
+                  if (record.type == CareType.diaper &&
+                      (record.diaperKind == DiaperKind.poop ||
+                          record.diaperKind == DiaperKind.both) &&
+                      (record.stoolColor == '灰白' ||
+                          record.stoolColor == '红色' ||
+                          record.stoolColor == '黑色'))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Icon(Icons.warning_amber_rounded,
+                          size: 14, color: palette.danger),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteRecord(
+      BuildContext context, AppStore store, CareRecord record) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除这条记录？',
+      message: '删除后统计会立即更新，且无法恢复。',
+      confirmText: '删除',
+      danger: true,
+    );
+    if (!confirmed || !context.mounted) return;
+    await store.deleteRecord(record.id);
+    if (context.mounted) showToast(context, '记录已删除');
+  }
+
+  // ------------------------------------------------------------- bottom area
+
+  Widget _bottomArea(
+      BuildContext context, AppStore store, AppPalette palette) {
+    final items = <QuickAction>[
+      ...store.settings.quickMain.map(quickActionById),
+      ...store.settings.quickExtras
+          .where((id) => !store.settings.quickMain.contains(id))
+          .map(quickActionById),
+    ];
+    final width = MediaQuery.sizeOf(context).width;
+    final itemWidth = ((width - 32 - 16) / 3).clamp(96.0, 140.0);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      decoration: BoxDecoration(
+        color: palette.bg,
+        boxShadow: [
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          )
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!store.selectedDateIsToday)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SizedBox(
+                width: itemWidth,
+                height: 54,
+                child: FilledButton.icon(
+                  onPressed: store.goToToday,
+                  style: FilledButton.styleFrom(
+                    minimumSize: Size(itemWidth, 54),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                  icon: const Icon(Icons.chevron_left_rounded, size: 19),
+                  label: const Text('回到今天'),
+                ),
+              ),
+            ),
+          if (_stripHintVisible)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: Text(
+                '左滑查看更多记录方式',
+                style: TextStyle(fontSize: 10.5, color: palette.muted2),
+              ),
+            ),
+          NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification is ScrollStartNotification) _dismissStripHint();
+              return false;
+            },
+            child: SizedBox(
+              key: _quickBarKey,
+              height: 70,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final action = items[index];
+                  return _quickButton(
+                    context,
+                    store,
+                    palette,
+                    action,
+                    itemWidth,
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _composer(context, store, palette),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickButton(
+    BuildContext context,
+    AppStore store,
+    AppPalette palette,
+    QuickAction action,
+    double width,
+  ) {
+    final tone = quickToneColor(palette, action.tone);
+    final soft = quickSoftColor(palette, action.tone);
+    final sleeping = action.id == 'sleep' && store.isSleeping;
+    return SizedBox(
+      width: width,
+      child: Material(
+        color: palette.card,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _onQuickAction(context, store, action),
+          child: Container(
+            height: 68,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: palette.line),
+            ),
+            child: Stack(
+              children: [
+                Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: soft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(action.icon, size: 19, color: tone),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        action.label,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: palette.inkSoft,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (sleeping)
+                  Positioned(
+                    right: 9,
+                    top: 9,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: palette.coral,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _onQuickAction(
+      BuildContext context, AppStore store, QuickAction action) {
+    if (action.id == 'vaccine') {
+      _push(context, const VaccinePage());
+      return;
+    }
+    if (!store.canRecord) {
+      showToast(context, '当前身份为只读，无法新增记录');
+      return;
+    }
+    switch (action.id) {
+      case 'diaper':
+      case 'feed':
+      case 'sleep':
+        _showQuickPanel(context, store, action);
+        break;
+      default:
+        _openDaily(context, _typeForQuick(action.id));
+    }
+  }
+
+  CareType _typeForQuick(String id) {
+    switch (id) {
+      case 'temp':
+        return CareType.temperature;
+      case 'medicine':
+        return CareType.medicine;
+      case 'spit':
+        return CareType.spitUp;
+      case 'mood':
+        return CareType.mood;
+      case 'skin':
+        return CareType.skin;
+      default:
+        return CareType.note;
+    }
+  }
+
+  void _showQuickPanel(
+      BuildContext context, AppStore store, QuickAction action) {
+    if (action.id == 'feed' &&
+        store.settings.feedPreference == FeedPreference.last) {
+      final method = store.settings.lastFeedingMethod;
+      if (method != null) {
+        final effective = (method == FeedingMethod.solids && !store.solidsVisible)
+            ? FeedingMethod.formula
+            : method;
+        _openFeed(context, effective);
+        return;
+      }
+    }
+    final palette = AppPalette.of(context);
+    final options = _quickOptions(context, store, palette, action);
+    final box = _quickBarKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final overlay = Overlay.of(context);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final feedUnderSix = action.id == 'feed' && !store.solidsVisible;
+    final feedCardWidth = ((viewportWidth - 32 - 20 - 16) / 3).clamp(84.0, 130.0);
+    _quickPanelActionId = action.id;
+    _quickEntry?.remove();
+    _quickEntry = OverlayEntry(
+      builder: (overlayContext) {
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _closeQuickPanel,
+                child: const SizedBox.expand(),
+              ),
+            ),
+            Positioned(
+              left: 16,
+              right: 16,
+              top: (top - 108).clamp(72.0, double.infinity).toDouble(),
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+                  decoration: BoxDecoration(
+                    color: palette.card,
+                    borderRadius: BorderRadius.circular(22),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: .16),
+                        blurRadius: 26,
+                        offset: const Offset(0, 10),
+                      )
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!store.selectedDateIsToday)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6, left: 3),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '补录 ${formatMonthDay(store.selectedDate)} · 不计入今天',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: palette.amberInk,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (feedUnderSix && !store.settings.foodHintSeen)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6, left: 3),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '左滑还有「辅食」→',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: palette.muted2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      SizedBox(
+                        height: 78,
+                        child: feedUnderSix
+                            ? ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: options.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(width: 8),
+                                itemBuilder: (context, index) => _bubbleTile(
+                                  palette,
+                                  options[index],
+                                  width: feedCardWidth,
+                                ),
+                              )
+                            : Row(
+                                children: [
+                                  for (var i = 0; i < options.length; i++) ...[
+                                    Expanded(
+                                      child: _bubbleTile(palette, options[i]),
+                                    ),
+                                    if (i != options.length - 1)
+                                      const SizedBox(width: 8),
+                                  ],
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    overlay.insert(_quickEntry!);
+  }
+
+  Widget _bubbleTile(
+    AppPalette palette,
+    _QuickOption option, {
+    double? width,
+  }) {
+    final child = GestureDetector(
+      onTap: () {
+        _closeQuickPanel();
+        option.onTap();
+      },
+      child: Container(
+        width: width,
+        decoration: BoxDecoration(
+          color: option.soft,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(option.icon, size: 25, color: option.tone),
+            const SizedBox(height: 6),
+            Text(
+              option.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: palette.ink,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return child;
+  }
+
+  void _closeQuickPanel() {
+    _quickEntry?.remove();
+    _quickEntry = null;
+    if (_quickPanelActionId == 'feed' && !_store.solidsVisible) {
+      _store.markFoodHintSeen();
+    }
+    _quickPanelActionId = null;
+  }
+
+  List<_QuickOption> _quickOptions(
+    BuildContext context,
+    AppStore store,
+    AppPalette palette,
+    QuickAction action,
+  ) {
+    switch (action.id) {
+      case 'diaper':
+        return [
+          _QuickOption('干爽', Icons.check_circle_outline_rounded, palette.blueSoft, palette.blueInk,
+              () => _openDiaper(context, DiaperKind.dry)),
+          _QuickOption('嘘嘘', Icons.water_drop_rounded, palette.blueSoft, palette.blueInk,
+              () => _openDiaper(context, DiaperKind.pee)),
+          _QuickOption('便便', Icons.circle_rounded, palette.amberSoft, palette.amberInk,
+              () => _openDiaper(context, DiaperKind.poop)),
+          _QuickOption('嘘嘘+便便', Icons.change_circle_rounded, palette.sageSoft, palette.sageInk,
+              () => _openDiaper(context, DiaperKind.both)),
+        ];
+      case 'feed':
+        return [
+          _QuickOption('奶粉', Icons.local_drink_rounded, palette.coralSoft, palette.coralInk,
+              () => _openFeed(context, FeedingMethod.formula)),
+          _QuickOption('亲喂', Icons.child_friendly_rounded, palette.coralSoft, palette.coralInk,
+              () => _openFeed(context, FeedingMethod.breast)),
+          _QuickOption('母乳(瓶)', Icons.local_drink_outlined, palette.coralSoft, palette.coralInk,
+              () => _openFeed(context, FeedingMethod.bottle)),
+          _QuickOption('辅食/水', Icons.restaurant_rounded, palette.amberSoft, palette.amberInk,
+              () => _openFeed(context, FeedingMethod.solids)),
+        ];
+      case 'sleep':
+        if (store.isSleeping) {
+          return [
+            _QuickOption('醒了', Icons.wb_sunny_rounded, palette.coralSoft, palette.coralInk,
+                () => _stopSleepFlow(context, store)),
+            _QuickOption('补录睡眠', Icons.history_rounded, palette.blueSoft, palette.blueInk,
+                () => _openSleepSheet(context)),
+          ];
+        }
+        return [
+          _QuickOption('开始睡觉', Icons.bedtime_rounded, palette.sageSoft, palette.sageInk,
+              () => _startSleep(context, store)),
+          _QuickOption('补录睡眠', Icons.history_rounded, palette.blueSoft, palette.blueInk,
+              () => _openSleepSheet(context)),
+        ];
+      default:
+        return const [];
+    }
+  }
+
+  Future<void> _openDiaper(BuildContext context, DiaperKind kind) async {
+    await showAppSheet(context, DiaperSheet(initialKind: kind));
+  }
+
+  Future<void> _openFeed(BuildContext context, FeedingMethod? method) async {
+    await showAppSheet(context, FeedingSheet(initialMethod: method));
+  }
+
+  Future<void> _openSleepSheet(BuildContext context) async {
+    await showAppSheet(context, const SleepSheet());
+  }
+
+  Future<void> _openDaily(BuildContext context, CareType type) async {
+    await showAppSheet(context, DailySheet(initialType: type));
+  }
+
+  // ----------------------------------------------------------------- composer
+
+  Widget _composer(BuildContext context, AppStore store, AppPalette palette) {
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.card,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 16,
+            offset: const Offset(0, 5),
+          )
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_composerExpanded) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+              child: SizedBox(
+                height: 34,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final tag in [
+                      ...defaultCareTags,
+                      ...store.settings.customTags,
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: TagPill(
+                          label: tag,
+                          dense: true,
+                          isActive: _composerTag == tag,
+                          onTap: () => setState(() => _composerTag = tag),
+                        ),
+                      ),
+                    TagPill(
+                      label: '＋ 标签',
+                      dense: true,
+                      onTap: () => _addComposerTag(context, store),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _composerQuickValues(palette),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+            child: Row(
+              children: [
+                GestureDetector(
+                  onTap: () {
+                    setState(() => _composerExpanded = !_composerExpanded);
+                    if (_composerExpanded) _noteFocus.requestFocus();
+                  },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: palette.bgDeep,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          _composerTag,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: palette.coralInk,
+                          ),
+                        ),
+                        Icon(Icons.keyboard_arrow_down_rounded,
+                            size: 15, color: palette.coralInk),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _noteController,
+                    focusNode: _noteFocus,
+                    maxLength: 60,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendComposer(context, store),
+                    decoration: InputDecoration(
+                      hintText: '说点什么…',
+                      counterText: '',
+                      isDense: true,
+                      filled: true,
+                      fillColor: palette.cardSoft,
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 13, vertical: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    style: TextStyle(fontSize: 13.5, color: palette.ink),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => showToast(context, '语音记事将在 V1.1 开放'),
+                  icon: Icon(Icons.mic_none_rounded,
+                      size: 21, color: palette.muted),
+                  tooltip: '语音记事（V1.1）',
+                ),
+                SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: FilledButton(
+                    onPressed: () => _sendComposer(context, store),
+                    style: FilledButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(42, 42),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Icon(Icons.arrow_upward_rounded, size: 20),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _composerQuickValues(AppPalette palette) {
+    final values = _quickValuesFor(_composerTag);
+    if (values.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+      child: SizedBox(
+        height: 32,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (final value in values)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: TagPill(
+                  label: value,
+                  dense: true,
+                  onTap: () => setState(() => _noteController.text = value),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<String> _quickValuesFor(String tag) {
+    final unit = _store.settings.temperatureUnit;
+    switch (tag) {
+      case '体温':
+        return unit == TemperatureUnit.fahrenheit
+            ? ['97.7', '98.6', '99.5', '100.4']
+            : ['36.5', '37.0', '37.5', '38.0'];
+      case '吐奶':
+        return ['少量', '较多', '喷射性'];
+      case '吃药':
+        return ['维生素 D', '退烧药', '益生菌'];
+      case '情绪':
+        return ['开心', '烦躁', '哭闹', '困倦'];
+      case '皮肤':
+        return ['正常', '红疹', '干燥', '红屁屁'];
+      default:
+        return const [];
+    }
+  }
+
+  Future<void> _addComposerTag(BuildContext context, AppStore store) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppPalette.of(context).card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Text('新增全家共用标签'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 8,
+          decoration: const InputDecoration(
+            hintText: '标签名，最多 8 字',
+            counterText: '',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return;
+    try {
+      await store.addCustomTag(name);
+      if (mounted) setState(() => _composerTag = name);
+    } on ArgumentError catch (error) {
+      if (context.mounted) showToast(context, error.message.toString());
+    }
+  }
+
+  Future<void> _sendComposer(BuildContext context, AppStore store) async {
+    final text = _noteController.text.trim();
+    if (text.isEmpty) {
+      showToast(context, '说点什么再发送');
+      return;
+    }
+    if (!store.canRecord) {
+      showToast(context, '当前身份为只读，无法新增记录');
+      return;
+    }
+    final tag = _composerTag;
+    final now = DateTime.now();
+    final at = DateTime(
+      store.selectedDate.year,
+      store.selectedDate.month,
+      store.selectedDate.day,
+      now.hour,
+      now.minute,
+    );
+    final isBackfill = !store.selectedDateIsToday;
+    final tags = tag == '其他' ? <String>[] : <String>[tag];
+    CareRecord record;
+
+    switch (tag) {
+      case '体温':
+        final cleaned = text.replaceAll('℃', '').replaceAll('℉', '').trim();
+        final value = double.tryParse(cleaned);
+        if (value == null) {
+          showToast(context, '请输入有效体温');
+          return;
+        }
+        record = CareRecord(
+          id: _newId(),
+          type: CareType.temperature,
+          at: at,
+          recorder: store.currentMemberName,
+          temperatureC: inputToCelsius(value, store.settings.temperatureUnit),
+          tags: tags,
+          isBackfill: isBackfill,
+        );
+        break;
+      case '吐奶':
+        record = CareRecord(
+          id: _newId(),
+          type: CareType.spitUp,
+          at: at,
+          recorder: store.currentMemberName,
+          spitAmount: text,
+          tags: tags,
+          isBackfill: isBackfill,
+        );
+        break;
+      case '吃药':
+        record = CareRecord(
+          id: _newId(),
+          type: CareType.medicine,
+          at: at,
+          recorder: store.currentMemberName,
+          medicineName: text,
+          tags: tags,
+          isBackfill: isBackfill,
+        );
+        break;
+      case '情绪':
+        record = CareRecord(
+          id: _newId(),
+          type: CareType.mood,
+          at: at,
+          recorder: store.currentMemberName,
+          mood: text,
+          tags: tags,
+          isBackfill: isBackfill,
+        );
+        break;
+      case '皮肤':
+        record = CareRecord(
+          id: _newId(),
+          type: CareType.skin,
+          at: at,
+          recorder: store.currentMemberName,
+          skinStatus: text.length > 20 ? text.substring(0, 20) : text,
+          tags: tags,
+          isBackfill: isBackfill,
+        );
+        break;
+      default:
+        record = CareRecord(
+          id: _newId(),
+          type: CareType.note,
+          at: at,
+          recorder: store.currentMemberName,
+          note: text,
+          tags: tags,
+          isBackfill: isBackfill,
+        );
+    }
+
+    if (isBackfill) {
+      final confirmed = await showConfirmDialog(
+        context,
+        title: '这是补录，不是今天',
+        message: '将保存到 ${formatMonthDay(store.selectedDate)}，不会计入今天的汇总。确认保存？',
+        confirmText: '确认保存',
+      );
+      if (!confirmed || !context.mounted) return;
+    }
+
+    await store.addRecord(record);
+    _noteController.clear();
+    _noteFocus.unfocus();
+    if (!mounted || !context.mounted) return;
+    setState(() => _composerExpanded = false);
+    showToast(
+      context,
+      isBackfill ? '已补录到 ${formatMonthDay(store.selectedDate)}' : '已记下 · $tag',
+    );
+  }
+
+  String _newId() => const Uuid().v4();
+
+  // ------------------------------------------------------------------- menus
+
+  Future<void> _openMoreSheet(BuildContext context, AppStore store) async {
+    await showAppSheet(
+      context,
+      SheetFrame(
+        title: '更多',
+        subtitle: '疫苗、日常状况与家庭设置',
+        child: Column(
+          children: [
+            _sheetRow(
+              context,
+              icon: Icons.vaccines_rounded,
+              title: '疫苗接种',
+              subtitle: '0–6 岁接种计划、详情与登记',
+              onTap: () {
+                Navigator.of(context).pop();
+                _push(context, const VaccinePage());
+              },
+            ),
+            const SizedBox(height: 8),
+            _sheetRow(
+              context,
+              icon: Icons.edit_note_rounded,
+              title: '日常状况',
+              subtitle: '体温、吃药、吐奶、情绪与皮肤',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openDaily(context, CareType.temperature);
+              },
+            ),
+            const SizedBox(height: 8),
+            _sheetRow(
+              context,
+              icon: Icons.download_rounded,
+              title: '就医数据导出',
+              subtitle: '生成儿科医生看得懂的长图',
+              onTap: () {
+                Navigator.of(context).pop();
+                _push(context, const ExportPage());
+              },
+            ),
+            const SizedBox(height: 8),
+            _sheetRow(
+              context,
+              icon: Icons.family_restroom_rounded,
+              title: '我的家',
+              subtitle: '家庭 ID、宝宝档案、成员与本地设置',
+              onTap: () {
+                Navigator.of(context).pop();
+                _push(context, const FamilyPage());
+              },
+            ),
+            const SizedBox(height: 8),
+            _sheetRow(
+              context,
+              icon: Icons.tune_rounded,
+              title: '个性化与账号',
+              subtitle: '大字模式、夜间护眼、单位与快捷区',
+              onTap: () {
+                Navigator.of(context).pop();
+                _push(context, const SettingsPage());
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sheetRow(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final palette = AppPalette.of(context);
+    return Material(
+      color: palette.cardSoft,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              SoftIcon(
+                icon: icon,
+                background: palette.coralSoft,
+                foreground: palette.coralInk,
+                size: 40,
+                iconSize: 20,
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      style: TextStyle(fontSize: 11, color: palette.muted),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded,
+                  size: 18, color: palette.muted2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _push(BuildContext context, Widget page) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  }
+}
+
+class _StatData {
+  const _StatData({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.tone,
+    required this.kind,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color tone;
+  final StatusKind kind;
+}
+
+class _QuickOption {
+  const _QuickOption(
+    this.label,
+    this.icon,
+    this.soft,
+    this.tone,
+    this.onTap,
+  );
+
+  final String label;
+  final IconData icon;
+  final Color soft;
+  final Color tone;
+  final VoidCallback onTap;
+}

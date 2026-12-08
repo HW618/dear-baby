@@ -1,0 +1,1205 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
+
+import 'package:dear_baby/core/data/app_store.dart';
+import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/store_provider.dart';
+import 'package:dear_baby/core/theme/app_theme.dart';
+import 'package:dear_baby/core/utils/date_helpers.dart';
+import 'package:dear_baby/core/utils/units.dart';
+import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/core/widgets/time_quick_picker.dart';
+
+class FeedingSheet extends StatefulWidget {
+  const FeedingSheet({super.key, this.existing, this.initialMethod});
+
+  final CareRecord? existing;
+  final FeedingMethod? initialMethod;
+
+  @override
+  State<FeedingSheet> createState() => _FeedingSheetState();
+}
+
+class _FeedingSheetState extends State<FeedingSheet> {
+  late AppStore _store;
+  late FeedingMethod _method;
+  late TextEditingController _amount;
+  late TextEditingController _brand;
+  late TextEditingController _note;
+  late TextEditingController _foodName;
+  late TextEditingController _foodAmount;
+  late TextEditingController _leftMinutes;
+  late TextEditingController _rightMinutes;
+  late DateTime _at;
+  bool _customTime = false;
+  bool _breastBackfill = false;
+  bool _firstTry = false;
+  bool _alertedOverNinety = false;
+  bool _draggingBottle = false;
+  String _foodUnit = '勺';
+  String? _acceptance;
+  int _leftSeconds = 0;
+  int _rightSeconds = 0;
+  int? _runningSide;
+  int? _lastActiveSide;
+  DateTime? _sideStartedAt;
+  Timer? _ticker;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _store = StoreProvider.read(context);
+    final existing = widget.existing;
+    final babyMonths = _store.babyAgeMonths;
+    var method = existing?.feedingMethod ??
+        widget.initialMethod ??
+        _store.settings.lastFeedingMethod ??
+        FeedingMethod.formula;
+    if (method == FeedingMethod.solids && babyMonths < 6 && existing == null) {
+      method = FeedingMethod.formula;
+    }
+    _method = method;
+    final unit = _store.settings.volumeUnit;
+    final ml = existing?.amountMl ?? (method == FeedingMethod.formula ? 120 : 90);
+    _amount = TextEditingController(
+      text: _formatInput(mlToInput(ml, unit), unit),
+    );
+    _brand = TextEditingController(
+      text: existing?.formulaBrand ?? _store.lastFormulaBrand ?? '爱他美 1 段',
+    );
+    _note = TextEditingController(text: existing?.note ?? '');
+    _foodName = TextEditingController(text: existing?.foodName ?? '');
+    _foodAmount = TextEditingController(text: existing?.foodAmount ?? '1');
+    _foodUnit = existing?.foodUnit ?? '勺';
+    _acceptance = existing?.acceptance;
+    _firstTry = existing?.firstTry ?? false;
+    _leftSeconds = existing?.leftSeconds ?? 0;
+    _rightSeconds = existing?.rightSeconds ?? 0;
+    _breastBackfill = existing != null;
+    _leftMinutes = TextEditingController(
+      text: ((existing?.leftSeconds ?? 0) / 60).round().toString(),
+    );
+    _rightMinutes = TextEditingController(
+      text: ((existing?.rightSeconds ?? 0) / 60).round().toString(),
+    );
+    _at = existing?.at ?? initialTimeForSelectedDate(_store.selectedDate);
+    _customTime = existing != null;
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _amount.dispose();
+    _brand.dispose();
+    _note.dispose();
+    _foodName.dispose();
+    _foodAmount.dispose();
+    _leftMinutes.dispose();
+    _rightMinutes.dispose();
+    super.dispose();
+  }
+
+  String _formatInput(double value, VolumeUnit unit) =>
+      unit == VolumeUnit.oz ? value.toStringAsFixed(1) : value.round().toString();
+
+  void _tick() {
+    final started = _sideStartedAt;
+    if (_runningSide == null || started == null) return;
+    final elapsed = DateTime.now().difference(started).inSeconds;
+    setState(() {
+      if (_runningSide == 1) {
+        _leftSeconds = _leftBase + elapsed;
+      } else {
+        _rightSeconds = _rightBase + elapsed;
+      }
+    });
+    final total = _leftSeconds + _rightSeconds;
+    if (total > 90 * 60 && !_alertedOverNinety) {
+      _alertedOverNinety = true;
+      _showNinetyMinuteAlert();
+    }
+  }
+
+  int _leftBase = 0;
+  int _rightBase = 0;
+
+  Future<void> _showNinetyMinuteAlert() async {
+    if (!mounted) return;
+    await showConfirmDialog(
+      context,
+      title: '亲喂计时较久',
+      message: '本次亲喂已超过 90 分钟，请核对计时是否仍在继续。计时不会自动暂停。',
+      confirmText: '知道了',
+      cancelText: '继续计时',
+    );
+  }
+
+  void _toggleSide(int side) {
+    if (_runningSide == side) {
+      _pauseTimer();
+      return;
+    }
+    _pauseTimer();
+    setState(() {
+      _runningSide = side;
+      _lastActiveSide = side;
+      _sideStartedAt = DateTime.now();
+      _leftBase = _leftSeconds;
+      _rightBase = _rightSeconds;
+    });
+  }
+
+  void _pauseTimer() {
+    if (_runningSide == null) return;
+    setState(() {
+      _leftBase = _leftSeconds;
+      _rightBase = _rightSeconds;
+      _runningSide = null;
+      _sideStartedAt = null;
+    });
+  }
+
+  void _switchBreastSide() {
+    final target = _runningSide == 1
+        ? 2
+        : _runningSide == 2
+            ? 1
+            : (_lastActiveSide == 1 ? 2 : 1);
+    _toggleSide(target);
+  }
+
+  void _adjustAmount(double delta, VolumeUnit unit) {
+    final current = double.tryParse(_amount.text) ?? 0;
+    var next = current + delta;
+    final max = bottleMax(unit);
+    next = next.clamp(0, max).toDouble();
+    setState(() {
+      _amount.text = _formatInput(next, unit);
+    });
+  }
+
+  double get _amountMl {
+    final unit = _store.settings.volumeUnit;
+    return inputToMl(double.tryParse(_amount.text) ?? 0, unit);
+  }
+
+  void _setBottleFraction(double fraction) {
+    final unit = _store.settings.volumeUnit;
+    final max = bottleMax(unit);
+    final snapped = snapBottleAmount(fraction.clamp(0, 1) * max, unit);
+    setState(() => _amount.text = _formatInput(snapped, unit));
+  }
+
+  Future<bool> _confirmDuplicate() async {
+    final duplicate = _store.findRecentDuplicate(CareType.feeding, _at);
+    if (duplicate == null || widget.existing != null) return true;
+    final minutes = DateTime.now().difference(duplicate.at).inMinutes.clamp(1, 5);
+    final result = await showConfirmDialog(
+      context,
+      title: '刚刚记录过一次',
+      message: '$minutes 分钟前 ${duplicate.recorder} 刚记录过一次喂养，是否仍要保存？',
+      confirmText: '仍然保存',
+      cancelText: '取消',
+    );
+    return result;
+  }
+
+  Future<void> _save() async {
+    String? error;
+    if (_method == FeedingMethod.formula || _method == FeedingMethod.bottle) {
+      if (_amountMl <= 0 || _amountMl > 1000) error = '请填写有效的奶量';
+    } else if (_method == FeedingMethod.breast) {
+      final total = _breastBackfill
+          ? ((int.tryParse(_leftMinutes.text) ?? 0) +
+                  (int.tryParse(_rightMinutes.text) ?? 0)) *
+              60
+          : _leftSeconds + _rightSeconds;
+      if (total <= 0) error = '请先开始计时，或切换到补录填写时长';
+    } else {
+      if (_foodName.text.trim().isEmpty) error = '请填写食物名称';
+    }
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
+    if (isBackfill) {
+      final confirmed = await confirmBackfillSave(context, _store.selectedDate);
+      if (!confirmed || !mounted) return;
+    } else {
+      if (!await _confirmDuplicate() || !mounted) return;
+    }
+
+    final existing = widget.existing;
+    final unitValue = _amountMl;
+    final record = CareRecord(
+      id: existing?.id ?? const Uuid().v4(),
+      type: CareType.feeding,
+      at: _at,
+      recorder: existing?.recorder ?? _store.currentMemberName,
+      version: existing?.version ?? 1,
+      isBackfill: !isSameDate(_store.selectedDate, DateTime.now()),
+      createdAt: existing?.createdAt,
+      feedingMethod: _method,
+      amountMl: _method == FeedingMethod.formula || _method == FeedingMethod.bottle
+          ? unitValue
+          : null,
+      leftSeconds: _method == FeedingMethod.breast
+          ? (_breastBackfill
+              ? (int.tryParse(_leftMinutes.text) ?? 0) * 60
+              : _leftSeconds)
+          : null,
+      rightSeconds: _method == FeedingMethod.breast
+          ? (_breastBackfill
+              ? (int.tryParse(_rightMinutes.text) ?? 0) * 60
+              : _rightSeconds)
+          : null,
+      formulaBrand: _method == FeedingMethod.formula
+          ? (_brand.text.trim().isEmpty ? null : _brand.text.trim())
+          : null,
+      foodName: _method == FeedingMethod.solids
+          ? _foodName.text.trim()
+          : null,
+      foodAmount: _method == FeedingMethod.solids
+          ? _foodAmount.text.trim()
+          : null,
+      foodUnit: _method == FeedingMethod.solids ? _foodUnit : null,
+      firstTry: _method == FeedingMethod.solids && _firstTry,
+      acceptance: _method == FeedingMethod.solids ? _acceptance : null,
+      note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+      tags: existing?.tags ?? const [],
+    );
+
+    if (existing == null) {
+      await _store.addRecord(
+        record,
+        endedBreastSide: _method == FeedingMethod.breast ? _lastActiveSide : null,
+      );
+    } else {
+      await _store.updateRecord(record);
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    showToast(
+      context,
+      existing == null ? '已保存喂养记录' : '已更新喂养记录',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final unit = _store.settings.volumeUnit;
+    final editing = widget.existing != null;
+    final isPast = !editing && !_store.selectedDateIsToday;
+    return SheetFrame(
+      title: editing ? '编辑喂养记录' : (isPast ? '补录喂养' : '记录喂养'),
+      subtitle: editing
+          ? '修改后会影响${_store.selectedDateIsToday ? '今日' : formatMonthDay(_store.selectedDate)}汇总'
+          : (isPast ? '补录 ${formatMonthDay(_store.selectedDate)} 的喂养' : '记录一笔，家人都会看到'),
+      footer: SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          onPressed: _save,
+          child: Text(editing ? '保存修改' : (isPast ? '保存补录' : '保存喂养记录')),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (isPast) BackfillBanner(date: _store.selectedDate),
+          _methodTabs(palette),
+          if (!_store.solidsVisible && !_store.settings.foodHintSeen) ...[
+            const SizedBox(height: 7),
+            Text(
+              '宝宝未满 6 个月，左滑还有「辅食」→',
+              style: TextStyle(fontSize: 11.5, color: palette.muted2),
+            ),
+          ],
+          const SizedBox(height: 14),
+          if (_method == FeedingMethod.breast)
+            _breastBody(palette)
+          else if (_method == FeedingMethod.solids)
+            _solidsBody(palette)
+          else
+            _bottleBody(palette, unit),
+          const SizedBox(height: 16),
+          TimeQuickPicker(
+            value: _at,
+            date: _store.selectedDate,
+            isCustomSelected: _customTime,
+            onCustomChanged: (value) => setState(() => _customTime = value),
+            onChanged: (value) => setState(() => _at = value),
+          ),
+          const SizedBox(height: 14),
+          _label('备注（可选）', palette),
+          const SizedBox(height: 7),
+          TextField(
+            controller: _note,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(hintText: '例如：喝完拍了拍嗝'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!, style: TextStyle(color: palette.danger, fontSize: 12.5)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _methodTabs(AppPalette palette) {
+    final methods = [
+      FeedingMethod.formula,
+      FeedingMethod.breast,
+      FeedingMethod.bottle,
+      FeedingMethod.solids,
+    ];
+    return SizedBox(
+      height: 46,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (_store.solidsVisible) {
+            return Row(
+              children: [
+                for (var i = 0; i < methods.length; i++) ...[
+                  Expanded(child: _methodTabItem(methods[i], palette)),
+                  if (i != methods.length - 1) const SizedBox(width: 6),
+                ],
+              ],
+            );
+          }
+          final tabWidth = ((constraints.maxWidth - 16) / 3).clamp(88.0, 140.0);
+          return NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification is ScrollStartNotification) {
+                _store.markFoodHintSeen();
+              }
+              return false;
+            },
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: methods.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, index) => SizedBox(
+                width: tabWidth,
+                child: _methodTabItem(methods[index], palette),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _methodTabItem(FeedingMethod method, AppPalette palette) {
+    final active = _method == method;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _method = method;
+        _error = null;
+      }),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? palette.coral : palette.cardSoft,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: active ? palette.coral : palette.line,
+          ),
+        ),
+        child: Text(
+          feedingMethodLabel(method),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            color: active ? Colors.white : palette.inkSoft,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bottleBody(AppPalette palette, VolumeUnit unit) {
+    final recent = _store.activeRecords
+        .where((record) =>
+            record.type == CareType.feeding &&
+            record.amountMl != null &&
+            (record.feedingMethod == FeedingMethod.formula ||
+                record.feedingMethod == FeedingMethod.bottle))
+        .toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+    final recentAmounts =
+        recent.take(3).map((record) => record.amountMl!).toList();
+    final fraction = unit == VolumeUnit.oz
+        ? ((double.tryParse(_amount.text) ?? 0) / 8.0).clamp(0.0, 1.0)
+        : (_amountMl / 240).clamp(0.0, 1.0);
+
+    const bottleHeight = 224.0;
+    const bodyTop = bottleHeight * 0.20;
+    const bodyBottom = bottleHeight * 0.94;
+    const bodySpan = bodyBottom - bodyTop;
+    final tickFractions = unit == VolumeUnit.oz
+        ? [1.0, 0.75, 0.50, 0.25]
+        : [1.0, 0.75, 0.50, 0.25];
+    final tickLabels = unit == VolumeUnit.oz
+        ? ['8oz', '6oz', '4oz', '2oz']
+        : ['240ml', '180ml', '120ml', '60ml'];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 42,
+              height: bottleHeight,
+              child: Stack(
+                children: [
+                  for (var i = 0; i < tickFractions.length; i++)
+                    Positioned(
+                      right: 0,
+                      top: bodyTop + bodySpan * (1 - tickFractions[i]) - 7,
+                      child: _TickLabel(tickLabels[i]),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 98,
+              child: Column(
+                children: [
+                  GestureDetector(
+                    onPanStart: (details) {
+                      setState(() => _draggingBottle = true);
+                      _handleBottleDrag(details.localPosition, bottleHeight);
+                    },
+                    onPanUpdate: (details) =>
+                        _handleBottleDrag(details.localPosition, bottleHeight),
+                    onPanEnd: (_) => setState(() => _draggingBottle = false),
+                    onPanCancel: () => setState(() => _draggingBottle = false),
+                    child: SizedBox(
+                      width: 98,
+                      height: bottleHeight,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: _BottlePainter(
+                                fraction: fraction,
+                                palette: palette,
+                              ),
+                            ),
+                          ),
+                          if (_draggingBottle)
+                            Positioned(
+                              top: (bodyTop +
+                                      bodySpan * (1 - fraction.clamp(0.05, 1.0)) -
+                                      28)
+                                  .clamp(4.0, bottleHeight - 30),
+                              left: 12,
+                              right: 12,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 3),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: palette.ink,
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  formatVolume(_amountMl, unit),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '上下拖动奶瓶',
+                    style: TextStyle(fontSize: 10, color: palette.muted2),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      _stepButton(palette, Icons.remove_rounded,
+                          () => _adjustAmount(-bottleStep(unit), unit)),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: _editAmount,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    unit == VolumeUnit.oz
+                                        ? (double.tryParse(_amount.text) ?? 0)
+                                            .toStringAsFixed(1)
+                                        : (double.tryParse(_amount.text) ?? 0)
+                                            .round()
+                                            .toString(),
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w800,
+                                      color: palette.ink,
+                                      height: 1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                unit == VolumeUnit.oz ? 'oz' : 'ml',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: palette.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      _stepButton(palette, Icons.add_rounded,
+                          () => _adjustAmount(bottleStep(unit), unit)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '最近三次',
+                    style: TextStyle(fontSize: 11.5, color: palette.muted),
+                  ),
+                  const SizedBox(height: 6),
+                  if (recentAmounts.isEmpty)
+                    Text(
+                      '还没有喂养记录',
+                      style: TextStyle(fontSize: 11, color: palette.muted2),
+                    )
+                  else
+                    Row(
+                      children: [
+                        for (var i = 0; i < recentAmounts.length; i++) ...[
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () => setState(() {
+                                _amount.text = _formatInput(
+                                    mlToInput(recentAmounts[i], unit), unit);
+                              }),
+                              child: Container(
+                                height: 34,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: (_amountMl - recentAmounts[i]).abs() < 1
+                                      ? palette.coral
+                                      : palette.cardSoft,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color:
+                                        (_amountMl - recentAmounts[i]).abs() < 1
+                                            ? palette.coral
+                                            : palette.line,
+                                  ),
+                                ),
+                                child: Text(
+                                  formatVolume(recentAmounts[i], unit),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color:
+                                        (_amountMl - recentAmounts[i]).abs() < 1
+                                            ? Colors.white
+                                            : palette.inkSoft,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (i != recentAmounts.length - 1)
+                            const SizedBox(width: 5),
+                        ],
+                        for (var i = recentAmounts.length; i < 3; i++) ...[
+                          const SizedBox(width: 5),
+                          const Expanded(child: SizedBox.shrink()),
+                        ],
+                      ],
+                    ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '${_method == FeedingMethod.formula ? '奶粉按冲调后实际奶液量记录。' : '瓶喂母乳按实际喝到量记录。'}'
+                    '${unit == VolumeUnit.oz ? '0–8.0oz，拖动 0.5oz，按钮 0.2oz；点击数字可输入。' : '0–240ml，拖动 10ml，按钮 5ml；点击数字可输入。'}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: palette.muted2,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (_method == FeedingMethod.formula) ...[
+          const SizedBox(height: 14),
+          _label('奶粉品牌 / 段数', palette),
+          const SizedBox(height: 7),
+          TextField(
+            controller: _brand,
+            decoration: const InputDecoration(hintText: '默认沿用上次配方奶品牌'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _handleBottleDrag(Offset position, double height) {
+    final bodyTop = height * 0.20;
+    final bodyBottom = height * 0.94;
+    final fraction = 1 - ((position.dy - bodyTop) / (bodyBottom - bodyTop));
+    _setBottleFraction(fraction);
+  }
+
+  Widget _stepButton(AppPalette palette, IconData icon, VoidCallback onTap) {
+    return Material(
+      color: palette.cardSoft,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: SizedBox(
+          width: 34,
+          height: 44,
+          child: Icon(icon, size: 20, color: palette.ink),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editAmount() async {
+    final unit = _store.settings.volumeUnit;
+    final controller = TextEditingController(text: _amount.text);
+    final value = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppPalette.of(context).card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text(unit == VolumeUnit.oz ? '输入奶量 (0–8.0oz)' : '输入奶量 (0–240ml)'),
+        content: TextField(
+          controller: controller,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          autofocus: true,
+          decoration: InputDecoration(
+            suffixText: unit == VolumeUnit.oz ? 'oz' : 'ml',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext)
+                .pop(double.tryParse(controller.text)),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null) return;
+    final max = bottleMax(unit);
+    final clamped = value.clamp(0, max).toDouble();
+    setState(() => _amount.text = _formatInput(clamped, unit));
+  }
+
+  Widget _breastBody(AppPalette palette) {
+    final left = _breastBackfill
+        ? (int.tryParse(_leftMinutes.text) ?? 0) * 60
+        : _leftSeconds;
+    final right = _breastBackfill
+        ? (int.tryParse(_rightMinutes.text) ?? 0) * 60
+        : _rightSeconds;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('亲喂计时', style: TextStyle(fontSize: 13, color: palette.muted)),
+            const Spacer(),
+            Text('补录', style: TextStyle(fontSize: 12.5, color: palette.inkSoft)),
+            Switch(
+              value: _breastBackfill,
+              onChanged: (value) => setState(() {
+                _pauseTimer();
+                if (value) {
+                  _leftMinutes.text = (_leftSeconds / 60).round().toString();
+                  _rightMinutes.text = (_rightSeconds / 60).round().toString();
+                } else {
+                  _leftSeconds = (int.tryParse(_leftMinutes.text) ?? 0) * 60;
+                  _rightSeconds = (int.tryParse(_rightMinutes.text) ?? 0) * 60;
+                  _leftBase = _leftSeconds;
+                  _rightBase = _rightSeconds;
+                }
+                _breastBackfill = value;
+              }),
+            ),
+          ],
+        ),
+        if (!_breastBackfill) ...[
+          Row(
+            children: [
+              Expanded(
+                child: _breastSide(
+                  palette,
+                  side: 1,
+                  label: '左侧',
+                  seconds: left,
+                  recommended: _store.recommendedBreastSide == 1,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _breastSide(
+                  palette,
+                  side: 2,
+                  label: '右侧',
+                  seconds: right,
+                  recommended: _store.recommendedBreastSide == 2,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _runningSide != null
+                      ? _pauseTimer
+                      : () => _toggleSide(_lastActiveSide ?? _store.recommendedBreastSide),
+                  icon: Icon(
+                    _runningSide != null
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 18,
+                  ),
+                  label: Text(_runningSide != null ? '暂停' : '继续'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _switchBreastSide,
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: Text(
+                    '切换到${(_runningSide == 1 || (_runningSide == null && _lastActiveSide == 1)) ? '右侧' : '左侧'}',
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: palette.coralSoft,
+                    foregroundColor: palette.coralInk,
+                    minimumSize: const Size(0, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '点圆圈开始或暂停；切换另一侧会先暂停当前侧。单次超过 90 分钟会提醒核对。',
+            style: TextStyle(fontSize: 11.5, color: palette.muted2, height: 1.5),
+          ),
+        ] else ...[
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _leftMinutes,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: '左侧时长（分钟）',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _rightMinutes,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: '右侧时长（分钟）',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 10),
+        Text(
+          '合计 ${((left + right) / 60).ceil()} 分钟',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: palette.ink,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _breastSide(
+    AppPalette palette, {
+    required int side,
+    required String label,
+    required int seconds,
+    bool recommended = false,
+  }) {
+    final running = _runningSide == side;
+    final statusText = running
+        ? '正在计时 · 轻触暂停'
+        : seconds > 0
+            ? '已暂停'
+            : '轻触开始';
+    return GestureDetector(
+      onTap: () => _toggleSide(side),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        constraints: const BoxConstraints(minHeight: 172),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        decoration: BoxDecoration(
+          color: running
+              ? palette.coral
+              : recommended
+                  ? palette.coralSoft.withValues(alpha: .55)
+                  : palette.cardSoft,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+            color: running || recommended ? palette.coral : palette.line,
+            width: recommended && !running ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (recommended)
+              Container(
+                margin: const EdgeInsets.only(bottom: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: running ? Colors.white.withValues(alpha: .22) : palette.coralSoft,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  '推荐先喂',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: running ? Colors.white : palette.coralInk,
+                  ),
+                ),
+              )
+            else
+              const SizedBox(height: 16),
+            Icon(
+              running
+                  ? Icons.pause_circle_filled_rounded
+                  : Icons.play_circle_fill_rounded,
+              size: 32,
+              color: running ? Colors.white : palette.coral,
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: running ? Colors.white : palette.ink,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              formatTimer(Duration(seconds: seconds)),
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: running ? Colors.white : palette.inkSoft,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              statusText,
+              style: TextStyle(
+                fontSize: 10,
+                color: running ? Colors.white.withValues(alpha: .9) : palette.muted2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _solidsBody(AppPalette palette) {
+    const foods = ['米糊', '南瓜泥', '苹果泥', '蛋黄', '水'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _label('食物名称', palette),
+        const SizedBox(height: 7),
+        TextField(
+          controller: _foodName,
+          decoration: const InputDecoration(hintText: '例如：高铁米糊'),
+        ),
+        const SizedBox(height: 9),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final food in foods)
+              TagPill(
+                label: food,
+                dense: true,
+                isActive: _foodName.text == food,
+                onTap: () => setState(() => _foodName.text = food),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _foodAmount,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: '摄入量'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final unit in ['勺', 'g', 'ml'])
+                  TagPill(
+                    label: unit,
+                    dense: true,
+                    isActive: _foodUnit == unit,
+                    onTap: () => setState(() => _foodUnit = unit),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('首次尝试新食材', style: TextStyle(fontSize: 14)),
+          subtitle: Text(
+            '开启后首页会显示 72 小时过敏观察提醒',
+            style: TextStyle(fontSize: 11.5, color: palette.muted),
+          ),
+          value: _firstTry,
+          onChanged: (value) => setState(() => _firstTry = value),
+        ),
+        const SizedBox(height: 4),
+        Text('接受度', style: TextStyle(fontSize: 12.5, color: palette.muted)),
+        const SizedBox(height: 7),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final item in ['爱吃', '一般', '抗拒'])
+              TagPill(
+                label: item,
+                dense: true,
+                isActive: _acceptance == item,
+                onTap: () => setState(() => _acceptance = item),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _label(String text, AppPalette palette) => Text(
+        text,
+        style: TextStyle(fontSize: 12.5, color: palette.muted),
+      );
+}
+
+class _TickLabel extends StatelessWidget {
+  const _TickLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Text(
+      text,
+      style: TextStyle(fontSize: 10.5, color: palette.muted2),
+    );
+  }
+}
+
+class _BottlePainter extends CustomPainter {
+  _BottlePainter({
+    required this.fraction,
+    required this.palette,
+  });
+
+  final double fraction;
+  final AppPalette palette;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final centerX = size.width / 2;
+    final bodyTop = size.height * 0.20;
+    final bodyBottom = size.height * 0.94;
+    final bodyWidth = size.width * 0.46;
+    final bodyRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        centerX - bodyWidth / 2,
+        bodyTop,
+        bodyWidth,
+        bodyBottom - bodyTop,
+      ),
+      Radius.circular(bodyWidth * 0.34),
+    );
+
+    // Nipple.
+    final nipple = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        centerX - bodyWidth * 0.22,
+        size.height * 0.06,
+        bodyWidth * 0.44,
+        size.height * 0.07,
+      ),
+      Radius.circular(bodyWidth * 0.16),
+    );
+    canvas.drawRRect(nipple, Paint()..color = const Color(0xFFE8B08A));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          centerX - bodyWidth * 0.30,
+          size.height * 0.12,
+          bodyWidth * 0.60,
+          size.height * 0.07,
+        ),
+        Radius.circular(bodyWidth * 0.12),
+      ),
+      Paint()..color = palette.coral,
+    );
+
+    // Glass body.
+    canvas.drawRRect(
+      bodyRect,
+      Paint()..color = const Color(0xFFF5E7D8),
+    );
+    canvas.drawRRect(
+      bodyRect,
+      Paint()
+        ..color = const Color(0xFFD9BFA8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+
+    // Milk.
+    final milkTop = bodyTop + (bodyBottom - bodyTop) * (1 - fraction.clamp(.02, 1));
+    final milkRect = RRect.fromRectAndCorners(
+      Rect.fromLTRB(
+        centerX - bodyWidth / 2 + 3,
+        milkTop,
+        centerX + bodyWidth / 2 - 3,
+        bodyBottom - 3,
+      ),
+      topLeft: Radius.circular(bodyWidth * 0.16),
+      topRight: Radius.circular(bodyWidth * 0.16),
+      bottomLeft: Radius.circular(bodyWidth * 0.30),
+      bottomRight: Radius.circular(bodyWidth * 0.30),
+    );
+    canvas.save();
+    canvas.clipRRect(bodyRect);
+    canvas.drawRRect(milkRect, Paint()..color = const Color(0xFFF2D5A8));
+    final wave = Path()
+      ..moveTo(centerX - bodyWidth / 2, milkTop)
+      ..quadraticBezierTo(
+        centerX,
+        milkTop - 6,
+        centerX + bodyWidth / 2,
+        milkTop,
+      );
+    canvas.drawPath(
+      wave,
+      Paint()
+        ..color = const Color(0xFFE9C183)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3,
+    );
+    canvas.restore();
+
+    // Internal graduation lines.
+    final tickPaint = Paint()
+      ..color = const Color(0xFFCDB49E)
+      ..strokeWidth = 1.4;
+    for (var i = 0; i <= 8; i++) {
+      final y = bodyTop + (bodyBottom - bodyTop) * i / 8;
+      final long = i % 2 == 0;
+      canvas.drawLine(
+        Offset(centerX - bodyWidth / 2 + 8, y),
+        Offset(centerX - bodyWidth / 2 + (long ? 24 : 17), y),
+        tickPaint,
+      );
+    }
+
+    // Highlight.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          centerX + bodyWidth * 0.18,
+          bodyTop + 12,
+          bodyWidth * 0.10,
+          (bodyBottom - bodyTop) * 0.55,
+        ),
+        const Radius.circular(99),
+      ),
+      Paint()..color = Colors.white.withValues(alpha: .35),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BottlePainter oldDelegate) =>
+      oldDelegate.fraction != fraction || oldDelegate.palette != palette;
+}

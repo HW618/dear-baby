@@ -1,0 +1,745 @@
+import 'dart:convert';
+
+/// Health record categories supported by the V1.0 client.
+enum CareType { feeding, diaper, sleep, temperature, medicine, spitUp, mood, skin, note }
+
+enum FeedingMethod { formula, breast, bottle, solids }
+
+enum DiaperKind { dry, pee, poop, both }
+
+enum VaccineType { free, paid }
+
+enum VaccineStatus { overdue, due, booked, done, skipped }
+
+enum ThemePreference { system, scheduled, on, off }
+
+enum VolumeUnit { ml, oz }
+
+enum TemperatureUnit { celsius, fahrenheit }
+
+enum FeedPreference { choose, last }
+
+/// One care record. Feeding, diaper, sleep and daily-condition records share
+/// this container so the local store can persist a single JSON list.
+class CareRecord {
+  CareRecord({
+    required this.id,
+    required this.type,
+    required this.at,
+    required this.recorder,
+    this.endAt,
+    this.endedBy,
+    this.version = 1,
+    this.isDeleted = false,
+    this.isBackfill = false,
+    DateTime? createdAt,
+    this.feedingMethod,
+    this.amountMl,
+    this.leftSeconds,
+    this.rightSeconds,
+    this.formulaBrand,
+    this.foodName,
+    this.foodAmount,
+    this.foodUnit,
+    this.firstTry = false,
+    this.acceptance,
+    this.diaperKind,
+    this.urineAmount,
+    this.urineColor,
+    this.stoolAmount,
+    this.stoolColor,
+    this.stoolConsistency = const [],
+    this.rash = false,
+    this.barrierCream = false,
+    this.temperatureC,
+    this.medicineName,
+    this.medicineDose,
+    this.spitAmount,
+    this.mood,
+    this.skinStatus,
+    this.note,
+    this.tags = const [],
+    this.sleepKind,
+  }) : createdAt = createdAt ?? at;
+
+  final String id;
+  final CareType type;
+  final DateTime at;
+  final String recorder;
+
+  /// Sleep end time. `null` for an in-progress sleep record.
+  final DateTime? endAt;
+  final String? endedBy;
+  final int version;
+  final bool isDeleted;
+  final bool isBackfill;
+  final DateTime createdAt;
+
+  // Feeding
+  final FeedingMethod? feedingMethod;
+  final double? amountMl;
+  final int? leftSeconds;
+  final int? rightSeconds;
+  final String? formulaBrand;
+  final String? foodName;
+  final String? foodAmount;
+  final String? foodUnit;
+  final bool firstTry;
+  final String? acceptance;
+
+  // Diaper
+  final DiaperKind? diaperKind;
+  final String? urineAmount;
+  final String? urineColor;
+  final String? stoolAmount;
+  final String? stoolColor;
+  final List<String> stoolConsistency;
+  final bool rash;
+  final bool barrierCream;
+
+  // Daily condition
+  final double? temperatureC;
+  final String? medicineName;
+  final String? medicineDose;
+  final String? spitAmount;
+  final String? mood;
+  final String? skinStatus;
+
+  // Shared
+  final String? note;
+  final List<String> tags;
+  final String? sleepKind;
+
+  bool get isSleepInProgress =>
+      type == CareType.sleep && endAt == null && !isDeleted;
+
+  int get sleepMinutes {
+    final end = endAt;
+    if (type != CareType.sleep || end == null) return 0;
+    return end.difference(at).inMinutes;
+  }
+
+  CareRecord copyWith({
+    DateTime? at,
+    DateTime? endAt,
+    String? endedBy,
+    int? version,
+    bool? isDeleted,
+    bool? isBackfill,
+    FeedingMethod? feedingMethod,
+    double? amountMl,
+    int? leftSeconds,
+    int? rightSeconds,
+    String? formulaBrand,
+    String? foodName,
+    String? foodAmount,
+    String? foodUnit,
+    bool? firstTry,
+    String? acceptance,
+    DiaperKind? diaperKind,
+    String? urineAmount,
+    String? urineColor,
+    String? stoolAmount,
+    String? stoolColor,
+    List<String>? stoolConsistency,
+    bool? rash,
+    bool? barrierCream,
+    double? temperatureC,
+    String? medicineName,
+    String? medicineDose,
+    String? spitAmount,
+    String? mood,
+    String? skinStatus,
+    String? note,
+    List<String>? tags,
+    String? sleepKind,
+  }) {
+    return CareRecord(
+      id: id,
+      type: type,
+      at: at ?? this.at,
+      recorder: recorder,
+      endAt: endAt ?? this.endAt,
+      endedBy: endedBy ?? this.endedBy,
+      version: version ?? this.version,
+      isDeleted: isDeleted ?? this.isDeleted,
+      isBackfill: isBackfill ?? this.isBackfill,
+      createdAt: createdAt,
+      feedingMethod: feedingMethod ?? this.feedingMethod,
+      amountMl: amountMl ?? this.amountMl,
+      leftSeconds: leftSeconds ?? this.leftSeconds,
+      rightSeconds: rightSeconds ?? this.rightSeconds,
+      formulaBrand: formulaBrand ?? this.formulaBrand,
+      foodName: foodName ?? this.foodName,
+      foodAmount: foodAmount ?? this.foodAmount,
+      foodUnit: foodUnit ?? this.foodUnit,
+      firstTry: firstTry ?? this.firstTry,
+      acceptance: acceptance ?? this.acceptance,
+      diaperKind: diaperKind ?? this.diaperKind,
+      urineAmount: urineAmount ?? this.urineAmount,
+      urineColor: urineColor ?? this.urineColor,
+      stoolAmount: stoolAmount ?? this.stoolAmount,
+      stoolColor: stoolColor ?? this.stoolColor,
+      stoolConsistency: stoolConsistency ?? this.stoolConsistency,
+      rash: rash ?? this.rash,
+      barrierCream: barrierCream ?? this.barrierCream,
+      temperatureC: temperatureC ?? this.temperatureC,
+      medicineName: medicineName ?? this.medicineName,
+      medicineDose: medicineDose ?? this.medicineDose,
+      spitAmount: spitAmount ?? this.spitAmount,
+      mood: mood ?? this.mood,
+      skinStatus: skinStatus ?? this.skinStatus,
+      note: note ?? this.note,
+      tags: tags ?? this.tags,
+      sleepKind: sleepKind ?? this.sleepKind,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type.name,
+        'at': at.toIso8601String(),
+        'endAt': endAt?.toIso8601String(),
+        'endedBy': endedBy,
+        'version': version,
+        'isDeleted': isDeleted,
+        'isBackfill': isBackfill,
+        'createdAt': createdAt.toIso8601String(),
+        'recorder': recorder,
+        'feedingMethod': feedingMethod?.name,
+        'amountMl': amountMl,
+        'leftSeconds': leftSeconds,
+        'rightSeconds': rightSeconds,
+        'formulaBrand': formulaBrand,
+        'foodName': foodName,
+        'foodAmount': foodAmount,
+        'foodUnit': foodUnit,
+        'firstTry': firstTry,
+        'acceptance': acceptance,
+        'diaperKind': diaperKind?.name,
+        'urineAmount': urineAmount,
+        'urineColor': urineColor,
+        'stoolAmount': stoolAmount,
+        'stoolColor': stoolColor,
+        'stoolConsistency': stoolConsistency,
+        'rash': rash,
+        'barrierCream': barrierCream,
+        'temperatureC': temperatureC,
+        'medicineName': medicineName,
+        'medicineDose': medicineDose,
+        'spitAmount': spitAmount,
+        'mood': mood,
+        'skinStatus': skinStatus,
+        'note': note,
+        'tags': tags,
+        'sleepKind': sleepKind,
+      };
+
+  static CareRecord fromJson(Map<String, dynamic> json) {
+    return CareRecord(
+      id: json['id'] as String,
+      type: _enumByName(CareType.values, json['type']) ?? CareType.note,
+      at: DateTime.parse(json['at'] as String),
+      endAt: _dateOrNull(json['endAt']),
+      endedBy: json['endedBy'] as String?,
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      isDeleted: json['isDeleted'] as bool? ?? false,
+      isBackfill: json['isBackfill'] as bool? ?? false,
+      createdAt: _dateOrNull(json['createdAt']),
+      recorder: json['recorder'] as String? ?? '妈妈',
+      feedingMethod: _enumByName(FeedingMethod.values, json['feedingMethod']),
+      amountMl: (json['amountMl'] as num?)?.toDouble(),
+      leftSeconds: (json['leftSeconds'] as num?)?.toInt(),
+      rightSeconds: (json['rightSeconds'] as num?)?.toInt(),
+      formulaBrand: json['formulaBrand'] as String?,
+      foodName: json['foodName'] as String?,
+      foodAmount: json['foodAmount'] as String?,
+      foodUnit: json['foodUnit'] as String?,
+      firstTry: json['firstTry'] as bool? ?? false,
+      acceptance: json['acceptance'] as String?,
+      diaperKind: _enumByName(DiaperKind.values, json['diaperKind']),
+      urineAmount: json['urineAmount'] as String?,
+      urineColor: json['urineColor'] as String?,
+      stoolAmount: json['stoolAmount'] as String?,
+      stoolColor: json['stoolColor'] as String?,
+      stoolConsistency: (json['stoolConsistency'] as List?)
+              ?.whereType<String>()
+              .toList() ??
+          const [],
+      rash: json['rash'] as bool? ?? false,
+      barrierCream: json['barrierCream'] as bool? ?? false,
+      temperatureC: (json['temperatureC'] as num?)?.toDouble(),
+      medicineName: json['medicineName'] as String?,
+      medicineDose: json['medicineDose'] as String?,
+      spitAmount: json['spitAmount'] as String?,
+      mood: json['mood'] as String?,
+      skinStatus: json['skinStatus'] as String?,
+      note: json['note'] as String?,
+      tags: (json['tags'] as List?)?.whereType<String>().toList() ?? const [],
+      sleepKind: json['sleepKind'] as String?,
+    );
+  }
+}
+
+class BabyProfile {
+  BabyProfile({
+    required this.name,
+    required this.fullName,
+    required this.birthday,
+    required this.sex,
+    this.allergy = '',
+    this.birthWeight = '',
+    this.birthLength = '',
+    this.feeding = '混合喂养',
+    this.note = '',
+    this.avatarPath,
+  });
+
+  final String name;
+  final String fullName;
+  final DateTime birthday;
+  final String sex;
+  final String allergy;
+  final String birthWeight;
+  final String birthLength;
+  final String feeding;
+  final String note;
+  final String? avatarPath;
+
+  BabyProfile copyWith({
+    String? name,
+    String? fullName,
+    DateTime? birthday,
+    String? sex,
+    String? allergy,
+    String? birthWeight,
+    String? birthLength,
+    String? feeding,
+    String? note,
+    String? avatarPath,
+    bool clearAvatar = false,
+  }) {
+    return BabyProfile(
+      name: name ?? this.name,
+      fullName: fullName ?? this.fullName,
+      birthday: birthday ?? this.birthday,
+      sex: sex ?? this.sex,
+      allergy: allergy ?? this.allergy,
+      birthWeight: birthWeight ?? this.birthWeight,
+      birthLength: birthLength ?? this.birthLength,
+      feeding: feeding ?? this.feeding,
+      note: note ?? this.note,
+      avatarPath: clearAvatar ? null : (avatarPath ?? this.avatarPath),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'fullName': fullName,
+        'birthday': birthday.toIso8601String(),
+        'sex': sex,
+        'allergy': allergy,
+        'birthWeight': birthWeight,
+        'birthLength': birthLength,
+        'feeding': feeding,
+        'note': note,
+        'avatarPath': avatarPath,
+      };
+
+  static BabyProfile fromJson(Map<String, dynamic> json) => BabyProfile(
+        name: json['name'] as String? ?? '小橙子',
+        fullName: json['fullName'] as String? ?? '橙小满',
+        birthday: DateTime.parse(json['birthday'] as String),
+        sex: json['sex'] as String? ?? '女宝宝',
+        allergy: json['allergy'] as String? ?? '',
+        birthWeight: json['birthWeight'] as String? ?? '',
+        birthLength: json['birthLength'] as String? ?? '',
+        feeding: json['feeding'] as String? ?? '混合喂养',
+        note: json['note'] as String? ?? '',
+        avatarPath: json['avatarPath'] as String?,
+      );
+}
+
+class FamilyInfo {
+  FamilyInfo({
+    required this.name,
+    required this.id,
+    required this.role,
+    required this.createdAt,
+  });
+
+  final String name;
+  final String id;
+  final String role;
+  final DateTime createdAt;
+
+  FamilyInfo copyWith({String? name, String? id, String? role, DateTime? createdAt}) {
+    return FamilyInfo(
+      name: name ?? this.name,
+      id: id ?? this.id,
+      role: role ?? this.role,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'id': id,
+        'role': role,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  static FamilyInfo fromJson(Map<String, dynamic> json) => FamilyInfo(
+        name: json['name'] as String? ?? '橙子之家',
+        id: json['id'] as String? ?? '628413',
+        role: json['role'] as String? ?? '妈妈 · 管理员',
+        createdAt: _dateOrNull(json['createdAt']) ?? DateTime.now(),
+      );
+}
+
+class FamilyMember {
+  FamilyMember({
+    required this.id,
+    required this.name,
+    required this.role,
+    required this.status,
+    required this.lastActive,
+    this.isSelf = false,
+    this.initialPassword,
+    this.customRole = false,
+  });
+
+  final String id;
+  final String name;
+
+  /// 管理员 / 记录者 / 只读
+  final String role;
+
+  /// online / offline / pending / disabled
+  final String status;
+  final String lastActive;
+  final bool isSelf;
+  final String? initialPassword;
+  final bool customRole;
+
+  FamilyMember copyWith({
+    String? name,
+    String? role,
+    String? status,
+    String? lastActive,
+    bool? isSelf,
+    String? initialPassword,
+    bool? customRole,
+  }) {
+    return FamilyMember(
+      id: id,
+      name: name ?? this.name,
+      role: role ?? this.role,
+      status: status ?? this.status,
+      lastActive: lastActive ?? this.lastActive,
+      isSelf: isSelf ?? this.isSelf,
+      initialPassword: initialPassword ?? this.initialPassword,
+      customRole: customRole ?? this.customRole,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'role': role,
+        'status': status,
+        'lastActive': lastActive,
+        'isSelf': isSelf,
+        'initialPassword': initialPassword,
+        'customRole': customRole,
+      };
+
+  static FamilyMember fromJson(Map<String, dynamic> json) => FamilyMember(
+        id: json['id'] as String,
+        name: json['name'] as String? ?? '',
+        role: json['role'] as String? ?? '记录者',
+        status: json['status'] as String? ?? 'offline',
+        lastActive: json['lastActive'] as String? ?? '',
+        isSelf: json['isSelf'] as bool? ?? false,
+        initialPassword: json['initialPassword'] as String?,
+        customRole: json['customRole'] as bool? ?? false,
+      );
+}
+
+class VaccineRecord {
+  VaccineRecord({
+    required this.id,
+    required this.name,
+    required this.dose,
+    required this.total,
+    required this.type,
+    required this.status,
+    required this.dueDate,
+    this.note = '',
+    this.doneAt,
+    this.bookedAt,
+    this.reminder,
+  });
+
+  final String id;
+  final String name;
+  final int dose;
+  final int total;
+  final VaccineType type;
+  final VaccineStatus status;
+  final DateTime dueDate;
+  final String note;
+  final DateTime? doneAt;
+  final DateTime? bookedAt;
+  final String? reminder;
+
+  VaccineRecord copyWith({
+    VaccineStatus? status,
+    DateTime? dueDate,
+    String? note,
+    DateTime? doneAt,
+    DateTime? bookedAt,
+  }) {
+    return VaccineRecord(
+      id: id,
+      name: name,
+      dose: dose,
+      total: total,
+      type: type,
+      status: status ?? this.status,
+      dueDate: dueDate ?? this.dueDate,
+      note: note ?? this.note,
+      doneAt: doneAt ?? this.doneAt,
+      bookedAt: bookedAt ?? this.bookedAt,
+      reminder: reminder,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'dose': dose,
+        'total': total,
+        'type': type.name,
+        'status': status.name,
+        'dueDate': dueDate.toIso8601String(),
+        'note': note,
+        'doneAt': doneAt?.toIso8601String(),
+        'bookedAt': bookedAt?.toIso8601String(),
+        'reminder': reminder,
+      };
+
+  static VaccineRecord fromJson(Map<String, dynamic> json) => VaccineRecord(
+        id: json['id'] as String,
+        name: json['name'] as String? ?? '',
+        dose: (json['dose'] as num?)?.toInt() ?? 1,
+        total: (json['total'] as num?)?.toInt() ?? 1,
+        type: _enumByName(VaccineType.values, json['type']) ?? VaccineType.free,
+        status:
+            _enumByName(VaccineStatus.values, json['status']) ?? VaccineStatus.due,
+        dueDate: DateTime.parse(json['dueDate'] as String),
+        note: json['note'] as String? ?? '',
+        doneAt: _dateOrNull(json['doneAt']),
+        bookedAt: _dateOrNull(json['bookedAt']),
+        reminder: json['reminder'] as String?,
+      );
+}
+
+class AppSettings {
+  AppSettings({
+    this.themePreference = ThemePreference.off,
+    this.elderMode = false,
+    this.volumeUnit = VolumeUnit.ml,
+    this.temperatureUnit = TemperatureUnit.celsius,
+    this.quickMain = const ['diaper', 'feed', 'sleep'],
+    this.quickExtras = const ['temp', 'medicine', 'vaccine', 'skin'],
+    this.feedPreference = FeedPreference.choose,
+    this.lastFeedingMethod,
+    this.bannerMutedUntil,
+    this.bannerDismissedOn,
+    this.quickStripHintSeen = false,
+    this.foodHintSeen = false,
+    this.customTags = const [],
+    this.nightStartHour = 19,
+    this.nightEndHour = 7,
+  });
+
+  final ThemePreference themePreference;
+  final bool elderMode;
+  final VolumeUnit volumeUnit;
+  final TemperatureUnit temperatureUnit;
+  final List<String> quickMain;
+  final List<String> quickExtras;
+  final FeedPreference feedPreference;
+  final FeedingMethod? lastFeedingMethod;
+  final DateTime? bannerMutedUntil;
+  final String? bannerDismissedOn;
+  final bool quickStripHintSeen;
+  final bool foodHintSeen;
+  final List<String> customTags;
+  final int nightStartHour;
+  final int nightEndHour;
+
+  AppSettings copyWith({
+    ThemePreference? themePreference,
+    bool? elderMode,
+    VolumeUnit? volumeUnit,
+    TemperatureUnit? temperatureUnit,
+    List<String>? quickMain,
+    List<String>? quickExtras,
+    FeedPreference? feedPreference,
+    FeedingMethod? lastFeedingMethod,
+    DateTime? bannerMutedUntil,
+    bool clearBannerMute = false,
+    String? bannerDismissedOn,
+    bool? quickStripHintSeen,
+    bool? foodHintSeen,
+    List<String>? customTags,
+    int? nightStartHour,
+    int? nightEndHour,
+  }) {
+    return AppSettings(
+      themePreference: themePreference ?? this.themePreference,
+      elderMode: elderMode ?? this.elderMode,
+      volumeUnit: volumeUnit ?? this.volumeUnit,
+      temperatureUnit: temperatureUnit ?? this.temperatureUnit,
+      quickMain: quickMain ?? this.quickMain,
+      quickExtras: quickExtras ?? this.quickExtras,
+      feedPreference: feedPreference ?? this.feedPreference,
+      lastFeedingMethod: lastFeedingMethod ?? this.lastFeedingMethod,
+      bannerMutedUntil:
+          clearBannerMute ? null : (bannerMutedUntil ?? this.bannerMutedUntil),
+      bannerDismissedOn: bannerDismissedOn ?? this.bannerDismissedOn,
+      quickStripHintSeen: quickStripHintSeen ?? this.quickStripHintSeen,
+      foodHintSeen: foodHintSeen ?? this.foodHintSeen,
+      customTags: customTags ?? this.customTags,
+      nightStartHour: nightStartHour ?? this.nightStartHour,
+      nightEndHour: nightEndHour ?? this.nightEndHour,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'themePreference': themePreference.name,
+        'elderMode': elderMode,
+        'volumeUnit': volumeUnit.name,
+        'temperatureUnit': temperatureUnit.name,
+        'quickMain': quickMain,
+        'quickExtras': quickExtras,
+        'feedPreference': feedPreference.name,
+        'lastFeedingMethod': lastFeedingMethod?.name,
+        'bannerMutedUntil': bannerMutedUntil?.toIso8601String(),
+        'bannerDismissedOn': bannerDismissedOn,
+        'quickStripHintSeen': quickStripHintSeen,
+        'foodHintSeen': foodHintSeen,
+        'customTags': customTags,
+        'nightStartHour': nightStartHour,
+        'nightEndHour': nightEndHour,
+      };
+
+  static AppSettings fromJson(Map<String, dynamic> json) => AppSettings(
+        themePreference:
+            _enumByName(ThemePreference.values, json['themePreference']) ??
+                ThemePreference.off,
+        elderMode: json['elderMode'] as bool? ?? false,
+        volumeUnit:
+            _enumByName(VolumeUnit.values, json['volumeUnit']) ?? VolumeUnit.ml,
+        temperatureUnit:
+            _enumByName(TemperatureUnit.values, json['temperatureUnit']) ??
+                TemperatureUnit.celsius,
+        quickMain: (json['quickMain'] as List?)?.whereType<String>().toList() ??
+            const ['diaper', 'feed', 'sleep'],
+        quickExtras:
+            (json['quickExtras'] as List?)?.whereType<String>().toList() ??
+                const ['temp', 'medicine', 'vaccine', 'skin'],
+        feedPreference:
+            _enumByName(FeedPreference.values, json['feedPreference']) ??
+                FeedPreference.choose,
+        lastFeedingMethod:
+            _enumByName(FeedingMethod.values, json['lastFeedingMethod']),
+        bannerMutedUntil: _dateOrNull(json['bannerMutedUntil']),
+        bannerDismissedOn: json['bannerDismissedOn'] as String?,
+        quickStripHintSeen: json['quickStripHintSeen'] as bool? ?? false,
+        foodHintSeen: json['foodHintSeen'] as bool? ?? false,
+        customTags:
+            (json['customTags'] as List?)?.whereType<String>().toList() ??
+                const [],
+        nightStartHour: (json['nightStartHour'] as num?)?.toInt() ?? 19,
+        nightEndHour: (json['nightEndHour'] as num?)?.toInt() ?? 7,
+      );
+}
+
+class AppSnapshot {
+  AppSnapshot({
+    required this.loggedIn,
+    required this.currentMemberId,
+    required this.settings,
+    required this.family,
+    required this.baby,
+    required this.members,
+    required this.records,
+    required this.vaccines,
+    required this.lastWakeAt,
+  });
+
+  final bool loggedIn;
+  final String currentMemberId;
+  final AppSettings settings;
+  final FamilyInfo family;
+  final BabyProfile baby;
+  final List<FamilyMember> members;
+  final List<CareRecord> records;
+  final List<VaccineRecord> vaccines;
+  final DateTime? lastWakeAt;
+
+  Map<String, dynamic> toJson() => {
+        'loggedIn': loggedIn,
+        'currentMemberId': currentMemberId,
+        'settings': settings.toJson(),
+        'family': family.toJson(),
+        'baby': baby.toJson(),
+        'members': members.map((m) => m.toJson()).toList(),
+        'records': records.map((r) => r.toJson()).toList(),
+        'vaccines': vaccines.map((v) => v.toJson()).toList(),
+        'lastWakeAt': lastWakeAt?.toIso8601String(),
+      };
+
+  static AppSnapshot fromJson(Map<String, dynamic> json) => AppSnapshot(
+        loggedIn: json['loggedIn'] as bool? ?? false,
+        currentMemberId: json['currentMemberId'] as String? ?? 'm1',
+        settings: AppSettings.fromJson(
+            (json['settings'] as Map?)?.cast<String, dynamic>() ?? const {}),
+        family: FamilyInfo.fromJson(
+            (json['family'] as Map?)?.cast<String, dynamic>() ?? const {}),
+        baby: BabyProfile.fromJson(
+            (json['baby'] as Map?)?.cast<String, dynamic>() ?? const {}),
+        members: ((json['members'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((m) => FamilyMember.fromJson(m.cast<String, dynamic>()))
+            .toList(),
+        records: ((json['records'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((r) => CareRecord.fromJson(r.cast<String, dynamic>()))
+            .where((r) => !r.isDeleted)
+            .toList(),
+        vaccines: ((json['vaccines'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((v) => VaccineRecord.fromJson(v.cast<String, dynamic>()))
+            .toList(),
+        lastWakeAt: _dateOrNull(json['lastWakeAt']),
+      );
+}
+
+T? _enumByName<T extends Enum>(List<T> values, Object? name) {
+  if (name is! String) return null;
+  for (final value in values) {
+    if (value.name == name) return value;
+  }
+  return null;
+}
+
+DateTime? _dateOrNull(Object? value) {
+  if (value is! String || value.isEmpty) return null;
+  return DateTime.tryParse(value);
+}
+
+String encodeSnapshot(AppSnapshot snapshot) => jsonEncode(snapshot.toJson());
