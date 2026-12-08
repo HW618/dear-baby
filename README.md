@@ -4,17 +4,21 @@
 
 > 极简快记 · 家庭协同 · 适老友好的跨平台宝宝成长记录应用（V1.0：Flutter iOS/Android + Go RESTful API & SSR + PostgreSQL 16.2 + Redis 7.2 + S3/MinIO）。
 
+---
+
 ## 1. 核心文档与设计契约（SSOT）
 
 | 文档 / 资产 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | Agent 协作总则 | [AGENTS.md](AGENTS.md) | 跨机研发（服务端 / 客户端）、契约优先、质量门禁与联调规范 |
-| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 85 paths / 102 operations / 56 schemas |
+| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 85 paths / 102 operations / 102 unique operationIds / 56 schemas |
 | 数据库 DDL 与后端设计 | [docs/API-SPEC.md](docs/API-SPEC.md) | 25 张表、JSONB 契约、原子操作、Redis Key、RBAC 矩阵 |
-| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000004`） |
+| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000005`） |
 | 产品需求文档 | [docs/PRD.md](docs/PRD.md) | V1.0 移动端 + v3.0 管理后台需求基线 |
 | 技术架构定稿 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Go 单体服务（REST API + SSR）+ Flutter 架构图 |
 | 高保真交互原型 | [design/prototypes/index.html](design/prototypes/index.html) | 移动端（412×915）与管理后台（1440）可点击原型与截图 |
+
+---
 
 ## 2. 工程目录结构
 
@@ -33,7 +37,7 @@ dear-baby/
 │   ├── cmd/server/           # 主程序入口 (API + SSR + .well-known)
 │   ├── internal/             # config / domain / api / web / service / repo
 │   ├── migrations/           # PostgreSQL DDL 迁移
-│   └── tests/                # 迁移与约束测试
+│   └── tests/                # 迁移约束探针与集成测试
 └── app/                      # Flutter 客户端 (另一台 PC 开发)
     ├── AGENTS.md             # 客户端开发规范
     ├── README.md             # 客户端初始化与联调指南
@@ -41,30 +45,149 @@ dear-baby/
     └── lib/                  # core / features / generated
 ```
 
-## 3. 快速开始
+---
 
-### 服务端（本 Linux 服务器）
+## 3. 服务端快速启动与日常命令
+
+### 3.1 本地开发启动
 
 ```bash
-cp .env.example .env
+cp .env.example .env   # 如仅在本地配合 docker-compose 测试，默认配置即可直接运行
 make infra-up          # 启动 PostgreSQL(5433) + Redis(6379) + MinIO(9000/9001)
-make migrate-up        # 初始化 25 张业务表与标准疫苗种子数据
-make server-run        # 启动 Go 服务，默认监听 0.0.0.0:8080
+make migrate-up        # 初始化 25 张业务表、序列与标准疫苗/默认配置种子数据
+make server-run        # 加载 .env 并启动 Go 服务，默认监听 0.0.0.0:8080
 ```
 
-常用质量校验：
+> **提示**：
+> - 宿主机 `127.0.0.1:5432` 在部分环境下已被占用，因此 [docker-compose.yml](docker-compose.yml) 默认将 PostgreSQL 映射至 **`5433`**；
+> - 如需运行编译后的二进制文件（`make server-build` 输出至 `bin/dearbaby-server`），注意 Go 二进制**不会自动读取 `.env`**，需先加载环境变量：
+>   ```bash
+>   set -a && source .env && set +a
+>   ./bin/dearbaby-server
+>   ```
+
+### 3.2 健康检查与质量门禁
 
 ```bash
-make check-all         # OpenAPI 校验 + Go vet + Go unit tests
-make test-migrations   # 在临时 Docker PG16 容器中跑完整迁移与 28 组约束测试
+curl -sf http://127.0.0.1:8080/healthz   # 进程存活探针
+curl -sf http://127.0.0.1:8080/readyz    # PostgreSQL + Redis 就绪探针
+
+make check-all         # OpenAPI 校验 + Go vet + Go 单元测试与端到端集成测试
+make test-migrations   # 在隔离 Docker PG16 容器中跑完整迁移、28 组约束探针与回滚重放
+make server-build      # 编译 Go 单体二进制到 bin/dearbaby-server
 ```
 
-### 客户端（另一台 PC）与联调
+---
 
-详见 [app/README.md](app/README.md) 与 [AGENTS.md](AGENTS.md) 的「跨机开发与联调工作流」章节：
+## 4. 服务端配置与环境变量说明
+
+### 4.1 配置机制与持久化说明
+
+- **进程配置全部使用环境变量**（见 [server/internal/config/config.go](server/internal/config/config.go) 与 [.env.example](.env.example)），**没有**单独的 YAML/TOML/JSON 本地配置文件。
+- **后台动态参数存放在 PostgreSQL**：注册准入策略、SMTP/SMS 非密钥配置、后台通知偏好存于 `platform_settings` 表；对象存储（`max_file_mb`、`signed_url_ttl_minutes`、`bucket` 等）与数据库展示配置分别存于 `storage_configs` 和 `db_connection_configs` 表。
+- **服务端进程无本地持久化文件**：Go 服务本身无状态，模板和静态资源通过 `embed.FS` 编译进二进制，日志输出到标准输出 `stdout`。所有持久化数据均保存在三个依赖服务中（本地由 [docker-compose.yml](docker-compose.yml) 的 Docker 命名卷持久化）：
+  - **PostgreSQL 16.2**（卷 `dearbaby_pgdata`）：家庭、成员、宝宝、护理记录、疫苗、反馈、审计日志与系统配置；
+  - **Redis 7.2**（卷 `dearbaby_redisdata`，开启 AOF）：限流计数器、图形验证码、OTP、管理员初始化 Token 与 JWT 吊销版本号；
+  - **MinIO / S3 兼容存储**（卷 `dearbaby_miniodata`，桶默认 `dear-baby-dev`）：宝宝头像、反馈截图与数据库手动备份包。
+
+### 4.2 必须配置的变量（按部署场景区分）
+
+| 变量名 | 默认值 | 本地测试 | 生产 / 外部联调要求 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `DATABASE_URL` | `postgres://dearbaby:dearbaby_dev_change_me@127.0.0.1:5433/dear_baby?sslmode=disable` | 可用默认 | **必改** | PostgreSQL 16 连接串；连外部托管库（如 Supabase）需改为对应连接串并加 `sslmode=require` |
+| `REDIS_ADDR` | `127.0.0.1:6379` | 可用默认 | **必改** | Redis 7 地址（`host:port`），服务端启动强依赖 |
+| `S3_ENDPOINT` | `http://127.0.0.1:9000` | 可用默认 | **必改** | 服务端访问 S3/MinIO 的内部端点 |
+| `S3_PUBLIC_ENDPOINT` | `http://127.0.0.1:9000` | 真机联调需改 | **必改** | 生成预签名上传/下载 URL 使用的客户端可达端点（真机联调不能填 `127.0.0.1`，应填局域网 IP 或公网域名） |
+| `S3_BUCKET` | `dear-baby-dev` | 可用默认 | **必改** | 对象存储 Bucket 名称 |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `dearbaby_minio` / `dearbaby_minio_dev_change_me` | 可用默认 | **必改** | S3/MinIO 访问凭证 |
+| `PUBLIC_BASE_URL` | `http://localhost:8080` | 测 H5 落地页需改 | **必改** | 生成 `/invite/*`、`/join/*`、`/reset/*`、`/admin/setup` 链接的外部基础 URL |
+| `JWT_MEMBER_SECRET` | `dev-member-jwt-secret-...` | 可用默认 | **必改（≥32 字节强随机）** | 家庭成员 Access Token HS256 签名密钥 |
+| `JWT_ADMIN_SECRET` | `dev-admin-jwt-secret-...` | 可用默认 | **必改（≥32 字节强随机）** | 管理后台 Access Token HS256 签名密钥 |
+| `FAMILY_CODE_FEISTEL_KEY` | `dev-feistel-secret-change-in-prod` | 可用默认 | **必改（强随机）** | 生成 6 位非顺序家庭 ID 的 Feistel 置换密钥 |
+| `TOTP_ENC_KEY` | `dev-32byte-aes-gcm-key-change-me` | 可用默认 | **必改（恰好 32 字节）** | 管理员 2FA TOTP 密钥落库 AES-GCM 加密密钥 |
+| `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` | `ops@dearbaby.cn` / `dearbaby2026` | 可用默认 | **建议首启即改** | 当 `admin_users` 表为空时自动创建的初始平台超管账号密码（之后可在后台改密或新建账号） |
+| `POSTGRES_PASSWORD` / `MINIO_ROOT_PASSWORD` | `*_dev_change_me` | 可用默认 | **生产必改** | 供 `docker-compose.yml` 与连接校验状态展示使用；使用外部数据库时 `POSTGRES_HOST/PORT/DB/USER/PASSWORD` 若不填会自动从 `DATABASE_URL` 解析 |
+
+### 4.3 可以忽略 / 按需配置的可选变量
+
+| 变量名 | 默认值 | 何时需要配置 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `SERVER_ADDR` | `0.0.0.0:8080` | 需要换端口或仅绑定内网网卡时 | HTTP 监听地址 |
+| `APP_ENV` / `LOG_LEVEL` | `development` / `debug` | 上线建议改为 `production` / `info` | 运行环境标识与 `slog` 日志级别 |
+| `TZ` | `Asia/Shanghai` | 一般无需修改 | 默认按日统计与年龄计算时区 |
+| `CORS_ALLOWED_ORIGINS` | `*` | 生产收紧后台/H5 跨域来源时 | 逗号分隔的允许 Origin 列表 |
+| `TRUSTED_PROXY_CIDRS` | 空（不信任代理头） | 部署在 Nginx / Caddy / ALB 等反向代理后时 | 逗号分隔的受信代理 IP/CIDR（如 `127.0.0.1/32,10.0.0.0/8`）。未命中时服务端会忽略 `X-Forwarded-For` 与 `X-Real-IP`，防止伪造 IP 绕过限流 |
+| `REDIS_PASSWORD` / `REDIS_DB` | 空 / `0` | Redis 开启密码或使用非 0 DB 时 | Redis 认证密码与库索引 |
+| `S3_REGION` / `S3_USE_PATH_STYLE` | `us-east-1` / `true` | 对接阿里云 OSS / AWS S3 / 虚拟主机风格时 | 区域与是否使用 Path-Style 寻址 |
+| `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` / `ADMIN_REFRESH_TTL` | `2h` / `720h` / `168h` | 需要调整令牌有效期时 | Go `duration` 格式（如 `30m`、`24h`） |
+| `SMTP_PASSWORD` | 空 | **开启邮箱验证码或后台发测试邮件/重置通知时必填** | SMTP 密码。未配置时：发信接口与测试发送会失败并记 `failed` 日志，且后台不允许开启「邮箱验证」开关；默认关闭验证时可忽略 |
+| `SMS_ACCESS_KEY` | 空 | 预留变量，当前可忽略 | 当前未接入真实短信网关，短信发送会返回不可用且禁止开启「短信验证」开关 |
+| `BOOTSTRAP_ADMIN_NAME` | `周敏` | 仅首次初始化库前需要自定义超管姓名时 | 引导超管显示名称 |
+| `SERVER_VERSION` / `BUILD_TIME` / `LAST_DEPLOYER` | `v1.0.0` / `2026-12-08T20:00:00+08:00` / `dear-baby-ci` | CI/CD 构建注入版本卡信息时 | 仅用于后台「服务状态」页面展示 |
+| `IOS_APP_ID` / `ANDROID_PACKAGE_NAME` / `ANDROID_SHA256_CERT_FINGERPRINTS` | `TEAMID.com.dearbaby.app` / `com.dearbaby.app` / 空 | 联调 iOS Universal Links / Android App Links 时 | 用于 `GET /.well-known/apple-app-site-association` 与 `GET /.well-known/assetlinks.json` |
+
+---
+
+## 5. 管理后台（Web Console）使用说明
+
+管理后台随 Go 服务端一体提供（Go SSR + 原生 JS/CSS，无 Node 构建链），无需额外启动前端服务。
+
+### 5.1 访问入口与初始化账号
+
+- **管理后台登录页**：`http://<服务端地址>:8080/admin/`（访问 `/` 或 `/admin` 会自动重定向到 `/admin/`）
+- **新管理员设置密码页**：`http://<服务端地址>:8080/admin/setup?token=...`（由超管创建管理员后生成 24 小时一次性链接）
+- **默认引导超管凭证**（`admin_users` 为空时首次启动自动创建，可通过环境变量覆盖）：
+  - 邮箱：`ops@dearbaby.cn`
+  - 密码：`dearbaby2026`
+  - 角色：`platform_super`（平台超级管理员）
+- **H5 落地页路由**（由同一 Go 服务挂载，供 App 分享与客服发送）：
+  - 家庭成员邀请：`/invite/{token}`
+  - 平台注册邀请：`/join/{code}`
+  - 家庭超管重置密码：`/reset/{token}`
+
+### 5.2 登录流程与强制两步验证（2FA / TOTP）
+
+1. 在 `/admin/` 输入管理员邮箱、密码与页面右侧显示的 4 位图形验证码。
+2. 如该账号已启用 2FA，界面会自动展开 6 位 TOTP 验证码输入框。
+3. **强制 2FA 策略**：创建管理员时默认勾选「强制首次登录后开启 2FA」（`force_twofa_setup=true`）。
+   - 该类管理员完成 `/admin/setup` 设置密码或首次登录后，后端会签发受限令牌（仅允许调用 2FA 绑定与登出接口，其余接口返回 `403 TWOFA_REQUIRED`）；
+   - 前端会弹出不可跳过的 **2FA 绑定弹窗**，使用 Google Authenticator / 1Password 等验证器扫描/输入密钥并校验 6 位验证码后，才解锁完整后台功能，且之后无法自行关闭 2FA。
+
+### 5.3 平台角色与权限分工
+
+| 角色 | 枚举值 | 核心权限范围 |
+| :--- | :--- | :--- |
+| **平台超级管理员** | `platform_super` | 全部后台能力：创建/停用/修改/踢下线平台管理员、审批或驳回敏感运维申请单（不可自批）、停用/恢复家庭、重置家庭超管密码，以及运维/客服全部操作 |
+| **平台运维** | `ops` | 服务监控、提交重启/手动备份/备份下载申请、清理 Redis 安全缓存、修改数据库与对象存储配置、测试连通性与清理孤儿文件、管理注册策略与注册邀请、维护标准疫苗目录、导出操作日志 CSV |
+| **平台客服** | `support` | 查看平台概览、家庭管理详情、生成家庭超管密码重置链接并发送重置邮件、申请导出家庭数据、处理与回复用户反馈工单、查看成员邀请与操作日志 |
+
+### 5.4 主要功能模块速览
+
+- **平台（监控与基础设施）**
+  - **平台概览**：展示家庭数、7 日活跃家庭、今日护理记录数、待处理反馈数、7/14/30 天趋势图、记录分类占比及核心依赖健康条。
+  - **服务状态**：查看 Go API、PostgreSQL、Redis、MinIO、发信通道与定时任务运行态；提交「服务重启」双人审批单；执行「清理 Redis 安全缓存」（自动保留 `auth:member_ver:*` 与 `auth:admin_ver:*`，不使在线用户/管理员掉线）。
+  - **数据库**：查看连接参数与运行指标、测试连通性、受控修改连接配置（标记待重启生效）、申请手动全量备份（需双人审批后执行 `pg_dump` 并上传至 S3）与申请备份下载。
+  - **对象存储**：配置 Bucket / Endpoint / `max_file_mb`（动态限制头像与截图上传大小）/ 签名 TTL、测试读写、查看与清理孤儿对象（`orphan`）。
+  - **邮件与短信**：查看脱敏配置、24h 发送统计与日志，触发测试发送（未配置 `SMTP_PASSWORD` 时将真实报错并记录 `failed`）。
+- **用户与家庭**
+  - **家庭管理**：按 6 位家庭 ID / 家庭名 / 邮箱 / 宝宝小名搜索家庭，查看详情抽屉（宝宝档案、成员列表、近 7 天统计）、停用/恢复家庭、为忘记密码的家庭超管生成临时密码与 24h 一次性重置链接。
+  - **注册与准入 / 注册邀请**：控制是否开放自助注册、自定义关闭注册提示文案、管理邮箱/短信验证开关（需已配置真实发信通道才允许开启），以及生成/延期/撤销 8 位注册邀请口令（最多 20 次）。
+  - **管理员账号**（仅 `platform_super` 可写）：新增管理员并复制一次性 `/admin/setup` 链接、调整角色、强制下线或停用。
+- **内容与运营 & 系统**
+  - **疫苗库**：维护 0–6 岁标准疫苗目录，支持单条新增/编辑及 CSV 批量导入（模板可在导入弹窗下载）。
+  - **反馈处理**：查看家长提交的反馈工单，更新状态（待处理/处理中/已解决）、记录内部备注并发送官方回复。
+  - **成员邀请 / 操作日志 / 系统设置**：审计家庭成员邀请状态、检索并导出操作日志 CSV（内置 `= + - @` 公式注入防护）、管理当前账号 2FA 及后台通知偏好与停用家庭保留天数。
+
+> **敏感操作复验（`SensitiveActionGuard`）**：停用家庭、重置家庭超管密码、修改数据库/存储配置、清理缓存/孤儿文件、发起和审批运维申请等高风险操作，均需重新输入管理员密码、填写 4–300 字原因并勾选二次确认，所有操作不可篡改地写入 `audit_logs`。
+
+---
+
+## 6. 客户端联调（另一台 PC）
+
+详见 [app/README.md](app/README.md) 与 [AGENTS.md](AGENTS.md)：
 
 ```bash
 cd app
 flutter pub get
-flutter run --dart-define=API_BASE_URL=http://<服务端IP或隧道地址>:8080
+flutter run --dart-define=API_BASE_URL=http://<服务端IP或SSH隧道地址>:8080
 ```
