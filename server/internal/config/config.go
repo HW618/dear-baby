@@ -51,6 +51,14 @@ type Config struct {
 	IOSAppID               string
 	AndroidPackageName     string
 	AndroidCertSHA256      []string
+	VoiceASREndpoint       string
+	VoiceASRAPIKey         string
+	VoiceASRModel          string
+	VoiceLLMEndpoint       string
+	VoiceLLMAPIKey         string
+	VoiceLLMModel          string
+	WeChatMiniAppID        string
+	WeChatMiniAppSecret    string
 }
 
 // LoadFromEnv reads configuration from environment variables with local dev defaults.
@@ -100,6 +108,14 @@ func LoadFromEnv() Config {
 		IOSAppID:               getEnv("IOS_APP_ID", "TEAMID.com.dearbaby.app"),
 		AndroidPackageName:     getEnv("ANDROID_PACKAGE_NAME", "com.dearbaby.app"),
 		AndroidCertSHA256:      splitCSV(os.Getenv("ANDROID_SHA256_CERT_FINGERPRINTS")),
+		VoiceASREndpoint:       strings.TrimRight(os.Getenv("VOICE_ASR_ENDPOINT"), "/"),
+		VoiceASRAPIKey:         os.Getenv("VOICE_ASR_API_KEY"),
+		VoiceASRModel:          getEnv("VOICE_ASR_MODEL", "whisper-1"),
+		VoiceLLMEndpoint:       strings.TrimRight(os.Getenv("VOICE_LLM_ENDPOINT"), "/"),
+		VoiceLLMAPIKey:         os.Getenv("VOICE_LLM_API_KEY"),
+		VoiceLLMModel:          getEnv("VOICE_LLM_MODEL", "gpt-4o-mini"),
+		WeChatMiniAppID:        os.Getenv("WECHAT_MINIAPP_APPID"),
+		WeChatMiniAppSecret:    os.Getenv("WECHAT_MINIAPP_SECRET"),
 	}
 }
 

@@ -35,6 +35,8 @@ type testHarness struct {
 	handler      http.Handler
 	cron         *service.CronScheduler
 	adminAuthSvc *service.AdminAuthService
+	authSvc      *service.AuthService
+	voiceSvc     *service.VoiceService
 }
 
 func setupHarness(t *testing.T) *testHarness {
@@ -72,6 +74,9 @@ func setupHarness(t *testing.T) *testHarness {
 	familyRepo := repo.NewFamilyRepo(pg)
 	babyRepo := repo.NewBabyRepo(pg)
 	careRepo := repo.NewCareRepo(pg)
+	growthRepo := repo.NewGrowthRepo(pg)
+	voiceRepo := repo.NewVoiceRepo(pg)
+	albumRepo := repo.NewAlbumRepo(pg)
 	vaccineRepo := repo.NewVaccineRepo(pg)
 	feedbackRepo := repo.NewFeedbackRepo(pg)
 	adminAuthRepo := repo.NewAdminAuthRepo(pg)
@@ -90,10 +95,15 @@ func setupHarness(t *testing.T) *testHarness {
 	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, rdb, storage)
 	babySvc := service.NewBabyService(cfg, babyRepo, storage)
 	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
+	careSvc.SetGrowthRepo(growthRepo)
+	voiceSvc := service.NewVoiceService(cfg, voiceRepo, babyRepo, careRepo, careSvc, rdb)
+	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, storage)
+	albumSvc := service.NewAlbumService(albumRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
+	adminSvc.SetVoiceRepo(voiceRepo)
 	webHandler, err := web.NewHandler(cfg, authSvc)
 	if err != nil {
 		t.Fatalf("web handler failed: %v", err)
@@ -109,6 +119,9 @@ func setupHarness(t *testing.T) *testHarness {
 		FamilySvc:    familySvc,
 		BabySvc:      babySvc,
 		CareSvc:      careSvc,
+		VoiceSvc:     voiceSvc,
+		GrowthSvc:    growthSvc,
+		AlbumSvc:     albumSvc,
 		VaccineSvc:   vaccineSvc,
 		FeedbackSvc:  feedbackSvc,
 		AdminAuthSvc: adminAuthSvc,
@@ -125,6 +138,8 @@ func setupHarness(t *testing.T) *testHarness {
 		handler:      handler,
 		cron:         cronSched,
 		adminAuthSvc: adminAuthSvc,
+		authSvc:      authSvc,
+		voiceSvc:     voiceSvc,
 	}
 
 	t.Cleanup(func() {
@@ -145,6 +160,7 @@ func (h *testHarness) cleanupState(ctx context.Context) {
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM ops_requests WHERE reason LIKE 'IT-%'`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM admin_users WHERE email LIKE '%@it-test.local'`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM vaccine_catalog WHERE code LIKE 'it_%'`)
+	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM milestone_catalog WHERE code LIKE 'it_%'`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM db_backups WHERE object_key LIKE 'backups/%' OR object_key = ''`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM storage_objects WHERE purpose = 'db_backup' AND object_key LIKE 'backups/%'`)
 	_, _ = h.pg.Pool.Exec(ctx, `UPDATE db_connection_configs SET host = $1, port = $2, db_name = $3, db_user = $4, pending_restart = FALSE WHERE is_active = TRUE`,
@@ -152,7 +168,8 @@ func (h *testHarness) cleanupState(ctx context.Context) {
 	_, _ = h.pg.Pool.Exec(ctx, `UPDATE storage_configs SET bucket = $1, endpoint = $2, max_file_mb = 5 WHERE is_active = TRUE`,
 		h.cfg.S3Bucket, h.cfg.S3Endpoint)
 	_, _ = h.pg.Pool.Exec(ctx, `
-		UPDATE platform_settings SET value = 'true'::jsonb WHERE key IN ('registration.open', 'registration.keep_issued_invites', 'registration.keep_join_entry');
+		UPDATE platform_settings SET value = 'true'::jsonb WHERE key IN ('registration.open', 'registration.keep_issued_invites', 'registration.keep_join_entry', 'voice.enabled');
+		UPDATE platform_settings SET value = '100'::jsonb WHERE key = 'voice.daily_quota_per_family';
 		UPDATE platform_settings SET value = 'false'::jsonb WHERE key IN ('registration.email_verify_enabled', 'registration.sms_verify_enabled');
 		UPDATE platform_settings SET value = '"当前仅限邀请注册，请联系客服获取邀请链接"'::jsonb WHERE key = 'registration.closed_tip';
 		UPDATE platform_settings SET value = '180'::jsonb WHERE key = 'audit.disabled_family_retention_days';

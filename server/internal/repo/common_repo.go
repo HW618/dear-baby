@@ -109,6 +109,13 @@ func scanMemberSummary(row pgx.Row, now time.Time) (domain.MemberSummary, error)
 	return m, nil
 }
 
+const babySelectCols = `
+	b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
+	b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
+	b.feeding_mode, b.note, b.is_default, b.is_archived, b.display_order, b.version, b.updated_at,
+	COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+`
+
 func scanBabyProfile(row pgx.Row, now time.Time) (domain.BabyProfile, error) {
 	var b domain.BabyProfile
 	var birthday time.Time
@@ -117,6 +124,7 @@ func scanBabyProfile(row pgx.Row, now time.Time) (domain.BabyProfile, error) {
 		&b.ID, &b.FamilyID, &b.Nickname, &b.FullName, &b.AvatarURL,
 		&b.Gender, &birthday, &expected, &b.BloodType, &b.Allergies,
 		&b.BirthWeightKg, &b.BirthLengthCm, &b.FeedingMode, &b.Note,
+		&b.IsDefault, &b.IsArchived, &b.DisplayOrder,
 		&b.Version, &b.UpdatedAt, &b.AvatarBucket, &b.AvatarObjectKey,
 	)
 	if err != nil {
@@ -172,7 +180,37 @@ func scanCareRecord(row pgx.Row) (domain.CareRecord, error) {
 	} else {
 		rec.Tags = tags
 	}
+	rec.Photos = []domain.MediaAttachment{}
 	return rec, nil
+}
+
+func insertStorageObject(ctx context.Context, db DBTX, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+	var id string
+	err := db.QueryRow(ctx, `
+		INSERT INTO storage_objects (
+			family_id, object_key, bucket, purpose, content_type, size_bytes,
+			ref_entity_type, ref_entity_id, status, uploaded_by_member_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9)
+		RETURNING id
+	`, familyID, objectKey, bucket, purpose, contentType, sizeBytes, refType, refID, memberID).Scan(&id)
+	return id, err
+}
+
+func getStorageObjectMetaByID(ctx context.Context, db DBTX, objectID string) (StorageObjectMeta, error) {
+	var m StorageObjectMeta
+	err := db.QueryRow(ctx, `
+		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes,
+		       ref_entity_type, ref_entity_id::text
+		FROM storage_objects
+		WHERE id = $1
+	`, objectID).Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes, &m.RefEntityType, &m.RefEntityID)
+	if IsInvalidTextRep(err) {
+		return m, domain.ErrValidation("文件对象 ID 须为合法 UUID")
+	}
+	if IsNoRows(err) {
+		return m, domain.ErrUnprocessable("文件对象元数据不存在")
+	}
+	return m, err
 }
 
 // GetPlatformPolicy loads the public/admin registration policy from platform_settings.

@@ -60,6 +60,13 @@ func registerAdminOpsRoutes(mux *http.ServeMux, jwtSvc *service.JWTService, auth
 	mux.HandleFunc("GET /api/v1/admin/audit-logs/export", auth(h.exportAuditLogs))
 	mux.HandleFunc("GET /api/v1/admin/settings", auth(h.getSettings))
 	mux.HandleFunc("PATCH /api/v1/admin/settings", auth(h.patchSettings))
+
+	// V1.1 AdminMilestones & Voice (5 ops)
+	mux.HandleFunc("GET /api/v1/admin/milestones", auth(h.listMilestones))
+	mux.HandleFunc("POST /api/v1/admin/milestones", auth(h.postMilestone))
+	mux.HandleFunc("PATCH /api/v1/admin/milestones/{milestoneId}", auth(h.patchMilestone))
+	mux.HandleFunc("GET /api/v1/admin/voice/stats", auth(h.getVoiceStats))
+	mux.HandleFunc("PATCH /api/v1/admin/voice/settings", auth(h.patchVoiceSettings))
 }
 
 func (h *adminOpsHandler) listFamilies(w http.ResponseWriter, r *http.Request) {
@@ -583,6 +590,93 @@ func (h *adminOpsHandler) patchSettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	res, err := h.adminSvc.UpdateSettings(r.Context(), adminFromCtx(r.Context()), req, extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminOpsHandler) listMilestones(w http.ResponseWriter, r *http.Request) {
+	items, err := h.adminSvc.ListMilestoneCatalog(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *adminOpsHandler) postMilestone(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code        string  `json:"code"`
+		Title       string  `json:"title"`
+		StageLabel  string  `json:"stage_label"`
+		MinMonth    int     `json:"min_month"`
+		MaxMonth    int     `json:"max_month"`
+		Description *string `json:"description"`
+		SortOrder   int     `json:"sort_order"`
+		IsEnabled   *bool   `json:"is_enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	enabled := true
+	if req.IsEnabled != nil {
+		enabled = *req.IsEnabled
+	}
+	if req.SortOrder == 0 {
+		req.SortOrder = 100
+	}
+	res, err := h.adminSvc.CreateMilestoneCatalog(r.Context(), adminFromCtx(r.Context()), req.Code, req.Title, req.StageLabel, req.MinMonth, req.MaxMonth, req.Description, req.SortOrder, enabled, extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (h *adminOpsHandler) patchMilestone(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title       *string `json:"title"`
+		StageLabel  *string `json:"stage_label"`
+		MinMonth    *int    `json:"min_month"`
+		MaxMonth    *int    `json:"max_month"`
+		Description *string `json:"description"`
+		SortOrder   *int    `json:"sort_order"`
+		IsEnabled   *bool   `json:"is_enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.adminSvc.UpdateMilestoneCatalog(r.Context(), adminFromCtx(r.Context()), r.PathValue("milestoneId"), req.Title, req.StageLabel, req.MinMonth, req.MaxMonth, req.Description, req.SortOrder, req.IsEnabled, extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminOpsHandler) getVoiceStats(w http.ResponseWriter, r *http.Request) {
+	res, err := h.adminSvc.GetVoiceStats(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminOpsHandler) patchVoiceSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Enabled             *bool `json:"enabled"`
+		DailyQuotaPerFamily *int  `json:"daily_quota_per_family"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.adminSvc.UpdateVoiceSettings(r.Context(), adminFromCtx(r.Context()), req.Enabled, req.DailyQuotaPerFamily, extractClientIP(r))
 	if err != nil {
 		writeError(w, err)
 		return

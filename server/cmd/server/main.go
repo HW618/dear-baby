@@ -63,6 +63,9 @@ func main() {
 	familyRepo := repo.NewFamilyRepo(pg)
 	babyRepo := repo.NewBabyRepo(pg)
 	careRepo := repo.NewCareRepo(pg)
+	growthRepo := repo.NewGrowthRepo(pg)
+	voiceRepo := repo.NewVoiceRepo(pg)
+	albumRepo := repo.NewAlbumRepo(pg)
 	vaccineRepo := repo.NewVaccineRepo(pg)
 	feedbackRepo := repo.NewFeedbackRepo(pg)
 	adminAuthRepo := repo.NewAdminAuthRepo(pg)
@@ -83,10 +86,15 @@ func main() {
 	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, rdb, storage)
 	babySvc := service.NewBabyService(cfg, babyRepo, storage)
 	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
+	careSvc.SetGrowthRepo(growthRepo)
+	voiceSvc := service.NewVoiceService(cfg, voiceRepo, babyRepo, careRepo, careSvc, rdb)
+	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, storage)
+	albumSvc := service.NewAlbumService(albumRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
+	adminSvc.SetVoiceRepo(voiceRepo)
 
 	webHandler, err := web.NewHandler(cfg, authSvc)
 	if err != nil {
@@ -104,6 +112,9 @@ func main() {
 		FamilySvc:    familySvc,
 		BabySvc:      babySvc,
 		CareSvc:      careSvc,
+		VoiceSvc:     voiceSvc,
+		GrowthSvc:    growthSvc,
+		AlbumSvc:     albumSvc,
 		VaccineSvc:   vaccineSvc,
 		FeedbackSvc:  feedbackSvc,
 		AdminAuthSvc: adminAuthSvc,

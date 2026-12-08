@@ -18,13 +18,14 @@ import (
 var familyCodeRe = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 
 type AuthService struct {
-	cfg           config.Config
-	authRepo      *repo.AuthRepo
-	adminAuthRepo *repo.AdminAuthRepo
-	adminInfra    *repo.AdminInfraRepo
-	redis         *repo.Redis
-	storage       *repo.Storage
-	jwt           *JWTService
+	cfg            config.Config
+	authRepo       *repo.AuthRepo
+	adminAuthRepo  *repo.AdminAuthRepo
+	adminInfra     *repo.AdminInfraRepo
+	redis          *repo.Redis
+	storage        *repo.Storage
+	jwt            *JWTService
+	wechatResolver WeChatCodeResolver
 }
 
 func NewAuthService(cfg config.Config, authRepo *repo.AuthRepo, adminAuthRepo *repo.AdminAuthRepo, adminInfra *repo.AdminInfraRepo, redis *repo.Redis, storage *repo.Storage, jwt *JWTService) *AuthService {
@@ -386,9 +387,28 @@ func (s *AuthService) LoginFamily(ctx context.Context, in FamilyLoginInput, clie
 }
 
 func (s *AuthService) LoginInvite(ctx context.Context, tokenOrLink, deviceName, platform, clientIP string) (domain.AuthSessionResponse, error) {
+	return s.LoginInviteWithWeChat(ctx, tokenOrLink, deviceName, platform, "", clientIP)
+}
+
+func (s *AuthService) LoginInviteWithWeChat(ctx context.Context, tokenOrLink, deviceName, platform, wechatCode, clientIP string) (domain.AuthSessionResponse, error) {
 	token := domain.ExtractTokenFromInput(tokenOrLink)
 	if len(token) < 6 {
 		return domain.AuthSessionResponse{}, domain.ErrValidation("无效的邀请链接或口令")
+	}
+	var openID, unionID string
+	if strings.TrimSpace(wechatCode) != "" {
+		var err error
+		openID, unionID, err = s.getWeChatResolver().ResolveCode(ctx, strings.TrimSpace(wechatCode))
+		if err != nil {
+			return domain.AuthSessionResponse{}, err
+		}
+		existingBindings, bErr := s.authRepo.FindWeChatBindings(ctx, "wechat_miniapp", openID, "")
+		if bErr != nil {
+			return domain.AuthSessionResponse{}, bErr
+		}
+		if len(existingBindings) > 0 {
+			return domain.AuthSessionResponse{}, domain.ErrConflict(domain.ErrCodeConflict, "该微信号已绑定其他家庭成员账号")
+		}
 	}
 	platform = normalizePlatform(platform)
 	now := time.Now().UTC()
@@ -402,6 +422,11 @@ func (s *AuthService) LoginInvite(ctx context.Context, tokenOrLink, deviceName, 
 	)
 	if err != nil {
 		return domain.AuthSessionResponse{}, err
+	}
+	if openID != "" {
+		if _, bErr := s.authRepo.BindMemberOAuth(ctx, rec.Family.ID, rec.Member.ID, "wechat_miniapp", s.cfg.WeChatMiniAppID, openID, unionID); bErr != nil {
+			return domain.AuthSessionResponse{}, bErr
+		}
 	}
 	return s.buildMemberSessionResponse(ctx, rec, refreshRaw, now)
 }
@@ -551,6 +576,8 @@ func normalizePlatform(p string) string {
 		return "android"
 	case "web":
 		return "web"
+	case "wechat_miniapp":
+		return "wechat_miniapp"
 	default:
 		return "ios"
 	}

@@ -76,6 +76,11 @@ func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsVi
 
 // CurrentMigrationVersion reports the highest detected migration baseline.
 func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
+	var hasAlbum bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'baby_album_items')`).Scan(&hasAlbum)
+	if hasAlbum {
+		return "000006_v11_growth_voice_m2_m3"
+	}
 	var hasSeq bool
 	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_class WHERE relkind = 'S' AND relname = 'family_code_seq')`).Scan(&hasSeq)
 	if hasSeq {
@@ -106,6 +111,11 @@ func IsForeignKeyViolation(err error) bool {
 func IsCheckViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23514"
+}
+
+func IsInvalidTextRep(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "22P02"
 }
 
 func IsNoRows(err error) bool {

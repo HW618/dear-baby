@@ -109,6 +109,9 @@ type BabyProfile struct {
 	BirthLengthCm    *float64  `json:"birth_length_cm"`
 	FeedingMode      *string   `json:"feeding_mode"`
 	Note             *string   `json:"note"`
+	IsDefault        bool      `json:"is_default"`
+	IsArchived       bool      `json:"is_archived"`
+	DisplayOrder     int       `json:"display_order"`
 	Version          int64     `json:"version"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
@@ -161,28 +164,29 @@ type CustomTag struct {
 
 // CareRecord matches components.schemas.CareRecord.
 type CareRecord struct {
-	ID                  string         `json:"id"`
-	BabyID              string         `json:"baby_id"`
-	CreatorID           string         `json:"creator_id"`
-	CreatorName         string         `json:"creator_name"`
-	CreatorIsActive     bool           `json:"creator_is_active"`
-	EndedByID           *string        `json:"ended_by_id"`
-	EndedByName         *string        `json:"ended_by_name"`
-	UpdatedByID         *string        `json:"updated_by_id"`
-	Category            string         `json:"category"`
-	SubType             string         `json:"sub_type"`
-	StartTime           time.Time      `json:"start_time"`
-	EndTime             *time.Time     `json:"end_time"`
-	Status              string         `json:"status"`
-	DetailPayload       map[string]any `json:"detail_payload"`
-	DetailSchemaVersion int            `json:"detail_schema_version"`
-	Note                *string        `json:"note"`
-	Tags                []string       `json:"tags"`
-	IsBackfill          bool           `json:"is_backfill"`
-	Source              string         `json:"source"`
-	IsDeleted           bool           `json:"is_deleted"`
-	Version             int64          `json:"version"`
-	UpdatedAt           time.Time      `json:"updated_at"`
+	ID                  string            `json:"id"`
+	BabyID              string            `json:"baby_id"`
+	CreatorID           string            `json:"creator_id"`
+	CreatorName         string            `json:"creator_name"`
+	CreatorIsActive     bool              `json:"creator_is_active"`
+	EndedByID           *string           `json:"ended_by_id"`
+	EndedByName         *string           `json:"ended_by_name"`
+	UpdatedByID         *string           `json:"updated_by_id"`
+	Category            string            `json:"category"`
+	SubType             string            `json:"sub_type"`
+	StartTime           time.Time         `json:"start_time"`
+	EndTime             *time.Time        `json:"end_time"`
+	Status              string            `json:"status"`
+	DetailPayload       map[string]any    `json:"detail_payload"`
+	DetailSchemaVersion int               `json:"detail_schema_version"`
+	Note                *string           `json:"note"`
+	Tags                []string          `json:"tags"`
+	IsBackfill          bool              `json:"is_backfill"`
+	Source              string            `json:"source"`
+	Photos              []MediaAttachment `json:"photos"`
+	IsDeleted           bool              `json:"is_deleted"`
+	Version             int64             `json:"version"`
+	UpdatedAt           time.Time         `json:"updated_at"`
 }
 
 // CreateCareRecordRequest matches components.schemas.CreateCareRecordRequest.
@@ -198,6 +202,7 @@ type CreateCareRecordRequest struct {
 	Tags                []string       `json:"tags"`
 	IsBackfill          bool           `json:"is_backfill"`
 	Force               bool           `json:"force"`
+	PhotoObjectIDs      []string       `json:"photo_object_ids,omitempty"`
 }
 
 // UpdateCareRecordRequest matches components.schemas.UpdateCareRecordRequest.
@@ -209,6 +214,7 @@ type UpdateCareRecordRequest struct {
 	DetailSchemaVersion *int           `json:"detail_schema_version"`
 	Note                *string        `json:"note"`
 	Tags                *[]string      `json:"tags"`
+	PhotoObjectIDs      *[]string      `json:"photo_object_ids"`
 }
 
 // DayCareStats matches components.schemas.DayCareStats.
@@ -287,16 +293,17 @@ type VaccineCounts struct {
 
 // MedicalReportResponse matches components.schemas.MedicalReportResponse.
 type MedicalReportResponse struct {
-	Baby               BabyProfile      `json:"baby"`
-	StartDate          string           `json:"start_date"`
-	EndDate            string           `json:"end_date"`
-	GeneratedAt        time.Time        `json:"generated_at"`
-	RecorderNames      []string         `json:"recorder_names"`
-	DailyMilk          []DailyMilkItem  `json:"daily_milk"`
-	DailySleep         []DailySleepItem `json:"daily_sleep"`
-	StoolColorSummary  []StoolColorItem `json:"stool_color_summary"`
-	TemperatureRecords []TempReportItem `json:"temperature_records"`
-	SkinRecords        []SkinReportItem `json:"skin_records"`
+	Baby               BabyProfile           `json:"baby"`
+	StartDate          string                `json:"start_date"`
+	EndDate            string                `json:"end_date"`
+	GeneratedAt        time.Time             `json:"generated_at"`
+	RecorderNames      []string              `json:"recorder_names"`
+	DailyMilk          []DailyMilkItem       `json:"daily_milk"`
+	DailySleep         []DailySleepItem      `json:"daily_sleep"`
+	StoolColorSummary  []StoolColorItem      `json:"stool_color_summary"`
+	TemperatureRecords []TempReportItem      `json:"temperature_records"`
+	SkinRecords        []SkinReportItem      `json:"skin_records"`
+	LatestGrowth       *MedicalGrowthSummary `json:"latest_growth"`
 }
 
 type DailyMilkItem struct {
@@ -521,15 +528,18 @@ type StorageConfigView struct {
 }
 
 type StorageMetricsView struct {
-	UsedBytes     int64 `json:"used_bytes"`
-	QuotaBytes    int64 `json:"quota_bytes"`
-	TotalFiles    int   `json:"total_files"`
-	Uploads24hOK  int   `json:"uploads_24h_ok"`
-	Uploads24hErr int   `json:"uploads_24h_fail"`
-	AvatarFiles   int   `json:"avatar_files"`
-	ExportFiles   int   `json:"export_files"`
-	OrphanCount   int   `json:"orphan_count"`
-	OrphanBytes   int64 `json:"orphan_bytes"`
+	UsedBytes        int64 `json:"used_bytes"`
+	QuotaBytes       int64 `json:"quota_bytes"`
+	TotalFiles       int   `json:"total_files"`
+	Uploads24hOK     int   `json:"uploads_24h_ok"`
+	Uploads24hErr    int   `json:"uploads_24h_fail"`
+	AvatarFiles      int   `json:"avatar_files"`
+	ExportFiles      int   `json:"export_files"`
+	DiaperPhotoFiles int   `json:"diaper_photo_files"`
+	DiaryPhotoFiles  int   `json:"diary_photo_files"`
+	AlbumFiles       int   `json:"album_files"`
+	OrphanCount      int   `json:"orphan_count"`
+	OrphanBytes      int64 `json:"orphan_bytes"`
 }
 
 // StorageOrphanItem represents an orphan storage object in GET /admin/storage/orphans.

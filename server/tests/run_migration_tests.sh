@@ -57,7 +57,7 @@ apply() {
 echo "== applying migrations to fresh database =="
 apply test 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000003_tenant_integrity_and_sync.up.sql 000004_storage_audit_hardening.up.sql \
-  000005_runtime_sequences.up.sql
+  000005_runtime_sequences.up.sql 000006_v11_growth_voice_m2_m3.up.sql
 
 echo "== running constraint probes =="
 OUT="$(docker exec "$CONTAINER" psql -U postgres -d test -f /tests/constraints_test.sql 2>&1)"
@@ -73,12 +73,14 @@ echo "== verifying rollback and re-apply =="
 docker exec "$CONTAINER" psql -U postgres -d postgres -q -c "CREATE DATABASE rollback;" >/dev/null
 apply rollback 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000003_tenant_integrity_and_sync.up.sql 000004_storage_audit_hardening.up.sql \
-  000005_runtime_sequences.up.sql
-apply rollback 000005_runtime_sequences.down.sql \
+  000005_runtime_sequences.up.sql 000006_v11_growth_voice_m2_m3.up.sql
+apply rollback 000006_v11_growth_voice_m2_m3.down.sql \
+  000005_runtime_sequences.down.sql \
   000004_storage_audit_hardening.down.sql \
   000003_tenant_integrity_and_sync.down.sql
 apply rollback 000003_tenant_integrity_and_sync.up.sql \
   000004_storage_audit_hardening.up.sql \
-  000005_runtime_sequences.up.sql
+  000005_runtime_sequences.up.sql \
+  000006_v11_growth_voice_m2_m3.up.sql
 
 echo "all migration tests passed"

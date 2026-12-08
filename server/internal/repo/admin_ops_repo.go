@@ -123,13 +123,11 @@ func (r *AdminOpsRepo) GetFamilyDetail(ctx context.Context, familyCode string, n
 	}
 
 	b, err := scanBabyProfile(r.pg.Pool.QueryRow(ctx, `
-		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
-		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
-		       b.feeding_mode, b.note, b.version, b.updated_at,
-		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		SELECT `+babySelectCols+`
 		FROM babies b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
-		WHERE b.family_id = $1 ORDER BY b.created_at ASC LIMIT 1
+		WHERE b.family_id = $1 AND b.is_archived = FALSE
+		ORDER BY b.is_default DESC, b.display_order ASC, b.created_at ASC LIMIT 1
 	`, familyID), now)
 	if err == nil {
 		out.Baby = &b
@@ -1200,4 +1198,71 @@ func (r *AdminOpsRepo) UpdateSystemSettings(ctx context.Context, req domain.Upda
 		return cur, err
 	}
 	return cur, tx.Commit(ctx)
+}
+
+func (r *AdminOpsRepo) ListMilestoneCatalog(ctx context.Context) ([]domain.MilestoneCatalogItem, error) {
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT id, code, title, stage_label, min_month, max_month, description, sort_order, is_enabled
+		FROM milestone_catalog
+		ORDER BY sort_order ASC, min_month ASC, created_at ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.MilestoneCatalogItem, 0)
+	for rows.Next() {
+		var it domain.MilestoneCatalogItem
+		if err := rows.Scan(&it.ID, &it.Code, &it.Title, &it.StageLabel, &it.MinMonth, &it.MaxMonth, &it.Description, &it.SortOrder, &it.IsEnabled); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func (r *AdminOpsRepo) CreateMilestoneCatalog(ctx context.Context, code, title, stageLabel string, minMonth, maxMonth int, desc *string, sortOrder int, isEnabled bool) (domain.MilestoneCatalogItem, error) {
+	var it domain.MilestoneCatalogItem
+	err := r.pg.Pool.QueryRow(ctx, `
+		INSERT INTO milestone_catalog (code, title, stage_label, min_month, max_month, description, sort_order, is_enabled)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id, code, title, stage_label, min_month, max_month, description, sort_order, is_enabled
+	`, code, title, stageLabel, minMonth, maxMonth, desc, sortOrder, isEnabled).Scan(
+		&it.ID, &it.Code, &it.Title, &it.StageLabel, &it.MinMonth, &it.MaxMonth, &it.Description, &it.SortOrder, &it.IsEnabled,
+	)
+	if err != nil {
+		if _, ok := IsUniqueViolation(err); ok {
+			return it, domain.ErrConflict(domain.ErrCodeConflict, "里程碑编码已存在")
+		}
+		if IsCheckViolation(err) {
+			return it, domain.ErrValidation("里程碑参数不符合约束")
+		}
+		return it, err
+	}
+	return it, nil
+}
+
+func (r *AdminOpsRepo) UpdateMilestoneCatalog(ctx context.Context, id string, title, stageLabel *string, minMonth, maxMonth *int, desc *string, sortOrder *int, isEnabled *bool) (domain.MilestoneCatalogItem, error) {
+	var it domain.MilestoneCatalogItem
+	err := r.pg.Pool.QueryRow(ctx, `
+		UPDATE milestone_catalog
+		SET title = COALESCE($2, title),
+		    stage_label = COALESCE($3, stage_label),
+		    min_month = COALESCE($4, min_month),
+		    max_month = COALESCE($5, max_month),
+		    description = COALESCE($6, description),
+		    sort_order = COALESCE($7, sort_order),
+		    is_enabled = COALESCE($8, is_enabled)
+		WHERE id = $1
+		RETURNING id, code, title, stage_label, min_month, max_month, description, sort_order, is_enabled
+	`, id, title, stageLabel, minMonth, maxMonth, desc, sortOrder, isEnabled).Scan(
+		&it.ID, &it.Code, &it.Title, &it.StageLabel, &it.MinMonth, &it.MaxMonth, &it.Description, &it.SortOrder, &it.IsEnabled,
+	)
+	if IsNoRows(err) || IsInvalidTextRep(err) {
+		return it, domain.ErrNotFound("里程碑参考项不存在")
+	}
+	if err != nil && IsCheckViolation(err) {
+		return it, domain.ErrValidation("里程碑月龄范围或字段不符合约束")
+	}
+	return it, err
 }

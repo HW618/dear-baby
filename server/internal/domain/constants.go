@@ -88,6 +88,9 @@ const (
 	StoragePurposeMedicalExport      = "medical_export"
 	StoragePurposeFeedbackScreenshot = "feedback_screenshot"
 	StoragePurposeDBBackup           = "db_backup"
+	StoragePurposeDiaperPhoto        = "diaper_photo"
+	StoragePurposeDiaryPhoto         = "diary_photo"
+	StoragePurposeBabyAlbum          = "baby_album"
 
 	StorageStatusActive  = "active"
 	StorageStatusOrphan  = "orphan"
@@ -132,6 +135,8 @@ const (
 	SettingMessagingSMS              = "messaging.sms_config"
 	SettingDisabledFamilyRetention   = "audit.disabled_family_retention_days"
 	SettingAdminNotificationPrefs    = "admin.notification_prefs"
+	SettingVoiceEnabled              = "voice.enabled"
+	SettingVoiceDailyQuota           = "voice.daily_quota_per_family"
 )
 
 // Canonical OpenAPI ErrorResponse codes.
@@ -153,6 +158,8 @@ const (
 	ErrCodeTwoFARequired       = "TWOFA_REQUIRED"
 	ErrCodeTagLimitReached     = "TAG_LIMIT_REACHED"
 	ErrCodeRateLimited         = "RATE_LIMITED"
+	ErrCodeQuotaExceeded       = "QUOTA_EXCEEDED"
+	ErrCodeWeChatNotBound      = "WECHAT_NOT_BOUND"
 	ErrCodeNotImplemented      = "NOT_IMPLEMENTED"
 	ErrCodeInternal            = "INTERNAL_ERROR"
 )
@@ -164,7 +171,11 @@ const DefaultTimeZone = "Asia/Shanghai"
 const (
 	MaxCustomTagsPerFamily = 20
 	MaxTagsPerRecord       = 3
+	MaxAlbumTags           = 5
+	MaxBabiesPerFamily     = 10
 	MaxUploadBytes         = 5 * 1024 * 1024
+	MaxAlbumVideoBytes     = 50 * 1024 * 1024
+	MaxVoiceAudioBytes     = 10 * 1024 * 1024
 	MaxImportCSVBytes      = 2 * 1024 * 1024
 	MaxImportCSVRows       = 200
 )
@@ -234,6 +245,16 @@ func ValidCategorySubType(category, subType string) bool {
 func IsAllowedImageMIME(ct string) bool {
 	switch ct {
 	case "image/jpeg", "image/png", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAllowedAlbumVideoMIME checks supported video content types for M3 baby album.
+func IsAllowedAlbumVideoMIME(ct string) bool {
+	switch ct {
+	case "video/mp4", "video/quicktime":
 		return true
 	default:
 		return false

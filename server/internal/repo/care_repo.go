@@ -37,9 +37,24 @@ const careFromJoins = `
 	LEFT JOIN members e ON e.id = cr.ended_by_id AND e.family_id = cr.family_id
 `
 
+func (r *CareRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signedTTLMinutes int) {
+	return getActiveStorageLimits(ctx, r.pg.Pool)
+}
+
+func (r *CareRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, objectKey, purpose, contentType, sizeBytes, refType, refID)
+}
+
+func (r *CareRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
+	return getStorageObjectMetaByID(ctx, r.pg.Pool, objectID)
+}
+
 func (r *CareRepo) VerifyBabyInFamily(ctx context.Context, familyID, babyID string) error {
 	var exists bool
 	err := r.pg.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM babies WHERE id = $1 AND family_id = $2)`, babyID, familyID).Scan(&exists)
+	if IsInvalidTextRep(err) {
+		return domain.ErrNotFound("宝宝档案不存在")
+	}
 	if err != nil {
 		return err
 	}
@@ -54,10 +69,47 @@ func (r *CareRepo) GetCareRecordByID(ctx context.Context, familyID, babyID, reco
 		SELECT `+careSelectCols+careFromJoins+`
 		WHERE cr.id = $1 AND cr.family_id = $2 AND cr.baby_id = $3
 	`, recordID, familyID, babyID))
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return rec, domain.ErrNotFound("护理记录不存在")
 	}
-	return rec, err
+	if err != nil {
+		return rec, err
+	}
+	if !rec.IsDeleted {
+		if pm, pErr := r.loadCarePhotos(ctx, familyID, []string{rec.ID}); pErr == nil {
+			if list, ok := pm[rec.ID]; ok {
+				rec.Photos = list
+			}
+		}
+	}
+	return rec, nil
+}
+
+func (r *CareRepo) loadCarePhotos(ctx context.Context, familyID string, recordIDs []string) (map[string][]domain.MediaAttachment, error) {
+	out := make(map[string][]domain.MediaAttachment, len(recordIDs))
+	if len(recordIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT cp.record_id, so.id, so.bucket, so.object_key, so.content_type, so.size_bytes
+		FROM care_record_photos cp
+		JOIN storage_objects so ON so.id = cp.storage_object_id AND so.family_id = cp.family_id
+		WHERE cp.family_id = $1 AND cp.record_id = ANY($2::uuid[]) AND so.status = 'active'
+		ORDER BY cp.record_id, cp.sort_order ASC
+	`, familyID, recordIDs)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rid string
+		var att domain.MediaAttachment
+		if err := rows.Scan(&rid, &att.StorageObjectID, &att.Bucket, &att.ObjectKey, &att.ContentType, &att.SizeBytes); err != nil {
+			return out, err
+		}
+		out[rid] = append(out[rid], att)
+	}
+	return out, rows.Err()
 }
 
 type DuplicateCheckResult struct {
@@ -131,6 +183,25 @@ type CreateCareParams struct {
 	Tags                []string
 	IsBackfill          bool
 	Source              string
+	PhotoObjectIDs      []string
+}
+
+func bindCarePhotosTx(ctx context.Context, tx pgx.Tx, familyID, recordID string, objectIDs []string) error {
+	for i, oid := range objectIDs {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO care_record_photos (record_id, storage_object_id, family_id, sort_order)
+			VALUES ($1, $2, $3, $4)
+		`, recordID, oid, familyID, i); err != nil {
+			return domain.ErrUnprocessable("尿布照片绑定失败，请确认记录类型与图片归属")
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE storage_objects SET ref_entity_type = 'care_record', ref_entity_id = $1
+			WHERE id = $2 AND family_id = $3
+		`, recordID, oid, familyID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *CareRepo) CreateCareRecord(ctx context.Context, p CreateCareParams) (domain.CareRecord, error) {
@@ -148,7 +219,13 @@ func (r *CareRepo) CreateCareRecord(ctx context.Context, p CreateCareParams) (do
 		endedByID = &p.CreatorID
 	}
 
-	_, err = r.pg.Pool.Exec(ctx, `
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return rec, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	_, err = tx.Exec(ctx, `
 		INSERT INTO care_records (
 			id, family_id, baby_id, creator_id, ended_by_id, updated_by_id,
 			category, sub_type, start_time, end_time, status,
@@ -170,7 +247,15 @@ func (r *CareRepo) CreateCareRecord(ctx context.Context, p CreateCareParams) (do
 		}
 		return rec, err
 	}
-	_, _ = r.pg.Pool.Exec(ctx, `UPDATE families SET last_active_at = clock_timestamp() WHERE id = $1`, p.FamilyID)
+	if len(p.PhotoObjectIDs) > 0 {
+		if err := bindCarePhotosTx(ctx, tx, p.FamilyID, p.ID, p.PhotoObjectIDs); err != nil {
+			return rec, err
+		}
+	}
+	_, _ = tx.Exec(ctx, `UPDATE families SET last_active_at = clock_timestamp() WHERE id = $1`, p.FamilyID)
+	if err := tx.Commit(ctx); err != nil {
+		return rec, err
+	}
 	return r.GetCareRecordByID(ctx, p.FamilyID, p.BabyID, p.ID)
 }
 
@@ -184,6 +269,7 @@ func (r *CareRepo) UpdateCareRecord(
 	schemaVer int,
 	note *string,
 	tags []string,
+	photoObjectIDs *[]string,
 	expectedVersion *int64,
 ) (domain.CareRecord, error) {
 	var rec domain.CareRecord
@@ -202,7 +288,7 @@ func (r *CareRepo) UpdateCareRecord(
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
 		FOR UPDATE
 	`, recordID, familyID, babyID).Scan(&curVer, &curStatus, &isDeleted)
-	if IsNoRows(err) || isDeleted {
+	if IsNoRows(err) || IsInvalidTextRep(err) || isDeleted {
 		return rec, domain.ErrNotFound("护理记录不存在或已删除")
 	}
 	if err != nil {
@@ -241,6 +327,36 @@ func (r *CareRepo) UpdateCareRecord(
 		}
 		return rec, err
 	}
+	if photoObjectIDs != nil {
+		prevRows, err := tx.Query(ctx, `SELECT storage_object_id FROM care_record_photos WHERE record_id = $1 AND family_id = $2`, recordID, familyID)
+		if err != nil {
+			return rec, err
+		}
+		var prevIDs []string
+		for prevRows.Next() {
+			var oid string
+			if err := prevRows.Scan(&oid); err == nil {
+				prevIDs = append(prevIDs, oid)
+			}
+		}
+		prevRows.Close()
+
+		if _, err := tx.Exec(ctx, `DELETE FROM care_record_photos WHERE record_id = $1 AND family_id = $2`, recordID, familyID); err != nil {
+			return rec, err
+		}
+		if err := bindCarePhotosTx(ctx, tx, familyID, recordID, *photoObjectIDs); err != nil {
+			return rec, err
+		}
+		keep := make(map[string]struct{}, len(*photoObjectIDs))
+		for _, id := range *photoObjectIDs {
+			keep[id] = struct{}{}
+		}
+		for _, pid := range prevIDs {
+			if _, ok := keep[pid]; !ok {
+				_, _ = tx.Exec(ctx, `UPDATE storage_objects SET status = 'orphan' WHERE id = $1 AND family_id = $2 AND status = 'active'`, pid, familyID)
+			}
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return rec, err
 	}
@@ -248,20 +364,36 @@ func (r *CareRepo) UpdateCareRecord(
 }
 
 func (r *CareRepo) SoftDeleteCareRecord(ctx context.Context, familyID, babyID, recordID, memberID string) error {
-	tag, err := r.pg.Pool.Exec(ctx, `
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `
 		UPDATE care_records
 		SET is_deleted = TRUE,
 		    deleted_at = clock_timestamp(),
 		    updated_by_id = $4
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3 AND is_deleted = FALSE
 	`, recordID, familyID, babyID, memberID)
+	if IsInvalidTextRep(err) {
+		return domain.ErrNotFound("护理记录不存在")
+	}
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return domain.ErrNotFound("护理记录不存在")
 	}
-	return nil
+	_, _ = tx.Exec(ctx, `
+		UPDATE storage_objects
+		SET status = 'orphan'
+		WHERE family_id = $1
+		  AND id IN (SELECT storage_object_id FROM care_record_photos WHERE record_id = $2 AND family_id = $1)
+		  AND status = 'active'
+	`, familyID, recordID)
+	return tx.Commit(ctx)
 }
 
 // GetDayCareStats calculates normalized daily stats for a baby on [dayStartUTC, dayEndUTC).
@@ -553,6 +685,19 @@ func (r *CareRepo) ListCareRecords(ctx context.Context, familyID, babyID, dateSt
 		c := encodeTimeIDCursor(ts, last.ID)
 		nextCursor = &c
 	}
+	if len(items) > 0 {
+		ids := make([]string, len(items))
+		for i := range items {
+			ids[i] = items[i].ID
+		}
+		if pm, err := r.loadCarePhotos(ctx, familyID, ids); err == nil {
+			for i := range items {
+				if list, ok := pm[items[i].ID]; ok {
+					items[i].Photos = list
+				}
+			}
+		}
+	}
 	return items, nextCursor, nil
 }
 
@@ -611,6 +756,19 @@ func (r *CareRepo) SyncRecords(ctx context.Context, familyID, babyID string, sin
 			upserted = append(upserted, rec)
 		}
 	}
+	if len(upserted) > 0 {
+		ids := make([]string, len(upserted))
+		for i := range upserted {
+			ids[i] = upserted[i].ID
+		}
+		if pm, err := r.loadCarePhotos(ctx, familyID, ids); err == nil {
+			for i := range upserted {
+				if list, ok := pm[upserted[i].ID]; ok {
+					upserted[i].Photos = list
+				}
+			}
+		}
+	}
 
 	activeSleep, err := r.GetActiveSleep(ctx, familyID, babyID)
 	if err != nil {
@@ -645,6 +803,14 @@ func (r *CareRepo) SyncRecords(ctx context.Context, familyID, babyID string, sin
 
 // StartSleep starts a family-wide synced sleep session; detects idempotency and active sleep conflict.
 func (r *CareRepo) StartSleep(ctx context.Context, familyID, babyID, memberID, recordID, subType string, startTime time.Time, note *string) (rec domain.CareRecord, replayed bool, activeConflict *domain.CareRecord, err error) {
+	return r.StartSleepWithSource(ctx, familyID, babyID, memberID, recordID, subType, startTime, note, domain.CareSourceManual)
+}
+
+// StartSleepWithSource starts a synced sleep session with explicit source ('manual' or 'voice_v11').
+func (r *CareRepo) StartSleepWithSource(ctx context.Context, familyID, babyID, memberID, recordID, subType string, startTime time.Time, note *string, source string) (rec domain.CareRecord, replayed bool, activeConflict *domain.CareRecord, err error) {
+	if source == "" {
+		source = domain.CareSourceManual
+	}
 	existing, idConflict, err := r.CheckRecordIDConflictOrReplay(ctx, familyID, babyID, recordID)
 	if err != nil {
 		return rec, false, nil, err
@@ -665,10 +831,10 @@ func (r *CareRepo) StartSleep(ctx context.Context, familyID, babyID, memberID, r
 		) VALUES (
 			$1, $2, $3, $4, $4,
 			'sleep', $5, $6, NULL, 'in_progress',
-			'{}'::jsonb, 1, $7, '{}', FALSE, 'manual',
+			'{}'::jsonb, 1, $7, '{}', FALSE, $8,
 			clock_timestamp(), clock_timestamp()
 		)
-	`, recordID, familyID, babyID, memberID, subType, startTime, note)
+	`, recordID, familyID, babyID, memberID, subType, startTime, note, source)
 	if err != nil {
 		if constraint, ok := IsUniqueViolation(err); ok && strings.Contains(constraint, "one_active_sleep") {
 			active, _ := r.GetActiveSleep(ctx, familyID, babyID)
@@ -699,7 +865,7 @@ func (r *CareRepo) StopSleep(ctx context.Context, familyID, babyID, memberID, re
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3 AND category = 'sleep'
 		FOR UPDATE
 	`, recordID, familyID, babyID).Scan(&startTime, &status, &isDeleted, &curNote)
-	if IsNoRows(err) || isDeleted {
+	if IsNoRows(err) || IsInvalidTextRep(err) || isDeleted {
 		return false, nil, domain.ErrNotFound("进行中的睡眠记录不存在")
 	}
 	if err != nil {

@@ -17,11 +17,16 @@ type CareService struct {
 	careRepo   *repo.CareRepo
 	babyRepo   *repo.BabyRepo
 	familyRepo *repo.FamilyRepo
+	growthRepo *repo.GrowthRepo
 	storage    *repo.Storage
 }
 
 func NewCareService(careRepo *repo.CareRepo, babyRepo *repo.BabyRepo, familyRepo *repo.FamilyRepo, storage *repo.Storage) *CareService {
 	return &CareService{careRepo: careRepo, babyRepo: babyRepo, familyRepo: familyRepo, storage: storage}
+}
+
+func (s *CareService) SetGrowthRepo(g *repo.GrowthRepo) {
+	s.growthRepo = g
 }
 
 func (s *CareService) GetHomeSummary(ctx context.Context, p domain.MemberPrincipal, babyID, dateStr, tz string) (domain.HomeSummaryResponse, error) {
@@ -33,7 +38,14 @@ func (s *CareService) GetHomeSummary(ctx context.Context, p domain.MemberPrincip
 	if err != nil {
 		return domain.HomeSummaryResponse{}, err
 	}
-	return s.careRepo.GetHomeSummary(ctx, p.FamilyID, babyID, normDate, isToday, dayStartUTC, dayEndUTC, now)
+	res, err := s.careRepo.GetHomeSummary(ctx, p.FamilyID, babyID, normDate, isToday, dayStartUTC, dayEndUTC, now)
+	if err != nil {
+		return res, err
+	}
+	for i := range res.RecentRecords {
+		resolveMediaAttachmentURLs(ctx, s.storage, res.RecentRecords[i].Photos)
+	}
+	return res, nil
 }
 
 func (s *CareService) ListCareRecords(ctx context.Context, p domain.MemberPrincipal, babyID, dateStr, tz, view string, limit int, cursor string) ([]domain.CareRecord, *string, domain.DayCareStats, error) {
@@ -62,10 +74,53 @@ func (s *CareService) ListCareRecords(ctx context.Context, p domain.MemberPrinci
 	if err != nil {
 		return nil, nil, domain.DayCareStats{}, err
 	}
+	for i := range items {
+		resolveMediaAttachmentURLs(ctx, s.storage, items[i].Photos)
+	}
 	return items, nextCursor, stats, nil
 }
 
+func (s *CareService) RequestDiaperPhotoUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, contentType string, sizeBytes int64) (domain.ObjectUploadURLResponse, error) {
+	if p.Role == domain.MemberRoleViewer {
+		return domain.ObjectUploadURLResponse{}, domain.ErrForbidden("只读观察者不能上传尿布照片")
+	}
+	if err := ensureStorageAvailable(s.storage); err != nil {
+		return domain.ObjectUploadURLResponse{}, err
+	}
+	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+		return domain.ObjectUploadURLResponse{}, err
+	}
+	if !domain.IsAllowedImageMIME(contentType) {
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
+	}
+	maxMB, ttlMin := s.careRepo.GetStorageLimits(ctx)
+	maxBytes := int64(maxMB) * 1024 * 1024
+	if sizeBytes < 1 || sizeBytes > maxBytes {
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation(fmt.Sprintf("照片大小须在 1B–%dMB 之间", maxMB))
+	}
+	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "diaper", contentType)
+	ttl := resolvePresignedTTL(s.storage, ttlMin)
+	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	if err != nil {
+		return domain.ObjectUploadURLResponse{}, err
+	}
+	objID, err := s.careRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, domain.StoragePurposeDiaperPhoto, contentType, sizeBytes, "care_record", nil)
+	if err != nil {
+		return domain.ObjectUploadURLResponse{}, err
+	}
+	return domain.ObjectUploadURLResponse{
+		StorageObjectID:  objID,
+		ObjectKey:        objectKey,
+		UploadURL:        uploadURL,
+		ExpiresInSeconds: int(ttl.Seconds()),
+	}, nil
+}
+
 func (s *CareService) CreateCareRecord(ctx context.Context, p domain.MemberPrincipal, babyID string, req domain.CreateCareRecordRequest) (domain.CareRecord, bool, error) {
+	return s.createCareRecordWithSource(ctx, p, babyID, req, domain.CareSourceManual)
+}
+
+func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.MemberPrincipal, babyID string, req domain.CreateCareRecordRequest, source string) (domain.CareRecord, bool, error) {
 	if p.Role == domain.MemberRoleViewer {
 		return domain.CareRecord{}, false, domain.ErrForbidden("只读观察者不能创建护理记录")
 	}
@@ -85,6 +140,7 @@ func (s *CareService) CreateCareRecord(ctx context.Context, p domain.MemberPrinc
 		return domain.CareRecord{}, false, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
 	}
 	if existing != nil {
+		resolveMediaAttachmentURLs(ctx, s.storage, existing.Photos)
 		return *existing, true, nil
 	}
 
@@ -157,6 +213,19 @@ func (s *CareService) CreateCareRecord(ctx context.Context, p domain.MemberPrinc
 		}
 	}
 
+	if len(req.PhotoObjectIDs) > 0 {
+		if req.Category != domain.CareCategoryDiaper {
+			return domain.CareRecord{}, false, domain.ErrValidation("仅尿布记录支持上传照片附件")
+		}
+		if len(req.PhotoObjectIDs) > 3 {
+			return domain.CareRecord{}, false, domain.ErrValidation("每条尿布记录最多上传 3 张照片")
+		}
+		maxMB, _ := s.careRepo.GetStorageLimits(ctx)
+		if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaperPhoto, int64(maxMB)*1024*1024, true, false, req.ID, req.PhotoObjectIDs); err != nil {
+			return domain.CareRecord{}, false, err
+		}
+	}
+
 	schemaVer := 1
 	if req.DetailSchemaVersion != nil && *req.DetailSchemaVersion >= 1 {
 		schemaVer = *req.DetailSchemaVersion
@@ -177,11 +246,13 @@ func (s *CareService) CreateCareRecord(ctx context.Context, p domain.MemberPrinc
 		Note:                req.Note,
 		Tags:                req.Tags,
 		IsBackfill:          req.IsBackfill,
-		Source:              domain.CareSourceManual,
+		Source:              source,
+		PhotoObjectIDs:      req.PhotoObjectIDs,
 	})
 	if err != nil {
 		return domain.CareRecord{}, false, err
 	}
+	resolveMediaAttachmentURLs(ctx, s.storage, created.Photos)
 	return created, false, nil
 }
 
@@ -270,7 +341,27 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 		schemaVer = *req.DetailSchemaVersion
 	}
 
-	return s.careRepo.UpdateCareRecord(ctx, p.FamilyID, babyID, recordID, p.MemberID, subType, startTime, endTime, payload, schemaVer, note, tags, expectedVersion)
+	if req.PhotoObjectIDs != nil {
+		if cur.Category != domain.CareCategoryDiaper && len(*req.PhotoObjectIDs) > 0 {
+			return domain.CareRecord{}, domain.ErrValidation("仅尿布记录支持上传照片附件")
+		}
+		if len(*req.PhotoObjectIDs) > 3 {
+			return domain.CareRecord{}, domain.ErrValidation("每条尿布记录最多上传 3 张照片")
+		}
+		if len(*req.PhotoObjectIDs) > 0 {
+			maxMB, _ := s.careRepo.GetStorageLimits(ctx)
+			if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaperPhoto, int64(maxMB)*1024*1024, true, false, recordID, *req.PhotoObjectIDs); err != nil {
+				return domain.CareRecord{}, err
+			}
+		}
+	}
+
+	updated, err := s.careRepo.UpdateCareRecord(ctx, p.FamilyID, babyID, recordID, p.MemberID, subType, startTime, endTime, payload, schemaVer, note, tags, req.PhotoObjectIDs, expectedVersion)
+	if err != nil {
+		return domain.CareRecord{}, err
+	}
+	resolveMediaAttachmentURLs(ctx, s.storage, updated.Photos)
+	return updated, nil
 }
 
 func (s *CareService) DeleteCareRecord(ctx context.Context, p domain.MemberPrincipal, babyID, recordID string) error {
@@ -328,10 +419,21 @@ func (s *CareService) SyncRecords(ctx context.Context, p domain.MemberPrincipal,
 			}
 		}
 	}
-	return s.careRepo.SyncRecords(ctx, p.FamilyID, babyID, since, sinceID, limit)
+	res, err := s.careRepo.SyncRecords(ctx, p.FamilyID, babyID, since, sinceID, limit)
+	if err != nil {
+		return res, err
+	}
+	for i := range res.UpsertedRecords {
+		resolveMediaAttachmentURLs(ctx, s.storage, res.UpsertedRecords[i].Photos)
+	}
+	return res, nil
 }
 
 func (s *CareService) StartSleep(ctx context.Context, p domain.MemberPrincipal, babyID, recordID string, startTime *time.Time, note *string) (domain.CareRecord, bool, error) {
+	return s.startSleepWithSource(ctx, p, babyID, recordID, startTime, note, domain.CareSourceManual)
+}
+
+func (s *CareService) startSleepWithSource(ctx context.Context, p domain.MemberPrincipal, babyID, recordID string, startTime *time.Time, note *string, source string) (domain.CareRecord, bool, error) {
 	if p.Role == domain.MemberRoleViewer {
 		return domain.CareRecord{}, false, domain.ErrForbidden("只读观察者不能开始睡眠计时")
 	}
@@ -356,7 +458,7 @@ func (s *CareService) StartSleep(ctx context.Context, p domain.MemberPrincipal, 
 		subType = domain.SubTypeNightSleep
 	}
 
-	rec, replayed, activeConflict, err := s.careRepo.StartSleep(ctx, p.FamilyID, babyID, p.MemberID, recordID, subType, st, note)
+	rec, replayed, activeConflict, err := s.careRepo.StartSleepWithSource(ctx, p.FamilyID, babyID, p.MemberID, recordID, subType, st, note, source)
 	if err != nil {
 		return domain.CareRecord{}, false, err
 	}
@@ -418,5 +520,23 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 	}
 	rangeStartUTC := time.Date(sDate.Year(), sDate.Month(), sDate.Day(), 0, 0, 0, 0, loc).UTC()
 	rangeEndUTC := time.Date(eDate.Year(), eDate.Month(), eDate.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1).UTC()
-	return s.careRepo.GetMedicalReport(ctx, p.FamilyID, baby, startDateStr, endDateStr, tz, rangeStartUTC, rangeEndUTC, now)
+	report, err := s.careRepo.GetMedicalReport(ctx, p.FamilyID, baby, startDateStr, endDateStr, tz, rangeStartUTC, rangeEndUTC, now)
+	if err != nil {
+		return report, err
+	}
+	if s.growthRepo != nil {
+		if latest, gErr := s.growthRepo.GetLatestMeasurement(ctx, p.FamilyID, babyID); gErr == nil && latest != nil {
+			enrichMeasurementWithWHO(baby, latest)
+			report.LatestGrowth = &domain.MedicalGrowthSummary{
+				MeasuredAt:       latest.MeasuredAt,
+				WeightKg:         latest.WeightKg,
+				WeightPercentile: latest.WeightPercentile,
+				HeightCm:         latest.HeightCm,
+				HeightPercentile: latest.HeightPercentile,
+				HeadCm:           latest.HeadCm,
+				HeadPercentile:   latest.HeadPercentile,
+			}
+		}
+	}
+	return report, nil
 }

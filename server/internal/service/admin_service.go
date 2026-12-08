@@ -30,8 +30,13 @@ type AdminService struct {
 	adminAuthRepo  *repo.AdminAuthRepo
 	adminInfraRepo *repo.AdminInfraRepo
 	adminOpsRepo   *repo.AdminOpsRepo
+	voiceRepo      *repo.VoiceRepo
 	cron           *CronScheduler
 	backupRunner   func(ctx context.Context, databaseURL string) ([]byte, error)
+}
+
+func (s *AdminService) SetVoiceRepo(v *repo.VoiceRepo) {
+	s.voiceRepo = v
 }
 
 func NewAdminService(
@@ -1390,4 +1395,136 @@ func (s *AdminService) UpdateSettings(ctx context.Context, p domain.AdminPrincip
 		IPAddress:   clientIP,
 	})
 	return settings, nil
+}
+
+func isOpsOrSuper(role string) bool {
+	return role == domain.AdminRolePlatformSuper || role == domain.AdminRoleOps
+}
+
+func (s *AdminService) ListMilestoneCatalog(ctx context.Context) ([]domain.MilestoneCatalogItem, error) {
+	return s.adminOpsRepo.ListMilestoneCatalog(ctx)
+}
+
+func (s *AdminService) CreateMilestoneCatalog(
+	ctx context.Context, p domain.AdminPrincipal,
+	code, title, stageLabel string, minMonth, maxMonth int, desc *string, sortOrder int, isEnabled bool, clientIP string,
+) (domain.MilestoneCatalogItem, error) {
+	if !isOpsOrSuper(p.Role) {
+		return domain.MilestoneCatalogItem{}, domain.ErrForbidden("仅平台超管或运维可维护里程碑目录")
+	}
+	code = strings.TrimSpace(code)
+	title = strings.TrimSpace(title)
+	stageLabel = strings.TrimSpace(stageLabel)
+	if !vaccineCodeRe.MatchString(code) {
+		return domain.MilestoneCatalogItem{}, domain.ErrValidation("里程碑编码须为 2–40 位小写字母/数字/下划线")
+	}
+	if n := utf8.RuneCountInString(title); n < 1 || n > 40 {
+		return domain.MilestoneCatalogItem{}, domain.ErrValidation("里程碑标题需在 1–40 字之间")
+	}
+	if n := utf8.RuneCountInString(stageLabel); n < 1 || n > 32 {
+		return domain.MilestoneCatalogItem{}, domain.ErrValidation("阶段标签需在 1–32 字之间")
+	}
+	if minMonth < 0 || maxMonth < minMonth || maxMonth > 72 {
+		return domain.MilestoneCatalogItem{}, domain.ErrValidation("月龄范围须满足 0 <= min_month <= max_month <= 72")
+	}
+	it, err := s.adminOpsRepo.CreateMilestoneCatalog(ctx, code, title, stageLabel, minMonth, maxMonth, desc, sortOrder, isEnabled)
+	if err != nil {
+		return it, err
+	}
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleContent,
+		TargetType:  "milestone_catalog",
+		TargetID:    it.ID,
+		TargetLabel: fmt.Sprintf("%s (%s)", it.Title, it.Code),
+		Action:      "新增成长里程碑参考项",
+		RiskLevel:   domain.RiskLow,
+		IPAddress:   clientIP,
+	})
+	return it, nil
+}
+
+func (s *AdminService) UpdateMilestoneCatalog(
+	ctx context.Context, p domain.AdminPrincipal, id string,
+	title, stageLabel *string, minMonth, maxMonth *int, desc *string, sortOrder *int, isEnabled *bool, clientIP string,
+) (domain.MilestoneCatalogItem, error) {
+	if !isOpsOrSuper(p.Role) {
+		return domain.MilestoneCatalogItem{}, domain.ErrForbidden("仅平台超管或运维可维护里程碑目录")
+	}
+	if title != nil {
+		t := strings.TrimSpace(*title)
+		if n := utf8.RuneCountInString(t); n < 1 || n > 40 {
+			return domain.MilestoneCatalogItem{}, domain.ErrValidation("里程碑标题需在 1–40 字之间")
+		}
+		title = &t
+	}
+	if stageLabel != nil {
+		sl := strings.TrimSpace(*stageLabel)
+		if n := utf8.RuneCountInString(sl); n < 1 || n > 32 {
+			return domain.MilestoneCatalogItem{}, domain.ErrValidation("阶段标签需在 1–32 字之间")
+		}
+		stageLabel = &sl
+	}
+	if minMonth != nil && (*minMonth < 0 || *minMonth > 72) {
+		return domain.MilestoneCatalogItem{}, domain.ErrValidation("min_month 须在 0–72 之间")
+	}
+	if maxMonth != nil && (*maxMonth < 0 || *maxMonth > 72) {
+		return domain.MilestoneCatalogItem{}, domain.ErrValidation("max_month 须在 0–72 之间")
+	}
+	if minMonth != nil && maxMonth != nil && *maxMonth < *minMonth {
+		return domain.MilestoneCatalogItem{}, domain.ErrValidation("月龄范围须满足 min_month <= max_month")
+	}
+	it, err := s.adminOpsRepo.UpdateMilestoneCatalog(ctx, id, title, stageLabel, minMonth, maxMonth, desc, sortOrder, isEnabled)
+	if err != nil {
+		return it, err
+	}
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleContent,
+		TargetType:  "milestone_catalog",
+		TargetID:    it.ID,
+		TargetLabel: fmt.Sprintf("%s (%s)", it.Title, it.Code),
+		Action:      "更新成长里程碑参考项",
+		RiskLevel:   domain.RiskLow,
+		IPAddress:   clientIP,
+	})
+	return it, nil
+}
+
+func (s *AdminService) GetVoiceStats(ctx context.Context) (domain.AdminVoiceStatsResponse, error) {
+	if s.voiceRepo == nil {
+		return domain.AdminVoiceStatsResponse{Enabled: true, DailyQuotaPerFamily: 100}, nil
+	}
+	return s.voiceRepo.GetVoiceStats24h(ctx, time.Now().UTC())
+}
+
+func (s *AdminService) UpdateVoiceSettings(ctx context.Context, p domain.AdminPrincipal, enabled *bool, dailyQuota *int, clientIP string) (domain.AdminVoiceStatsResponse, error) {
+	if !isOpsOrSuper(p.Role) {
+		return domain.AdminVoiceStatsResponse{}, domain.ErrForbidden("仅平台超管或运维可修改 AI 语音配置")
+	}
+	if dailyQuota != nil && (*dailyQuota < 1 || *dailyQuota > 5000) {
+		return domain.AdminVoiceStatsResponse{}, domain.ErrValidation("每日配额须在 1–5000 之间")
+	}
+	if s.voiceRepo == nil {
+		return domain.AdminVoiceStatsResponse{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "VoiceRepo 未初始化")
+	}
+	if err := s.voiceRepo.UpdateVoiceSettings(ctx, enabled, dailyQuota, p.AdminID); err != nil {
+		return domain.AdminVoiceStatsResponse{}, err
+	}
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleConfig,
+		TargetType:  "platform_settings",
+		TargetLabel: "AI 语音快记开关与配额",
+		Action:      "更新 AI 语音快记配置",
+		RiskLevel:   domain.RiskMedium,
+		IPAddress:   clientIP,
+	})
+	return s.voiceRepo.GetVoiceStats24h(ctx, time.Now().UTC())
 }

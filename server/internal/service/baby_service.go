@@ -86,6 +86,12 @@ func (s *BabyService) UpdateBaby(ctx context.Context, p domain.MemberPrincipal, 
 	if req.FeedingMode != nil && *req.FeedingMode != "mixed" && *req.FeedingMode != "breast" && *req.FeedingMode != "formula" && *req.FeedingMode != "solid_milk" {
 		return domain.BabyProfile{}, domain.ErrValidation("喂养方式枚举无效")
 	}
+	if req.BirthWeightKg != nil && (*req.BirthWeightKg < 0.3 || *req.BirthWeightKg > 30.0) {
+		return domain.BabyProfile{}, domain.ErrValidation("出生体重须在 0.3–30.0 kg 之间")
+	}
+	if req.BirthLengthCm != nil && (*req.BirthLengthCm < 25.0 || *req.BirthLengthCm > 120.0) {
+		return domain.BabyProfile{}, domain.ErrValidation("出生身长须在 25.0–120.0 cm 之间")
+	}
 
 	loc := domain.LoadLocation(domain.DefaultTimeZone)
 	var bday, expBday *time.Time
@@ -115,6 +121,9 @@ func (s *BabyService) UpdateBaby(ctx context.Context, p domain.MemberPrincipal, 
 func (s *BabyService) RequestAvatarUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, contentType string, sizeBytes int64) (uploadURL, objectKey string, expiresIn int, err error) {
 	if !isFamilyAdminRole(p.Role) {
 		return "", "", 0, domain.ErrForbidden("仅家庭管理员可上传宝宝头像")
+	}
+	if err := ensureStorageAvailable(s.storage); err != nil {
+		return "", "", 0, err
 	}
 	if !domain.IsAllowedImageMIME(contentType) {
 		return "", "", 0, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
@@ -196,4 +205,89 @@ func mimeExt(ct string) string {
 	default:
 		return "jpg"
 	}
+}
+
+func (s *BabyService) ListBabies(ctx context.Context, p domain.MemberPrincipal, includeArchived bool) ([]domain.BabyProfile, error) {
+	items, err := s.babyRepo.ListBabies(ctx, p.FamilyID, includeArchived, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		resolveBabyAvatarURL(ctx, s.storage, &items[i])
+	}
+	return items, nil
+}
+
+func (s *BabyService) CreateBaby(ctx context.Context, p domain.MemberPrincipal, req domain.CreateBabyRequest) (domain.BabyProfile, error) {
+	if !isFamilyAdminRole(p.Role) {
+		return domain.BabyProfile{}, domain.ErrForbidden("仅家庭管理员可新增宝宝档案")
+	}
+	if !req.PrivacyConsent {
+		return domain.BabyProfile{}, domain.ErrValidation("必须同意《儿童个人信息保护规则及监护人须知》")
+	}
+	req.Nickname = strings.TrimSpace(req.Nickname)
+	if n := utf8.RuneCountInString(req.Nickname); n < 1 || n > 12 {
+		return domain.BabyProfile{}, domain.ErrValidation("宝宝小名长度需在 1–12 字之间")
+	}
+	if req.Gender == "" {
+		req.Gender = "unknown"
+	}
+	if req.Gender != "boy" && req.Gender != "girl" && req.Gender != "unknown" {
+		return domain.BabyProfile{}, domain.ErrValidation("宝宝性别枚举无效")
+	}
+	if req.FeedingMode != nil && *req.FeedingMode != "mixed" && *req.FeedingMode != "breast" && *req.FeedingMode != "formula" && *req.FeedingMode != "solid_milk" {
+		return domain.BabyProfile{}, domain.ErrValidation("喂养方式枚举无效")
+	}
+	if req.BirthWeightKg != nil && (*req.BirthWeightKg < 0.3 || *req.BirthWeightKg > 30.0) {
+		return domain.BabyProfile{}, domain.ErrValidation("出生体重须在 0.3–30.0 kg 之间")
+	}
+	if req.BirthLengthCm != nil && (*req.BirthLengthCm < 25.0 || *req.BirthLengthCm > 120.0) {
+		return domain.BabyProfile{}, domain.ErrValidation("出生身长须在 25.0–120.0 cm 之间")
+	}
+
+	loc := domain.LoadLocation(domain.DefaultTimeZone)
+	bday, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(req.Birthday), loc)
+	if err != nil {
+		return domain.BabyProfile{}, domain.ErrValidation("出生日期格式需为 YYYY-MM-DD")
+	}
+	todayLocal := time.Now().In(loc)
+	todayDate := time.Date(todayLocal.Year(), todayLocal.Month(), todayLocal.Day(), 0, 0, 0, 0, loc)
+	if bday.After(todayDate) {
+		return domain.BabyProfile{}, domain.ErrValidation("宝宝出生日期不能晚于今天")
+	}
+
+	var expBday *time.Time
+	if req.ExpectedBirthday != nil && strings.TrimSpace(*req.ExpectedBirthday) != "" {
+		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(*req.ExpectedBirthday), loc)
+		if err != nil {
+			return domain.BabyProfile{}, domain.ErrValidation("预产期格式需为 YYYY-MM-DD")
+		}
+		expBday = &parsed
+	}
+
+	b, err := s.babyRepo.CreateBaby(ctx, p.FamilyID, p.MemberID, req, bday, expBday, time.Now().UTC())
+	if err != nil {
+		return b, err
+	}
+	resolveBabyAvatarURL(ctx, s.storage, &b)
+	return b, nil
+}
+
+func (s *BabyService) SetDefaultBaby(ctx context.Context, p domain.MemberPrincipal, babyID string) (domain.BabyProfile, error) {
+	if !isFamilyAdminRole(p.Role) {
+		return domain.BabyProfile{}, domain.ErrForbidden("仅家庭管理员可切换默认宝宝")
+	}
+	b, err := s.babyRepo.SetDefaultBaby(ctx, p.FamilyID, babyID, time.Now().UTC())
+	if err != nil {
+		return b, err
+	}
+	resolveBabyAvatarURL(ctx, s.storage, &b)
+	return b, nil
+}
+
+func (s *BabyService) ArchiveBaby(ctx context.Context, p domain.MemberPrincipal, babyID string) error {
+	if !isFamilyAdminRole(p.Role) {
+		return domain.ErrForbidden("仅家庭管理员可归档宝宝档案")
+	}
+	return s.babyRepo.ArchiveBaby(ctx, p.FamilyID, babyID)
 }

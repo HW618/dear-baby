@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 type careVaccineFeedbackHandler struct {
 	careSvc     *service.CareService
+	voiceSvc    *service.VoiceService
 	vaccineSvc  *service.VaccineService
 	feedbackSvc *service.FeedbackService
 }
@@ -21,18 +24,21 @@ func registerCareVaccineFeedbackRoutes(
 	jwtSvc *service.JWTService,
 	authSvc *service.AuthService,
 	careSvc *service.CareService,
+	voiceSvc *service.VoiceService,
 	vaccineSvc *service.VaccineService,
 	feedbackSvc *service.FeedbackService,
 ) {
-	h := &careVaccineFeedbackHandler{careSvc: careSvc, vaccineSvc: vaccineSvc, feedbackSvc: feedbackSvc}
+	h := &careVaccineFeedbackHandler{careSvc: careSvc, voiceSvc: voiceSvc, vaccineSvc: vaccineSvc, feedbackSvc: feedbackSvc}
 	auth := func(fn func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return requireMemberAuth(jwtSvc, authSvc, fn)
 	}
 
-	// Care & Sleep & Medical Report (9 ops)
+	// Care & Sleep & Medical Report & Diaper Photos & Voice (11 ops)
 	mux.HandleFunc("GET /api/v1/babies/{babyId}/home-summary", auth(h.getHomeSummary))
 	mux.HandleFunc("GET /api/v1/babies/{babyId}/care-records", auth(h.listCareRecords))
 	mux.HandleFunc("POST /api/v1/babies/{babyId}/care-records", auth(h.createCareRecord))
+	mux.HandleFunc("POST /api/v1/babies/{babyId}/care-records/photo-upload-url", auth(h.postCarePhotoUploadURL))
+	mux.HandleFunc("POST /api/v1/babies/{babyId}/voice-records", auth(h.postVoiceRecords))
 	mux.HandleFunc("PATCH /api/v1/babies/{babyId}/care-records/{recordId}", auth(h.patchCareRecord))
 	mux.HandleFunc("DELETE /api/v1/babies/{babyId}/care-records/{recordId}", auth(h.deleteCareRecord))
 	mux.HandleFunc("GET /api/v1/babies/{babyId}/sync", auth(h.syncCareRecords))
@@ -302,4 +308,89 @@ func (h *careVaccineFeedbackHandler) postScreenshotUploadURL(w http.ResponseWrit
 		"storage_object_id":  objID,
 		"expires_in_seconds": exp,
 	})
+}
+
+func (h *careVaccineFeedbackHandler) postCarePhotoUploadURL(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ContentType string `json:"content_type"`
+		SizeBytes   int64  `json:"size_bytes"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.careSvc.RequestDiaperPhotoUploadURL(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.ContentType, req.SizeBytes)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *careVaccineFeedbackHandler) postVoiceRecords(w http.ResponseWriter, r *http.Request) {
+	if h.voiceSvc == nil {
+		writeError(w, domain.ErrValidation("语音快记服务尚未初始化"))
+		return
+	}
+	in := service.VoiceQuickRecordInput{AutoSave: true, TZ: domain.DefaultTimeZone}
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.HasPrefix(ct, "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, domain.MaxVoiceAudioBytes+(2<<20))
+		if err := r.ParseMultipartForm(domain.MaxVoiceAudioBytes + (1 << 20)); err != nil {
+			writeError(w, domain.ErrBadRequest("语音表单解析失败或文件过大"))
+			return
+		}
+		if f, hdr, err := r.FormFile("audio"); err == nil {
+			defer f.Close()
+			raw, rErr := io.ReadAll(io.LimitReader(f, domain.MaxVoiceAudioBytes+1))
+			if rErr != nil {
+				writeError(w, domain.ErrBadRequest("读取语音文件失败"))
+				return
+			}
+			in.AudioBytes = raw
+			in.AudioFilename = hdr.Filename
+			in.AudioContentType = hdr.Header.Get("Content-Type")
+		}
+		in.Transcript = r.FormValue("transcript")
+		if tz := strings.TrimSpace(r.FormValue("tz")); tz != "" {
+			in.TZ = tz
+		}
+		if v := strings.TrimSpace(r.FormValue("auto_save")); v != "" {
+			in.AutoSave = v == "true" || v == "1"
+		}
+		if v := strings.TrimSpace(r.FormValue("force")); v != "" {
+			in.Force = v == "true" || v == "1"
+		}
+		if v := strings.TrimSpace(r.FormValue("client_record_ids")); v != "" {
+			_ = json.Unmarshal([]byte(v), &in.ClientRecordIDs)
+		}
+	} else {
+		var req struct {
+			Transcript      string   `json:"transcript"`
+			TZ              string   `json:"tz"`
+			AutoSave        *bool    `json:"auto_save"`
+			Force           bool     `json:"force"`
+			ClientRecordIDs []string `json:"client_record_ids"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, err)
+			return
+		}
+		in.Transcript = req.Transcript
+		if strings.TrimSpace(req.TZ) != "" {
+			in.TZ = req.TZ
+		}
+		if req.AutoSave != nil {
+			in.AutoSave = *req.AutoSave
+		}
+		in.Force = req.Force
+		in.ClientRecordIDs = req.ClientRecordIDs
+	}
+
+	res, err := h.voiceSvc.ParseAndCreate(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

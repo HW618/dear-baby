@@ -43,13 +43,11 @@ func (r *FamilyRepo) GetFamilyDetail(ctx context.Context, familyID, memberID str
 	}
 
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
-		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
-		       b.feeding_mode, b.note, b.version, b.updated_at,
-		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		SELECT `+babySelectCols+`
 		FROM babies b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
-		WHERE b.family_id = $1 ORDER BY b.created_at ASC
+		WHERE b.family_id = $1 AND b.is_archived = FALSE
+		ORDER BY b.is_default DESC, b.display_order ASC, b.created_at ASC
 	`, familyID)
 	if err != nil {
 		return out, err
@@ -193,7 +191,7 @@ func (r *FamilyRepo) GetMember(ctx context.Context, familyID, memberID string, n
 		SELECT id, username, role, is_active, tone, last_active_at, version, updated_at
 		FROM members WHERE id = $1 AND family_id = $2
 	`, memberID, familyID), now)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return m, domain.ErrNotFound("成员不存在")
 	}
 	return m, err
@@ -263,7 +261,7 @@ func (r *FamilyRepo) UpdateMember(
 		WHERE id = $1 AND family_id = $2
 		FOR UPDATE
 	`, targetMemberID, familyID).Scan(&curRole, &curActive, &curVer, &curTokenVer)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return out, 0, false, domain.ErrNotFound("成员不存在")
 	}
 	if err != nil {
@@ -338,7 +336,7 @@ func (r *FamilyRepo) DeleteOrDeactivateMember(ctx context.Context, familyID, tar
 		SELECT role, token_version FROM members
 		WHERE id = $1 AND family_id = $2 FOR UPDATE
 	`, targetMemberID, familyID).Scan(&role, &tokVer)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return 0, false, domain.ErrNotFound("成员不存在")
 	}
 	if err != nil {
@@ -350,7 +348,12 @@ func (r *FamilyRepo) DeleteOrDeactivateMember(ctx context.Context, familyID, tar
 
 	var hasRecords bool
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM care_records WHERE family_id = $1 AND creator_id = $2)
+		SELECT (
+			EXISTS (SELECT 1 FROM care_records WHERE family_id = $1 AND creator_id = $2)
+			OR EXISTS (SELECT 1 FROM growth_measurements WHERE family_id = $1 AND creator_id = $2)
+			OR EXISTS (SELECT 1 FROM growth_diary_entries WHERE family_id = $1 AND creator_id = $2)
+			OR EXISTS (SELECT 1 FROM baby_album_items WHERE family_id = $1 AND uploader_id = $2)
+		)
 	`, familyID, targetMemberID).Scan(&hasRecords); err != nil {
 		return 0, false, err
 	}
@@ -405,7 +408,7 @@ func (r *FamilyRepo) CreateMemberInviteToken(ctx context.Context, familyID, targ
 	var targetRole string
 	var isActive bool
 	err = tx.QueryRow(ctx, `SELECT role, is_active FROM members WHERE id = $1 AND family_id = $2 FOR UPDATE`, targetMemberID, familyID).Scan(&targetRole, &isActive)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return domain.ErrNotFound("成员不存在")
 	}
 	if err != nil {
@@ -454,7 +457,7 @@ func (r *FamilyRepo) ResetMemberPassword(ctx context.Context, familyID, targetMe
 		WHERE id = $1 AND family_id = $2
 		RETURNING token_version
 	`, targetMemberID, familyID, passwordHash).Scan(&newVer)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return 0, domain.ErrNotFound("成员不存在")
 	}
 	if err != nil {
@@ -516,6 +519,9 @@ func (r *FamilyRepo) CreateCustomTag(ctx context.Context, familyID, memberID, na
 
 func (r *FamilyRepo) DeleteCustomTag(ctx context.Context, familyID, tagID string) error {
 	tag, err := r.pg.Pool.Exec(ctx, `DELETE FROM family_custom_tags WHERE id = $1 AND family_id = $2`, tagID, familyID)
+	if IsInvalidTextRep(err) {
+		return domain.ErrNotFound("标签不存在")
+	}
 	if err != nil {
 		return err
 	}

@@ -32,7 +32,11 @@ func registerFamilyAndBabyRoutes(mux *http.ServeMux, jwtSvc *service.JWTService,
 	mux.HandleFunc("POST /api/v1/family/tags", auth(h.postTags))
 	mux.HandleFunc("DELETE /api/v1/family/tags/{tagId}", auth(h.deleteTag))
 
-	// Babies (4 ops)
+	// Babies (8 ops incl. M3 multi-baby)
+	mux.HandleFunc("GET /api/v1/babies", auth(h.listBabies))
+	mux.HandleFunc("POST /api/v1/babies", auth(h.createBaby))
+	mux.HandleFunc("POST /api/v1/babies/{babyId}/set-default", auth(h.setDefaultBaby))
+	mux.HandleFunc("DELETE /api/v1/babies/{babyId}", auth(h.archiveBaby))
 	mux.HandleFunc("GET /api/v1/babies/{babyId}", auth(h.getBaby))
 	mux.HandleFunc("PATCH /api/v1/babies/{babyId}", auth(h.patchBaby))
 	mux.HandleFunc("POST /api/v1/babies/{babyId}/avatar/upload-url", auth(h.postAvatarUploadURL))
@@ -265,4 +269,45 @@ func (h *familyBabyHandler) putAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *familyBabyHandler) listBabies(w http.ResponseWriter, r *http.Request) {
+	inc := r.URL.Query().Get("include_archived") == "true"
+	items, err := h.babySvc.ListBabies(r.Context(), memberFromCtx(r.Context()), inc)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *familyBabyHandler) createBaby(w http.ResponseWriter, r *http.Request) {
+	var req domain.CreateBabyRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.babySvc.CreateBaby(r.Context(), memberFromCtx(r.Context()), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (h *familyBabyHandler) setDefaultBaby(w http.ResponseWriter, r *http.Request) {
+	res, err := h.babySvc.SetDefaultBaby(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *familyBabyHandler) archiveBaby(w http.ResponseWriter, r *http.Request) {
+	if err := h.babySvc.ArchiveBaby(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, domain.MessageResponse{Message: "宝宝档案已归档"})
 }

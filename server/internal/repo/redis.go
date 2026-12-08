@@ -226,3 +226,49 @@ func (r *Redis) ClearSafeCache(ctx context.Context) (int64, error) {
 	}
 	return deleted, nil
 }
+
+// StoreQRSession saves qr:sess:{id} JSON state with TTL.
+func (r *Redis) StoreQRSession(ctx context.Context, sessionID, payload string, ttl time.Duration) error {
+	return r.Client.Set(ctx, "qr:sess:"+sessionID, payload, ttl).Err()
+}
+
+// GetQRSession fetches qr:sess:{id} JSON state.
+func (r *Redis) GetQRSession(ctx context.Context, sessionID string) (string, bool, error) {
+	val, err := r.Client.Get(ctx, "qr:sess:"+sessionID).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}
+
+// ConsumeQRSession atomically gets and deletes qr:sess:{id}.
+func (r *Redis) ConsumeQRSession(ctx context.Context, sessionID string) (string, bool, error) {
+	val, err := r.Client.GetDel(ctx, "qr:sess:"+sessionID).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}
+
+// StoreWeChatBindTicket saves wechat:bind:{ticket} with TTL.
+func (r *Redis) StoreWeChatBindTicket(ctx context.Context, ticket, payload string, ttl time.Duration) error {
+	return r.Client.Set(ctx, "wechat:bind:"+ticket, payload, ttl).Err()
+}
+
+// ConsumeWeChatBindTicket atomically gets and deletes wechat:bind:{ticket}.
+func (r *Redis) ConsumeWeChatBindTicket(ctx context.Context, ticket string) (string, bool, error) {
+	val, err := r.Client.GetDel(ctx, "wechat:bind:"+ticket).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}

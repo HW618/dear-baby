@@ -22,15 +22,12 @@ func (r *BabyRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signedT
 
 func (r *BabyRepo) GetBaby(ctx context.Context, familyID, babyID string, now time.Time) (domain.BabyProfile, error) {
 	b, err := scanBabyProfile(r.pg.Pool.QueryRow(ctx, `
-		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
-		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
-		       b.feeding_mode, b.note, b.version, b.updated_at,
-		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		SELECT `+babySelectCols+`
 		FROM babies b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
 		WHERE b.id = $1 AND b.family_id = $2
 	`, babyID, familyID), now)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return b, domain.ErrNotFound("宝宝档案不存在")
 	}
 	return b, err
@@ -54,7 +51,7 @@ func (r *BabyRepo) UpdateBaby(
 
 	var curVer int64
 	err = tx.QueryRow(ctx, `SELECT version FROM babies WHERE id = $1 AND family_id = $2 FOR UPDATE`, babyID, familyID).Scan(&curVer)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return out, domain.ErrNotFound("宝宝档案不存在")
 	}
 	if err != nil {
@@ -81,10 +78,7 @@ func (r *BabyRepo) UpdateBaby(
 			WHERE id = $1 AND family_id = $2
 			RETURNING *
 		)
-		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
-		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
-		       b.feeding_mode, b.note, b.version, b.updated_at,
-		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		SELECT `+babySelectCols+`
 		FROM upd b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
 	`, babyID, familyID, req.Nickname, req.FullName, req.Gender, birthday, expectedBirthday,
@@ -116,14 +110,16 @@ func (r *BabyRepo) CreateStorageObject(ctx context.Context, familyID, memberID, 
 }
 
 type StorageObjectMeta struct {
-	ID          string
-	FamilyID    string
-	Bucket      string
-	ObjectKey   string
-	Purpose     string
-	Status      string
-	ContentType string
-	SizeBytes   int64
+	ID            string
+	FamilyID      string
+	Bucket        string
+	ObjectKey     string
+	Purpose       string
+	Status        string
+	ContentType   string
+	SizeBytes     int64
+	RefEntityType *string
+	RefEntityID   *string
 }
 
 func (r *BabyRepo) GetStorageObjectByKey(ctx context.Context, objectKey string) (StorageObjectMeta, error) {
@@ -157,7 +153,7 @@ func (r *BabyRepo) BindBabyAvatar(ctx context.Context, familyID, babyID string, 
 
 	var prevObjID *string
 	err = tx.QueryRow(ctx, `SELECT avatar_object_id FROM babies WHERE id = $1 AND family_id = $2 FOR UPDATE`, babyID, familyID).Scan(&prevObjID)
-	if IsNoRows(err) {
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return out, domain.ErrNotFound("宝宝档案不存在")
 	}
 	if err != nil {
@@ -206,10 +202,7 @@ func (r *BabyRepo) BindBabyAvatar(ctx context.Context, familyID, babyID string, 
 			WHERE id = $1 AND family_id = $2
 			RETURNING *
 		)
-		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
-		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
-		       b.feeding_mode, b.note, b.version, b.updated_at,
-		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		SELECT `+babySelectCols+`
 		FROM upd b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
 	`, babyID, familyID, newObjID), now)
@@ -227,4 +220,191 @@ func (r *BabyRepo) BindBabyAvatar(ctx context.Context, familyID, babyID string, 
 		return out, err
 	}
 	return out, nil
+}
+
+func (r *BabyRepo) ListBabies(ctx context.Context, familyID string, includeArchived bool, now time.Time) ([]domain.BabyProfile, error) {
+	q := `SELECT ` + babySelectCols + `
+		FROM babies b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
+		WHERE b.family_id = $1`
+	if !includeArchived {
+		q += ` AND b.is_archived = FALSE`
+	}
+	q += ` ORDER BY b.is_archived ASC, b.is_default DESC, b.display_order ASC, b.created_at ASC`
+
+	rows, err := r.pg.Pool.Query(ctx, q, familyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.BabyProfile, 0)
+	for rows.Next() {
+		b, err := scanBabyProfile(rows, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (r *BabyRepo) CreateBaby(
+	ctx context.Context,
+	familyID, memberID string,
+	req domain.CreateBabyRequest,
+	birthday time.Time,
+	expectedBirthday *time.Time,
+	now time.Time,
+) (domain.BabyProfile, error) {
+	var out domain.BabyProfile
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM families WHERE id = $1 FOR UPDATE`, familyID); err != nil {
+		return out, err
+	}
+	var activeCnt int
+	if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM babies WHERE family_id = $1 AND is_archived = FALSE`, familyID).Scan(&activeCnt); err != nil {
+		return out, err
+	}
+	if activeCnt >= domain.MaxBabiesPerFamily {
+		return out, domain.ErrConflict(domain.ErrCodeConflict, "每个家庭最多添加 10 个活跃宝宝档案")
+	}
+
+	isDefault := req.SetDefault || activeCnt == 0
+	if isDefault {
+		if _, err := tx.Exec(ctx, `UPDATE babies SET is_default = FALSE WHERE family_id = $1 AND is_default = TRUE`, familyID); err != nil {
+			return out, err
+		}
+	}
+
+	var babyID string
+	err = tx.QueryRow(ctx, `
+		INSERT INTO babies (
+			family_id, nickname, full_name, gender, birthday, expected_birthday,
+			blood_type, allergies, birth_weight_kg, birth_length_cm, feeding_mode, note,
+			is_default, display_order, privacy_consent_at, privacy_consent_member_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, clock_timestamp(), $15)
+		RETURNING id
+	`, familyID, req.Nickname, req.FullName, req.Gender, birthday, expectedBirthday,
+		req.BloodType, req.Allergies, req.BirthWeightKg, req.BirthLengthCm, req.FeedingMode, req.Note,
+		isDefault, activeCnt, memberID,
+	).Scan(&babyID)
+	if err != nil {
+		if IsCheckViolation(err) {
+			return out, domain.ErrValidation("宝宝出生日期或档案字段不符合约束")
+		}
+		return out, err
+	}
+
+	if err := generateInitialVaccinesTx(ctx, tx, familyID, babyID, birthday, memberID); err != nil {
+		return out, err
+	}
+
+	out, err = scanBabyProfile(tx.QueryRow(ctx, `
+		SELECT `+babySelectCols+`
+		FROM babies b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
+		WHERE b.id = $1 AND b.family_id = $2
+	`, babyID, familyID), now)
+	if err != nil {
+		return out, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func (r *BabyRepo) SetDefaultBaby(ctx context.Context, familyID, babyID string, now time.Time) (domain.BabyProfile, error) {
+	var out domain.BabyProfile
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var archived bool
+	err = tx.QueryRow(ctx, `SELECT is_archived FROM babies WHERE id = $1 AND family_id = $2 FOR UPDATE`, babyID, familyID).Scan(&archived)
+	if IsNoRows(err) || IsInvalidTextRep(err) {
+		return out, domain.ErrNotFound("宝宝档案不存在")
+	}
+	if err != nil {
+		return out, err
+	}
+	if archived {
+		return out, domain.ErrConflict(domain.ErrCodeConflict, "已归档的宝宝不能设为默认")
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE babies SET is_default = FALSE WHERE family_id = $1 AND is_default = TRUE AND id <> $2`, familyID, babyID); err != nil {
+		return out, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE babies SET is_default = TRUE WHERE family_id = $1 AND id = $2`, familyID, babyID); err != nil {
+		return out, err
+	}
+
+	out, err = scanBabyProfile(tx.QueryRow(ctx, `
+		SELECT `+babySelectCols+`
+		FROM babies b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
+		WHERE b.id = $1 AND b.family_id = $2
+	`, babyID, familyID), now)
+	if err != nil {
+		return out, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func (r *BabyRepo) ArchiveBaby(ctx context.Context, familyID, babyID string) error {
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM families WHERE id = $1 FOR UPDATE`, familyID); err != nil {
+		return err
+	}
+	var isArchived, wasDefault bool
+	err = tx.QueryRow(ctx, `SELECT is_archived, is_default FROM babies WHERE id = $1 AND family_id = $2 FOR UPDATE`, babyID, familyID).Scan(&isArchived, &wasDefault)
+	if IsNoRows(err) || IsInvalidTextRep(err) {
+		return domain.ErrNotFound("宝宝档案不存在")
+	}
+	if err != nil {
+		return err
+	}
+	if isArchived {
+		return domain.ErrNotFound("宝宝档案已归档")
+	}
+
+	var activeCnt int
+	if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM babies WHERE family_id = $1 AND is_archived = FALSE`, familyID).Scan(&activeCnt); err != nil {
+		return err
+	}
+	if activeCnt <= 1 {
+		return domain.ErrConflict(domain.ErrCodeConflict, "家庭至少保留 1 个未归档宝宝档案")
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE babies SET is_archived = TRUE, is_default = FALSE WHERE id = $1 AND family_id = $2`, babyID, familyID); err != nil {
+		return err
+	}
+	if wasDefault {
+		_, _ = tx.Exec(ctx, `
+			UPDATE babies SET is_default = TRUE
+			WHERE id = (
+				SELECT id FROM babies
+				WHERE family_id = $1 AND is_archived = FALSE
+				ORDER BY display_order ASC, created_at ASC
+				LIMIT 1
+			)
+		`, familyID)
+	}
+	return tx.Commit(ctx)
 }

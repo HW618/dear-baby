@@ -258,3 +258,30 @@ LIMIT 1;
 | 契约完整性 | 102 个 operation 全部补 `operationId`、`401/403/404/429`；`409` 统一 `ErrorResponse` | `openapi.yaml` |
 
 **验证方式**：`000001`–`000004` 已在 PostgreSQL 16 容器中执行通过；28 组约束/行为探针全部通过（跨租户引用、状态组合、邮箱大小写、疫苗剂次、标签上限、连接池、自批、审计防篡改、硬删除级联等）；`000004`/`000003` 回滚脚本在干净库验证可逆；OpenAPI 通过 YAML 解析、`$ref` 解析、路径参数、operationId 唯一性与错误响应覆盖检查。
+
+---
+
+## 8. V1.1 / M2 / M3 阶段扩展设计（`000006_v11_growth_voice_m2_m3`）
+
+### 8.1 新增数据表与扩展约定
+
+| 阶段 | 表名 / 变更 | 核心职责与约束 |
+| :--- | :--- | :--- |
+| **V1.1 成长日记** | `growth_measurements` | 身高/体重/头围测量（`version` 乐观锁 + `(family_id, baby_id, updated_at, id)` 同步索引 + 生理上下界校验） |
+| **V1.1 成长日记** | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录（16 项内置种子）+ 里程碑/家人寄语日记（`(baby_id, catalog_code)` 活跃唯一） |
+| **V1.1 成长日记** | `diary_entry_photos` | 日记配图关联表（最多 3 张，组合外键 + 触发器校验 `purpose='diary_photo'`） |
+| **V1.1 语音快记** | `voice_parse_logs` | 脱敏语音/智能文本解析调用日志，配合 `platform_settings`（`voice.enabled`、`voice.daily_quota_per_family`） |
+| **M2 尿布拍照** | `care_record_photos` | 仅允许绑定 `category='diaper'` 的活跃护理记录（最多 3 张，`purpose='diaper_photo'`） |
+| **M3 多宝宝** | `babies` 扩展字段 | 新增 `is_default`（部分唯一索引保证每家庭至多一个活跃默认宝宝）、`is_archived`、`display_order` |
+| **M3 微信生态** | `member_oauth_bindings` & `member_sessions` | 扩展 `platform` 支持 `wechat_miniapp`；绑定 `(provider, open_id)` 唯一且通过 `(family_id, member_id)` 隔离 |
+| **M3 宝贝相册** | `baby_album_items` | 照片/视频元数据、标签（≤5）、收藏与 `(updated_at, id)` 增量同步（校验 `purpose='baby_album'`） |
+
+### 8.2 新增 Redis Key 规范
+
+| 用途 | Key 格式 | TTL | 说明 |
+| :--- | :--- | :--- | :--- |
+| 扫码登录会话 | `qr:sess:{qr_session_id}` | 3 分钟 | 存储扫码状态（`pending` / `scanned` / `confirmed` / `rejected`）、`qr_token` SHA-256 与授权目标成员；确认后仅允许一次原子消费 |
+| 微信绑定票据 | `wechat:bind:{ticket}` | 10 分钟 | 未绑定微信扫码登录时签发短效票据，供成员登录后一键完成绑定 |
+| 语音日配额计数 | `rl:voice:fam:{family_id}:{YYYYMMDD}` | 26 小时 | 按家庭控制每日 AI 语音/文本解析最大调用次数 |
+
+> 清理规则保持不变：`POST /api/v1/admin/services/cache-clear` 仍仅清理 `rl:*`、`captcha:*`、`cache:*`，严禁删除 `auth:*` 与 `admin:setup:*`。

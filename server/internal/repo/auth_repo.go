@@ -339,17 +339,18 @@ func (r *AuthRepo) RegisterFamily(ctx context.Context, p RegisterFamilyParams) (
 	err = tx.QueryRow(ctx, `
 		INSERT INTO babies (
 			family_id, nickname, full_name, gender, birthday, expected_birthday,
-			allergies, privacy_consent_at, privacy_consent_member_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp(), $8)
+			allergies, is_default, privacy_consent_at, privacy_consent_member_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, clock_timestamp(), $8)
 		RETURNING id, family_id, nickname, full_name, avatar_url, gender, birthday,
 		          expected_birthday, blood_type, allergies, birth_weight_kg, birth_length_cm,
-		          feeding_mode, note, version, updated_at
+		          feeding_mode, note, is_default, is_archived, display_order, version, updated_at
 	`, out.Family.ID, p.BabyNickname, p.BabyFullName, p.BabyGender, p.BabyBirthday,
 		p.BabyExpectedBirthday, p.BabyAllergies, out.Member.ID,
 	).Scan(
 		&out.Baby.ID, &out.Baby.FamilyID, &out.Baby.Nickname, &out.Baby.FullName, &out.Baby.AvatarURL,
 		&out.Baby.Gender, &p.BabyBirthday, &p.BabyExpectedBirthday, &out.Baby.BloodType, &out.Baby.Allergies,
 		&out.Baby.BirthWeightKg, &out.Baby.BirthLengthCm, &out.Baby.FeedingMode, &out.Baby.Note,
+		&out.Baby.IsDefault, &out.Baby.IsArchived, &out.Baby.DisplayOrder,
 		&out.Baby.Version, &out.Baby.UpdatedAt,
 	)
 	if err != nil {
@@ -740,14 +741,11 @@ func (r *AuthRepo) GetMemberRuntimeStatus(ctx context.Context, familyID, memberI
 // ListBabiesByFamily fetches all babies in a family.
 func (r *AuthRepo) ListBabiesByFamily(ctx context.Context, familyID string, now time.Time) ([]domain.BabyProfile, error) {
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
-		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
-		       b.feeding_mode, b.note, b.version, b.updated_at,
-		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		SELECT `+babySelectCols+`
 		FROM babies b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
-		WHERE b.family_id = $1
-		ORDER BY b.created_at ASC
+		WHERE b.family_id = $1 AND b.is_archived = FALSE
+		ORDER BY b.is_default DESC, b.display_order ASC, b.created_at ASC
 	`, familyID)
 	if err != nil {
 		return nil, err
@@ -810,4 +808,166 @@ func (r *AuthRepo) GetPublicJoinPreview(ctx context.Context, code string, now ti
 		out.UnavailableCause = "该注册邀请已被撤销"
 	}
 	return out, nil
+}
+
+// GetMemberAuthRecordByID fetches active member + family record for QR/WeChat login issuance.
+func (r *AuthRepo) GetMemberAuthRecordByID(ctx context.Context, familyID, memberID string, now time.Time) (MemberAuthRecord, error) {
+	var rec MemberAuthRecord
+	var famStatus string
+	var isActive bool
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT
+			m.id, m.username, m.role, m.is_active, m.tone, m.last_active_at, m.version, m.updated_at,
+			m.token_version, m.must_change_password,
+			f.id, f.family_code, f.name, f.status, f.allow_mutual_edit, f.created_at
+		FROM members m
+		JOIN families f ON f.id = m.family_id
+		WHERE m.family_id = $1 AND m.id = $2
+	`, familyID, memberID).Scan(
+		&rec.Member.ID, &rec.Member.Username, &rec.Member.Role, &isActive,
+		&rec.Member.Tone, &rec.Member.LastActiveAt, &rec.Member.Version, &rec.Member.UpdatedAt,
+		&rec.TokenVersion, &rec.MustChangePassword,
+		&rec.Family.ID, &rec.Family.FamilyCode, &rec.Family.Name, &famStatus, &rec.Family.AllowMutualEdit, &rec.Family.CreatedAt,
+	)
+	if IsNoRows(err) || IsInvalidTextRep(err) {
+		return rec, domain.ErrNotFound("成员账号不存在")
+	}
+	if err != nil {
+		return rec, err
+	}
+	rec.Member.IsActive = isActive
+	rec.Family.Status = famStatus
+	rec.Member.StatusLabel = domain.MemberStatusLabel(isActive, rec.Member.LastActiveAt, now)
+	if !isActive || famStatus == domain.FamilyStatusDisabled {
+		return rec, domain.ErrForbidden("账号或家庭已被停用")
+	}
+	return rec, nil
+}
+
+func (r *AuthRepo) ListActiveFamilyMembers(ctx context.Context, familyID string, now time.Time) ([]domain.MemberSummary, error) {
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT id, username, role, is_active, tone, last_active_at, version, updated_at
+		FROM members
+		WHERE family_id = $1 AND is_active = TRUE
+		ORDER BY created_at ASC
+	`, familyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.MemberSummary, 0)
+	for rows.Next() {
+		m, err := scanMemberSummary(rows, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+type WeChatMatchRow struct {
+	FamilyID   string
+	FamilyCode string
+	FamilyName string
+	MemberID   string
+	Username   string
+	Role       string
+}
+
+func (r *AuthRepo) FindWeChatBindings(ctx context.Context, provider, openID, unionID string) ([]WeChatMatchRow, error) {
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT f.id, f.family_code, f.name, m.id, m.username, m.role
+		FROM member_oauth_bindings ob
+		JOIN members m ON m.id = ob.member_id AND m.family_id = ob.family_id
+		JOIN families f ON f.id = ob.family_id
+		WHERE ob.provider = $1
+		  AND (ob.open_id = $2 OR ($3 <> '' AND ob.union_id = $3))
+		  AND m.is_active = TRUE
+		  AND f.status <> 'disabled'
+		ORDER BY ob.created_at ASC
+	`, provider, openID, unionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]WeChatMatchRow, 0)
+	for rows.Next() {
+		var m WeChatMatchRow
+		if err := rows.Scan(&m.FamilyID, &m.FamilyCode, &m.FamilyName, &m.MemberID, &m.Username, &m.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *AuthRepo) ListMemberOAuthBindings(ctx context.Context, familyID, memberID string) ([]domain.WechatBindingItem, error) {
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT id, provider, open_id, nickname, created_at
+		FROM member_oauth_bindings
+		WHERE family_id = $1 AND member_id = $2
+		ORDER BY created_at DESC
+	`, familyID, memberID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.WechatBindingItem, 0)
+	for rows.Next() {
+		var it domain.WechatBindingItem
+		var openID string
+		if err := rows.Scan(&it.ID, &it.Provider, &openID, &it.Nickname, &it.CreatedAt); err != nil {
+			return nil, err
+		}
+		it.OpenIDMasked = maskOpenID(openID)
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func (r *AuthRepo) BindMemberOAuth(ctx context.Context, familyID, memberID, provider, appID, openID, unionID string) (domain.WechatBindingItem, error) {
+	var it domain.WechatBindingItem
+	var existingFam, existingMem string
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT family_id, member_id FROM member_oauth_bindings
+		WHERE provider = $1 AND open_id = $2
+	`, provider, openID).Scan(&existingFam, &existingMem)
+	if err == nil && (existingFam != familyID || existingMem != memberID) {
+		return it, domain.ErrConflict(domain.ErrCodeConflict, "该微信号已绑定其他家庭成员账号")
+	}
+
+	var uPtr *string
+	if strings.TrimSpace(unionID) != "" {
+		u := strings.TrimSpace(unionID)
+		uPtr = &u
+	}
+	var retOpenID string
+	err = r.pg.Pool.QueryRow(ctx, `
+		INSERT INTO member_oauth_bindings (family_id, member_id, provider, app_id, open_id, union_id)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (family_id, member_id, provider)
+		DO UPDATE SET app_id = EXCLUDED.app_id, open_id = EXCLUDED.open_id, union_id = EXCLUDED.union_id, updated_at = clock_timestamp()
+		RETURNING id, provider, open_id, nickname, created_at
+	`, familyID, memberID, provider, appID, openID, uPtr).Scan(&it.ID, &it.Provider, &retOpenID, &it.Nickname, &it.CreatedAt)
+	if err != nil {
+		return it, err
+	}
+	it.OpenIDMasked = maskOpenID(retOpenID)
+	return it, nil
+}
+
+func (r *AuthRepo) UnbindMemberOAuth(ctx context.Context, familyID, memberID, provider string) error {
+	_, err := r.pg.Pool.Exec(ctx, `
+		DELETE FROM member_oauth_bindings
+		WHERE family_id = $1 AND member_id = $2 AND provider = $3
+	`, familyID, memberID, provider)
+	return err
+}
+
+func maskOpenID(s string) string {
+	if len(s) <= 8 {
+		return "****"
+	}
+	return s[:4] + "****" + s[len(s)-4:]
 }
