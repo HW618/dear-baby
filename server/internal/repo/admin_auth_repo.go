@@ -247,10 +247,10 @@ func (r *AdminAuthRepo) RevokeAllAdminSessions(ctx context.Context, adminID stri
 	return ver, tx.Commit(ctx)
 }
 
-func (r *AdminAuthRepo) GetAdminRuntimeStatus(ctx context.Context, adminID string) (tokenVer int64, status string, role string, err error) {
+func (r *AdminAuthRepo) GetAdminRuntimeStatus(ctx context.Context, adminID string) (tokenVer int64, status string, role string, twoFAEnabled bool, forceTwoFA bool, err error) {
 	err = r.pg.Pool.QueryRow(ctx, `
-		SELECT token_version, status, role FROM admin_users WHERE id = $1
-	`, adminID).Scan(&tokenVer, &status, &role)
+		SELECT token_version, status, role, twofa_enabled, force_twofa_setup FROM admin_users WHERE id = $1
+	`, adminID).Scan(&tokenVer, &status, &role, &twoFAEnabled, &forceTwoFA)
 	return
 }
 

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -28,8 +29,9 @@ type ErrorResponse struct {
 type ctxKey string
 
 const (
-	ctxKeyMember ctxKey = "member_principal"
-	ctxKeyAdmin  ctxKey = "admin_principal"
+	ctxKeyMember   ctxKey = "member_principal"
+	ctxKeyAdmin    ctxKey = "admin_principal"
+	ctxKeyClientIP ctxKey = "client_ip"
 )
 
 func memberFromCtx(ctx context.Context) domain.MemberPrincipal {
@@ -110,21 +112,108 @@ func parsePageParams(r *http.Request) (page, pageSize int) {
 	return page, pageSize
 }
 
-func extractClientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
-			return strings.TrimSpace(parts[0])
+func parseTrustedProxyCIDRs(cidrs []string) []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, len(cidrs))
+	for _, raw := range cidrs {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(s); err == nil {
+			prefixes = append(prefixes, p.Masked())
+			continue
+		}
+		if a, err := netip.ParseAddr(s); err == nil {
+			prefixes = append(prefixes, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
 		}
 	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
+	return prefixes
+}
+
+func isTrustedProxyAddr(addr netip.Addr, trusted []netip.Prefix) bool {
+	if !addr.IsValid() || len(trusted) == 0 {
+		return false
 	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
+	unmapped := addr.Unmap()
+	for _, p := range trusted {
+		if p.Contains(unmapped) {
+			return true
+		}
 	}
-	return strings.TrimSpace(r.RemoteAddr)
+	return false
+}
+
+func parseIPToken(raw string) (netip.Addr, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return netip.Addr{}, false
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		return ap.Addr().Unmap(), true
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil && host != "" {
+		s = host
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return a.Unmap(), true
+	}
+	return netip.Addr{}, false
+}
+
+func resolveRemoteIP(r *http.Request) (netip.Addr, string) {
+	raw := strings.TrimSpace(r.RemoteAddr)
+	if addr, ok := parseIPToken(raw); ok {
+		return addr, addr.String()
+	}
+	if host, _, err := net.SplitHostPort(raw); err == nil && host != "" {
+		return netip.Addr{}, host
+	}
+	return netip.Addr{}, raw
+}
+
+func withClientIP(trustedCIDRs []string, next http.Handler) http.Handler {
+	trusted := parseTrustedProxyCIDRs(trustedCIDRs)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteAddr, clientIP := resolveRemoteIP(r)
+		if isTrustedProxyAddr(remoteAddr, trusted) {
+			resolvedFromXFF := false
+			if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+				parts := strings.Split(xff, ",")
+				var firstValid netip.Addr
+				for i := len(parts) - 1; i >= 0; i-- {
+					if candidate, ok := parseIPToken(parts[i]); ok {
+						firstValid = candidate
+						if !isTrustedProxyAddr(candidate, trusted) {
+							clientIP = candidate.String()
+							resolvedFromXFF = true
+							break
+						}
+					}
+				}
+				if !resolvedFromXFF && firstValid.IsValid() {
+					clientIP = firstValid.String()
+					resolvedFromXFF = true
+				}
+			}
+			if !resolvedFromXFF {
+				if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+					if candidate, ok := parseIPToken(xri); ok {
+						clientIP = candidate.String()
+					}
+				}
+			}
+		}
+		ctx := context.WithValue(r.Context(), ctxKeyClientIP, clientIP)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func extractClientIP(r *http.Request) string {
+	if ip, ok := r.Context().Value(ctxKeyClientIP).(string); ok && ip != "" {
+		return ip
+	}
+	_, ip := resolveRemoteIP(r)
+	return ip
 }
 
 func extractBearer(r *http.Request) string {
@@ -156,6 +245,21 @@ func requireMemberAuth(jwtSvc *service.JWTService, authSvc *service.AuthService,
 	}
 }
 
+func isAllowedDuringForced2FA(method, path string) bool {
+	switch {
+	case method == http.MethodGet && path == "/api/v1/admin/auth/2fa":
+		return true
+	case method == http.MethodPost && path == "/api/v1/admin/auth/2fa":
+		return true
+	case method == http.MethodPost && path == "/api/v1/admin/auth/2fa/enable":
+		return true
+	case method == http.MethodPost && path == "/api/v1/admin/auth/logout":
+		return true
+	default:
+		return false
+	}
+}
+
 func requireAdminAuth(jwtSvc *service.JWTService, adminAuthSvc *service.AdminAuthService, next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := extractBearer(r)
@@ -168,8 +272,13 @@ func requireAdminAuth(jwtSvc *service.JWTService, adminAuthSvc *service.AdminAut
 			writeError(w, err)
 			return
 		}
-		if err := adminAuthSvc.VerifyAdminTokenActive(r.Context(), p); err != nil {
+		twoFASetupRequired, err := adminAuthSvc.VerifyAdminTokenActive(r.Context(), p)
+		if err != nil {
 			writeError(w, err)
+			return
+		}
+		if twoFASetupRequired && !isAllowedDuringForced2FA(r.Method, r.URL.Path) {
+			writeError(w, domain.NewAppError(http.StatusForbidden, domain.ErrCodeTwoFARequired, "请先完成两步验证 (2FA) 绑定后再访问管理后台"))
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxKeyAdmin, p)

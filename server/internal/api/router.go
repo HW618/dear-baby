@@ -142,6 +142,7 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 	}
 
 	handler := withWriteRateLimit(deps.Redis, mux)
+	handler = withClientIP(cfg.TrustedProxyCIDRs, handler)
 	handler = withCORS(cfg.CORSAllowedOrigins, handler)
 	return withRecoverAndLog(handler)
 }

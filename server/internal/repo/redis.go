@@ -131,6 +131,13 @@ func (r *Redis) StoreOTP(ctx context.Context, purpose, channel, targetHash, code
 	return true, nil
 }
 
+// DeleteOTP removes an OTP and its cooldown key (e.g. when delivery fails).
+func (r *Redis) DeleteOTP(ctx context.Context, purpose, channel, targetHash string) {
+	cdKey := fmt.Sprintf("otp:cd:%s:%s:%s", purpose, channel, targetHash)
+	otpKey := fmt.Sprintf("otp:%s:%s:%s", purpose, channel, targetHash)
+	_ = r.Client.Del(ctx, cdKey, otpKey).Err()
+}
+
 // VerifyAndConsumeOTP verifies an OTP and consumes it atomically on match.
 func (r *Redis) VerifyAndConsumeOTP(ctx context.Context, purpose, channel, targetHash, code string) (bool, error) {
 	otpKey := fmt.Sprintf("otp:%s:%s:%s", purpose, channel, targetHash)

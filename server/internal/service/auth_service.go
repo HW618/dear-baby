@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -22,16 +23,18 @@ type AuthService struct {
 	adminAuthRepo *repo.AdminAuthRepo
 	adminInfra    *repo.AdminInfraRepo
 	redis         *repo.Redis
+	storage       *repo.Storage
 	jwt           *JWTService
 }
 
-func NewAuthService(cfg config.Config, authRepo *repo.AuthRepo, adminAuthRepo *repo.AdminAuthRepo, adminInfra *repo.AdminInfraRepo, redis *repo.Redis, jwt *JWTService) *AuthService {
+func NewAuthService(cfg config.Config, authRepo *repo.AuthRepo, adminAuthRepo *repo.AdminAuthRepo, adminInfra *repo.AdminInfraRepo, redis *repo.Redis, storage *repo.Storage, jwt *JWTService) *AuthService {
 	return &AuthService{
 		cfg:           cfg,
 		authRepo:      authRepo,
 		adminAuthRepo: adminAuthRepo,
 		adminInfra:    adminInfra,
 		redis:         redis,
+		storage:       storage,
 		jwt:           jwt,
 	}
 }
@@ -116,6 +119,22 @@ func (s *AuthService) SendVerificationCode(ctx context.Context, channel, target,
 		return 0, domain.ErrRateLimited("验证码请求过于频繁，请稍后再试")
 	}
 
+	masked := domain.MaskRecipient(channel, target)
+	if channel == "sms" {
+		errMsg := "短信通道未接入真实运营商网关"
+		_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", nil, &errMsg)
+		return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "短信验证码通道尚未配置，请联系管理员")
+	}
+	if strings.TrimSpace(s.cfg.SMTPPassword) == "" {
+		errMsg := "SMTP_PASSWORD 未配置"
+		_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", nil, &errMsg)
+		return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件验证码通道未配置，请联系管理员")
+	}
+	smtpCfg, err := s.adminInfra.GetSMTPRuntimeConfig(ctx)
+	if err != nil {
+		return 0, err
+	}
+
 	code, err := domain.RandomDigits(6)
 	if err != nil {
 		return 0, err
@@ -129,8 +148,14 @@ func (s *AuthService) SendVerificationCode(ctx context.Context, channel, target,
 		return 0, domain.ErrRateLimited("发送冷却中，请 60 秒后再试")
 	}
 
-	lat := 12
-	_ = s.adminInfra.InsertMessagingLog(ctx, channel, domain.MaskRecipient(channel, target), "verification_code", "delivered", &lat, nil)
+	body := fmt.Sprintf("您的亲亲宝贝注册验证码为：%s，10 分钟内有效。如非本人操作请忽略本邮件。", code)
+	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, s.cfg.SMTPPassword, target, "亲亲宝贝 · 注册验证码", body)
+	if sendErr != nil {
+		s.redis.DeleteOTP(ctx, purpose, channel, targetHash)
+		_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", &lat, truncateErrSummary(sendErr))
+		return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "验证码邮件发送失败，请稍后重试")
+	}
+	_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "delivered", &lat, nil)
 	return 60, nil
 }
 
@@ -481,6 +506,9 @@ func (s *AuthService) buildMemberSessionResponse(ctx context.Context, rec repo.M
 	babies, err := s.authRepo.ListBabiesByFamily(ctx, rec.Family.ID, now)
 	if err != nil {
 		return domain.AuthSessionResponse{}, err
+	}
+	for i := range babies {
+		resolveBabyAvatarURL(ctx, s.storage, &babies[i])
 	}
 	return domain.AuthSessionResponse{
 		Tokens: domain.AuthTokens{

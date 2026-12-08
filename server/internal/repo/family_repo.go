@@ -43,10 +43,13 @@ func (r *FamilyRepo) GetFamilyDetail(ctx context.Context, familyID, memberID str
 	}
 
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT id, family_id, nickname, full_name, avatar_url, gender, birthday,
-		       expected_birthday, blood_type, allergies, birth_weight_kg, birth_length_cm,
-		       feeding_mode, note, version, updated_at
-		FROM babies WHERE family_id = $1 ORDER BY created_at ASC
+		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
+		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
+		       b.feeding_mode, b.note, b.version, b.updated_at,
+		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		FROM babies b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
+		WHERE b.family_id = $1 ORDER BY b.created_at ASC
 	`, familyID)
 	if err != nil {
 		return out, err
@@ -392,20 +395,24 @@ func (r *FamilyRepo) DeleteOrDeactivateMember(ctx context.Context, familyID, tar
 }
 
 // CreateMemberInviteToken revokes any active unused invite tokens for the member and issues a new 72h token.
-func (r *FamilyRepo) CreateMemberInviteToken(ctx context.Context, familyID, targetMemberID, createdByID, tokenHash, tokenPreview string, expiresAt time.Time) error {
+func (r *FamilyRepo) CreateMemberInviteToken(ctx context.Context, familyID, targetMemberID, createdByID, callerRole, tokenHash, tokenPreview string, expiresAt time.Time) error {
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var targetRole string
 	var isActive bool
-	err = tx.QueryRow(ctx, `SELECT is_active FROM members WHERE id = $1 AND family_id = $2`, targetMemberID, familyID).Scan(&isActive)
+	err = tx.QueryRow(ctx, `SELECT role, is_active FROM members WHERE id = $1 AND family_id = $2 FOR UPDATE`, targetMemberID, familyID).Scan(&targetRole, &isActive)
 	if IsNoRows(err) {
 		return domain.ErrNotFound("成员不存在")
 	}
 	if err != nil {
 		return err
+	}
+	if targetRole == domain.MemberRoleSuperAdmin && callerRole != domain.MemberRoleSuperAdmin {
+		return domain.ErrForbidden("普通管理员不可为超级管理员签发邀请链接")
 	}
 	if !isActive {
 		return domain.ErrForbidden("已停用成员无法生成邀请链接")

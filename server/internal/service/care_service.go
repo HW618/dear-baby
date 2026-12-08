@@ -17,10 +17,11 @@ type CareService struct {
 	careRepo   *repo.CareRepo
 	babyRepo   *repo.BabyRepo
 	familyRepo *repo.FamilyRepo
+	storage    *repo.Storage
 }
 
-func NewCareService(careRepo *repo.CareRepo, babyRepo *repo.BabyRepo, familyRepo *repo.FamilyRepo) *CareService {
-	return &CareService{careRepo: careRepo, babyRepo: babyRepo, familyRepo: familyRepo}
+func NewCareService(careRepo *repo.CareRepo, babyRepo *repo.BabyRepo, familyRepo *repo.FamilyRepo, storage *repo.Storage) *CareService {
+	return &CareService{careRepo: careRepo, babyRepo: babyRepo, familyRepo: familyRepo, storage: storage}
 }
 
 func (s *CareService) GetHomeSummary(ctx context.Context, p domain.MemberPrincipal, babyID, dateStr, tz string) (domain.HomeSummaryResponse, error) {
@@ -102,6 +103,9 @@ func (s *CareService) CreateCareRecord(ctx context.Context, p domain.MemberPrinc
 	if req.Category == domain.CareCategorySleep {
 		if req.EndTime == nil {
 			return domain.CareRecord{}, false, domain.ErrValidation("补录睡眠必须提供 end_time；实时计时请调用 /sleep/start")
+		}
+		if req.EndTime.After(now.Add(5 * time.Minute)) {
+			return domain.CareRecord{}, false, domain.ErrValidation("醒来时间不能晚于当前时间")
 		}
 		if req.EndTime.Before(req.StartTime) {
 			return domain.CareRecord{}, false, domain.ErrValidation("醒来时间不能早于入睡时间")
@@ -204,9 +208,10 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 		}
 		subType = *req.SubType
 	}
+	now := time.Now().UTC()
 	startTime := cur.StartTime
 	if req.StartTime != nil {
-		if req.StartTime.After(time.Now().UTC().Add(5 * time.Minute)) {
+		if req.StartTime.After(now.Add(5 * time.Minute)) {
 			return domain.CareRecord{}, domain.ErrValidation("记录时间不能晚于当前时间")
 		}
 		startTime = req.StartTime.UTC()
@@ -216,7 +221,13 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 		if cur.Category != domain.CareCategorySleep {
 			return domain.CareRecord{}, domain.ErrValidation("非睡眠记录不能设置 end_time")
 		}
+		if cur.Status == domain.CareStatusInProgress {
+			return domain.CareRecord{}, domain.ErrConflict(domain.ErrCodeConflict, "进行中的睡眠记录不能直接设置 end_time，请调用 /sleep/stop 结束计时")
+		}
 		et := req.EndTime.UTC()
+		if et.After(now.Add(5 * time.Minute)) {
+			return domain.CareRecord{}, domain.ErrValidation("醒来时间不能晚于当前时间")
+		}
 		endTime = &et
 	}
 	if cur.Category == domain.CareCategorySleep && cur.Status == domain.CareStatusCompleted && endTime != nil {
@@ -389,6 +400,7 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 	if err != nil {
 		return domain.MedicalReportResponse{}, err
 	}
+	resolveBabyAvatarURL(ctx, s.storage, &baby)
 	loc := domain.LoadLocation(tz)
 	sDate, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(startDateStr), loc)
 	if err != nil {

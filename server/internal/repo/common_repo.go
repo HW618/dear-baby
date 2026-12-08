@@ -117,7 +117,7 @@ func scanBabyProfile(row pgx.Row, now time.Time) (domain.BabyProfile, error) {
 		&b.ID, &b.FamilyID, &b.Nickname, &b.FullName, &b.AvatarURL,
 		&b.Gender, &birthday, &expected, &b.BloodType, &b.Allergies,
 		&b.BirthWeightKg, &b.BirthLengthCm, &b.FeedingMode, &b.Note,
-		&b.Version, &b.UpdatedAt,
+		&b.Version, &b.UpdatedAt, &b.AvatarBucket, &b.AvatarObjectKey,
 	)
 	if err != nil {
 		return b, err
@@ -129,6 +129,24 @@ func scanBabyProfile(row pgx.Row, now time.Time) (domain.BabyProfile, error) {
 	}
 	b.AgeMonths, b.AgeLabel = domain.CalcBabyAge(birthday, now)
 	return b, nil
+}
+
+func getActiveStorageLimits(ctx context.Context, db DBTX) (maxFileMB int, signedTTLMinutes int) {
+	maxFileMB = 5
+	signedTTLMinutes = 15
+	_ = db.QueryRow(ctx, `
+		SELECT max_file_mb, signed_url_ttl_minutes
+		FROM storage_configs
+		WHERE is_active = TRUE
+		LIMIT 1
+	`).Scan(&maxFileMB, &signedTTLMinutes)
+	if maxFileMB < 1 {
+		maxFileMB = 5
+	}
+	if signedTTLMinutes < 1 {
+		signedTTLMinutes = 15
+	}
+	return maxFileMB, signedTTLMinutes
 }
 
 func scanCareRecord(row pgx.Row) (domain.CareRecord, error) {

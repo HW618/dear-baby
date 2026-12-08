@@ -84,6 +84,23 @@ func (r *FeedbackRepo) ListFamilyFeedback(ctx context.Context, familyID string, 
 	return total, tickets, nil
 }
 
+func (r *FeedbackRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signedTTLMinutes int) {
+	return getActiveStorageLimits(ctx, r.pg.Pool)
+}
+
+func (r *FeedbackRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
+	var m StorageObjectMeta
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes
+		FROM storage_objects
+		WHERE id = $1
+	`, objectID).Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes)
+	if IsNoRows(err) {
+		return m, domain.ErrValidation("截图对象不存在")
+	}
+	return m, err
+}
+
 func (r *FeedbackRepo) CreateScreenshotObject(ctx context.Context, familyID, memberID, bucket, objectKey, contentType string, sizeBytes int64) (string, error) {
 	var id string
 	err := r.pg.Pool.QueryRow(ctx, `

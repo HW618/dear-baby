@@ -23,8 +23,50 @@ func NewBabyService(cfg config.Config, babyRepo *repo.BabyRepo, storage *repo.St
 	return &BabyService{cfg: cfg, babyRepo: babyRepo, storage: storage}
 }
 
+func resolveBabyAvatarURL(ctx context.Context, storage *repo.Storage, b *domain.BabyProfile) {
+	if storage == nil || b == nil {
+		return
+	}
+	if b.AvatarObjectKey != "" {
+		if urlStr, err := storage.PresignGetObject(ctx, b.AvatarBucket, b.AvatarObjectKey, 0); err == nil {
+			b.AvatarURL = &urlStr
+			return
+		}
+		b.AvatarURL = nil
+	}
+}
+
+func verifyUploadedImageObject(ctx context.Context, storage *repo.Storage, bucket, objectKey string, declaredSize, maxBytes int64) (int64, bool, error) {
+	if storage == nil {
+		return declaredSize, false, nil
+	}
+	info, err := storage.StatObject(ctx, bucket, objectKey)
+	if err != nil {
+		return 0, false, domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
+	}
+	if info.Size < 1 || info.Size > maxBytes {
+		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		return 0, true, domain.ErrValidation("上传文件大小超出限制")
+	}
+	if declaredSize > 0 && info.Size != declaredSize {
+		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		return 0, true, domain.ErrValidation("上传文件大小与申请声明不一致")
+	}
+	ct := strings.TrimSpace(strings.Split(info.ContentType, ";")[0])
+	if ct != "" && !domain.IsAllowedImageMIME(ct) {
+		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		return 0, true, domain.ErrValidation("上传文件类型须为 JPG / PNG / WebP")
+	}
+	return info.Size, false, nil
+}
+
 func (s *BabyService) GetBaby(ctx context.Context, p domain.MemberPrincipal, babyID string) (domain.BabyProfile, error) {
-	return s.babyRepo.GetBaby(ctx, p.FamilyID, babyID, time.Now().UTC())
+	b, err := s.babyRepo.GetBaby(ctx, p.FamilyID, babyID, time.Now().UTC())
+	if err != nil {
+		return b, err
+	}
+	resolveBabyAvatarURL(ctx, s.storage, &b)
+	return b, nil
 }
 
 func (s *BabyService) UpdateBaby(ctx context.Context, p domain.MemberPrincipal, babyID string, req domain.UpdateBabyRequest, expectedVersion *int64) (domain.BabyProfile, error) {
@@ -62,7 +104,12 @@ func (s *BabyService) UpdateBaby(ctx context.Context, p domain.MemberPrincipal, 
 		expBday = &parsed
 	}
 
-	return s.babyRepo.UpdateBaby(ctx, p.FamilyID, babyID, req, bday, expBday, expectedVersion, time.Now().UTC())
+	b, err := s.babyRepo.UpdateBaby(ctx, p.FamilyID, babyID, req, bday, expBday, expectedVersion, time.Now().UTC())
+	if err != nil {
+		return b, err
+	}
+	resolveBabyAvatarURL(ctx, s.storage, &b)
+	return b, nil
 }
 
 func (s *BabyService) RequestAvatarUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, contentType string, sizeBytes int64) (uploadURL, objectKey string, expiresIn int, err error) {
@@ -72,8 +119,10 @@ func (s *BabyService) RequestAvatarUploadURL(ctx context.Context, p domain.Membe
 	if !domain.IsAllowedImageMIME(contentType) {
 		return "", "", 0, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
 	}
-	if sizeBytes < 1 || sizeBytes > domain.MaxUploadBytes {
-		return "", "", 0, domain.ErrValidation("头像大小须在 1B–5MB 之间")
+	maxMB, ttlMin := s.babyRepo.GetStorageLimits(ctx)
+	maxBytes := int64(maxMB) * 1024 * 1024
+	if sizeBytes < 1 || sizeBytes > maxBytes {
+		return "", "", 0, domain.ErrValidation(fmt.Sprintf("头像大小须在 1B–%dMB 之间", maxMB))
 	}
 	if _, err := s.babyRepo.GetBaby(ctx, p.FamilyID, babyID, time.Now().UTC()); err != nil {
 		return "", "", 0, err
@@ -81,11 +130,14 @@ func (s *BabyService) RequestAvatarUploadURL(ctx context.Context, p domain.Membe
 
 	ext := mimeExt(contentType)
 	objectKey = fmt.Sprintf("families/%s/babies/%s/avatar-%s.%s", p.FamilyID, babyID, uuid.NewString(), ext)
-	ttl := time.Duration(s.storage.SignedTTLSeconds()) * time.Second
+	ttl := time.Duration(ttlMin) * time.Minute
+	if cfgTTL := time.Duration(s.storage.SignedTTLSeconds()) * time.Second; cfgTTL > 0 && ttl <= 0 {
+		ttl = cfgTTL
+	}
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
-	uploadURL, err = s.storage.PresignPutObject(ctx, objectKey, ttl)
+	uploadURL, err = s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return "", "", 0, err
 	}
@@ -99,20 +151,40 @@ func (s *BabyService) BindAvatar(ctx context.Context, p domain.MemberPrincipal, 
 	if !isFamilyAdminRole(p.Role) {
 		return domain.BabyProfile{}, domain.ErrForbidden("仅家庭管理员可修改宝宝头像")
 	}
-	var avatarURL *string
+	var actualSize *int64
 	if objectKey != nil && strings.TrimSpace(*objectKey) != "" {
 		trimmed := strings.TrimSpace(*objectKey)
 		objectKey = &trimmed
-		// Generate presigned read URL valid for 7 days (or CDN URL if desired)
-		urlStr, err := s.storage.PresignGetObject(ctx, s.storage.Bucket(), trimmed, 7*24*time.Hour)
+
+		meta, err := s.babyRepo.GetStorageObjectByKey(ctx, trimmed)
 		if err != nil {
 			return domain.BabyProfile{}, err
 		}
-		avatarURL = &urlStr
+		if meta.FamilyID != p.FamilyID {
+			return domain.BabyProfile{}, domain.ErrForbidden("无权绑定其他家庭的存储对象")
+		}
+		if meta.Purpose != domain.StoragePurposeBabyAvatar || meta.Status != domain.StorageStatusActive {
+			return domain.BabyProfile{}, domain.ErrUnprocessable("对象用途或状态不符合头像绑定要求")
+		}
+		maxMB, _ := s.babyRepo.GetStorageLimits(ctx)
+		maxBytes := int64(maxMB) * 1024 * 1024
+		sz, badObj, err := verifyUploadedImageObject(ctx, s.storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes)
+		if err != nil {
+			if badObj {
+				s.babyRepo.MarkStorageObjectOrphan(ctx, meta.ID)
+			}
+			return domain.BabyProfile{}, err
+		}
+		actualSize = &sz
 	} else {
 		objectKey = nil
 	}
-	return s.babyRepo.BindBabyAvatar(ctx, p.FamilyID, babyID, objectKey, avatarURL, time.Now().UTC())
+	b, err := s.babyRepo.BindBabyAvatar(ctx, p.FamilyID, babyID, objectKey, actualSize, time.Now().UTC())
+	if err != nil {
+		return b, err
+	}
+	resolveBabyAvatarURL(ctx, s.storage, &b)
+	return b, nil
 }
 
 func mimeExt(ct string) string {

@@ -16,13 +16,19 @@ func NewBabyRepo(pg *Postgres) *BabyRepo {
 	return &BabyRepo{pg: pg}
 }
 
+func (r *BabyRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signedTTLMinutes int) {
+	return getActiveStorageLimits(ctx, r.pg.Pool)
+}
+
 func (r *BabyRepo) GetBaby(ctx context.Context, familyID, babyID string, now time.Time) (domain.BabyProfile, error) {
 	b, err := scanBabyProfile(r.pg.Pool.QueryRow(ctx, `
-		SELECT id, family_id, nickname, full_name, avatar_url, gender, birthday,
-		       expected_birthday, blood_type, allergies, birth_weight_kg, birth_length_cm,
-		       feeding_mode, note, version, updated_at
-		FROM babies
-		WHERE id = $1 AND family_id = $2
+		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
+		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
+		       b.feeding_mode, b.note, b.version, b.updated_at,
+		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		FROM babies b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
+		WHERE b.id = $1 AND b.family_id = $2
 	`, babyID, familyID), now)
 	if IsNoRows(err) {
 		return b, domain.ErrNotFound("宝宝档案不存在")
@@ -59,22 +65,28 @@ func (r *BabyRepo) UpdateBaby(
 	}
 
 	out, err = scanBabyProfile(tx.QueryRow(ctx, `
-		UPDATE babies
-		SET nickname = COALESCE($3, nickname),
-		    full_name = COALESCE($4, full_name),
-		    gender = COALESCE($5, gender),
-		    birthday = COALESCE($6, birthday),
-		    expected_birthday = COALESCE($7, expected_birthday),
-		    blood_type = COALESCE($8, blood_type),
-		    allergies = COALESCE($9, allergies),
-		    birth_weight_kg = COALESCE($10, birth_weight_kg),
-		    birth_length_cm = COALESCE($11, birth_length_cm),
-		    feeding_mode = COALESCE($12, feeding_mode),
-		    note = COALESCE($13, note)
-		WHERE id = $1 AND family_id = $2
-		RETURNING id, family_id, nickname, full_name, avatar_url, gender, birthday,
-		          expected_birthday, blood_type, allergies, birth_weight_kg, birth_length_cm,
-		          feeding_mode, note, version, updated_at
+		WITH upd AS (
+			UPDATE babies
+			SET nickname = COALESCE($3, nickname),
+			    full_name = COALESCE($4, full_name),
+			    gender = COALESCE($5, gender),
+			    birthday = COALESCE($6, birthday),
+			    expected_birthday = COALESCE($7, expected_birthday),
+			    blood_type = COALESCE($8, blood_type),
+			    allergies = COALESCE($9, allergies),
+			    birth_weight_kg = COALESCE($10, birth_weight_kg),
+			    birth_length_cm = COALESCE($11, birth_length_cm),
+			    feeding_mode = COALESCE($12, feeding_mode),
+			    note = COALESCE($13, note)
+			WHERE id = $1 AND family_id = $2
+			RETURNING *
+		)
+		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
+		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
+		       b.feeding_mode, b.note, b.version, b.updated_at,
+		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		FROM upd b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
 	`, babyID, familyID, req.Nickname, req.FullName, req.Gender, birthday, expectedBirthday,
 		req.BloodType, req.Allergies, req.BirthWeightKg, req.BirthLengthCm, req.FeedingMode, req.Note), now)
 	if err != nil {
@@ -103,9 +115,39 @@ func (r *BabyRepo) CreateStorageObject(ctx context.Context, familyID, memberID, 
 	return id, err
 }
 
+type StorageObjectMeta struct {
+	ID          string
+	FamilyID    string
+	Bucket      string
+	ObjectKey   string
+	Purpose     string
+	Status      string
+	ContentType string
+	SizeBytes   int64
+}
+
+func (r *BabyRepo) GetStorageObjectByKey(ctx context.Context, objectKey string) (StorageObjectMeta, error) {
+	var m StorageObjectMeta
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes
+		FROM storage_objects
+		WHERE object_key = $1
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, objectKey).Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes)
+	if IsNoRows(err) {
+		return m, domain.ErrUnprocessable("头像文件元数据不存在")
+	}
+	return m, err
+}
+
+func (r *BabyRepo) MarkStorageObjectOrphan(ctx context.Context, objectID string) {
+	_, _ = r.pg.Pool.Exec(ctx, `UPDATE storage_objects SET status = 'orphan' WHERE id = $1 AND status = 'active'`, objectID)
+}
+
 // BindBabyAvatar binds an active baby_avatar storage object in the same family,
 // or resets avatar to NULL when objectKey is nil. Marks any previous avatar object as orphan.
-func (r *BabyRepo) BindBabyAvatar(ctx context.Context, familyID, babyID string, objectKey *string, avatarURL *string, now time.Time) (domain.BabyProfile, error) {
+func (r *BabyRepo) BindBabyAvatar(ctx context.Context, familyID, babyID string, objectKey *string, actualSize *int64, now time.Time) (domain.BabyProfile, error) {
 	var out domain.BabyProfile
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -145,20 +187,32 @@ func (r *BabyRepo) BindBabyAvatar(ctx context.Context, familyID, babyID string, 
 			return out, domain.ErrUnprocessable("对象用途或状态不符合头像绑定要求")
 		}
 		newObjID = &oid
-		if _, err := tx.Exec(ctx, `UPDATE storage_objects SET ref_entity_type = 'baby', ref_entity_id = $1 WHERE id = $2`, babyID, oid); err != nil {
-			return out, err
+		if actualSize != nil && *actualSize > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE storage_objects SET ref_entity_type = 'baby', ref_entity_id = $1, size_bytes = $3 WHERE id = $2`, babyID, oid, *actualSize); err != nil {
+				return out, err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE storage_objects SET ref_entity_type = 'baby', ref_entity_id = $1 WHERE id = $2`, babyID, oid); err != nil {
+				return out, err
+			}
 		}
 	}
 
 	out, err = scanBabyProfile(tx.QueryRow(ctx, `
-		UPDATE babies
-		SET avatar_object_id = $3,
-		    avatar_url = $4
-		WHERE id = $1 AND family_id = $2
-		RETURNING id, family_id, nickname, full_name, avatar_url, gender, birthday,
-		          expected_birthday, blood_type, allergies, birth_weight_kg, birth_length_cm,
-		          feeding_mode, note, version, updated_at
-	`, babyID, familyID, newObjID, avatarURL), now)
+		WITH upd AS (
+			UPDATE babies
+			SET avatar_object_id = $3,
+			    avatar_url = NULL
+			WHERE id = $1 AND family_id = $2
+			RETURNING *
+		)
+		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
+		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
+		       b.feeding_mode, b.note, b.version, b.updated_at,
+		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		FROM upd b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
+	`, babyID, familyID, newObjID), now)
 	if err != nil {
 		return out, err
 	}

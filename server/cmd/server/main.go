@@ -79,10 +79,10 @@ func main() {
 	cronSched.Start(bootCtx)
 	defer cronSched.Stop()
 
-	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, jwtSvc)
+	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, storage, jwtSvc)
 	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, rdb, storage)
 	babySvc := service.NewBabyService(cfg, babyRepo, storage)
-	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo)
+	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)

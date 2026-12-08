@@ -134,6 +134,7 @@
     auditData: null,
     settingsData: null,
     twoFAStatus: { enabled: false, forced: false },
+    twoFALocked: false,
     activeDrawer: null,
     toastTimer: null,
   };
@@ -174,20 +175,26 @@
   function openModal(title, subtitle, bodyHTML, footHTML, opts = {}) {
     const dlg = $('#modal');
     dlg.className = 'modal' + (opts.wide ? ' modal-wide' : '') + (opts.h5 ? ' modal-h5' : '');
+    dlg.dataset.locked = opts.locked ? '1' : '';
     dlg.innerHTML =
       `<div class="modal-head">` +
       `<div class="modal-title"><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>` +
-      `<button class="modal-close" type="button" data-modal-close aria-label="关闭">${icon('close')}</button>` +
+      (opts.locked ? '' : `<button class="modal-close" type="button" data-modal-close aria-label="关闭">${icon('close')}</button>`) +
       `</div>` +
       `<div class="modal-body">${bodyHTML}</div>` +
       (footHTML ? `<div class="modal-foot">${footHTML}</div>` : '');
-    dlg.querySelectorAll('[data-modal-close]').forEach((btn) => btn.addEventListener('click', closeModal));
+    if (!opts.locked) {
+      dlg.querySelectorAll('[data-modal-close]').forEach((btn) => btn.addEventListener('click', closeModal));
+    }
     if (!dlg.open) dlg.showModal();
   }
 
-  function closeModal() {
+  function closeModal(force = false) {
     const dlg = $('#modal');
-    if (dlg && dlg.open) dlg.close();
+    if (dlg && dlg.open && (force || dlg.dataset.locked !== '1')) {
+      dlg.dataset.locked = '';
+      dlg.close();
+    }
   }
 
   function openDrawer(html) {
@@ -292,11 +299,12 @@
   }
 
   function forceLogout(msg) {
+    state.twoFALocked = false;
     saveAuth(null);
     $('#appShell').hidden = true;
     $('#loginScreen').hidden = false;
     closeDrawer();
-    closeModal();
+    closeModal(true);
     loadCaptcha();
     if (msg) showToast(msg, 'warn');
   }
@@ -417,7 +425,7 @@
     }
   }
 
-  function enterConsole() {
+  async function enterConsole() {
     $('#loginScreen').hidden = true;
     $('#appShell').hidden = false;
     const admin = state.auth.admin;
@@ -429,6 +437,16 @@
     const curAdmFoot = $('#currentAdminFoot');
     if (curAdmFoot) curAdmFoot.textContent = `当前登录：${admin.name} · ${ROLE_LABELS[admin.role] || admin.role}`;
     applyRoleVisibility();
+    try {
+      const twofa = await apiFetch('/api/v1/admin/auth/2fa');
+      state.twoFAStatus = twofa;
+      if (twofa && twofa.forced && !twofa.enabled) {
+        state.twoFALocked = true;
+        await openEnable2FAModal({ forced: true });
+        return;
+      }
+    } catch (_) {}
+    state.twoFALocked = false;
     navigate(state.currentView || 'dashboard');
     refreshNavBadges();
   }
@@ -467,6 +485,10 @@
 
   /* ============ Navigation ============ */
   function navigate(view) {
+    if (state.twoFALocked) {
+      openEnable2FAModal({ forced: true });
+      return;
+    }
     if (!VIEW_TITLES[view]) view = 'dashboard';
     state.currentView = view;
     $$('.nav-item[data-view]').forEach((el) => el.classList.toggle('is-active', el.dataset.view === view));
@@ -1544,15 +1566,15 @@
 
       $('#settings2FACard').innerHTML =
         `<h2>两步验证 (2FA / TOTP)</h2><p class="settings-desc">使用 Google Authenticator / 1Password 等验证器绑定动态 6 位验证码。</p>` +
-        `<div class="setting-row" style="margin-top:14px"><div class="setting-copy"><strong>当前保护状态</strong><span>${twofa.enabled ? '登录时必须输入 6 位动态验证码' : '当前仅使用密码 + 图形验证码登录'}</span></div>` +
+        `<div class="setting-row" style="margin-top:14px"><div class="setting-copy"><strong>当前保护状态</strong><span>${twofa.enabled ? (twofa.forced ? '已按管理员策略强制开启，无法关闭' : '登录时必须输入 6 位动态验证码') : '当前仅使用密码 + 图形验证码登录'}</span></div>` +
         `${twofa.enabled ? badgeHTML('sage', '已开启') : badgeHTML('amber', '未开启')}</div>` +
         `<div class="config-actions" style="margin-top:16px">` +
         (twofa.enabled
-          ? `<button class="btn btn-danger btn-sm" type="button" id="disable2FABtn">关闭两步验证</button>`
+          ? (twofa.forced ? '' : `<button class="btn btn-danger btn-sm" type="button" id="disable2FABtn">关闭两步验证</button>`)
           : `<button class="btn btn-primary btn-sm" type="button" id="setup2FABtn">配置并开启两步验证</button>`) +
         `</div>`;
 
-      $('#setup2FABtn')?.addEventListener('click', openEnable2FAModal);
+      $('#setup2FABtn')?.addEventListener('click', () => openEnable2FAModal());
       $('#disable2FABtn')?.addEventListener('click', openDisable2FAModal);
 
       $('#notifyFeedback').checked = settings.notify_feedback;
@@ -1568,26 +1590,52 @@
     }
   }
 
-  async function openEnable2FAModal() {
+  async function openEnable2FAModal(opts = {}) {
+    const forced = Boolean(opts && opts.forced);
     try {
       const res = await apiFetch('/api/v1/admin/auth/2fa', { method: 'POST' });
       openModal(
-        '启用两步验证 (2FA)',
+        forced ? '首次登录必须启用两步验证 (2FA)' : '启用两步验证 (2FA)',
         '在验证器 App 中手动输入下方密钥或导入 otpauth URI，然后填写生成的 6 位验证码激活',
         `<form id="enable2FAForm" class="guard-form">` +
+          (forced ? `<div class="guard-warn">${icon('alert')}<div>您的账号已被策略要求强制启用两步验证，完成绑定后方可进入管理后台。</div></div>` : '') +
           `<div class="twofa-qr-box"><strong>密钥：</strong>${esc(res.secret)}<br/><strong>URI：</strong>${esc(res.otpauth_url)}</div>` +
           `<div class="field"><label class="field-label">6 位验证码<span class="req">*</span></label><input class="input mono" name="totp_code" maxlength="6" required placeholder="输入验证器显示的 6 位数字" /></div>` +
           `<div class="inline-error" id="modalErr" hidden></div></form>`,
-        `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="enable2FAForm">验证并启用</button>`,
+        (forced
+          ? `<button class="btn btn-ghost" type="button" id="forced2FALogoutBtn">退出登录</button>`
+          : `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>`) +
+          `<button class="btn btn-primary" type="submit" form="enable2FAForm">验证并启用</button>`,
+        { locked: forced },
       );
+      if (forced) {
+        $('#forced2FALogoutBtn')?.addEventListener('click', async () => {
+          try {
+            await apiFetch('/api/v1/admin/auth/logout', { method: 'POST' });
+          } catch (_) {}
+          forceLogout('已退出登录');
+        });
+      }
       $('#enable2FAForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const code = String(new FormData(e.target).get('totp_code') || '').trim();
         try {
           await apiFetch('/api/v1/admin/auth/2fa/enable', { method: 'POST', body: { totp_code: code } });
-          closeModal();
+          state.twoFALocked = false;
+          state.twoFAStatus.enabled = true;
+          if (state.auth && state.auth.admin) {
+            state.auth.admin.twofa_enabled = true;
+            saveAuth(state.auth);
+          }
+          await refreshTokens();
+          closeModal(true);
           showToast('两步验证已开启');
-          loadSettings();
+          if (forced) {
+            navigate(state.currentView || 'dashboard');
+            refreshNavBadges();
+          } else {
+            loadSettings();
+          }
         } catch (err) {
           $('#modalErr').textContent = err.message;
           $('#modalErr').hidden = false;
@@ -1690,6 +1738,9 @@
 
   /* ============ Event Wiring ============ */
   function bindEvents() {
+    $('#modal')?.addEventListener('cancel', (e) => {
+      if ($('#modal')?.dataset.locked === '1') e.preventDefault();
+    });
     $('#loginForm').addEventListener('submit', handleLoginSubmit);
     $('#refreshCaptcha').addEventListener('click', loadCaptcha);
     $('#togglePassword').addEventListener('click', () => {

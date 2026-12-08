@@ -6,7 +6,9 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"net/http"
 	"net/mail"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,6 +31,7 @@ type AdminService struct {
 	adminInfraRepo *repo.AdminInfraRepo
 	adminOpsRepo   *repo.AdminOpsRepo
 	cron           *CronScheduler
+	backupRunner   func(ctx context.Context, databaseURL string) ([]byte, error)
 }
 
 func NewAdminService(
@@ -50,7 +53,35 @@ func NewAdminService(
 		adminInfraRepo: adminInfraRepo,
 		adminOpsRepo:   adminOpsRepo,
 		cron:           cron,
+		backupRunner:   defaultPGDumpRunner,
 	}
+}
+
+// SetBackupRunner overrides the database dump runner (used in tests).
+func (s *AdminService) SetBackupRunner(fn func(ctx context.Context, databaseURL string) ([]byte, error)) {
+	s.backupRunner = fn
+}
+
+func defaultPGDumpRunner(ctx context.Context, databaseURL string) ([]byte, error) {
+	bin, err := exec.LookPath("pg_dump")
+	if err != nil {
+		return nil, fmt.Errorf("pg_dump 未安装: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, bin, "--format=custom", "--no-owner", "--no-acl", databaseURL)
+	var out, errBuf bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errBuf
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errBuf.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("pg_dump 执行失败: %s", msg)
+	}
+	if out.Len() == 0 {
+		return nil, fmt.Errorf("pg_dump 输出为空")
+	}
+	return out.Bytes(), nil
 }
 
 func (s *AdminService) verifySensitiveGuard(ctx context.Context, p domain.AdminPrincipal, guard domain.SensitiveActionGuard) error {
@@ -320,12 +351,17 @@ func (s *AdminService) RequestBackupDownload(ctx context.Context, p domain.Admin
 	if err := s.verifySensitiveGuard(ctx, p, guard); err != nil {
 		return domain.OpsRequest{}, err
 	}
-	exists, err := s.adminInfraRepo.CheckBackupExists(ctx, backupID)
+	status, objectKey, sizeBytes, err := s.adminInfraRepo.GetBackupInfo(ctx, backupID)
 	if err != nil {
 		return domain.OpsRequest{}, err
 	}
-	if !exists {
-		return domain.OpsRequest{}, domain.ErrNotFound("备份记录不存在")
+	if status != "success" || sizeBytes <= 0 || strings.TrimSpace(objectKey) == "" {
+		return domain.OpsRequest{}, domain.ErrConflict(domain.ErrCodeConflict, "该备份未成功生成，无法申请下载")
+	}
+	if s.storage != nil {
+		if _, err := s.storage.StatObject(ctx, "", objectKey); err != nil {
+			return domain.OpsRequest{}, domain.ErrNotFound("备份文件在对象存储中不存在，无法申请下载")
+		}
 	}
 	req, err := s.adminInfraRepo.CreateOpsRequest(ctx, domain.OpsTypeBackupDownload, &backupID, strings.TrimSpace(guard.Reason), p.AdminID)
 	if err != nil {
@@ -502,8 +538,26 @@ func (s *AdminService) TestMessaging(ctx context.Context, p domain.AdminPrincipa
 			return domain.ErrValidation("测试邮箱格式不正确")
 		}
 	}
-	lat := 28
 	masked := domain.MaskRecipient(channel, recipient)
+	if channel == "sms" {
+		errMsg := "短信发送通道未接入真实网关"
+		_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", nil, &errMsg)
+		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "短信发送通道尚未接入真实网关，无法发送测试短信")
+	}
+	if strings.TrimSpace(s.cfg.SMTPPassword) == "" {
+		errMsg := "SMTP_PASSWORD 未配置"
+		_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", nil, &errMsg)
+		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件通道未配置 SMTP_PASSWORD，无法发送测试邮件")
+	}
+	smtpCfg, err := s.adminInfraRepo.GetSMTPRuntimeConfig(ctx)
+	if err != nil {
+		return err
+	}
+	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, s.cfg.SMTPPassword, recipient, "亲亲宝贝 · 发信通道测试", "这是一封来自亲亲宝贝管理后台的 SMTP 连通性测试邮件。")
+	if sendErr != nil {
+		_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", &lat, truncateErrSummary(sendErr))
+		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "测试邮件发送失败: "+sendErr.Error())
+	}
 	if err := s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "delivered", &lat, nil); err != nil {
 		return err
 	}
@@ -530,6 +584,7 @@ func (s *AdminService) GetFamilyDetail(ctx context.Context, p domain.AdminPrinci
 	if err != nil {
 		return detail, err
 	}
+	resolveBabyAvatarURL(ctx, s.storage, detail.Baby)
 	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
 		ActorType:   "admin",
 		ActorID:     &p.AdminID,
@@ -689,8 +744,22 @@ func (s *AdminService) SendResetEmail(ctx context.Context, p domain.AdminPrincip
 	if err != nil {
 		return err
 	}
-	lat := 24
 	masked := domain.MaskRecipient("email", email)
+	if strings.TrimSpace(s.cfg.SMTPPassword) == "" {
+		errMsg := "SMTP_PASSWORD 未配置"
+		_ = s.adminInfraRepo.InsertMessagingLog(ctx, "email", masked, "password_reset", "failed", nil, &errMsg)
+		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件通道未配置 SMTP_PASSWORD，无法发送重置邮件")
+	}
+	smtpCfg, err := s.adminInfraRepo.GetSMTPRuntimeConfig(ctx)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("您的家庭「%s」（家庭 ID：%s）超级管理员密码重置工单 %s 已触发。请通过客服提供的安全重置链接完成新密码设置；若非本人申请，请立即联系平台客服。", famName, famCode, resetNo)
+	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, s.cfg.SMTPPassword, email, "亲亲宝贝 · 家庭超级管理员密码重置通知", body)
+	if sendErr != nil {
+		_ = s.adminInfraRepo.InsertMessagingLog(ctx, "email", masked, "password_reset", "failed", &lat, truncateErrSummary(sendErr))
+		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "重置邮件发送失败: "+sendErr.Error())
+	}
 	if err := s.adminInfraRepo.InsertMessagingLog(ctx, "email", masked, "password_reset", "delivered", &lat, nil); err != nil {
 		return err
 	}
@@ -724,6 +793,12 @@ func (s *AdminService) PatchRegistrationPolicy(
 ) (domain.AdminRegistrationPolicy, error) {
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.AdminRegistrationPolicy{}, domain.ErrForbidden("仅平台超管或运维可修改注册与准入策略")
+	}
+	if emailVerify != nil && *emailVerify && strings.TrimSpace(s.cfg.SMTPPassword) == "" {
+		return domain.AdminRegistrationPolicy{}, domain.ErrValidation("未配置 SMTP_PASSWORD 邮件通道密钥，无法开启邮箱验证")
+	}
+	if smsVerify != nil && *smsVerify {
+		return domain.AdminRegistrationPolicy{}, domain.ErrValidation("尚未接入真实短信网关，无法开启短信验证")
 	}
 	if closedTip != nil {
 		trimmed := strings.TrimSpace(*closedTip)
@@ -914,6 +989,61 @@ func (s *AdminService) CompleteOpsRequest(ctx context.Context, p domain.AdminPri
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.OpsRequest{}, domain.ErrForbidden("仅平台超管或运维可标记完成")
 	}
+	cur, err := s.adminInfraRepo.GetOpsRequest(ctx, requestID)
+	if err != nil {
+		return domain.OpsRequest{}, err
+	}
+	if cur.Status != domain.OpsStatusApproved {
+		return domain.OpsRequest{}, domain.ErrConflict(domain.ErrCodeConflict, "仅已审批通过的申请单可标记完成")
+	}
+
+	if cur.RequestType == domain.OpsTypeManualBackup {
+		startedAt := time.Now().UTC()
+		runner := s.backupRunner
+		if runner == nil {
+			runner = defaultPGDumpRunner
+		}
+		dumpBytes, dumpErr := runner(ctx, s.cfg.DatabaseURL)
+		if dumpErr != nil || len(dumpBytes) == 0 {
+			durMs := elapsedMs(startedAt)
+			_, _ = s.adminInfraRepo.RecordDBBackup(ctx, "manual", "", "", 0, durMs, "failed", startedAt, time.Now().UTC())
+			errDesc := "输出为空"
+			if dumpErr != nil {
+				errDesc = dumpErr.Error()
+			}
+			_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+				ActorType:   "admin",
+				ActorID:     &p.AdminID,
+				ActorLabel:  p.Name,
+				Module:      domain.AuditModuleConfig,
+				TargetType:  "ops_request",
+				TargetID:    cur.ID,
+				TargetLabel: cur.RequestType,
+				Action:      "执行手动备份失败",
+				RiskLevel:   domain.RiskHigh,
+				Reason:      &errDesc,
+				IPAddress:   clientIP,
+			})
+			return domain.OpsRequest{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "数据库手动备份执行失败: "+errDesc)
+		}
+
+		objectKey := fmt.Sprintf("backups/manual-%s-%s.dump", cur.ID[:8], startedAt.Format("20060102T150405Z"))
+		if s.storage == nil {
+			durMs := elapsedMs(startedAt)
+			_, _ = s.adminInfraRepo.RecordDBBackup(ctx, "manual", "", "", 0, durMs, "failed", startedAt, time.Now().UTC())
+			return domain.OpsRequest{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "对象存储未就绪，无法归档备份文件")
+		}
+		bucket, upErr := s.storage.PutObjectBytes(ctx, objectKey, "application/octet-stream", dumpBytes)
+		durMs := elapsedMs(startedAt)
+		if upErr != nil {
+			_, _ = s.adminInfraRepo.RecordDBBackup(ctx, "manual", "", "", 0, durMs, "failed", startedAt, time.Now().UTC())
+			return domain.OpsRequest{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "备份文件上传对象存储失败: "+upErr.Error())
+		}
+		if _, err := s.adminInfraRepo.RecordDBBackup(ctx, "manual", bucket, objectKey, int64(len(dumpBytes)), durMs, "success", startedAt, time.Now().UTC()); err != nil {
+			return domain.OpsRequest{}, err
+		}
+	}
+
 	req, err := s.adminInfraRepo.CompleteOpsRequest(ctx, requestID, strings.TrimSpace(resultNote))
 	if err != nil {
 		return domain.OpsRequest{}, err

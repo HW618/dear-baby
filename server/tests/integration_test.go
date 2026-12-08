@@ -86,10 +86,10 @@ func setupHarness(t *testing.T) *testHarness {
 	cronSched := service.NewCronScheduler(pg, storage)
 	cronSched.Start(ctx)
 
-	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, jwtSvc)
+	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, storage, jwtSvc)
 	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, rdb, storage)
 	babySvc := service.NewBabyService(cfg, babyRepo, storage)
-	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo)
+	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
@@ -145,7 +145,8 @@ func (h *testHarness) cleanupState(ctx context.Context) {
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM ops_requests WHERE reason LIKE 'IT-%'`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM admin_users WHERE email LIKE '%@it-test.local'`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM vaccine_catalog WHERE code LIKE 'it_%'`)
-	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM db_backups WHERE object_key LIKE 'backups/%'`)
+	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM db_backups WHERE object_key LIKE 'backups/%' OR object_key = ''`)
+	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM storage_objects WHERE purpose = 'db_backup' AND object_key LIKE 'backups/%'`)
 	_, _ = h.pg.Pool.Exec(ctx, `UPDATE db_connection_configs SET host = $1, port = $2, db_name = $3, db_user = $4, pending_restart = FALSE WHERE is_active = TRUE`,
 		h.cfg.PostgresHost, h.cfg.PostgresPort, h.cfg.PostgresDB, h.cfg.PostgresUser)
 	_, _ = h.pg.Pool.Exec(ctx, `UPDATE storage_configs SET bucket = $1, endpoint = $2, max_file_mb = 5 WHERE is_active = TRUE`,
@@ -176,6 +177,9 @@ func (h *testHarness) doReq(method, path string, body any, headers map[string]st
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
+		if strings.EqualFold(k, "X-Forwarded-For") && v != "" {
+			req.RemoteAddr = strings.TrimSpace(strings.Split(v, ",")[0]) + ":12345"
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.handler.ServeHTTP(rec, req)
@@ -575,14 +579,23 @@ func TestEndToEndBackend(t *testing.T) {
 		t.Fatalf("medical report missing expected entries: %+v", medRep)
 	}
 
-	// Feedback ticket with screenshot
+	// Feedback ticket with screenshot (upload to MinIO first)
 	var shotResp struct {
+		UploadURL       string `json:"upload_url"`
 		StorageObjectID string `json:"storage_object_id"`
 	}
 	h.mustJSON(h.doReq("POST", "/api/v1/feedback/screenshot-upload-url", map[string]any{
 		"content_type": "image/jpeg",
 		"size_bytes":   256,
 	}, authA), 200, &shotResp)
+	shotPutReq, _ := http.NewRequest(http.MethodPut, shotResp.UploadURL, bytes.NewReader(bytes.Repeat([]byte("J"), 256)))
+	shotPutReq.Header.Set("Content-Type", "image/jpeg")
+	shotPutResp, err := http.DefaultClient.Do(shotPutReq)
+	if err != nil || shotPutResp.StatusCode < 200 || shotPutResp.StatusCode >= 300 {
+		t.Fatalf("minio screenshot presigned PUT failed: err=%v resp=%v", err, shotPutResp)
+	}
+	_ = shotPutResp.Body.Close()
+
 	var fbTicket domain.FeedbackTicket
 	h.mustJSON(h.doReq("POST", "/api/v1/feedback", map[string]any{
 		"category":              "feature_request",
@@ -642,10 +655,14 @@ func TestEndToEndBackend(t *testing.T) {
 	if !s3Test.OK {
 		t.Fatalf("storage test failed: %+v", s3Test)
 	}
-	h.mustJSON(h.doReq("POST", "/api/v1/admin/messaging/test", map[string]any{
+	// Unconfigured messaging test must fail (never fake 'delivered')
+	msgFail := h.doReq("POST", "/api/v1/admin/messaging/test", map[string]any{
 		"channel":   "email",
 		"recipient": "ops-test@it-test.local",
-	}, authAdmin1), 200, nil)
+	}, authAdmin1)
+	if msgFail.Code == 200 {
+		t.Fatalf("expected messaging test without SMTP_PASSWORD to fail, got 200")
+	}
 
 	// Registration policy close -> verify self-reg blocked -> issue invite -> redeem -> exhausted 410
 	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/registration/policy", map[string]any{

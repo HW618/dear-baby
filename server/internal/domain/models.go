@@ -96,6 +96,8 @@ type BabyProfile struct {
 	Nickname         string    `json:"nickname"`
 	FullName         *string   `json:"full_name"`
 	AvatarURL        *string   `json:"avatar_url"`
+	AvatarBucket     string    `json:"-"`
+	AvatarObjectKey  string    `json:"-"`
 	Gender           string    `json:"gender"`
 	Birthday         string    `json:"birthday"`
 	ExpectedBirthday *string   `json:"expected_birthday"`
@@ -787,9 +789,10 @@ type MemberPrincipal struct {
 }
 
 type AdminPrincipal struct {
-	AdminID      string
-	Email        string
-	Name         string
-	Role         string
-	TokenVersion int64
+	AdminID            string
+	Email              string
+	Name               string
+	Role               string
+	TokenVersion       int64
+	TwoFASetupRequired bool
 }

@@ -210,10 +210,50 @@ func (r *AdminInfraRepo) UpdateDBTestStatus(ctx context.Context, ok bool, latenc
 	`, st, latencyMs)
 }
 
-func (r *AdminInfraRepo) CheckBackupExists(ctx context.Context, backupID string) (bool, error) {
-	var exists bool
-	err := r.pg.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM db_backups WHERE id = $1)`, backupID).Scan(&exists)
-	return exists, err
+func (r *AdminInfraRepo) GetBackupInfo(ctx context.Context, backupID string) (status, objectKey string, sizeBytes int64, err error) {
+	err = r.pg.Pool.QueryRow(ctx, `
+		SELECT status, object_key, size_bytes
+		FROM db_backups
+		WHERE id = $1
+	`, backupID).Scan(&status, &objectKey, &sizeBytes)
+	if IsNoRows(err) {
+		return "", "", 0, domain.ErrNotFound("备份记录不存在")
+	}
+	return status, objectKey, sizeBytes, err
+}
+
+func (r *AdminInfraRepo) RecordDBBackup(ctx context.Context, backupType, bucket, objectKey string, sizeBytes int64, durationMs int, status string, startedAt, completedAt time.Time) (string, error) {
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var id string
+	err = tx.QueryRow(ctx, `
+		INSERT INTO db_backups (backup_type, object_key, size_bytes, duration_ms, status, started_at, completed_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING id
+	`, backupType, objectKey, sizeBytes, durationMs, status, startedAt, completedAt).Scan(&id)
+	if err != nil {
+		return "", err
+	}
+
+	if status == "success" && bucket != "" && objectKey != "" && sizeBytes > 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO storage_objects (
+				family_id, object_key, bucket, purpose, content_type, size_bytes,
+				ref_entity_type, ref_entity_id, status
+			) VALUES (NULL, $1, $2, 'db_backup', 'application/octet-stream', $3, 'db_backup', $4, 'active')
+		`, objectKey, bucket, sizeBytes, id); err != nil {
+			return "", err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func (r *AdminInfraRepo) GetStorageConfigAndMetrics(ctx context.Context, secretConfigured bool, now time.Time) (domain.StorageConfigView, domain.StorageMetricsView, error) {
@@ -405,12 +445,11 @@ func (r *AdminInfraRepo) GetMessagingData(ctx context.Context, smtpSecretPresent
 		}
 		rows.Close()
 	}
-	if smtpSecretPresent {
+	if smtpSecretPresent && strings.TrimSpace(res.SMTP.Host) != "" {
 		res.SMTP.Configured = true
 	}
-	if smsSecretPresent {
-		res.SMS.Configured = true
-	}
+	res.SMS.Configured = false
+	_ = smsSecretPresent
 
 	_ = r.pg.Pool.QueryRow(ctx, `
 		SELECT
@@ -443,6 +482,34 @@ func (r *AdminInfraRepo) GetMessagingData(ctx context.Context, smtpSecretPresent
 		res.RecentLogs = append(res.RecentLogs, l)
 	}
 	return res, lRows.Err()
+}
+
+type SMTPRuntimeConfig struct {
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Encryption  string `json:"encryption"`
+	SenderEmail string `json:"sender_email"`
+	SenderName  string `json:"sender_name"`
+	Username    string `json:"username"`
+}
+
+func (r *AdminInfraRepo) GetSMTPRuntimeConfig(ctx context.Context) (SMTPRuntimeConfig, error) {
+	cfg := SMTPRuntimeConfig{
+		Host:        "smtp.dearbaby.app",
+		Port:        465,
+		Encryption:  "ssl_tls",
+		SenderEmail: "no-reply@dearbaby.app",
+		SenderName:  "亲亲宝贝",
+		Username:    "smtp-prod",
+	}
+	var raw []byte
+	err := r.pg.Pool.QueryRow(ctx, `SELECT value FROM platform_settings WHERE key = $1`, domain.SettingMessagingSMTP).Scan(&raw)
+	if err == nil {
+		_ = json.Unmarshal(raw, &cfg)
+	} else if !IsNoRows(err) {
+		return cfg, err
+	}
+	return cfg, nil
 }
 
 func (r *AdminInfraRepo) InsertMessagingLog(ctx context.Context, channel, recipientMasked, templateCode, status string, latencyMs *int, errSummary *string) error {
@@ -624,14 +691,6 @@ func (r *AdminInfraRepo) CompleteOpsRequest(ctx context.Context, requestID, resu
 		WHERE id = $1
 	`, requestID, nextReason); err != nil {
 		return domain.OpsRequest{}, err
-	}
-
-	// If manual backup completed, record a backup entry so database view reflects it cleanly
-	if reqType == domain.OpsTypeManualBackup {
-		_, _ = tx.Exec(ctx, `
-			INSERT INTO db_backups (backup_type, object_key, size_bytes, duration_ms, status, started_at, completed_at)
-			VALUES ('manual', $1, 4194304, 850, 'success', clock_timestamp() - interval '1 second', clock_timestamp())
-		`, fmt.Sprintf("backups/manual-%s.dump.zst", requestID[:8]))
 	}
 
 	if err := tx.Commit(ctx); err != nil {

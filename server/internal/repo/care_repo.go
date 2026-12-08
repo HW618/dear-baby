@@ -165,6 +165,9 @@ func (r *CareRepo) CreateCareRecord(ctx context.Context, p CreateCareParams) (do
 		string(payloadBytes), p.DetailSchemaVersion, p.Note, tags,
 		p.IsBackfill, p.Source)
 	if err != nil {
+		if IsCheckViolation(err) {
+			return rec, domain.ErrValidation("护理记录时间或状态不符合约束")
+		}
 		return rec, err
 	}
 	_, _ = r.pg.Pool.Exec(ctx, `UPDATE families SET last_active_at = clock_timestamp() WHERE id = $1`, p.FamilyID)
@@ -191,13 +194,14 @@ func (r *CareRepo) UpdateCareRecord(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var curVer int64
+	var curStatus string
 	var isDeleted bool
 	err = tx.QueryRow(ctx, `
-		SELECT version, is_deleted
+		SELECT version, status, is_deleted
 		FROM care_records
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
 		FOR UPDATE
-	`, recordID, familyID, babyID).Scan(&curVer, &isDeleted)
+	`, recordID, familyID, babyID).Scan(&curVer, &curStatus, &isDeleted)
 	if IsNoRows(err) || isDeleted {
 		return rec, domain.ErrNotFound("护理记录不存在或已删除")
 	}
@@ -206,6 +210,9 @@ func (r *CareRepo) UpdateCareRecord(
 	}
 	if expectedVersion != nil && curVer != *expectedVersion {
 		return rec, domain.ErrPrecondition("记录已被家庭成员修改，请刷新后重试")
+	}
+	if curStatus == domain.CareStatusInProgress && endTime != nil {
+		return rec, domain.ErrConflict(domain.ErrCodeConflict, "进行中的睡眠记录不能直接设置 end_time，请调用 /sleep/stop 结束计时")
 	}
 
 	payloadBytes, err := json.Marshal(detailPayload)
@@ -229,6 +236,9 @@ func (r *CareRepo) UpdateCareRecord(
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
 	`, recordID, familyID, babyID, subType, startTime, endTime, string(payloadBytes), schemaVer, note, tags, editorID)
 	if err != nil {
+		if IsCheckViolation(err) {
+			return rec, domain.ErrValidation("护理记录时间或状态不符合约束")
+		}
 		return rec, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -741,6 +751,9 @@ func (r *CareRepo) StopSleep(ctx context.Context, familyID, babyID, memberID, re
 		    note = $7
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
 	`, recordID, familyID, babyID, endTime, memberID, string(payloadBytes), finalNote); err != nil {
+		if IsCheckViolation(err) {
+			return false, nil, domain.ErrValidation("睡眠结束时间不符合约束")
+		}
 		return false, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

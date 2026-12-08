@@ -45,12 +45,13 @@ type memberClaims struct {
 }
 
 type adminClaims struct {
-	Typ          string `json:"typ"`
-	AdminID      string `json:"aid"`
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	Role         string `json:"role"`
-	TokenVersion int64  `json:"ver"`
+	Typ                string `json:"typ"`
+	AdminID            string `json:"aid"`
+	Email              string `json:"email"`
+	Name               string `json:"name"`
+	Role               string `json:"role"`
+	TokenVersion       int64  `json:"ver"`
+	TwoFASetupRequired bool   `json:"twofa_req,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -101,12 +102,13 @@ func (j *JWTService) ParseMemberAccess(tokenStr string) (domain.MemberPrincipal,
 
 func (j *JWTService) SignAdminAccess(p domain.AdminPrincipal, now time.Time) (string, error) {
 	claims := adminClaims{
-		Typ:          "admin_access",
-		AdminID:      p.AdminID,
-		Email:        p.Email,
-		Name:         p.Name,
-		Role:         p.Role,
-		TokenVersion: p.TokenVersion,
+		Typ:                "admin_access",
+		AdminID:            p.AdminID,
+		Email:              p.Email,
+		Name:               p.Name,
+		Role:               p.Role,
+		TokenVersion:       p.TokenVersion,
+		TwoFASetupRequired: p.TwoFASetupRequired,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   p.AdminID,
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -134,10 +136,11 @@ func (j *JWTService) ParseAdminAccess(tokenStr string) (domain.AdminPrincipal, e
 		return p, domain.ErrUnauthorized("管理员凭证无效")
 	}
 	return domain.AdminPrincipal{
-		AdminID:      c.AdminID,
-		Email:        c.Email,
-		Name:         c.Name,
-		Role:         c.Role,
-		TokenVersion: c.TokenVersion,
+		AdminID:            c.AdminID,
+		Email:              c.Email,
+		Name:               c.Name,
+		Role:               c.Role,
+		TokenVersion:       c.TokenVersion,
+		TwoFASetupRequired: c.TwoFASetupRequired,
 	}, nil
 }

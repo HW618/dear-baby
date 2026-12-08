@@ -53,15 +53,21 @@ func CalcBabyAge(birthday time.Time, now time.Time) (int, string) {
 	}
 
 	months := (today.Year()-bLocal.Year())*12 + int(today.Month()-bLocal.Month())
-	days := today.Day() - bLocal.Day()
-	if days < 0 {
+	anniv := clampedMonthAnniversary(bLocal, months)
+	if today.Before(anniv) {
 		months--
-		prevMonth := today.AddDate(0, -1, 0)
-		daysInPrev := daysInMonth(prevMonth.Year(), prevMonth.Month())
-		days += daysInPrev
+		anniv = clampedMonthAnniversary(bLocal, months)
 	}
 	if months < 0 {
 		months = 0
+		anniv = bLocal
+	}
+
+	todayUTC := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	annivUTC := time.Date(anniv.Year(), anniv.Month(), anniv.Day(), 0, 0, 0, 0, time.UTC)
+	days := int(todayUTC.Sub(annivUTC) / (24 * time.Hour))
+	if days < 0 {
+		days = 0
 	}
 
 	if months == 0 {
@@ -82,6 +88,20 @@ func CalcBabyAge(birthday time.Time, now time.Time) (int, string) {
 		return months, fmt.Sprintf("%d个月", months)
 	}
 	return months, fmt.Sprintf("%d个月%d天", months, days)
+}
+
+func clampedMonthAnniversary(bLocal time.Time, addMonths int) time.Time {
+	if addMonths <= 0 {
+		return bLocal
+	}
+	totalMonths := bLocal.Year()*12 + int(bLocal.Month()-1) + addMonths
+	y := totalMonths / 12
+	m := time.Month(totalMonths%12 + 1)
+	d := bLocal.Day()
+	if maxD := daysInMonth(y, m); d > maxD {
+		d = maxD
+	}
+	return time.Date(y, m, d, 0, 0, 0, 0, bLocal.Location())
 }
 
 func daysInMonth(year int, month time.Month) int {

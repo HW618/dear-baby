@@ -128,11 +128,12 @@ func (s *AdminAuthService) Refresh(ctx context.Context, refreshToken, userAgent,
 	}
 	_ = s.redis.SetAdminTokenVersion(ctx, rec.Item.ID, rec.TokenVersion, s.cfg.JWTAccessTTL)
 	access, err := s.jwt.SignAdminAccess(domain.AdminPrincipal{
-		AdminID:      rec.Item.ID,
-		Email:        rec.Item.Email,
-		Name:         rec.Item.Name,
-		Role:         rec.Item.Role,
-		TokenVersion: rec.TokenVersion,
+		AdminID:            rec.Item.ID,
+		Email:              rec.Item.Email,
+		Name:               rec.Item.Name,
+		Role:               rec.Item.Role,
+		TokenVersion:       rec.TokenVersion,
+		TwoFASetupRequired: rec.ForceTwoFASetup && !rec.Item.TwoFAEnabled,
 	}, now)
 	if err != nil {
 		return domain.AuthTokens{}, err
@@ -268,6 +269,9 @@ func (s *AdminAuthService) Disable2FA(ctx context.Context, p domain.AdminPrincip
 	rec, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
 	if err != nil {
 		return err
+	}
+	if rec.ForceTwoFASetup {
+		return domain.ErrForbidden("当前账号已被策略强制开启两步验证，无法关闭")
 	}
 	if !domain.VerifyPassword(rec.PasswordHash, adminPassword) {
 		return domain.ErrUnauthorized("管理员密码不正确")
@@ -448,33 +452,36 @@ func (s *AdminAuthService) UpdateAdminStatus(ctx context.Context, p domain.Admin
 	return item, nil
 }
 
-func (s *AdminAuthService) VerifyAdminTokenActive(ctx context.Context, p domain.AdminPrincipal) error {
-	cachedVer, ok, err := s.redis.GetAdminTokenVersion(ctx, p.AdminID)
-	if err == nil && ok {
-		if cachedVer != p.TokenVersion {
-			return domain.ErrUnauthorized("管理员登录状态已失效")
+func (s *AdminAuthService) VerifyAdminTokenActive(ctx context.Context, p domain.AdminPrincipal) (bool, error) {
+	if !p.TwoFASetupRequired {
+		cachedVer, ok, err := s.redis.GetAdminTokenVersion(ctx, p.AdminID)
+		if err == nil && ok {
+			if cachedVer != p.TokenVersion {
+				return false, domain.ErrUnauthorized("管理员登录状态已失效")
+			}
+			return false, nil
 		}
-		return nil
 	}
-	dbVer, status, _, err := s.adminAuthRepo.GetAdminRuntimeStatus(ctx, p.AdminID)
+	dbVer, status, _, twoFAEnabled, forceTwoFA, err := s.adminAuthRepo.GetAdminRuntimeStatus(ctx, p.AdminID)
 	if err != nil || status != domain.AdminStatusActive {
-		return domain.ErrUnauthorized("管理员凭证无效或已停用")
+		return false, domain.ErrUnauthorized("管理员凭证无效或已停用")
 	}
 	_ = s.redis.SetAdminTokenVersion(ctx, p.AdminID, dbVer, s.cfg.JWTAccessTTL)
 	if dbVer != p.TokenVersion {
-		return domain.ErrUnauthorized("管理员登录状态已失效")
+		return false, domain.ErrUnauthorized("管理员登录状态已失效")
 	}
-	return nil
+	return forceTwoFA && !twoFAEnabled, nil
 }
 
 func (s *AdminAuthService) buildAdminAuthResponse(ctx context.Context, rec repo.AdminRecord, refreshRaw string, now time.Time) (domain.AdminAuthResponse, error) {
 	_ = s.redis.SetAdminTokenVersion(ctx, rec.Item.ID, rec.TokenVersion, s.cfg.JWTAccessTTL)
 	access, err := s.jwt.SignAdminAccess(domain.AdminPrincipal{
-		AdminID:      rec.Item.ID,
-		Email:        rec.Item.Email,
-		Name:         rec.Item.Name,
-		Role:         rec.Item.Role,
-		TokenVersion: rec.TokenVersion,
+		AdminID:            rec.Item.ID,
+		Email:              rec.Item.Email,
+		Name:               rec.Item.Name,
+		Role:               rec.Item.Role,
+		TokenVersion:       rec.TokenVersion,
+		TwoFASetupRequired: rec.ForceTwoFASetup && !rec.Item.TwoFAEnabled,
 	}, now)
 	if err != nil {
 		return domain.AdminAuthResponse{}, err

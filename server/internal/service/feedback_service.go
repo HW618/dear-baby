@@ -29,16 +29,21 @@ func (s *FeedbackService) RequestScreenshotUploadURL(ctx context.Context, p doma
 	if !domain.IsAllowedImageMIME(contentType) {
 		return "", "", "", 0, domain.ErrValidation("仅支持 JPG / PNG / WebP 图片")
 	}
-	if sizeBytes < 1 || sizeBytes > domain.MaxUploadBytes {
-		return "", "", "", 0, domain.ErrValidation("截图大小须在 1B–5MB 之间")
+	maxMB, ttlMin := s.feedbackRepo.GetStorageLimits(ctx)
+	maxBytes := int64(maxMB) * 1024 * 1024
+	if sizeBytes < 1 || sizeBytes > maxBytes {
+		return "", "", "", 0, domain.ErrValidation(fmt.Sprintf("截图大小须在 1B–%dMB 之间", maxMB))
 	}
 	ext := mimeExt(contentType)
 	objectKey = fmt.Sprintf("families/%s/feedback/shot-%s.%s", p.FamilyID, uuid.NewString(), ext)
-	ttl := time.Duration(s.storage.SignedTTLSeconds()) * time.Second
+	ttl := time.Duration(ttlMin) * time.Minute
+	if ttl <= 0 {
+		ttl = time.Duration(s.storage.SignedTTLSeconds()) * time.Second
+	}
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
-	uploadURL, err = s.storage.PresignPutObject(ctx, objectKey, ttl)
+	uploadURL, err = s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return "", "", "", 0, err
 	}
@@ -61,6 +66,22 @@ func (s *FeedbackService) CreateFeedback(ctx context.Context, p domain.MemberPri
 	}
 	if len(screenshotObjectIDs) > 4 {
 		return domain.FeedbackTicket{}, domain.ErrValidation("最多上传 4 张反馈截图")
+	}
+	if len(screenshotObjectIDs) > 0 {
+		maxMB, _ := s.feedbackRepo.GetStorageLimits(ctx)
+		maxBytes := int64(maxMB) * 1024 * 1024
+		for _, objID := range screenshotObjectIDs {
+			meta, err := s.feedbackRepo.GetStorageObjectByID(ctx, objID)
+			if err != nil {
+				return domain.FeedbackTicket{}, err
+			}
+			if meta.FamilyID != p.FamilyID || meta.Purpose != domain.StoragePurposeFeedbackScreenshot || meta.Status != domain.StorageStatusActive {
+				return domain.FeedbackTicket{}, domain.ErrForbidden("无权绑定该截图对象")
+			}
+			if _, _, err := verifyUploadedImageObject(ctx, s.storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes); err != nil {
+				return domain.FeedbackTicket{}, err
+			}
+		}
 	}
 	if contactName != nil {
 		trimmed := strings.TrimSpace(*contactName)

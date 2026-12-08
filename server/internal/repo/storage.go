@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -159,17 +161,33 @@ func (s *Storage) TestReadWrite(ctx context.Context) (int, error) {
 	return int(time.Since(start).Milliseconds()), nil
 }
 
-// PresignPutObject generates a presigned PUT URL using the public endpoint signer.
-func (s *Storage) PresignPutObject(ctx context.Context, objectKey string, ttl time.Duration) (string, error) {
+// PresignPutObject generates a presigned PUT URL bound to exact Content-Type and Content-Length.
+func (s *Storage) PresignPutObject(ctx context.Context, objectKey, contentType string, sizeBytes int64, ttl time.Duration) (string, error) {
 	cfg, _, signer := s.snapshot()
 	if ttl <= 0 {
 		ttl = cfg.SignedURLTTL
 	}
-	u, err := signer.PresignedPutObject(ctx, cfg.Bucket, objectKey, ttl)
+	hdr := make(http.Header)
+	if strings.TrimSpace(contentType) != "" {
+		hdr.Set("Content-Type", strings.TrimSpace(contentType))
+	}
+	if sizeBytes > 0 {
+		hdr.Set("Content-Length", strconv.FormatInt(sizeBytes, 10))
+	}
+	u, err := signer.PresignHeader(ctx, http.MethodPut, cfg.Bucket, objectKey, ttl, nil, hdr)
 	if err != nil {
 		return "", err
 	}
 	return u.String(), nil
+}
+
+// StatObject fetches metadata (size, content-type) for an uploaded object in S3/MinIO.
+func (s *Storage) StatObject(ctx context.Context, bucket, objectKey string) (minio.ObjectInfo, error) {
+	cfg, client, _ := s.snapshot()
+	if bucket == "" {
+		bucket = cfg.Bucket
+	}
+	return client.StatObject(ctx, bucket, objectKey, minio.StatObjectOptions{})
 }
 
 // PresignGetObject generates a presigned GET URL using the public endpoint signer.
@@ -195,4 +213,16 @@ func (s *Storage) RemoveObject(ctx context.Context, bucket, objectKey string) er
 		bucket = cfg.Bucket
 	}
 	return client.RemoveObject(ctx, bucket, objectKey, minio.RemoveObjectOptions{})
+}
+
+// PutObjectBytes uploads raw bytes to the configured bucket.
+func (s *Storage) PutObjectBytes(ctx context.Context, objectKey, contentType string, data []byte) (string, error) {
+	cfg, client, _ := s.snapshot()
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	_, err := client.PutObject(ctx, cfg.Bucket, objectKey, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
+		ContentType: contentType,
+	})
+	return cfg.Bucket, err
 }

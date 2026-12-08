@@ -740,12 +740,14 @@ func (r *AuthRepo) GetMemberRuntimeStatus(ctx context.Context, familyID, memberI
 // ListBabiesByFamily fetches all babies in a family.
 func (r *AuthRepo) ListBabiesByFamily(ctx context.Context, familyID string, now time.Time) ([]domain.BabyProfile, error) {
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT id, family_id, nickname, full_name, avatar_url, gender, birthday,
-		       expected_birthday, blood_type, allergies, birth_weight_kg, birth_length_cm,
-		       feeding_mode, note, version, updated_at
-		FROM babies
-		WHERE family_id = $1
-		ORDER BY created_at ASC
+		SELECT b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
+		       b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
+		       b.feeding_mode, b.note, b.version, b.updated_at,
+		       COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+		FROM babies b
+		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
+		WHERE b.family_id = $1
+		ORDER BY b.created_at ASC
 	`, familyID)
 	if err != nil {
 		return nil, err

@@ -35,7 +35,14 @@ func isFamilyAdminRole(role string) bool {
 }
 
 func (s *FamilyService) GetFamily(ctx context.Context, p domain.MemberPrincipal) (domain.FamilyDetail, error) {
-	return s.familyRepo.GetFamilyDetail(ctx, p.FamilyID, p.MemberID, time.Now().UTC())
+	detail, err := s.familyRepo.GetFamilyDetail(ctx, p.FamilyID, p.MemberID, time.Now().UTC())
+	if err != nil {
+		return detail, err
+	}
+	for i := range detail.Babies {
+		resolveBabyAvatarURL(ctx, s.storage, &detail.Babies[i])
+	}
+	return detail, nil
 }
 
 func (s *FamilyService) UpdateFamily(ctx context.Context, p domain.MemberPrincipal, name *string, allowMutualEdit *bool) (domain.FamilySummary, error) {
@@ -209,6 +216,16 @@ func (s *FamilyService) IssueMemberInviteToken(ctx context.Context, p domain.Mem
 	if !isFamilyAdminRole(p.Role) {
 		return domain.MemberInviteResult{}, domain.ErrForbidden("仅家庭管理员可生成成员邀请链接")
 	}
+	target, err := s.familyRepo.GetMember(ctx, p.FamilyID, targetID, time.Now().UTC())
+	if err != nil {
+		return domain.MemberInviteResult{}, err
+	}
+	if target.Role == domain.MemberRoleSuperAdmin && p.Role != domain.MemberRoleSuperAdmin {
+		return domain.MemberInviteResult{}, domain.ErrForbidden("普通管理员不可为超级管理员签发邀请链接")
+	}
+	if !target.IsActive {
+		return domain.MemberInviteResult{}, domain.ErrForbidden("已停用成员无法生成邀请链接")
+	}
 	rawToken, err := domain.RandomURLToken(24)
 	if err != nil {
 		return domain.MemberInviteResult{}, err
@@ -216,7 +233,7 @@ func (s *FamilyService) IssueMemberInviteToken(ctx context.Context, p domain.Mem
 	inviteCode := "INV-" + rawToken
 	expiresAt := time.Now().UTC().Add(72 * time.Hour)
 	if err := s.familyRepo.CreateMemberInviteToken(
-		ctx, p.FamilyID, targetID, p.MemberID,
+		ctx, p.FamilyID, targetID, p.MemberID, p.Role,
 		domain.SHA256Hex(inviteCode), domain.FormatTokenPreview(inviteCode), expiresAt,
 	); err != nil {
 		return domain.MemberInviteResult{}, err

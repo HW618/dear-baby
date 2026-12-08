@@ -16,6 +16,7 @@ type Config struct {
 	TimeZone               string
 	PublicBaseURL          string
 	CORSAllowedOrigins     []string
+	TrustedProxyCIDRs      []string
 	DatabaseURL            string
 	PostgresHost           string
 	PostgresPort           int
@@ -64,6 +65,7 @@ func LoadFromEnv() Config {
 		TimeZone:               getEnv("TZ", "Asia/Shanghai"),
 		PublicBaseURL:          strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
 		CORSAllowedOrigins:     splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "*")),
+		TrustedProxyCIDRs:      splitCSV(os.Getenv("TRUSTED_PROXY_CIDRS")),
 		DatabaseURL:            dbURL,
 		PostgresHost:           getEnv("POSTGRES_HOST", pgHost),
 		PostgresPort:           getInt("POSTGRES_PORT", pgPort),

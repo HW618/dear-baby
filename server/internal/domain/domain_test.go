@@ -120,11 +120,42 @@ func TestValidateAndNormalizeCarePayload(t *testing.T) {
 }
 
 func TestTimeCalcAndCSVSanitize(t *testing.T) {
-	now := time.Date(2026, 12, 8, 12, 0, 0, 0, LoadLocation(DefaultTimeZone))
+	loc := LoadLocation(DefaultTimeZone)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, loc)
 	bday := time.Date(2026, 8, 26, 0, 0, 0, 0, time.UTC)
 	months, label := CalcBabyAge(bday, now)
 	if months != 3 || label != "3个月12天" {
 		t.Fatalf("unexpected age: %d %q", months, label)
+	}
+
+	// End-of-month clamping regression tests (2026-01-31 birthday)
+	jan31 := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		now        time.Time
+		wantMonths int
+		wantLabel  string
+	}{
+		{time.Date(2026, 2, 28, 12, 0, 0, 0, loc), 1, "1个月"},
+		{time.Date(2026, 3, 1, 12, 0, 0, 0, loc), 1, "1个月1天"},
+		{time.Date(2026, 3, 30, 12, 0, 0, 0, loc), 1, "1个月30天"},
+		{time.Date(2026, 3, 31, 12, 0, 0, 0, loc), 2, "2个月"},
+		{time.Date(2026, 4, 30, 12, 0, 0, 0, loc), 3, "3个月"},
+		{time.Date(2026, 5, 1, 12, 0, 0, 0, loc), 3, "3个月1天"},
+	}
+	for _, tc := range cases {
+		m, lbl := CalcBabyAge(jan31, tc.now)
+		if m != tc.wantMonths || lbl != tc.wantLabel {
+			t.Fatalf("jan31 at %s: got (%d, %q), want (%d, %q)", tc.now.Format("2006-01-02"), m, lbl, tc.wantMonths, tc.wantLabel)
+		}
+	}
+
+	// Leap-day birthday (2024-02-29)
+	feb29 := time.Date(2024, 2, 29, 0, 0, 0, 0, time.UTC)
+	if m, lbl := CalcBabyAge(feb29, time.Date(2025, 2, 28, 12, 0, 0, 0, loc)); m != 12 || lbl != "1岁" {
+		t.Fatalf("leap day 1y: got (%d, %q)", m, lbl)
+	}
+	if m, lbl := CalcBabyAge(feb29, time.Date(2025, 3, 1, 12, 0, 0, 0, loc)); m != 12 || lbl != "1岁1天" {
+		t.Fatalf("leap day 1y1d: got (%d, %q)", m, lbl)
 	}
 
 	if SanitizeCSVCell("=cmd|'/C calc'!A0") != "'=cmd|'/C calc'!A0" {
