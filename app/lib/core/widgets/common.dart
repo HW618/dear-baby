@@ -528,98 +528,104 @@ class SheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final size = MediaQuery.sizeOf(context);
+    const sheetRadius = BorderRadius.vertical(top: Radius.circular(28));
     return Container(
       constraints: BoxConstraints(maxHeight: size.height * maxHeightFactor),
       decoration: BoxDecoration(
         color: palette.bg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: sheetRadius,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: .18),
-            blurRadius: 36,
-            offset: const Offset(0, -8),
+            color: Colors.black.withValues(alpha: .14),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
           ),
         ],
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Container(
-              width: 42,
-              height: 5,
-              decoration: BoxDecoration(
-                color: palette.lineStrong,
-                borderRadius: BorderRadius.circular(99),
+      child: ClipRRect(
+        borderRadius: sheetRadius,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Container(
+                width: 42,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: palette.lineStrong,
+                  borderRadius: BorderRadius.circular(99),
+                ),
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
-                          color: palette.ink,
-                        ),
-                      ),
-                      if (subtitle != null) ...[
-                        const SizedBox(height: 3),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          subtitle!,
+                          title,
                           style: TextStyle(
-                            fontSize: 12.5,
-                            color: palette.muted,
-                            height: 1.5,
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            color: palette.ink,
                           ),
                         ),
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            subtitle!,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: palette.muted,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                IconButton(
-                  onPressed: onClose ??
-                      () {
-                        if (ModalRoute.of(context)?.isCurrent == true) {
-                          Navigator.of(context).maybePop();
-                        }
-                      },
-                  style: IconButton.styleFrom(
-                    backgroundColor: palette.coralSoft,
-                    foregroundColor: palette.coralInk,
-                    minimumSize: const Size(44, 44),
+                  IconButton(
+                    onPressed: onClose ??
+                        () {
+                          if (ModalRoute.of(context)?.isCurrent == true) {
+                            Navigator.of(context).maybePop();
+                          }
+                        },
+                    style: IconButton.styleFrom(
+                      backgroundColor: palette.coralSoft,
+                      foregroundColor: palette.coralInk,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    icon: const Icon(Icons.close_rounded, size: 22),
                   ),
-                  icon: const Icon(Icons.close_rounded, size: 22),
-                ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              physics: scrollPhysics,
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              child: child,
-            ),
-          ),
-          if (footer != null)
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-              decoration: BoxDecoration(
-                color: palette.bg,
-                border: Border(top: BorderSide(color: palette.line)),
+                ],
               ),
-              child: SafeArea(top: false, child: footer!),
             ),
-        ],
+            Flexible(
+              child: RepaintBoundary(
+                child: SingleChildScrollView(
+                  physics: scrollPhysics,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: child,
+                ),
+              ),
+            ),
+            if (footer != null)
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                decoration: BoxDecoration(
+                  color: palette.bg,
+                  border: Border(top: BorderSide(color: palette.line)),
+                ),
+                child: SafeArea(top: false, child: footer!),
+              ),
+          ],
+        ),
       ),
     );
   }

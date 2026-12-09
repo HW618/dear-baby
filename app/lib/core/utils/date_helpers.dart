@@ -28,6 +28,31 @@ String formatMonthDay(DateTime value) => '${value.month}月${value.day}日';
 String dateKey(DateTime value) =>
     '${value.year}-${twoDigits(value.month)}-${twoDigits(value.day)}';
 
+/// Returns a server-accepted timezone string matching the device's local UTC
+/// offset on [reference] (defaulting to now).
+///
+/// Uses valid IANA names (`UTC` / `Asia/Shanghai` / `Etc/GMT±H`) for whole-hour
+/// offsets and `±HH:MM` for fractional-hour offsets so server day boundaries
+/// match the client's calendar day across timezones.
+String deviceTimeZoneParam([DateTime? reference]) {
+  final offset = (reference ?? DateTime.now()).timeZoneOffset;
+  final totalMinutes = offset.inMinutes;
+  if (totalMinutes == 0) return 'UTC';
+  if (totalMinutes % 60 == 0) {
+    final hours = totalMinutes ~/ 60;
+    if (hours == 8) return 'Asia/Shanghai';
+    if (hours >= -12 && hours <= 14) {
+      // POSIX Etc/GMT signs are inverted: UTC+9 is Etc/GMT-9, UTC-5 is Etc/GMT+5.
+      return hours > 0 ? 'Etc/GMT-$hours' : 'Etc/GMT+${-hours}';
+    }
+  }
+  final sign = totalMinutes >= 0 ? '+' : '-';
+  final absMinutes = totalMinutes.abs();
+  final hh = twoDigits(absMinutes ~/ 60);
+  final mm = twoDigits(absMinutes % 60);
+  return '$sign$hh:$mm';
+}
+
 String formatFullDate(DateTime value) =>
     '${value.year}年${value.month}月${value.day}日';
 

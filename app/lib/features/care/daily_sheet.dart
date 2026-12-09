@@ -550,7 +550,12 @@ class _DailySheetState extends State<DailySheet> {
   }
 
   Widget _tagSection(AppPalette palette) {
-    final allTags = [...defaultCareTags, ..._store.settings.customTags];
+    final allTags = <String>{
+      ...defaultCareTags,
+      ..._store.settings.customTags,
+      ...?widget.existing?.tags,
+      ..._tags,
+    }.toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

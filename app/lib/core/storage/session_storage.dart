@@ -9,6 +9,7 @@ const _authMetaKey = 'dear_baby_auth_meta_v1';
 const _syncCursorKey = 'dear_baby_sync_cursor_v1';
 const _growthSyncCursorKey = 'dear_baby_growth_sync_cursor_v1';
 const _offlineQueueKey = 'dear_baby_offline_queue_v1';
+const _offlineConflictsKey = 'dear_baby_offline_conflicts_v1';
 const _customTagIdsKey = 'dear_baby_custom_tag_ids_v1';
 const _hydratedDatesKey = 'dear_baby_hydrated_dates_v1';
 const _avatarCacheIndexKey = 'dear_baby_avatar_cache_v1';
@@ -82,6 +83,7 @@ class OfflineMutation {
     required this.payload,
     required this.createdAt,
     this.force = false,
+    this.rollbackSnapshot,
   });
 
   final String opId;
@@ -91,6 +93,7 @@ class OfflineMutation {
   final Map<String, dynamic> payload;
   final DateTime createdAt;
   final bool force;
+  final Map<String, dynamic>? rollbackSnapshot;
 
   Map<String, dynamic> toJson() => {
         'opId': opId,
@@ -100,6 +103,7 @@ class OfflineMutation {
         'payload': payload,
         'createdAt': createdAt.toIso8601String(),
         if (force) 'force': true,
+        if (rollbackSnapshot != null) 'rollbackSnapshot': rollbackSnapshot,
       };
 
   factory OfflineMutation.fromJson(Map<String, dynamic> json) {
@@ -117,8 +121,41 @@ class OfflineMutation {
       createdAt:
           DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
       force: (json['force'] as bool?) ?? false,
+      rollbackSnapshot:
+          (json['rollbackSnapshot'] as Map?)?.cast<String, dynamic>(),
     );
   }
+}
+
+class OfflineSyncConflict {
+  OfflineSyncConflict({
+    required this.mutation,
+    required this.creatorName,
+    this.minutesAgo,
+    required this.message,
+  });
+
+  final OfflineMutation mutation;
+  final String creatorName;
+  final int? minutesAgo;
+  final String message;
+
+  Map<String, dynamic> toJson() => {
+        'mutation': mutation.toJson(),
+        'creatorName': creatorName,
+        if (minutesAgo != null) 'minutesAgo': minutesAgo,
+        'message': message,
+      };
+
+  factory OfflineSyncConflict.fromJson(Map<String, dynamic> json) =>
+      OfflineSyncConflict(
+        mutation: OfflineMutation.fromJson(
+          (json['mutation'] as Map?)?.cast<String, dynamic>() ?? const {},
+        ),
+        creatorName: json['creatorName'] as String? ?? '家人',
+        minutesAgo: (json['minutesAgo'] as num?)?.toInt(),
+        message: json['message'] as String? ?? '',
+      );
 }
 
 /// Manages persisted auth session tokens, sync cursors, tag IDs, and offline
@@ -255,6 +292,30 @@ class SessionStorage {
     );
   }
 
+  List<OfflineSyncConflict> readOfflineConflicts() {
+    final raw = _prefs.getString(_offlineConflictsKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = (jsonDecode(raw) as List).whereType<Map>();
+      return list
+          .map((m) => OfflineSyncConflict.fromJson(m.cast<String, dynamic>()))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> writeOfflineConflicts(List<OfflineSyncConflict> conflicts) async {
+    if (conflicts.isEmpty) {
+      await _prefs.remove(_offlineConflictsKey);
+      return;
+    }
+    await _prefs.setString(
+      _offlineConflictsKey,
+      jsonEncode(conflicts.map((e) => e.toJson()).toList()),
+    );
+  }
+
   Set<String> readHydratedDates(String babyId) {
     if (babyId.isEmpty) return {};
     final raw = _prefs.getString(_hydratedDatesKey);
@@ -323,6 +384,7 @@ class SessionStorage {
     await _prefs.remove(_syncCursorKey);
     await _prefs.remove(_growthSyncCursorKey);
     await _prefs.remove(_offlineQueueKey);
+    await _prefs.remove(_offlineConflictsKey);
     await _prefs.remove(_customTagIdsKey);
     await _prefs.remove(_hydratedDatesKey);
     await _prefs.remove(_avatarCacheIndexKey);

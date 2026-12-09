@@ -352,7 +352,7 @@ class RecordDetailSheet extends StatelessWidget {
                     ),
                   ),
                   if (index != rows.length - 1)
-                    Divider(color: palette.line, height: 1),
+                    Container(height: 1, width: double.infinity, color: palette.line),
                 ],
               ],
             ),
@@ -509,7 +509,11 @@ class _DetailTagPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final allTags = [...defaultCareTags, ...store.settings.customTags];
+    final allTags = <String>{
+      ...defaultCareTags,
+      ...store.settings.customTags,
+      ...record.tags,
+    }.toList();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
@@ -836,7 +840,7 @@ class _SingleSummaryDrawer extends StatelessWidget {
                     ),
                   ),
                   if (i != rows.length - 1)
-                    Divider(color: palette.line, height: 1),
+                    Container(height: 1, width: double.infinity, color: palette.line),
                 ],
               ],
             ),

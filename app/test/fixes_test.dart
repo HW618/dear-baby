@@ -3,9 +3,11 @@ import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
+import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
 import 'package:dear_baby/features/care/daily_sheet.dart';
 import 'package:dear_baby/features/care/feeding_sheet.dart';
+import 'package:dear_baby/features/care/record_utils.dart';
 import 'package:dear_baby/features/home/home_page.dart';
 import 'package:dear_baby/features/vaccine/vaccine_page.dart';
 import 'package:flutter/material.dart';
@@ -214,6 +216,182 @@ void main() {
     final updated = store.vaccines.firstWhere((v) => v.id == 'v3');
     expect(updated.status, VaccineStatus.done);
     expect(updated.note, contains('轻微红肿无发热'));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    store.dispose();
+  });
+
+  testWidgets('FeedingSheet bottle tick labels match drag targets in ml and oz',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final store = AppStore();
+    await store.load();
+    await store.loginAs(memberName: '妈妈', role: '管理员');
+
+    await tester.pumpWidget(
+      StoreProvider(
+        store: store,
+        child: MaterialApp(
+          theme: buildAppTheme(AppPalette.light, brightness: Brightness.light),
+          home: const Scaffold(
+            body: FeedingSheet(initialMethod: FeedingMethod.formula),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final bottleGesture = find.byWidgetPredicate(
+      (w) => w is GestureDetector && w.onVerticalDragStart != null,
+    );
+    final bottleBox = tester.getRect(bottleGesture);
+
+    for (final entry in <(String, String)>[
+      ('240ml', '240'),
+      ('180ml', '180'),
+      ('120ml', '120'),
+      ('60ml', '60'),
+      ('0ml', '0'),
+    ]) {
+      final tickY = tester.getCenter(find.text(entry.$1).first).dy;
+      // Start drag near middle, then move directly to the tick's Y coordinate.
+      final start = Offset(bottleBox.center.dx, bottleBox.center.dy);
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      await gesture.moveBy(Offset(0, tickY - (start.dy - 24)));
+      await tester.pump();
+      expect(find.text(entry.$2), findsOneWidget);
+      // Floating drag pill inside the bottle should display the exact tick label.
+      expect(
+        find.descendant(of: bottleGesture, matching: find.text(entry.$1)),
+        findsOneWidget,
+      );
+      await gesture.up();
+      await tester.pump();
+    }
+
+    // Switch to oz and pump a fresh FeedingSheet in oz mode.
+    await store.setVolumeUnit(VolumeUnit.oz);
+    await tester.pumpWidget(
+      StoreProvider(
+        store: store,
+        child: MaterialApp(
+          theme: buildAppTheme(AppPalette.light, brightness: Brightness.light),
+          home: const Scaffold(
+            body: FeedingSheet(
+              key: ValueKey('oz'),
+              initialMethod: FeedingMethod.formula,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final ozBottleGesture = find.byWidgetPredicate(
+      (w) => w is GestureDetector && w.onVerticalDragStart != null,
+    );
+    final ozBottleBox = tester.getRect(ozBottleGesture);
+
+    for (final entry in <(String, String)>[
+      ('8oz', '8.0'),
+      ('6oz', '6.0'),
+      ('4oz', '4.0'),
+      ('2oz', '2.0'),
+      ('0oz', '0.0'),
+    ]) {
+      final tickY = tester.getCenter(find.text(entry.$1).first).dy;
+      final start = Offset(ozBottleBox.center.dx, ozBottleBox.center.dy);
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      await gesture.moveBy(Offset(0, tickY - (start.dy - 24)));
+      await tester.pump();
+      expect(find.text(entry.$2), findsOneWidget);
+      expect(
+        find.descendant(of: ozBottleGesture, matching: find.text(entry.$1)),
+        findsOneWidget,
+      );
+      await gesture.up();
+      await tester.pump();
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    store.dispose();
+  });
+
+  testWidgets('SheetFrame isolates scrollable content for RecordDetailSheet',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final theme = buildAppTheme(AppPalette.light, brightness: Brightness.light);
+    expect(theme.splashFactory, InkRipple.splashFactory);
+    expect(theme.bottomSheetTheme.modalElevation, 0);
+
+    SharedPreferences.setMockInitialValues({});
+    final store = AppStore();
+    await store.load();
+    await store.loginAs(memberName: '爸爸', role: '管理员');
+    final record = CareRecord(
+      id: 'diaper-detail-1',
+      type: CareType.diaper,
+      at: DateTime.now(),
+      recorder: '爸爸',
+      diaperKind: DiaperKind.poop,
+      stoolAmount: '中量',
+      stoolColor: '金黄',
+      stoolConsistency: const ['糊状/软便'],
+    );
+    await store.addRecord(record);
+
+    await tester.pumpWidget(
+      StoreProvider(
+        store: store,
+        child: MaterialApp(
+          theme: theme,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () => showRecordDetail(context, record),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('记录详情'), findsOneWidget);
+    expect(find.text('版本'), findsOneWidget);
+    final sheetFrame = find.byType(SheetFrame);
+    expect(sheetFrame, findsOneWidget);
+    expect(
+      find.descendant(of: sheetFrame, matching: find.byType(ClipRRect)),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(
+        of: sheetFrame,
+        matching: find.ancestor(
+          of: find.byType(SingleChildScrollView),
+          matching: find.byType(RepaintBoundary),
+        ),
+      ),
+      findsWidgets,
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();
