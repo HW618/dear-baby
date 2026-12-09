@@ -11,6 +11,7 @@ import 'package:dear_baby/core/data/api_repository.dart';
 import 'package:dear_baby/core/data/demo_data.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/storage/media_cache.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
@@ -23,11 +24,14 @@ class AppStore extends ChangeNotifier {
   AppStore({
     ApiRepository? api,
     bool enableRemote = false,
+    AvatarCacheManager? avatarCache,
   })  : _injectedApi = api,
-        _enableRemote = enableRemote || api != null;
+        _enableRemote = enableRemote || api != null,
+        _avatarCache = avatarCache ?? AvatarCacheManager();
 
   final ApiRepository? _injectedApi;
   final bool _enableRemote;
+  final AvatarCacheManager _avatarCache;
 
   ApiRepository? _api;
   SessionStorage? _session;
@@ -61,6 +65,7 @@ class AppStore extends ChangeNotifier {
     _prefs = await SharedPreferences.getInstance();
     if (_enableRemote) {
       _session = SessionStorage(_prefs!);
+      _avatarCache.attachSession(_session!);
       _api = _injectedApi ??
           ApiRepository.fromConfig(
             readTokens: () async => _session?.readTokens(),
@@ -95,6 +100,9 @@ class AppStore extends ChangeNotifier {
         if (baby.id.isEmpty) {
           baby = baby.copyWith(id: meta.babyId);
         }
+        _hydratedDates
+          ..clear()
+          ..addAll(_session?.readHydratedDates(baby.id) ?? const {});
       }
     }
 
@@ -143,10 +151,27 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> _handleSessionExpired() async {
+    await _clearAllLocalData();
+    notifyListeners();
+  }
+
+  Future<void> _clearAllLocalData() async {
     await _session?.clearSession();
+    await _avatarCache.clearAll();
+    _customTagIds = {};
+    _hydratedDates.clear();
+    selectedDate = dateOnly(DateTime.now());
     loggedIn = false;
     mustChangePassword = false;
-    await save();
+    if (_enableRemote) {
+      _apply(_emptyOrDemoSnapshot());
+      await _prefs?.remove(_storageKey);
+    } else {
+      _apply(buildDemoSnapshot());
+      settings = AppSettings();
+      loggedIn = false;
+      await _persist();
+    }
   }
 
   void _apply(AppSnapshot snapshot) {
@@ -439,19 +464,25 @@ class AppStore extends ChangeNotifier {
       } catch (_) {
         // Proceed with local cleanup even if token was already revoked.
       }
-      await _session?.clearSession();
-      records = [];
-      vaccines = [];
-      members = [];
-      _customTagIds = {};
-      _hydratedDates.clear();
     }
-    loggedIn = false;
-    mustChangePassword = false;
-    await save();
+    await _clearAllLocalData();
+    notifyListeners();
   }
 
   // ---------------------------------------------------------------- sync
+
+  String? get resolvedBabyAvatarPath =>
+      _avatarCache.resolveCachedPath(baby.id, baby.avatarPath) ??
+      baby.avatarPath;
+
+  Future<void> _syncBabyAvatar() async {
+    if (!isOnlineMode || baby.id.isEmpty) return;
+    final previous = _avatarCache.resolveCachedPath(baby.id, baby.avatarPath);
+    final next = await _avatarCache.syncAvatar(baby.id, baby.avatarPath);
+    if (next != previous) {
+      notifyListeners();
+    }
+  }
 
   Future<void> refreshFromServer() async {
     final api = _api;
@@ -480,6 +511,7 @@ class AppStore extends ChangeNotifier {
           vaccines = await api.listVaccines(baby.id);
         } catch (_) {}
         await _syncRecordsLoop(api, baby.id);
+        unawaited(_syncBabyAvatar());
       }
 
       await save();
@@ -648,13 +680,17 @@ class AppStore extends ChangeNotifier {
   Future<void> _hydrateDate(DateTime date) async {
     final api = _api;
     if (api == null || baby.id.isEmpty) return;
+    final key = dateKey(date);
     try {
       final items = await api.listCareRecordsForDate(baby.id, date);
       for (final item in items) {
         _upsertLocalRecord(item);
       }
+      await _session?.writeHydratedDates(baby.id, _hydratedDates);
       await save();
-    } catch (_) {}
+    } catch (_) {
+      _hydratedDates.remove(key);
+    }
   }
 
   void goToToday() {
@@ -1215,8 +1251,12 @@ class AppStore extends ChangeNotifier {
     final api = _api;
     if (api != null && baby.id.isNotEmpty && path == null) {
       baby = await api.clearBabyAvatar(baby.id);
+      await _avatarCache.clearBabyAvatar(baby.id);
       await save();
       return;
+    }
+    if (path == null) {
+      await _avatarCache.clearBabyAvatar(baby.id);
     }
     baby = baby.copyWith(avatarPath: path, clearAvatar: path == null);
     await save();
@@ -1233,6 +1273,7 @@ class AppStore extends ChangeNotifier {
       bytes: bytes,
       contentType: contentType,
     );
+    await _avatarCache.saveAvatarBytes(baby.id, baby.avatarPath, bytes);
     await save();
   }
 

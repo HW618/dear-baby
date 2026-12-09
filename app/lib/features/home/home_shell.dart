@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -19,7 +20,18 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     StoreProvider.of(context);
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        if (_index != 0) {
+          setState(() => _index = 0);
+        } else {
+          SystemNavigator.pop();
+        }
+      },
+      child: Scaffold(
       body: Column(
         children: [
           Expanded(
@@ -64,6 +76,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -76,7 +89,10 @@ class _HomeShellState extends State<HomeShell> {
     final active = _index == index;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _index = index),
+        onTap: () {
+          FocusManager.instance.primaryFocus?.unfocus();
+          setState(() => _index = index);
+        },
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),

@@ -319,6 +319,8 @@ class _FeedingSheetState extends State<FeedingSheet> {
       subtitle: editing
           ? '修改后会影响${_store.selectedDateIsToday ? '今日' : formatMonthDay(_store.selectedDate)}汇总'
           : (isPast ? '补录 ${formatMonthDay(_store.selectedDate)} 的喂养' : '记录一笔，家人都会看到'),
+      scrollPhysics:
+          _draggingBottle ? const NeverScrollableScrollPhysics() : null,
       footer: SizedBox(
         width: double.infinity,
         child: FilledButton(
@@ -461,7 +463,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
         ? ((double.tryParse(_amount.text) ?? 0) / 8.0).clamp(0.0, 1.0)
         : (_amountMl / 240).clamp(0.0, 1.0);
 
-    const bottleHeight = 224.0;
+    const bottleHeight = 200.0;
     const bodyTop = bottleHeight * 0.20;
     const bodyBottom = bottleHeight * 0.94;
     const bodySpan = bodyBottom - bodyTop;
@@ -479,7 +481,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             SizedBox(
-              width: 42,
+              width: 38,
               height: bottleHeight,
               child: Stack(
                 children: [
@@ -494,20 +496,25 @@ class _FeedingSheetState extends State<FeedingSheet> {
             ),
             const SizedBox(width: 4),
             SizedBox(
-              width: 98,
+              width: 118,
               child: Column(
                 children: [
                   GestureDetector(
-                    onPanStart: (details) {
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (details) =>
+                        _handleBottleDrag(details.localPosition, bottleHeight),
+                    onVerticalDragStart: (details) {
                       setState(() => _draggingBottle = true);
                       _handleBottleDrag(details.localPosition, bottleHeight);
                     },
-                    onPanUpdate: (details) =>
+                    onVerticalDragUpdate: (details) =>
                         _handleBottleDrag(details.localPosition, bottleHeight),
-                    onPanEnd: (_) => setState(() => _draggingBottle = false),
-                    onPanCancel: () => setState(() => _draggingBottle = false),
+                    onVerticalDragEnd: (_) =>
+                        setState(() => _draggingBottle = false),
+                    onVerticalDragCancel: () =>
+                        setState(() => _draggingBottle = false),
                     child: SizedBox(
-                      width: 98,
+                      width: 118,
                       height: bottleHeight,
                       child: Stack(
                         clipBehavior: Clip.none,
@@ -558,7 +565,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
                 ],
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 6),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -731,6 +738,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
       initialText: _amount.text,
       suffixText: unit == VolumeUnit.oz ? 'oz' : 'ml',
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      autofocus: true,
       confirmText: '确定',
     );
     final value = raw == null ? null : double.tryParse(raw);
@@ -1087,7 +1095,7 @@ class _BottlePainter extends CustomPainter {
     final centerX = size.width / 2;
     final bodyTop = size.height * 0.20;
     final bodyBottom = size.height * 0.94;
-    final bodyWidth = size.width * 0.46;
+    final bodyWidth = size.width * 0.78;
     final bodyRect = RRect.fromRectAndRadius(
       Rect.fromLTWH(
         centerX - bodyWidth / 2,
@@ -1095,29 +1103,29 @@ class _BottlePainter extends CustomPainter {
         bodyWidth,
         bodyBottom - bodyTop,
       ),
-      Radius.circular(bodyWidth * 0.34),
+      Radius.circular(bodyWidth * 0.26),
     );
 
     // Nipple.
     final nipple = RRect.fromRectAndRadius(
       Rect.fromLTWH(
-        centerX - bodyWidth * 0.22,
+        centerX - bodyWidth * 0.19,
         size.height * 0.06,
-        bodyWidth * 0.44,
+        bodyWidth * 0.38,
         size.height * 0.07,
       ),
-      Radius.circular(bodyWidth * 0.16),
+      Radius.circular(bodyWidth * 0.14),
     );
     canvas.drawRRect(nipple, Paint()..color = const Color(0xFFE8B08A));
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(
-          centerX - bodyWidth * 0.30,
+          centerX - bodyWidth * 0.28,
           size.height * 0.12,
-          bodyWidth * 0.60,
-          size.height * 0.07,
+          bodyWidth * 0.56,
+          size.height * 0.075,
         ),
-        Radius.circular(bodyWidth * 0.12),
+        Radius.circular(bodyWidth * 0.10),
       ),
       Paint()..color = palette.coral,
     );

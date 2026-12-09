@@ -1099,8 +1099,13 @@ html.elder .date-chip, html.elder .back-today { min-height: 44px; font-size: 13p
 .calendar-day { min-height: 42px; border-radius: 12px; font-family: var(--font-num); font-size: 12px; font-weight: 650; color: var(--ink); display: grid; place-items: center; }
 .calendar-day.muted { color: var(--muted-2); }
 .calendar-day.today { background: var(--coral); color: var(--on-coral); font-weight: 800; }
-.calendar-day.is-picked { box-shadow: inset 0 0 0 2px var(--coral); }
+.calendar-day.is-picked { box-shadow: inset 0 0 0 2px var(--coral); background: var(--coral-soft); color: var(--coral-ink); font-weight: 800; }
+.calendar-day.today.is-picked { background: var(--coral); color: var(--on-coral); box-shadow: inset 0 0 0 2px var(--bg), 0 0 0 2px var(--coral); }
 .calendar-note { margin-top: 10px; padding: 9px 10px; border-radius: 12px; background: var(--bg-deep); font-size: 10.5px; color: var(--muted-ink); line-height: 1.55; }
+.calendar-foot { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 8px; }
+.calendar-foot .btn { min-height: 44px; padding: 0 10px; width: 100%; justify-content: center; }
+.calendar-foot .calendar-today-btn { justify-self: center; }
+.calendar-foot .calendar-confirm-btn { min-width: 0; }
 .month-picker { display: flex; gap: 6px; align-items: center; }
 
 /* misc */
@@ -1152,11 +1157,20 @@ html.elder .mini-btn { min-height: 46px; }
 .calendar-dot { position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--coral); box-shadow: 0 0 0 2px var(--bg); }
 .calendar-dot[hidden] { display: none !important; }
 .home-tools { display: none; }
-.quickbar .back-today-float { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); z-index: 12; width: calc((100% - 20px) / 3); height: 54px; min-height: 54px; padding: 0 8px; border: 0; border-radius: 18px; background: var(--coral); color: #FFF9F2; font-size: 14.5px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 5px; box-shadow: 0 12px 26px rgba(233, 137, 91, .32); white-space: nowrap; }
-.quickbar .back-today-float .od-icon { --od-icon-size: 18px; }
-.quickbar .back-today-float:active { transform: translateX(-50%) scale(.98); }
-.quickbar .back-today-float[hidden] { display: none !important; }
-.home-scroll.has-back-today { padding-bottom: 64px; }
+.history-float-bar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 2px 0 4px; }
+.history-float-bar[hidden] { display: none !important; }
+.history-float-bar .back-today-float { position: static; transform: none; flex: 1; max-width: 170px; height: 50px; min-height: 50px; padding: 0 12px; border: 0; border-radius: 18px; background: var(--coral); color: #FFF9F2; font-size: 14px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; gap: 5px; box-shadow: 0 10px 22px rgba(233, 137, 91, .28); white-space: nowrap; }
+.history-float-bar .back-today-float .od-icon { --od-icon-size: 18px; }
+.history-float-bar .back-today-float:active { transform: scale(.98); }
+.history-float-bar .history-add-float { flex: 1; max-width: 170px; height: 50px; min-height: 50px; padding: 0 12px; border: 1px solid rgba(233, 137, 91, .45); border-radius: 18px; background: var(--card); color: var(--coral-ink); font-size: 14px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; gap: 5px; box-shadow: var(--shadow-soft); white-space: nowrap; }
+.history-float-bar .history-add-float.is-open { background: var(--coral-soft); border-color: rgba(233, 137, 91, .55); }
+.history-float-bar .history-add-float[hidden] { display: none !important; }
+.history-float-bar .history-add-float .od-icon { --od-icon-size: 17px; }
+.history-float-bar .history-add-float:active { transform: scale(.98); }
+.home-bottom.is-history-open .history-float-bar { padding-bottom: 10px; }
+.home-bottom.is-history-collapsed .quickbar,
+.home-bottom.is-history-collapsed .composer { display: none !important; }
+.home-scroll.has-back-today { padding-bottom: 14px; }
 
 .summary-card { padding: 10px 12px 11px; }
 .stat { min-height: 92px; padding: 7px 3px 5px; gap: 2px; justify-content: center; }
@@ -1287,22 +1301,26 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
 
 
 /* ================= v1.2 bottle / sleep quick / vaccine detail / back today ================= */
-.bottle-panel.v11 { display: grid; grid-template-columns: 46px 88px minmax(0, 1fr); gap: 6px; align-items: flex-start; padding: 4px 2px 0; }
+.bottle-panel.v11 { display: grid; grid-template-columns: 44px 116px minmax(0, 1fr); gap: 8px; align-items: flex-start; padding: 4px 2px 0; }
 .bottle-panel.v11 .bottle-scale-col { position: relative; height: 190px; padding-top: 30px; }
 .bottle-panel.v11 .bottle-scale-track { position: relative; width: 100%; height: 152px; }
 .bottle-panel.v11 .scale-tick { display: none; }
-.bottle-panel.v11 .bottle-marks { display: block; top: 0; bottom: 0; left: 8px; right: auto; width: 14px; opacity: .62; }
+.bottle-panel.v11 .bottle-marks { display: block; top: 0; bottom: 0; left: 8px; right: auto; width: 16px; opacity: .62; }
 .bottle-panel.v11 .bottle-marks i { background: var(--ink); opacity: .75; }
-.bottle-panel.v11 .scale-label { position: absolute; right: 11px; transform: translateY(50%); font-family: var(--font-num); font-size: 9.5px; font-weight: 750; line-height: 1; color: var(--ink); white-space: nowrap; text-shadow: 0 0 2px var(--bg), 0 1px 0 var(--bg), 0 -1px 0 var(--bg), 1px 0 0 var(--bg), -1px 0 0 var(--bg); }
-.bottle-panel.v11 .bottle-stage { width: 88px; flex: none; padding: 0; align-items: center; gap: 4px; }
-.bottle-panel.v11 .bottle-shape { width: 88px; height: 190px; margin-left: 0; }
+.bottle-panel.v11 .scale-label { position: absolute; right: 9px; transform: translateY(50%); font-family: var(--font-num); font-size: 9.5px; font-weight: 750; line-height: 1; color: var(--ink); white-space: nowrap; text-shadow: 0 0 2px var(--bg), 0 1px 0 var(--bg), 0 -1px 0 var(--bg), 1px 0 0 var(--bg), -1px 0 0 var(--bg); }
+.bottle-panel.v11 .bottle-stage { width: 116px; flex: none; padding: 0; align-items: center; gap: 4px; }
+.bottle-panel.v11 .bottle-shape { width: 116px; height: 190px; margin-left: 0; touch-action: none; user-select: none; }
+.bottle-panel.v11 .bottle-cap { width: 52px; height: 18px; }
+.bottle-panel.v11 .bottle-neck { width: 42px; }
+.bottle-panel.v11 .bottle-body { width: 100px; border-radius: 22px 22px 26px 26px; }
+.bottle-panel.v11 .bottle-fill { border-radius: 0 0 24px 24px; }
 .bottle-panel.v11 .bottle-controls { flex: none; min-width: 0; padding-top: 4px; gap: 8px; }
-.bottle-panel.v11 .amount-stepper { display: grid; grid-template-columns: 38px minmax(0, 1fr) 38px; gap: 4px; align-items: center; }
-.bottle-panel.v11 .stepper-btn { width: 38px; height: 38px; border-radius: 12px; font-size: 20px; }
-.bottle-panel.v11 .amount-input { font-size: 28px; }
+.bottle-panel.v11 .amount-stepper { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 4px; align-items: center; }
+.bottle-panel.v11 .stepper-btn { width: 36px; height: 36px; border-radius: 12px; font-size: 20px; }
+.bottle-panel.v11 .amount-input { font-size: 26px; }
 .bottle-panel.v11 .amount-unit { font-size: 11px; }
 .bottle-panel.v11 .bottle-controls .hint { font-size: 8.5px; line-height: 1.45; }
-.bottle-panel.v11 .bottle-drag-hint { width: 88px; text-align: center; font-size: 8.5px; margin-top: 1px; }
+.bottle-panel.v11 .bottle-drag-hint { width: 116px; text-align: center; font-size: 8.5px; margin-top: 1px; }
 .bottle-panel.v11 .bottle-drag-bubble { left: 50%; transform: translate(-50%, 50%); }
 .bottle-panel.v11 .recent-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .bottle-panel.v11 .recent-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
@@ -1592,9 +1610,12 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       <div class="timeline" id="timeline"></div>
       <div class="timeline-end">向下滑动查看更早的记录</div>
     </div>
-    <div class="home-bottom">
+    <div class="home-bottom" id="homeBottom">
+      <div class="history-float-bar" id="historyFloatBar" hidden>
+        <button type="button" class="back-today back-today-float" id="backToday"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg><span>回到今天</span></button>
+        <button type="button" class="history-add-float" id="historyAddBtn" aria-expanded="false"><svg class="od-icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>添加记录</span></button>
+      </div>
       <div class="quickbar" id="quickbar">
-        <button type="button" class="back-today back-today-float" id="backToday" hidden><svg class="od-icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg><span>回到今天</span></button>
         <div class="quick-strip-hint" id="quickStripHint" hidden>左滑查看更多记录方式</div>
         <div class="quick-hint" id="quickHint" hidden>左滑还有「辅食」→</div>
         <div class="quick-panel" id="quickOptions" hidden>
@@ -2041,6 +2062,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     customTags: (() => { try { const v = JSON.parse(localStorage.getItem('dearbaby_custom_tags') || '[]'); return Array.isArray(v) ? v.slice(0, 20) : []; } catch (e) { return []; } })(),
     composerTag: '随手记',
     composerOpen: false,
+    historyRecorderOpen: false,
     quickBubble: null,
     quickKind: null,
     quickHintSeen: (() => { try { return localStorage.getItem('dearbaby_food_hint_seen') === '1'; } catch (e) { return false; } })(),
@@ -2165,9 +2187,20 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     ta.remove();
   }
 
+  function isInputEl(el) {
+    return !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  }
+
+  function blurActiveInput() {
+    if (isInputEl(document.activeElement)) {
+      try { document.activeElement.blur(); } catch (e) {}
+    }
+  }
+
   function openSheet(options) {
     const { title, subtitle = '', body = '', footer = '', onMount, onClose } = options;
     clearTimeout(sheetCloseTimer);
+    blurActiveInput();
     sheetTitleEl.textContent = title;
     sheetSubtitle.textContent = subtitle;
     sheetBody.innerHTML = body;
@@ -2207,14 +2240,15 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       sheetFoot.innerHTML = '';
       sheetFoot.hidden = true;
       if (typeof cb === 'function') cb();
-      if (lastFocused && document.contains(lastFocused)) {
+      if (lastFocused && document.contains(lastFocused) && !isInputEl(lastFocused)) {
         try { lastFocused.focus({ preventScroll: true }); } catch (e) {}
       }
     }, 240);
   }
 
   function openModal(options) {
-    const { title, body = '', footer = '', onMount, onClose, dismissable = true } = options;
+    const { title, body = '', footer = '', onMount, onClose, dismissable = true, autoFocusInput = false } = options;
+    blurActiveInput();
     modalTitle.textContent = title;
     modalBody.innerHTML = body;
     modalFoot.innerHTML = footer;
@@ -2228,8 +2262,10 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       modalScrim.classList.add('is-open');
       modalLayer.classList.add('is-open');
     });
-    const firstInput = modalBody.querySelector('input, textarea, select');
-    if (firstInput) setTimeout(() => { try { firstInput.focus({ preventScroll: true }); } catch (e) {} }, 120);
+    if (autoFocusInput) {
+      const firstInput = modalBody.querySelector('input, textarea, select');
+      if (firstInput) setTimeout(() => { try { firstInput.focus({ preventScroll: true }); } catch (e) {} }, 120);
+    }
     if (typeof onMount === 'function') onMount();
   }
 
@@ -2245,7 +2281,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       modalBody.innerHTML = '';
       modalFoot.innerHTML = '';
       if (typeof cb === 'function') cb();
-      if (modalLastFocus && document.contains(modalLastFocus)) {
+      if (modalLastFocus && document.contains(modalLastFocus) && !isInputEl(modalLastFocus)) {
         try { modalLastFocus.focus({ preventScroll: true }); } catch (e) {}
       }
     }, 220);
@@ -2623,8 +2659,6 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const text = [medicineText, raw].filter(Boolean).join(' · ');
     if (!text) {
       showToast('先写点什么再发送');
-      if (medicine && !raw) medicine.focus();
-      else if (input) input.focus();
       return;
     }
     const tag = state.composerTag || '随手记';
@@ -2633,6 +2667,11 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       addRecord(record);
       if (input) input.value = '';
       setComposerOpen(false);
+      blurActiveInput();
+      if (!isTodaySelected()) {
+        state.historyRecorderOpen = false;
+        renderDateUI();
+      }
       showToast(isTodaySelected() ? '已记到今天的日常状况' : '已补录到 ' + selectedDateLabel());
     };
     if (!isTodaySelected()) {
@@ -2670,15 +2709,37 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     if (menu) menu.hidden = true;
   }
 
+  function isViewerRole() {
+    const selfMember = state.members.find((m) => m.self);
+    return !!(selfMember && selfMember.role === '只读');
+  }
+
   function renderDateUI() {
+    const today = isTodaySelected();
+    const viewer = isViewerRole();
     const dot = $('#calendarDot');
-    if (dot) dot.hidden = isTodaySelected();
-    const back = $('#backToday');
-    if (back) back.hidden = isTodaySelected();
+    if (dot) dot.hidden = today;
+    const bar = $('#historyFloatBar');
+    if (bar) bar.hidden = today;
+    const bottom = $('#homeBottom');
+    const expanded = !today && !viewer && state.historyRecorderOpen;
+    if (bottom) {
+      bottom.classList.toggle('is-history-collapsed', !today && !expanded);
+      bottom.classList.toggle('is-history-open', expanded);
+    }
+    const addBtn = $('#historyAddBtn');
+    if (addBtn) {
+      addBtn.hidden = today || viewer;
+      addBtn.classList.toggle('is-open', expanded);
+      addBtn.setAttribute('aria-expanded', String(expanded));
+      addBtn.innerHTML = expanded
+        ? '<svg class="od-icon" aria-hidden="true"><use href="#i-close"></use></svg><span>收起记录</span>'
+        : '<svg class="od-icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>添加记录</span>';
+    }
     const homeScroll = document.querySelector('.home-scroll');
-    if (homeScroll) homeScroll.classList.toggle('has-back-today', !isTodaySelected());
+    if (homeScroll) homeScroll.classList.toggle('has-back-today', !today);
     const btn = $('#calendarBtn');
-    if (btn) btn.setAttribute('aria-label', isTodaySelected() ? '选择日期' : '选择日期，当前为 ' + selectedDateLabel());
+    if (btn) btn.setAttribute('aria-label', today ? '选择日期' : '选择日期，当前为 ' + selectedDateLabel());
   }
 
   function renderHome() {
@@ -2770,6 +2831,9 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   function selectDate(iso) {
     state.selectedDate = iso;
     state.calendarPicked = dateFromISO(iso).toDateString();
+    state.historyRecorderOpen = false;
+    setComposerOpen(false);
+    blurActiveInput();
     closeQuickBubble();
     renderHome();
     if (state.screen && state.screen.indexOf('status-') === 0) renderStatus(state.screen.slice(7));
@@ -3033,7 +3097,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
             const form = $('#detailTagForm');
             if (form) form.hidden = false;
             const input = $('#detailTagInput');
-            if (input) { input.value = ''; input.focus(); }
+            if (input) input.value = '';
             return;
           }
           const btn = e.target.closest('[data-detail-tag]');
@@ -3276,7 +3340,6 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
         const fail = () => {
           if (error) { error.hidden = false; error.innerHTML = icon('alert') + '<span>请输入有效时间</span>'; }
           showToast('请输入有效时间');
-          if (field) field.focus();
         };
         const save = () => {
           const parsed = parseHM(field ? field.value : '');
@@ -3463,12 +3526,19 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
         else setBottleAmount(Math.round(ratio * 240 / 10) * 10);
       };
       shape.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
         dragging = true;
         if (bubble) bubble.hidden = false;
         try { shape.setPointerCapture(e.pointerId); } catch (err) {}
         setFromEvent(e);
       });
-      shape.addEventListener('pointermove', (e) => { if (dragging) setFromEvent(e); });
+      shape.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setFromEvent(e);
+      });
       const endDrag = () => { dragging = false; if (bubble) bubble.hidden = true; };
       shape.addEventListener('pointerup', endDrag);
       shape.addEventListener('pointercancel', endDrag);
@@ -3943,7 +4013,6 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           form.hidden = false;
           if (input) {
             input.value = skinCustomValue || '';
-            input.focus();
           }
           const error = $('#skinCustomError');
           if (error) error.hidden = true;
@@ -3955,7 +4024,6 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           if (!raw) {
             if (error) { error.hidden = false; error.innerHTML = icon('alert') + '<span>请输入皮肤状况</span>'; }
             showToast('请输入皮肤状况');
-            if (input) input.focus();
             return;
           }
           skinCustomValue = raw;
@@ -5039,11 +5107,14 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
 
   // ===== month calendar =====
   function openMonthSheet() {
-    state.calendarCursor = new Date(dateFromISO(state.selectedDate).getFullYear(), dateFromISO(state.selectedDate).getMonth(), 1);
+    let pendingISO = state.selectedDate || todayISO();
+    const pendingDate = dateFromISO(pendingISO);
+    state.calendarCursor = new Date(pendingDate.getFullYear(), pendingDate.getMonth(), 1);
     openSheet({
       title: '选择日期',
       subtitle: '今天 ' + (nowDate().getMonth() + 1) + '月' + nowDate().getDate() + '日 · 周' + '日一二三四五六'[nowDate().getDay()],
       body: '<div id="calendarContent"></div>',
+      footer: '<div class="calendar-foot"><button type="button" class="btn btn-ghost" id="calCancelBtn">取消</button><button type="button" class="btn btn-soft calendar-today-btn" id="calTodayBtn">今天</button><button type="button" class="btn btn-primary calendar-confirm-btn" id="calConfirmBtn">查看</button></div>',
       onMount() {
         const content = $('#calendarContent');
         const draw = () => {
@@ -5053,33 +5124,48 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           const first = new Date(year, month, 1);
           const offset = (first.getDay() + 6) % 7;
           const today = nowDate();
+          const todayStr = todayISO();
           const days = [];
           for (let i = 0; i < 42; i++) {
             const d = new Date(year, month, 1 - offset + i);
             const inMonth = d.getMonth() === month;
             const iso = isoDate(d.getTime());
             const isToday = d.toDateString() === today.toDateString();
-            const picked = iso === state.selectedDate;
+            const picked = iso === pendingISO;
             const count = state.records.filter((r) => recordDateKey(r) === iso).length;
-            days.push('<button type="button" class="calendar-day ' + (inMonth ? '' : 'muted') + ' ' + (isToday ? 'today' : '') + ' ' + (picked && !isToday ? 'is-picked' : '') + '" data-cal-day="' + iso + '" aria-label="' + (d.getMonth() + 1) + '月' + d.getDate() + '日' + (count ? '，' + count + ' 条记录' : '') + '">' + d.getDate() + '</button>');
+            days.push('<button type="button" class="calendar-day ' + (inMonth ? '' : 'muted') + ' ' + (isToday ? 'today' : '') + ' ' + (picked ? 'is-picked' : '') + '" data-cal-day="' + iso + '" aria-pressed="' + String(picked) + '" aria-label="' + (d.getMonth() + 1) + '月' + d.getDate() + '日' + (count ? '，' + count + ' 条记录' : '') + '">' + d.getDate() + '</button>');
           }
-          const pickedCount = recordsForDate().length;
-          const todayCount = recordsForDate(todayISO()).length;
+          const pickedCount = recordsForDate(pendingISO).length;
+          const todayCount = recordsForDate(todayStr).length;
+          const pickedDateObj = dateFromISO(pendingISO);
+          const pickedLong = (pickedDateObj.getMonth() + 1) + '月' + pickedDateObj.getDate() + '日 · 周' + '日一二三四五六'[pickedDateObj.getDay()];
           content.innerHTML = '<div class="calendar-head"><button type="button" class="calendar-nav" data-cal-nav="-1" aria-label="上个月">' + icon('chevron-left') + '</button><strong>' + year + ' 年 ' + (month + 1) + ' 月</strong><button type="button" class="calendar-nav" data-cal-nav="1" aria-label="下个月">' + icon('chevron-right') + '</button></div>' +
             '<div class="calendar-week"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>' +
             '<div class="calendar-grid">' + days.join('') + '</div>' +
-            '<div class="calendar-note">' + (isTodaySelected() ? '今天有 ' + todayCount + ' 条记录。选一个日期可以查看那天的汇总和记录。' : '已选择 ' + selectedDateLong() + '，共 ' + pickedCount + ' 条记录。' + (pickedCount ? '' : '可以补录这一天的数据。')) + '</div>';
+            '<div class="calendar-note">' + (pendingISO === todayStr ? '今天有 ' + todayCount + ' 条记录。点击「查看」回到今天，或先选择其他日期。' : '已选中 ' + pickedLong + '，共 ' + pickedCount + ' 条记录。' + (pickedCount ? '点击「查看」切换。' : '点击「查看」后可补录这一天的数据。')) + '</div>';
         };
         content.addEventListener('click', (e) => {
           const nav = e.target.closest('[data-cal-nav]');
           if (nav) { state.calendarCursor = new Date(state.calendarCursor.getFullYear(), state.calendarCursor.getMonth() + Number(nav.dataset.calNav), 1); draw(); return; }
           const day = e.target.closest('[data-cal-day]');
           if (day) {
-            const iso = day.dataset.calDay;
-            selectDate(iso);
-            closeSheet();
-            showToast(iso === todayISO() ? '已回到今天' : '已切换到 ' + selectedDateLabel());
+            pendingISO = day.dataset.calDay;
+            const d = dateFromISO(pendingISO);
+            state.calendarCursor = new Date(d.getFullYear(), d.getMonth(), 1);
+            draw();
           }
+        });
+        $('#calTodayBtn').addEventListener('click', () => {
+          pendingISO = todayISO();
+          const t = nowDate();
+          state.calendarCursor = new Date(t.getFullYear(), t.getMonth(), 1);
+          draw();
+        });
+        $('#calCancelBtn').addEventListener('click', closeSheet);
+        $('#calConfirmBtn').addEventListener('click', () => {
+          selectDate(pendingISO);
+          closeSheet();
+          showToast(pendingISO === todayISO() ? '已回到今天' : '已切换到 ' + selectedDateLabel());
         });
         draw();
       }
@@ -5195,6 +5281,15 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     });
   }
   $('#backToday').addEventListener('click', () => { selectDate(todayISO()); showToast('已回到今天'); });
+  $('#historyAddBtn').addEventListener('click', () => {
+    if (isViewerRole()) { showToast('当前身份为只读，无法新增记录'); return; }
+    state.historyRecorderOpen = !state.historyRecorderOpen;
+    if (!state.historyRecorderOpen) {
+      setComposerOpen(false);
+      blurActiveInput();
+    }
+    renderDateUI();
+  });
   $('#bannerMain').addEventListener('click', () => {
     const reminder = state.reminders[state.reminderIndex] || state.reminders[0];
     if (reminder && reminder.kind === 'food') openDailyStatusPanel();
@@ -5290,7 +5385,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       const form = $('#composerCustomForm');
       if (form) form.hidden = false;
       const input = $('#composerCustomInput');
-      if (input) { input.value = ''; input.focus(); }
+      if (input) input.value = '';
       return;
     }
     const tag = e.target.closest('[data-composer-tag]');
@@ -5302,7 +5397,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const value = e.target.closest('[data-composer-value]');
     if (!value) return;
     const input = $('#noteInput');
-    if (input) { input.value = value.dataset.composerValue; input.focus(); }
+    if (input) input.value = value.dataset.composerValue;
   });
   const saveComposerTag = () => {
     const input = $('#composerCustomInput');
@@ -5492,7 +5587,6 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       if (input) {
         input.value = identity.dataset.identity;
         $$('.identity-chip').forEach((c) => c.classList.toggle('is-active', c === identity));
-        input.focus();
       }
       return;
     }

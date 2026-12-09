@@ -31,7 +31,11 @@ class FamilyPage extends StatelessWidget {
                   if (canPop) ...[
                     SquareIconButton(
                       icon: Icons.chevron_left_rounded,
-                      onTap: () => Navigator.of(context).pop(),
+                      onTap: () {
+                        if (Navigator.of(context).canPop()) {
+                          Navigator.of(context).pop();
+                        }
+                      },
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -275,72 +279,272 @@ class FamilyPage extends StatelessWidget {
   }
 
   Future<void> _showInvite(BuildContext context, AppStore store) async {
-    final token = 'QB-${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
     final palette = AppPalette.of(context);
-    await showAppSheet(
+    if (!store.isOnlineMode) {
+      final token =
+          'QB-${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
+      await showAppSheet<void>(
+        context,
+        Builder(
+          builder: (sheetContext) => SheetFrame(
+            title: '邀请家人一起记录',
+            subtitle: '链接与口令 72 小时内有效，仅可使用一次',
+            onClose: () => Navigator.of(sheetContext).maybePop(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: palette.coralSoft,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '一次性登录口令',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: palette.coralInk,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        token,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.2,
+                          color: palette.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '家庭 ID ${store.family.id} · ${store.currentMemberName} 邀请',
+                        style: TextStyle(fontSize: 11.5, color: palette.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(
+                        text:
+                            '亲亲宝贝邀请你一起记录：家庭 ID ${store.family.id}，口令 $token（72 小时内有效）',
+                      ));
+                      showToast(sheetContext, '邀请文本已复制，可粘贴到微信发送');
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    label: const Text('复制邀请文本'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '演示版不会真正发出邀请：可前往「成员与权限」新增成员，系统会生成初始密码。',
+                  style: TextStyle(
+                      fontSize: 11.5, color: palette.muted2, height: 1.5),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final invitable = store.members
+        .where((m) => !m.isSelf && m.status != 'disabled')
+        .toList();
+    String? selectedId = invitable.isNotEmpty ? invitable.first.id : null;
+    bool busy = false;
+    ({String inviteUrl, String inviteCode})? generated;
+    String? generatedForName;
+    String? error;
+
+    await showAppSheet<void>(
       context,
-      SheetFrame(
-        title: '邀请家人一起记录',
-        subtitle: '链接与口令 72 小时内有效，仅可使用一次',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: palette.coralSoft,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '一次性登录口令',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: palette.coralInk,
+      StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SheetFrame(
+          title: '邀请家人一起记录',
+          subtitle: '为家庭成员签发一次性登录链接与口令（72 小时内有效）',
+          onClose: () => Navigator.of(sheetContext).maybePop(),
+          child: invitable.isEmpty
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: palette.cardSoft,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Text(
+                        '当前还没有可邀请的其他成员。先到「成员与权限」新增家庭成员，系统会自动生成一次性邀请链接和初始密码。',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: palette.muted,
+                          height: 1.55,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    token,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.2,
-                      color: palette.ink,
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          if (context.mounted) {
+                            _push(context, const MembersPage());
+                          }
+                        },
+                        icon: const Icon(Icons.groups_rounded, size: 18),
+                        label: const Text('前往成员与权限'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '家庭 ID ${store.family.id} · ${store.currentMemberName} 邀请',
-                    style: TextStyle(fontSize: 11.5, color: palette.muted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(
-                    text:
-                        '亲亲宝贝邀请你一起记录：家庭 ID ${store.family.id}，口令 $token（72 小时内有效）',
-                  ));
-                  showToast(context, '邀请文本已复制，可粘贴到微信发送');
-                },
-                icon: const Icon(Icons.copy_rounded, size: 18),
-                label: const Text('复制邀请文本'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '演示版不会真正发出邀请：可前往「成员与权限」新增成员，系统会生成初始密码。',
-              style: TextStyle(fontSize: 11.5, color: palette.muted2, height: 1.5),
-            ),
-          ],
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '选择要邀请的成员',
+                      style: TextStyle(fontSize: 12.5, color: palette.muted),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final member in invitable)
+                          TagPill(
+                            label: '${member.name} · ${member.role}',
+                            isActive: selectedId == member.id,
+                            onTap: busy
+                                ? null
+                                : () => setSheetState(() {
+                                      selectedId = member.id;
+                                      generated = null;
+                                      error = null;
+                                    }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: busy || selectedId == null
+                            ? null
+                            : () async {
+                                final target = invitable.firstWhere(
+                                    (m) => m.id == selectedId);
+                                setSheetState(() {
+                                  busy = true;
+                                  error = null;
+                                });
+                                try {
+                                  final res = await store
+                                      .issueMemberInviteLink(target.id);
+                                  if (!sheetContext.mounted) return;
+                                  setSheetState(() {
+                                    busy = false;
+                                    generated = res;
+                                    generatedForName = target.name;
+                                  });
+                                } catch (e) {
+                                  if (!sheetContext.mounted) return;
+                                  setSheetState(() {
+                                    busy = false;
+                                    error = e.toString();
+                                  });
+                                }
+                              },
+                        icon: busy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.link_rounded, size: 18),
+                        label: Text(busy ? '正在生成...' : '生成一次性登录链接'),
+                      ),
+                    ),
+                    if (error != null) ...[
+                      const SizedBox(height: 10),
+                      Text(error!,
+                          style:
+                              TextStyle(color: palette.danger, fontSize: 12.5)),
+                    ],
+                    if (generated != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: palette.coralSoft,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '已为 ${generatedForName ?? '家人'} 生成邀请',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: palette.coralInk,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            if (generated!.inviteCode.isNotEmpty)
+                              Text(
+                                '一次性口令  ${generated!.inviteCode}',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1,
+                                  color: palette.ink,
+                                ),
+                              ),
+                            if (generated!.inviteUrl.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              SelectableText(
+                                generated!.inviteUrl,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: palette.inkSoft,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(
+                                    text:
+                                        '亲亲宝贝邀请：点击链接或复制口令登录（一次性有效）：${generated!.inviteUrl}（口令：${generated!.inviteCode}）',
+                                  ));
+                                  showToast(sheetContext, '邀请链接与口令已复制');
+                                },
+                                icon: const Icon(Icons.copy_rounded, size: 17),
+                                label: const Text('复制链接与口令'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
         ),
       ),
     );

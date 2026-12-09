@@ -71,7 +71,7 @@ class ProfilePage extends StatelessWidget {
                           children: [
                             BabyAvatar(
                               size: 96,
-                              avatarPath: baby.avatarPath,
+                              avatarPath: store.resolvedBabyAvatarPath,
                               showRing: true,
                             ),
                             Positioned(

@@ -424,7 +424,6 @@ class _DailySheetState extends State<DailySheet> {
                   children: [
                     TextField(
                       controller: _customSkin,
-                      autofocus: true,
                       maxLength: 20,
                       onChanged: (_) {
                         if (_skinInlineError != null) {
