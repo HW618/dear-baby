@@ -729,3 +729,115 @@ func TestFinding10_ManualBackupHonestRecording(t *testing.T) {
 	}, authAdm1), 201, nil)
 	_ = h.storage.RemoveObject(ctx, "", objKey)
 }
+
+func TestPhase1_ServerBugfixes_S1ToS10(t *testing.T) {
+	h, _ := setupCustomHarness(t, nil)
+	tok, _, _, babyID := h.registerTestFamily("phase1-s1-s10")
+	auth := map[string]string{"Authorization": "Bearer " + tok}
+
+	// S10: Security headers present on API and SSR responses
+	apiRec := h.doReq("GET", "/api/v1/family", nil, auth)
+	if apiRec.Code != 200 {
+		t.Fatalf("GET /family failed: %d %s", apiRec.Code, apiRec.Body.String())
+	}
+	if apiRec.Header().Get("X-Content-Type-Options") != "nosniff" || apiRec.Header().Get("X-Frame-Options") != "DENY" || apiRec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("missing security headers on API response: %+v", apiRec.Header())
+	}
+
+	// S3: limit > 200 or < 1 on care-records rejected with 422
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/care-records?limit=999", nil, auth); rec.Code != 422 {
+		t.Fatalf("expected 422 for limit=999, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/care-records?limit=0", nil, auth); rec.Code != 422 {
+		t.Fatalf("expected 422 for limit=0, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// S4: Invalid tz rejected with 422
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/care-records?tz=Mars/Base", nil, auth); rec.Code != 422 {
+		t.Fatalf("expected 422 for invalid tz, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/medical-report?start_date=2026-12-01&end_date=2026-12-05&tz=Invalid/Zone", nil, auth); rec.Code != 422 {
+		t.Fatalf("expected 422 for invalid tz on medical-report, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// S5: Unknown or duplicate tags rejected on care-records
+	if rec := h.doReq("POST", "/api/v1/babies/"+babyID+"/care-records", domain.CreateCareRecordRequest{
+		ID:            uuid.NewString(),
+		Category:      domain.CareCategoryStatusNote,
+		SubType:       domain.SubTypeOther,
+		StartTime:     time.Now().UTC(),
+		DetailPayload: map[string]any{"summary": "测试"},
+		Tags:          []string{"不存在标签"},
+	}, auth); rec.Code != 400 {
+		t.Fatalf("expected 400 for unregistered tag, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("POST", "/api/v1/babies/"+babyID+"/care-records", domain.CreateCareRecordRequest{
+		ID:            uuid.NewString(),
+		Category:      domain.CareCategoryStatusNote,
+		SubType:       domain.SubTypeOther,
+		StartTime:     time.Now().UTC(),
+		DetailPayload: map[string]any{"summary": "测试"},
+		Tags:          []string{"体温", "体温"},
+	}, auth); rec.Code != 400 {
+		t.Fatalf("expected 400 for duplicate tags, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// S6: start_time before baby birth_date (2026-06-01 in registerTestFamily) rejected with 422
+	beforeBirth := time.Date(2026, 5, 31, 10, 0, 0, 0, time.UTC)
+	if rec := h.doReq("POST", "/api/v1/babies/"+babyID+"/care-records", domain.CreateCareRecordRequest{
+		ID:            uuid.NewString(),
+		Category:      domain.CareCategoryFeeding,
+		SubType:       domain.SubTypeFormula,
+		StartTime:     beforeBirth,
+		DetailPayload: map[string]any{"amount_ml": 90},
+	}, auth); rec.Code != 422 {
+		t.Fatalf("expected 422 for start_time before birth_date, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// S2: vaccine actual_date in future or before birth_date rejected with 422
+	var vacList struct {
+		Items []domain.VaccineRecord `json:"items"`
+	}
+	h.mustJSON(h.doReq("GET", "/api/v1/babies/"+babyID+"/vaccines", nil, auth), 200, &vacList)
+	if len(vacList.Items) == 0 {
+		t.Fatalf("expected vaccines")
+	}
+	if rec := h.doReq("PATCH", "/api/v1/babies/"+babyID+"/vaccines/"+vacList.Items[0].ID, map[string]any{
+		"action":      "register",
+		"actual_date": "2099-01-01",
+	}, auth); rec.Code != 422 {
+		t.Fatalf("expected 422 for future vaccine actual_date, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("PATCH", "/api/v1/babies/"+babyID+"/vaccines/"+vacList.Items[0].ID, map[string]any{
+		"action":      "register",
+		"actual_date": "2026-05-01",
+	}, auth); rec.Code != 422 {
+		t.Fatalf("expected 422 for pre-birth vaccine actual_date, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// S8: duplicate preset tag returns 409 Conflict
+	if rec := h.doReq("POST", "/api/v1/family/tags", map[string]any{"name": "体温"}, auth); rec.Code != 409 {
+		t.Fatalf("expected 409 for preset tag collision, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// S9: medical-report allows 14 inclusive days, rejects 15 inclusive days
+	loc := domain.LoadLocation(domain.DefaultTimeZone)
+	todayLocal := time.Now().UTC().In(loc)
+	endStr := todayLocal.Format("2006-01-02")
+	start14Str := todayLocal.AddDate(0, 0, -13).Format("2006-01-02")
+	start15Str := todayLocal.AddDate(0, 0, -14).Format("2006-01-02")
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/medical-report?start_date="+start14Str+"&end_date="+endStr, nil, auth); rec.Code != 200 {
+		t.Fatalf("expected 200 for 14 inclusive days medical-report, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/medical-report?start_date="+start15Str+"&end_date="+endStr, nil, auth); rec.Code != 400 {
+		t.Fatalf("expected 400 for 15 inclusive days medical-report, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// S1: Logout invalidates access token immediately
+	if rec := h.doReq("POST", "/api/v1/auth/logout", map[string]any{}, auth); rec.Code != 200 {
+		t.Fatalf("logout failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("GET", "/api/v1/family", nil, auth); rec.Code != 401 {
+		t.Fatalf("expected 401 after logout with same access token, got %d %s", rec.Code, rec.Body.String())
+	}
+}

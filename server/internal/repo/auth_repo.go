@@ -669,20 +669,44 @@ func (r *AuthRepo) RotateMemberRefreshToken(ctx context.Context, oldHash, newHas
 	return rec, nil
 }
 
-// RevokeMemberSession revokes either one refresh token or all active sessions for memberID.
-func (r *AuthRepo) RevokeMemberSession(ctx context.Context, familyID, memberID, refreshHash string) error {
+// RevokeMemberSession revokes either one refresh token or all active sessions for memberID,
+// and increments members.token_version so existing access tokens are invalidated immediately.
+func (r *AuthRepo) RevokeMemberSession(ctx context.Context, familyID, memberID, refreshHash string) (int64, error) {
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	if refreshHash != "" {
-		_, err := r.pg.Pool.Exec(ctx, `
+		_, err = tx.Exec(ctx, `
 			UPDATE member_sessions SET revoked_at = clock_timestamp()
 			WHERE family_id = $1 AND member_id = $2 AND refresh_token_hash = $3 AND revoked_at IS NULL
 		`, familyID, memberID, refreshHash)
-		return err
+	} else {
+		_, err = tx.Exec(ctx, `
+			UPDATE member_sessions SET revoked_at = clock_timestamp()
+			WHERE family_id = $1 AND member_id = $2 AND revoked_at IS NULL
+		`, familyID, memberID)
 	}
-	_, err := r.pg.Pool.Exec(ctx, `
-		UPDATE member_sessions SET revoked_at = clock_timestamp()
-		WHERE family_id = $1 AND member_id = $2 AND revoked_at IS NULL
-	`, familyID, memberID)
-	return err
+	if err != nil {
+		return 0, err
+	}
+
+	var newVer int64
+	err = tx.QueryRow(ctx, `
+		UPDATE members
+		SET token_version = token_version + 1
+		WHERE id = $1 AND family_id = $2
+		RETURNING token_version
+	`, memberID, familyID).Scan(&newVer)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return newVer, nil
 }
 
 // GetMemberCredentials fetches password_hash and must_change_password for a member.

@@ -21,10 +21,27 @@ func LoadLocation(tz string) *time.Location {
 	return loc
 }
 
+// LoadLocationStrict loads a valid IANA timezone (defaulting to Asia/Shanghai when empty)
+// and rejects unrecognized timezones such as "Mars/Base".
+func LoadLocationStrict(tz string) (*time.Location, error) {
+	trimmed := strings.TrimSpace(tz)
+	if trimmed == "" {
+		return LoadLocation(DefaultTimeZone), nil
+	}
+	loc, err := time.LoadLocation(trimmed)
+	if err != nil {
+		return nil, ErrUnprocessable("无效的 IANA 时区: " + trimmed)
+	}
+	return loc, nil
+}
+
 // ParseDayWindow parses an optional YYYY-MM-DD date in tz (defaulting to today in tz)
 // and returns (normalizedDateStr, isToday, dayStartUTC, dayEndUTC).
 func ParseDayWindow(dateStr, tz string, now time.Time) (string, bool, time.Time, time.Time, error) {
-	loc := LoadLocation(tz)
+	loc, err := LoadLocationStrict(tz)
+	if err != nil {
+		return "", false, time.Time{}, time.Time{}, err
+	}
 	localNow := now.In(loc)
 	todayStr := localNow.Format("2006-01-02")
 

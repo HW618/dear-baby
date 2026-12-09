@@ -478,7 +478,12 @@ func (s *AuthService) LogoutMember(ctx context.Context, principal domain.MemberP
 	if strings.TrimSpace(refreshToken) != "" {
 		hash = domain.SHA256Hex(strings.TrimSpace(refreshToken))
 	}
-	return s.authRepo.RevokeMemberSession(ctx, principal.FamilyID, principal.MemberID, hash)
+	newVer, err := s.authRepo.RevokeMemberSession(ctx, principal.FamilyID, principal.MemberID, hash)
+	if err != nil {
+		return err
+	}
+	_ = s.redis.SetMemberTokenVersion(ctx, principal.MemberID, newVer, s.cfg.JWTAccessTTL)
+	return nil
 }
 
 func (s *AuthService) ChangeMemberPassword(ctx context.Context, principal domain.MemberPrincipal, currentPassword, newPassword string) error {

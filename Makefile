@@ -11,7 +11,7 @@ POSTGRES_DB ?= dear_baby
 PG_CONTAINER ?= dearbaby-postgres
 OPENAPI_SPEC ?= api/openapi.yaml
 
-.PHONY: help infra-up infra-down infra-ps infra-logs \
+.PHONY: help infra-up infra-down infra-ps infra-logs docker-up docker-down \
         migrate-up migrate-down test-migrations \
         validate-openapi server-build server-run server-test server-vet server-fmt \
         check-all
@@ -20,7 +20,13 @@ help: ## 显示可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
 infra-up: ## 启动本地 PostgreSQL 16.2 + Redis 7.2 + MinIO
-	docker compose up -d
+	docker compose up -d postgres redis minio minio-init
+
+docker-up: ## 通过 docker-compose 构建并启动完整服务端与依赖栈
+	docker compose up -d --build
+
+docker-down: ## 停止全部 docker-compose 容器
+	docker compose down
 
 infra-down: ## 停止本地依赖容器（保留数据卷）
 	docker compose down

@@ -30,7 +30,8 @@ func (s *VaccineService) CreateCustomVaccine(ctx context.Context, p domain.Membe
 	if !isFamilyAdminRole(p.Role) {
 		return domain.VaccineRecord{}, domain.ErrForbidden("仅家庭管理员可添加自定义疫苗")
 	}
-	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+	birthDate, err := s.careRepo.GetBabyBirthday(ctx, p.FamilyID, babyID)
+	if err != nil {
 		return domain.VaccineRecord{}, err
 	}
 	if clientRef != nil && utf8.RuneCountInString(strings.TrimSpace(*clientRef)) > 64 {
@@ -46,6 +47,9 @@ func (s *VaccineService) CreateCustomVaccine(ctx context.Context, p domain.Membe
 	schedDate, err := time.Parse("2006-01-02", strings.TrimSpace(schedDateStr))
 	if err != nil {
 		return domain.VaccineRecord{}, domain.ErrValidation("scheduled_date 须为 YYYY-MM-DD")
+	}
+	if schedDate.Format("2006-01-02") < birthDate.Format("2006-01-02") {
+		return domain.VaccineRecord{}, domain.ErrUnprocessable("计划接种日期不能早于宝宝出生日期")
 	}
 	return s.vaccineRepo.CreateCustomVaccine(ctx, p.FamilyID, babyID, p.MemberID, clientRef, name, isFree, doseNum, totalDoses, schedDate, time.Now().UTC())
 }
@@ -63,9 +67,15 @@ func (s *VaccineService) PatchVaccine(ctx context.Context, p domain.MemberPrinci
 	if !isFamilyAdminRole(p.Role) {
 		return domain.VaccineRecord{}, domain.ErrForbidden("仅家庭管理员可修改疫苗计划")
 	}
-	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+	birthDate, err := s.careRepo.GetBabyBirthday(ctx, p.FamilyID, babyID)
+	if err != nil {
 		return domain.VaccineRecord{}, err
 	}
+
+	loc := domain.LoadLocation(domain.DefaultTimeZone)
+	now := time.Now().UTC()
+	todayStr := now.In(loc).Format("2006-01-02")
+	birthStr := birthDate.Format("2006-01-02")
 
 	var actualDate, schedDate *time.Time
 	switch in.Action {
@@ -77,6 +87,13 @@ func (s *VaccineService) PatchVaccine(ctx context.Context, p domain.MemberPrinci
 		if err != nil {
 			return domain.VaccineRecord{}, domain.ErrValidation("actual_date 须为 YYYY-MM-DD")
 		}
+		actualStr := d.Format("2006-01-02")
+		if actualStr > todayStr {
+			return domain.VaccineRecord{}, domain.ErrUnprocessable("实际接种日期不能晚于今天")
+		}
+		if actualStr < birthStr {
+			return domain.VaccineRecord{}, domain.ErrUnprocessable("实际接种日期不能早于宝宝出生日期")
+		}
 		actualDate = &d
 	case "book":
 		if in.ScheduledDate == nil || strings.TrimSpace(*in.ScheduledDate) == "" {
@@ -85,6 +102,9 @@ func (s *VaccineService) PatchVaccine(ctx context.Context, p domain.MemberPrinci
 		d, err := time.Parse("2006-01-02", strings.TrimSpace(*in.ScheduledDate))
 		if err != nil {
 			return domain.VaccineRecord{}, domain.ErrValidation("scheduled_date 须为 YYYY-MM-DD")
+		}
+		if d.Format("2006-01-02") < birthStr {
+			return domain.VaccineRecord{}, domain.ErrUnprocessable("预约接种日期不能早于宝宝出生日期")
 		}
 		schedDate = &d
 	case "unbook", "skip", "restore":
