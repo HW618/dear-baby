@@ -142,13 +142,22 @@ CareRecord? activeSleep(List<CareRecord> records) {
   return null;
 }
 
-/// Records shown on the home timeline for [date]. Sleep records are anchored
-/// by their start time; the daily total uses [totalSleepMinutesOn] instead.
+/// Records shown on the home timeline for [date].
+/// Completed sleep segments are anchored by [CareRecord.endAt] (100% attributed
+/// to the waking calendar day), matching the server `/care-records` query.
+/// In-progress sleep records are shown on the live sleep status card only.
 List<CareRecord> recordsOnDate(List<CareRecord> records, DateTime date) {
-  final matches = records
-      .where((record) => !record.isDeleted && isSameDate(record.at, date))
-      .toList()
-    ..sort((a, b) => b.at.compareTo(a.at));
+  DateTime anchorOf(CareRecord record) =>
+      record.type == CareType.sleep ? (record.endAt ?? record.at) : record.at;
+
+  final matches = records.where((record) {
+    if (record.isDeleted) return false;
+    if (record.type == CareType.sleep) {
+      return record.endAt != null && isSameDate(record.endAt!, date);
+    }
+    return isSameDate(record.at, date);
+  }).toList()
+    ..sort((a, b) => anchorOf(b).compareTo(anchorOf(a)));
   return matches;
 }
 

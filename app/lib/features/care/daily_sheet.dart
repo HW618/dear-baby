@@ -3,12 +3,14 @@ import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
+import 'package:dear_baby/features/care/record_utils.dart';
 
 class DailySheet extends StatefulWidget {
   const DailySheet({super.key, this.initialType = CareType.temperature, this.existing});
@@ -177,12 +179,13 @@ class _DailySheetState extends State<DailySheet> {
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
       tags: _tags.toList(),
     );
-    if (existing == null) {
-      await _store.addRecord(record);
-    } else {
-      await _store.updateRecord(record);
-    }
-    if (!mounted) return;
+    final ok = await saveCareRecordWithGuards(
+      context,
+      _store,
+      record,
+      isEdit: existing != null,
+    );
+    if (!ok || !mounted) return;
     Navigator.of(context).pop();
     showToast(context, existing == null ? '已记录日常状况' : '已更新记录');
   }
@@ -600,42 +603,20 @@ class _DailySheetState extends State<DailySheet> {
   }
 
   Future<void> _addCustomTag(BuildContext context) async {
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppPalette.of(context).card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text('新增全家共用标签'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 8,
-          decoration: const InputDecoration(
-            hintText: '标签名，最多 8 字',
-            counterText: '',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+    final name = await showTextInputDialog(
+      context,
+      title: '新增全家共用标签',
+      hintText: '标签名，最多 8 字',
+      maxLength: 8,
     );
-    controller.dispose();
     if (name == null || name.isEmpty) return;
     try {
       await _store.addCustomTag(name);
       if (mounted) setState(() => _tags.add(name));
     } on ArgumentError catch (error) {
       if (context.mounted) showToast(context, error.message.toString());
+    } on ApiException catch (error) {
+      if (context.mounted) showToast(context, error.message);
     }
   }
 }

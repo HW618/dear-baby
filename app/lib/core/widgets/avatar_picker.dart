@@ -75,7 +75,9 @@ Future<void> openBabyAvatarSheet(BuildContext context, AppStore store) async {
               borderRadius: BorderRadius.circular(14),
             ),
             child: Text(
-              '头像图片仅保存在本机演示存储，选中后会居中裁为 512×512 并圆形预览。',
+              store.isOnlineMode
+                  ? '头像会居中裁成 512×512 PNG 并上传保存，全家设备同步可见。'
+                  : '头像图片仅保存在本机演示存储，选中后会居中裁为 512×512 并圆形预览。',
               style: TextStyle(fontSize: 11.5, color: palette.muted2, height: 1.5),
             ),
           ),
@@ -280,8 +282,17 @@ Future<void> _showCircularPreview(
   );
   if (!context.mounted) return;
   if (confirmed == true) {
-    await store.setAvatar(croppedPath);
-    if (context.mounted) showToast(context, '头像已更新');
+    try {
+      if (store.isOnlineMode) {
+        final bytes = await File(croppedPath).readAsBytes();
+        await store.uploadBabyAvatarBytes(bytes, contentType: 'image/png');
+      } else {
+        await store.setAvatar(croppedPath);
+      }
+      if (context.mounted) showToast(context, '头像已更新');
+    } catch (e) {
+      if (context.mounted) showToast(context, '头像上传失败：$e');
+    }
   } else if (confirmed == false) {
     await openBabyAvatarSheet(context, store);
   }

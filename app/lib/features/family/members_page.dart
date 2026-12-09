@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -353,6 +354,31 @@ class MembersPage extends StatelessWidget {
                 await _changeRole(context, store, member);
               },
             ),
+            if (store.isOnlineMode && member.status != 'disabled') ...[
+              const SizedBox(height: 8),
+              _action(
+                context,
+                palette,
+                Icons.link_rounded,
+                '生成一次性登录链接',
+                () async {
+                  Navigator.of(context).pop();
+                  try {
+                    final inv = await store.issueMemberInviteLink(member.id);
+                    if (inv == null || !context.mounted) return;
+                    await Clipboard.setData(ClipboardData(
+                      text:
+                          '亲亲宝贝邀请：点击链接或复制口令登录（一次性有效）：${inv.inviteUrl}（口令：${inv.inviteCode}）',
+                    ));
+                    if (context.mounted) {
+                      showToast(context, '一次性登录链接与口令已复制');
+                    }
+                  } on ApiException catch (e) {
+                    if (context.mounted) showToast(context, e.message);
+                  }
+                },
+              ),
+            ],
             const SizedBox(height: 8),
             _action(
               context,
@@ -368,10 +394,14 @@ class MembersPage extends StatelessWidget {
                   confirmText: '重置',
                 );
                 if (!confirmed || !context.mounted) return;
-                final password = await store.resetMemberPassword(member.id);
-                if (!context.mounted) return;
-                _showCredentials(context, store, member.name, password,
-                    isReset: true);
+                try {
+                  final password = await store.resetMemberPassword(member.id);
+                  if (!context.mounted) return;
+                  _showCredentials(context, store, member.name, password,
+                      isReset: true);
+                } on ApiException catch (e) {
+                  if (context.mounted) showToast(context, e.message);
+                }
               },
             ),
             const SizedBox(height: 8),
@@ -395,16 +425,20 @@ class MembersPage extends StatelessWidget {
                   danger: member.status != 'disabled',
                 );
                 if (!confirmed || !context.mounted) return;
-                await store.updateMember(
-                  member.copyWith(
-                    status: member.status == 'disabled' ? 'pending' : 'disabled',
-                    lastActive:
-                        member.status == 'disabled' ? '未登录过' : '已停用',
-                  ),
-                );
-                if (context.mounted) {
-                  showToast(context,
-                      member.status == 'disabled' ? '成员已恢复' : '成员已停用');
+                try {
+                  await store.updateMember(
+                    member.copyWith(
+                      status: member.status == 'disabled' ? 'pending' : 'disabled',
+                      lastActive:
+                          member.status == 'disabled' ? '未登录过' : '已停用',
+                    ),
+                  );
+                  if (context.mounted) {
+                    showToast(context,
+                        member.status == 'disabled' ? '成员已恢复' : '成员已停用');
+                  }
+                } on ApiException catch (e) {
+                  if (context.mounted) showToast(context, e.message);
                 }
               },
             ),
@@ -424,8 +458,12 @@ class MembersPage extends StatelessWidget {
                   danger: true,
                 );
                 if (!confirmed || !context.mounted) return;
-                await store.removeMember(member.id);
-                if (context.mounted) showToast(context, '成员已移除');
+                try {
+                  await store.removeMember(member.id);
+                  if (context.mounted) showToast(context, '成员已移除');
+                } on ApiException catch (e) {
+                  if (context.mounted) showToast(context, e.message);
+                }
               },
               danger: true,
             ),
@@ -673,18 +711,28 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
       setState(() => _error = '该称呼已被占用，请换一个');
       return;
     }
-    final member = await _store.addMember(
-      name: name,
-      role: _role,
-      customRole: !presetMemberNames.contains(name),
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    final password = member.initialPassword ?? '------';
-    _showCreated(context, password, name);
+    try {
+      final member = await _store.addMember(
+        name: name,
+        role: _role,
+        customRole: !presetMemberNames.contains(name),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      final password = member.initialPassword ?? '------';
+      _showCreated(context, password, name, member.inviteUrl, member.inviteCode);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
   }
 
-  void _showCreated(BuildContext context, String password, String name) {
+  void _showCreated(
+    BuildContext context,
+    String password,
+    String name,
+    String? inviteUrl,
+    String? inviteCode,
+  ) {
     final palette = AppPalette.of(context);
     showDialog<void>(
       context: context,
@@ -728,9 +776,22 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
                 letterSpacing: 1,
               ),
             ),
+            if (inviteCode != null && inviteCode.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                '一次性口令  $inviteCode',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: palette.coralInk,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Text(
-              '可同时生成一次性登录链接（演示版从「邀请家人一起记录」复制）。',
+              inviteUrl != null && inviteUrl.isNotEmpty
+                  ? '长辈也可直接粘贴一次性链接或口令免密登录（72 小时内有效）。'
+                  : '可同时生成一次性登录链接（演示版从「邀请家人一起记录」复制）。',
               style: TextStyle(
                 fontSize: 11.5,
                 color: palette.muted2,
@@ -746,9 +807,12 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
           ),
           FilledButton.icon(
             onPressed: () {
+              final extra = (inviteUrl != null && inviteUrl.isNotEmpty)
+                  ? '\n一次性登录链接：$inviteUrl（口令：$inviteCode）'
+                  : '';
               Clipboard.setData(ClipboardData(
                 text:
-                    '亲亲宝贝：家庭 ID ${_store.family.id}，身份 $name，初始密码 $password',
+                    '亲亲宝贝：家庭 ID ${_store.family.id}，身份 $name，初始密码 $password$extra',
               ));
               showToast(dialogContext, '登录信息已复制');
             },

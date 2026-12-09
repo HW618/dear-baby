@@ -1,0 +1,335 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+
+import 'package:dear_baby/core/config/app_config.dart';
+import 'package:dear_baby/core/network/api_error.dart';
+
+class AuthTokenPair {
+  AuthTokenPair({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.expiresInSeconds,
+  });
+
+  final String accessToken;
+  final String refreshToken;
+  final int expiresInSeconds;
+
+  factory AuthTokenPair.fromJson(Map<String, dynamic> json) => AuthTokenPair(
+        accessToken: json['access_token'] as String? ?? '',
+        refreshToken: json['refresh_token'] as String? ?? '',
+        expiresInSeconds: (json['expires_in_seconds'] as num?)?.toInt() ?? 7200,
+      );
+}
+
+typedef TokenPairReader = Future<AuthTokenPair?> Function();
+typedef TokenPairWriter = Future<void> Function(AuthTokenPair? tokens);
+typedef SessionExpiredCallback = Future<void> Function();
+
+/// HTTP client wrapping Dio with Bearer JWT injection, single-flight
+/// Refresh Token rotation on 401, and structured [ApiException] mapping.
+class ApiClient {
+  ApiClient({
+    String? baseUrl,
+    Dio? dio,
+    TokenPairReader? readTokens,
+    TokenPairWriter? writeTokens,
+    SessionExpiredCallback? onSessionExpired,
+  })  : baseUrl = _normalizeBaseUrl(baseUrl ?? AppConfig.apiBaseUrl),
+        _readTokens = readTokens,
+        _writeTokens = writeTokens,
+        _onSessionExpired = onSessionExpired,
+        _dio = dio ??
+            Dio(
+              BaseOptions(
+                baseUrl: _normalizeBaseUrl(baseUrl ?? AppConfig.apiBaseUrl),
+                connectTimeout: const Duration(seconds: 10),
+                receiveTimeout: const Duration(seconds: 20),
+                sendTimeout: const Duration(seconds: 20),
+                headers: const {'Accept': 'application/json'},
+              ),
+            ) {
+    _dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          final skipAuth = options.extra['skipAuth'] == true;
+          if (!skipAuth &&
+              !options.headers.containsKey('Authorization') &&
+              _readTokens != null) {
+            final tokens = await _readTokens();
+            if (tokens != null && tokens.accessToken.isNotEmpty) {
+              options.headers['Authorization'] = 'Bearer ${tokens.accessToken}';
+            }
+          }
+          handler.next(options);
+        },
+        onError: (err, handler) async {
+          final req = err.requestOptions;
+          final status = err.response?.statusCode ?? 0;
+          final alreadyRetried = req.extra['_retried'] == true;
+          final skipRefresh = req.extra['skipAuth'] == true ||
+              req.extra['skipRefresh'] == true ||
+              req.path.endsWith('/auth/refresh') ||
+              req.path.endsWith('/auth/logout') ||
+              req.path.contains('/auth/login/');
+
+          if (status == 401 && !alreadyRetried && !skipRefresh) {
+            final refreshed = await _refreshSingleFlight();
+            if (refreshed != null && refreshed.accessToken.isNotEmpty) {
+              final retryOpts = req.copyWith(
+                headers: {
+                  ...req.headers,
+                  'Authorization': 'Bearer ${refreshed.accessToken}',
+                },
+                extra: {
+                  ...req.extra,
+                  '_retried': true,
+                },
+              );
+              try {
+                final response = await _dio.fetch<dynamic>(retryOpts);
+                handler.resolve(response);
+                return;
+              } on DioException catch (retryErr) {
+                handler.next(retryErr);
+                return;
+              }
+            }
+            if (_onSessionExpired != null) {
+              await _onSessionExpired();
+            }
+          }
+          handler.next(err);
+        },
+      ),
+    );
+  }
+
+  final String baseUrl;
+  final Dio _dio;
+  final TokenPairReader? _readTokens;
+  final TokenPairWriter? _writeTokens;
+  final SessionExpiredCallback? _onSessionExpired;
+  Completer<AuthTokenPair?>? _refreshInFlight;
+
+  static String _normalizeBaseUrl(String raw) {
+    var trimmed = raw.trim();
+    if (trimmed.isEmpty) trimmed = 'http://localhost:8080';
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
+  }
+
+  Future<AuthTokenPair?> _refreshSingleFlight() async {
+    if (_refreshInFlight != null) {
+      return _refreshInFlight!.future;
+    }
+    final completer = Completer<AuthTokenPair?>();
+    _refreshInFlight = completer;
+    try {
+      final current = _readTokens != null ? await _readTokens() : null;
+      if (current == null || current.refreshToken.isEmpty) {
+        completer.complete(null);
+        return null;
+      }
+      final resp = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/auth/refresh',
+        data: {'refresh_token': current.refreshToken},
+        options: Options(extra: const {'skipAuth': true, 'skipRefresh': true}),
+      );
+      final data = resp.data;
+      if (data == null) {
+        completer.complete(null);
+        return null;
+      }
+      final next = AuthTokenPair.fromJson(data);
+      if (next.accessToken.isEmpty || next.refreshToken.isEmpty) {
+        completer.complete(null);
+        return null;
+      }
+      if (_writeTokens != null) {
+        await _writeTokens(next);
+      }
+      completer.complete(next);
+      return next;
+    } catch (_) {
+      if (_writeTokens != null) {
+        await _writeTokens(null);
+      }
+      completer.complete(null);
+      return null;
+    } finally {
+      _refreshInFlight = null;
+    }
+  }
+
+  Future<Map<String, dynamic>> getJson(
+    String path, {
+    Map<String, dynamic>? query,
+    bool skipAuth = false,
+  }) async {
+    try {
+      final resp = await _dio.get<dynamic>(
+        path,
+        queryParameters: query,
+        options: Options(extra: {'skipAuth': skipAuth}),
+      );
+      return _asMap(resp.data);
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> postJson(
+    String path, {
+    Map<String, dynamic>? body,
+    Map<String, dynamic>? headers,
+    bool skipAuth = false,
+  }) async {
+    try {
+      final resp = await _dio.post<dynamic>(
+        path,
+        data: body ?? const <String, dynamic>{},
+        options: Options(
+          headers: headers,
+          extra: {'skipAuth': skipAuth},
+        ),
+      );
+      return _asMap(resp.data);
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> putJson(
+    String path, {
+    Map<String, dynamic>? body,
+    Map<String, dynamic>? headers,
+  }) async {
+    try {
+      final resp = await _dio.put<dynamic>(
+        path,
+        data: body ?? const <String, dynamic>{},
+        options: Options(headers: headers),
+      );
+      return _asMap(resp.data);
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> patchJson(
+    String path, {
+    required Map<String, dynamic> body,
+    int? ifMatchVersion,
+  }) async {
+    try {
+      final headers = <String, dynamic>{};
+      if (ifMatchVersion != null) {
+        headers['If-Match'] = '"$ifMatchVersion"';
+      }
+      final resp = await _dio.patch<dynamic>(
+        path,
+        data: body,
+        options: Options(headers: headers),
+      );
+      return _asMap(resp.data);
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> deleteJson(String path) async {
+    try {
+      final resp = await _dio.delete<dynamic>(path);
+      return _asMap(resp.data);
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<void> putRawBytes(
+    String presignedUrl,
+    Uint8List bytes,
+    String contentType,
+  ) async {
+    final uploadDio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+      ),
+    );
+    try {
+      await uploadDio.put<void>(
+        presignedUrl,
+        data: Stream.fromIterable(<List<int>>[bytes]),
+        options: Options(
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': bytes.length,
+          },
+        ),
+      );
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    } finally {
+      uploadDio.close();
+    }
+  }
+
+  Map<String, dynamic> _asMap(dynamic data) {
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return data.cast<String, dynamic>();
+    return <String, dynamic>{};
+  }
+
+  ApiException _toApiException(DioException e) {
+    final status = e.response?.statusCode ?? 0;
+    final body = e.response?.data;
+    if (body is Map) {
+      final map = body.cast<String, dynamic>();
+      final code = map['code'] as String? ?? 'HTTP_$status';
+      final message = map['message'] as String? ?? _fallbackMessage(status);
+      final details = (map['details'] as Map?)?.cast<String, dynamic>();
+      return ApiException(
+        statusCode: status,
+        code: code,
+        message: message,
+        details: details,
+      );
+    }
+    if (status == 0) {
+      return ApiException(
+        statusCode: 0,
+        code: 'NETWORK_ERROR',
+        message: '网络连接失败，已保存至离线队列或请检查网络后重试',
+      );
+    }
+    return ApiException(
+      statusCode: status,
+      code: 'HTTP_$status',
+      message: _fallbackMessage(status),
+    );
+  }
+
+  String _fallbackMessage(int status) {
+    switch (status) {
+      case 401:
+        return '登录状态已失效，请重新登录';
+      case 403:
+        return '当前身份没有权限执行该操作';
+      case 404:
+        return '请求的资源不存在或已被删除';
+      case 412:
+        return '数据已被家庭成员修改，请刷新后重试';
+      case 429:
+        return '操作过于频繁，请稍后再试';
+      default:
+        return '请求失败（$status）';
+    }
+  }
+}

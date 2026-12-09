@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -818,16 +819,23 @@ class _VaccineDoneSheetState extends State<_VaccineDoneSheet> {
       if (_batch.text.trim().isNotEmpty) '批号 ${_batch.text.trim()}',
       if (_reaction.text.trim().isNotEmpty) '反应：${_reaction.text.trim()}',
     ].join(' · ');
-    await store.updateVaccine(
-      widget.vaccine.copyWith(
-        status: VaccineStatus.done,
-        doneAt: _date,
-        note: notes,
-      ),
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    showToast(context, '${widget.vaccine.name} 已登记接种');
+    try {
+      await store.updateVaccine(
+        widget.vaccine.copyWith(
+          status: VaccineStatus.done,
+          doneAt: _date,
+          note: notes,
+          clinicName: _hospital.text.trim(),
+          batchNumber: _batch.text.trim(),
+          reactionNote: _reaction.text.trim(),
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showToast(context, '${widget.vaccine.name} 已登记接种');
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
   }
 
   @override
@@ -956,21 +964,26 @@ class _AddVaccineSheetState extends State<_AddVaccineSheet> {
       setState(() => _error = '针次需满足 1 ≤ 第几针 ≤ 总针次');
       return;
     }
-    await _store.addVaccine(
-      VaccineRecord(
-        id: const Uuid().v4(),
-        name: _name.text.trim(),
-        dose: dose,
-        total: total,
-        type: _type,
-        status: VaccineStatus.due,
-        dueDate: _due,
-        reminder: _reminder.text.trim().isEmpty ? null : _reminder.text.trim(),
-      ),
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    showToast(context, '已新增自定义疫苗');
+    try {
+      await _store.addVaccine(
+        VaccineRecord(
+          id: const Uuid().v4(),
+          name: _name.text.trim(),
+          dose: dose,
+          total: total,
+          type: _type,
+          status: VaccineStatus.due,
+          dueDate: _due,
+          reminder:
+              _reminder.text.trim().isEmpty ? null : _reminder.text.trim(),
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showToast(context, '已新增自定义疫苗');
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
   }
 
   @override

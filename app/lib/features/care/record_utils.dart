@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -66,7 +67,7 @@ String recordHeadline(CareRecord record, AppStore store) {
   }
 }
 
-String recordSubline(CareRecord record, AppStore store) {
+String recordSubline(CareRecord record, AppStore store, {bool includeTags = true}) {
   final buffer = StringBuffer('${record.recorder}记录');
   if (record.type == CareType.sleep &&
       record.endedBy != null &&
@@ -87,8 +88,10 @@ String recordSubline(CareRecord record, AppStore store) {
     default:
       buffer.write(' · ${careTypeLabel(record.type)}');
   }
-  for (final tag in record.tags) {
-    buffer.write(' #$tag');
+  if (includeTags) {
+    for (final tag in record.tags) {
+      buffer.write(' #$tag');
+    }
   }
   if (record.isBackfill) buffer.write(' · 补录');
   return buffer.toString();
@@ -470,37 +473,12 @@ class _DetailTagPicker extends StatelessWidget {
   }
 
   Future<void> _addCustomTag(BuildContext context) async {
-    final palette = AppPalette.of(context);
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: palette.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text('新增全家共用标签'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 8,
-          decoration: const InputDecoration(
-            hintText: '标签名，最多 8 字',
-            counterText: '',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+    final name = await showTextInputDialog(
+      context,
+      title: '新增全家共用标签',
+      hintText: '标签名，最多 8 字',
+      maxLength: 8,
     );
-    controller.dispose();
     if (name == null || name.isEmpty) return;
     try {
       await store.addCustomTag(name);
@@ -509,6 +487,8 @@ class _DetailTagPicker extends StatelessWidget {
       }
     } on ArgumentError catch (error) {
       if (context.mounted) showToast(context, error.message.toString());
+    } on ApiException catch (error) {
+      if (context.mounted) showToast(context, error.message);
     }
   }
 
@@ -857,5 +837,66 @@ class _SingleSummaryDrawer extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Saves or updates a [CareRecord] with full server guard handling:
+/// - `409 DUPLICATE_WITHIN_5_MINUTES`: prompts user with creator & minutes_ago, retries with `force: true`.
+/// - `412 PRECONDITION_FAILED`: notifies user that family member updated the record.
+/// Returns `true` if persisted (or queued offline), `false` if cancelled/failed.
+Future<bool> saveCareRecordWithGuards(
+  BuildContext context,
+  AppStore store,
+  CareRecord record, {
+  required bool isEdit,
+  int? endedBreastSide,
+  bool force = false,
+}) async {
+  try {
+    if (isEdit) {
+      await store.updateRecord(record);
+    } else {
+      await store.addRecord(
+        record,
+        endedBreastSide: endedBreastSide,
+        force: force,
+      );
+    }
+    return true;
+  } on ApiException catch (e) {
+    if (!context.mounted) return false;
+    if (e.isDuplicateWithin5Min && !isEdit) {
+      final mins = e.minutesAgo ?? 1;
+      final creator = e.previousRecord?['creator_name'] as String? ?? '家人';
+      final typeName = careTypeLabel(record.type);
+      final confirmed = await showConfirmDialog(
+        context,
+        title: '5 分钟内已有同类记录',
+        message: '$mins 分钟前【$creator】刚记录过一次$typeName，是否仍要保存？',
+        confirmText: '仍然保存',
+        cancelText: '取消',
+      );
+      if (!confirmed || !context.mounted) return false;
+      try {
+        await store.addRecord(
+          record,
+          endedBreastSide: endedBreastSide,
+          force: true,
+        );
+        return true;
+      } on ApiException catch (retryErr) {
+        if (context.mounted) showToast(context, retryErr.message);
+        return false;
+      }
+    }
+    if (e.isPreconditionFailed) {
+      showToast(context, '数据已被家人更新，已为你刷新最新状态');
+      return false;
+    }
+    showToast(context, e.message);
+    return false;
+  } catch (e) {
+    if (context.mounted) showToast(context, '保存失败：$e');
+    return false;
   }
 }

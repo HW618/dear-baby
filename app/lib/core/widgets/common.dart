@@ -23,14 +23,25 @@ class BabyAvatar extends StatelessWidget {
     final palette = AppPalette.of(context);
     Widget content;
     if (avatarPath != null && avatarPath!.isNotEmpty) {
-      final file = File(avatarPath!);
-      content = Image.file(
-        file,
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _painted(palette),
-      );
+      final path = avatarPath!;
+      if (path.startsWith('http://') || path.startsWith('https://')) {
+        content = Image.network(
+          path,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _painted(palette),
+        );
+      } else {
+        final file = File(path);
+        content = Image.file(
+          file,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _painted(palette),
+        );
+      }
     } else {
       content = _painted(palette);
     }
@@ -673,6 +684,120 @@ void showToast(BuildContext context, String message) {
   messenger
     ..clearSnackBars()
     ..showSnackBar(SnackBar(content: Text(message)));
+}
+
+/// Shows a single-field text input dialog whose [TextEditingController] is
+/// owned by a [StatefulWidget] and disposed safely after exit animation ends.
+Future<String?> showTextInputDialog(
+  BuildContext context, {
+  required String title,
+  String initialText = '',
+  String hintText = '',
+  String? suffixText,
+  int? maxLength,
+  int minLines = 1,
+  int maxLines = 1,
+  TextInputType? keyboardType,
+  bool autofocus = true,
+  String confirmText = '保存',
+  String cancelText = '取消',
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (_) => _TextInputDialog(
+      title: title,
+      initialText: initialText,
+      hintText: hintText,
+      suffixText: suffixText,
+      maxLength: maxLength,
+      minLines: minLines,
+      maxLines: maxLines,
+      keyboardType: keyboardType,
+      autofocus: autofocus,
+      confirmText: confirmText,
+      cancelText: cancelText,
+    ),
+  );
+}
+
+class _TextInputDialog extends StatefulWidget {
+  const _TextInputDialog({
+    required this.title,
+    required this.initialText,
+    required this.hintText,
+    this.suffixText,
+    this.maxLength,
+    required this.minLines,
+    required this.maxLines,
+    this.keyboardType,
+    required this.autofocus,
+    required this.confirmText,
+    required this.cancelText,
+  });
+
+  final String title;
+  final String initialText;
+  final String hintText;
+  final String? suffixText;
+  final int? maxLength;
+  final int minLines;
+  final int maxLines;
+  final TextInputType? keyboardType;
+  final bool autofocus;
+  final String confirmText;
+  final String cancelText;
+
+  @override
+  State<_TextInputDialog> createState() => _TextInputDialogState();
+}
+
+class _TextInputDialogState extends State<_TextInputDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return AlertDialog(
+      backgroundColor: palette.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: widget.autofocus,
+        minLines: widget.minLines,
+        maxLines: widget.maxLines,
+        maxLength: widget.maxLength,
+        keyboardType: widget.keyboardType,
+        decoration: InputDecoration(
+          hintText: widget.hintText.isEmpty ? null : widget.hintText,
+          suffixText: widget.suffixText,
+          counterText: widget.maxLength != null && widget.maxLines == 1 ? '' : null,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(widget.cancelText),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(widget.confirmText),
+        ),
+      ],
+    );
+  }
 }
 
 class SquareIconButton extends StatelessWidget {

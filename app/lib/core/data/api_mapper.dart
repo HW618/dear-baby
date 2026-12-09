@@ -1,0 +1,723 @@
+import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/utils/date_helpers.dart';
+
+/// Bidirectional DTO <-> UI model mapper matching `api/openapi.yaml` and `docs/API-SPEC.md`.
+class ApiMapper {
+  const ApiMapper._();
+
+  // ------------------------------------------------------------------ Role
+
+  static String roleToUi(String rawRole) {
+    switch (rawRole) {
+      case 'super_admin':
+      case 'admin':
+        return '管理员';
+      case 'editor':
+        return '记录者';
+      case 'viewer':
+        return '只读';
+      default:
+        return '记录者';
+    }
+  }
+
+  static String roleToApi(String uiRole) {
+    switch (uiRole) {
+      case '管理员':
+      case 'admin':
+        return 'admin';
+      case '只读':
+      case 'viewer':
+        return 'viewer';
+      case '记录者':
+      case 'editor':
+      default:
+        return 'editor';
+    }
+  }
+
+  // ------------------------------------------------------------------ Family
+
+  static FamilyInfo familyFromApi(
+    Map<String, dynamic> familyJson, {
+    required String memberName,
+    required String memberRole,
+  }) {
+    return FamilyInfo(
+      uuid: familyJson['id'] as String? ?? '',
+      id: familyJson['family_code'] as String? ?? '',
+      name: familyJson['name'] as String? ?? '',
+      role: '$memberName · $memberRole',
+      createdAt: _parseDateTime(familyJson['created_at']) ?? DateTime.now(),
+      allowMutualEdit: familyJson['allow_mutual_edit'] as bool? ?? false,
+    );
+  }
+
+  static FamilyMember memberFromApi(
+    Map<String, dynamic> json, {
+    String? currentMemberId,
+    String? inviteUrl,
+    String? inviteCode,
+    String? initialPassword,
+  }) {
+    final id = json['id'] as String? ?? '';
+    final rawRole = json['role'] as String? ?? 'editor';
+    final status = json['status_label'] as String? ??
+        ((json['is_active'] as bool? ?? true) ? 'offline' : 'disabled');
+    final lastActiveAt = _parseDateTime(json['last_active_at']);
+    final String lastActive;
+    switch (status) {
+      case 'online':
+        lastActive = '在线';
+        break;
+      case 'disabled':
+        lastActive = '已停用';
+        break;
+      case 'pending':
+        lastActive = '未登录过';
+        break;
+      default:
+        lastActive =
+            lastActiveAt != null ? formatClock(lastActiveAt) : '离线';
+    }
+    final name = json['username'] as String? ?? '';
+    return FamilyMember(
+      id: id,
+      name: name,
+      role: roleToUi(rawRole),
+      status: status,
+      lastActive: lastActive,
+      isSelf: currentMemberId != null && id == currentMemberId,
+      initialPassword: initialPassword,
+      customRole: !const ['爸爸', '妈妈', '爷爷', '奶奶', '姥姥', '姥爷', '月嫂']
+          .contains(name),
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      rawRole: rawRole,
+      inviteUrl: inviteUrl,
+      inviteCode: inviteCode,
+    );
+  }
+
+  // ------------------------------------------------------------------ Baby
+
+  static String genderToUi(String? raw) {
+    switch (raw) {
+      case 'boy':
+        return '男宝宝';
+      case 'girl':
+        return '女宝宝';
+      default:
+        return '未知';
+    }
+  }
+
+  static String genderToApi(String ui) {
+    switch (ui) {
+      case '男宝宝':
+      case 'boy':
+        return 'boy';
+      case '女宝宝':
+      case 'girl':
+        return 'girl';
+      default:
+        return 'unknown';
+    }
+  }
+
+  static String feedingModeToUi(String? raw) {
+    switch (raw) {
+      case 'breast':
+        return '纯母乳';
+      case 'formula':
+        return '配方奶';
+      case 'solid_milk':
+        return '辅食+奶';
+      case 'mixed':
+      default:
+        return '混合喂养';
+    }
+  }
+
+  static String feedingModeToApi(String ui) {
+    final t = ui.trim();
+    if (t.contains('纯母乳') || t == 'breast') return 'breast';
+    if (t.contains('配方') || t == 'formula') return 'formula';
+    if (t.contains('辅食') || t == 'solid_milk') return 'solid_milk';
+    return 'mixed';
+  }
+
+  static BabyProfile babyFromApi(Map<String, dynamic> json) {
+    final w = (json['birth_weight_kg'] as num?)?.toDouble();
+    final l = (json['birth_length_cm'] as num?)?.toDouble();
+    return BabyProfile(
+      id: json['id'] as String? ?? '',
+      name: json['nickname'] as String? ?? '',
+      fullName: (json['full_name'] as String?)?.isNotEmpty == true
+          ? json['full_name'] as String
+          : (json['nickname'] as String? ?? ''),
+      birthday: _parseDate(json['birthday']) ?? DateTime.now(),
+      expectedBirthday: _parseDate(json['expected_birthday']),
+      sex: genderToUi(json['gender'] as String?),
+      bloodType: json['blood_type'] as String? ?? '',
+      allergy: json['allergies'] as String? ?? '',
+      birthWeight: w != null ? '${_fmtNum(w)}kg' : '',
+      birthLength: l != null ? '${_fmtNum(l)}cm' : '',
+      feeding: feedingModeToUi(json['feeding_mode'] as String?),
+      note: json['note'] as String? ?? '',
+      avatarPath: json['avatar_url'] as String?,
+      version: (json['version'] as num?)?.toInt() ?? 1,
+    );
+  }
+
+  static Map<String, dynamic> babyUpdatePayload(BabyProfile profile) {
+    final map = <String, dynamic>{
+      'nickname': profile.name.trim(),
+      'full_name': profile.fullName.trim(),
+      'gender': genderToApi(profile.sex),
+      'birthday': dateKey(profile.birthday),
+      'allergies': profile.allergy.trim(),
+      'feeding_mode': feedingModeToApi(profile.feeding),
+      'note': profile.note.trim(),
+    };
+    if (profile.expectedBirthday != null) {
+      map['expected_birthday'] = dateKey(profile.expectedBirthday!);
+    }
+    if (profile.bloodType.trim().isNotEmpty) {
+      map['blood_type'] = profile.bloodType.trim();
+    }
+    final weight = _parseLeadingNumber(profile.birthWeight);
+    if (weight != null && weight >= 0.3 && weight <= 30.0) {
+      map['birth_weight_kg'] = weight;
+    }
+    final length = _parseLeadingNumber(profile.birthLength);
+    if (length != null && length >= 25.0 && length <= 120.0) {
+      map['birth_length_cm'] = length;
+    }
+    return map;
+  }
+
+  // ------------------------------------------------------------------ Care
+
+  static const Map<String, String> _urineAmountApiToUi = {
+    'small': '少',
+    'medium': '中量',
+    'large': '多',
+  };
+  static const Map<String, String> _urineAmountUiToApi = {
+    '少': 'small',
+    '中量': 'medium',
+    '多': 'large',
+  };
+
+  static const Map<String, String> _urineColorApiToUi = {
+    'clear': '清澈',
+    'light_yellow': '淡黄',
+    'dark_yellow': '深黄',
+  };
+  static const Map<String, String> _urineColorUiToApi = {
+    '清澈': 'clear',
+    '淡黄': 'light_yellow',
+    '深黄': 'dark_yellow',
+  };
+
+  static const Map<String, String> _stoolColorApiToUi = {
+    'golden_yellow': '金黄',
+    'yellow_green': '黄绿',
+    'dark_green': '墨绿',
+    'gray_white': '灰白',
+    'red_blood': '红色',
+    'black': '黑色',
+  };
+  static const Map<String, String> _stoolColorUiToApi = {
+    '金黄': 'golden_yellow',
+    '黄绿': 'yellow_green',
+    '墨绿': 'dark_green',
+    '灰白': 'gray_white',
+    '红色': 'red_blood',
+    '黑色': 'black',
+  };
+
+  static const Map<String, String> _consistencyApiToUi = {
+    'mushy': '糊状/软便',
+    'soft': '糊状/软便',
+    'watery': '水样/稀便',
+    'formed': '成型软条',
+    'hard': '干硬',
+    'curds': '带奶瓣',
+    'mucus': '带黏液',
+    'foamy': '有泡沫',
+  };
+  static const Map<String, String> _consistencyUiToApi = {
+    '糊状/软便': 'mushy',
+    '水样/稀便': 'watery',
+    '成型软条': 'formed',
+    '干硬': 'hard',
+    '带奶瓣': 'curds',
+    '带黏液': 'mucus',
+    '有泡沫': 'foamy',
+  };
+
+  static const Map<String, String> _spitApiToUi = {
+    'small': '少量',
+    'large': '较多',
+    'projectile': '喷射性',
+  };
+  static const Map<String, String> _spitUiToApi = {
+    '少量': 'small',
+    '较多': 'large',
+    '喷射性': 'projectile',
+  };
+
+  static const Map<String, String> _moodApiToUi = {
+    'happy': '开心',
+    'fussy': '烦躁',
+    'crying': '哭闹',
+    'sleepy': '困倦',
+  };
+  static const Map<String, String> _moodUiToApi = {
+    '开心': 'happy',
+    '烦躁': 'fussy',
+    '哭闹': 'crying',
+    '困倦': 'sleepy',
+  };
+
+  static const Map<String, String> _foodUnitApiToUi = {
+    'spoon': '勺',
+    'g': 'g',
+    'ml': 'ml',
+  };
+  static const Map<String, String> _foodUnitUiToApi = {
+    '勺': 'spoon',
+    'g': 'g',
+    'ml': 'ml',
+  };
+
+  static const Map<String, String> _acceptanceApiToUi = {
+    'like': '爱吃',
+    'neutral': '一般',
+    'reject': '抗拒',
+  };
+  static const Map<String, String> _acceptanceUiToApi = {
+    '爱吃': 'like',
+    '一般': 'neutral',
+    '抗拒': 'reject',
+  };
+
+  static CareRecord careRecordFromApi(Map<String, dynamic> json) {
+    final category = json['category'] as String? ?? 'status_note';
+    final subType = json['sub_type'] as String? ?? 'other';
+    final payload =
+        (json['detail_payload'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final tags =
+        (json['tags'] as List?)?.whereType<String>().toList() ?? const [];
+
+    CareType type = CareType.note;
+    FeedingMethod? feedingMethod;
+    DiaperKind? diaperKind;
+    String? sleepKind;
+
+    switch (category) {
+      case 'feeding':
+        type = CareType.feeding;
+        switch (subType) {
+          case 'formula':
+            feedingMethod = FeedingMethod.formula;
+            break;
+          case 'breast_direct':
+            feedingMethod = FeedingMethod.breast;
+            break;
+          case 'bottle':
+            feedingMethod = FeedingMethod.bottle;
+            break;
+          case 'food':
+            feedingMethod = FeedingMethod.solids;
+            break;
+        }
+        break;
+      case 'diaper':
+        type = CareType.diaper;
+        switch (subType) {
+          case 'dry':
+            diaperKind = DiaperKind.dry;
+            break;
+          case 'pee':
+            diaperKind = DiaperKind.pee;
+            break;
+          case 'poop':
+            diaperKind = DiaperKind.poop;
+            break;
+          case 'both':
+            diaperKind = DiaperKind.both;
+            break;
+        }
+        break;
+      case 'sleep':
+        type = CareType.sleep;
+        sleepKind = subType == 'night_sleep' ? '夜间睡眠' : '小睡';
+        break;
+      case 'status_note':
+      default:
+        switch (subType) {
+          case 'temp':
+            type = CareType.temperature;
+            break;
+          case 'med':
+            type = CareType.medicine;
+            break;
+          case 'spit_up':
+            type = CareType.spitUp;
+            break;
+          case 'mood':
+            type = CareType.mood;
+            break;
+          case 'skin':
+            type = CareType.skin;
+            break;
+          default:
+            type = CareType.note;
+        }
+    }
+
+    final consistencies = (payload['consistency'] as List?)
+            ?.whereType<String>()
+            .map((c) => _consistencyApiToUi[c] ?? c)
+            .toSet()
+            .toList() ??
+        const <String>[];
+
+    final foodAmountRaw = payload['amount'];
+    final String? foodAmountStr =
+        foodAmountRaw == null ? null : _fmtNum((foodAmountRaw as num).toDouble());
+
+    final noteText = json['note'] as String? ??
+        (subType == 'other' ? payload['text'] as String? : null);
+
+    return CareRecord(
+      id: json['id'] as String,
+      type: type,
+      at: _parseDateTime(json['start_time']) ?? DateTime.now(),
+      endAt: _parseDateTime(json['end_time']),
+      recorder: json['creator_name'] as String? ?? '家庭成员',
+      endedBy: json['ended_by_name'] as String?,
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      isDeleted: json['is_deleted'] as bool? ?? false,
+      isBackfill: json['is_backfill'] as bool? ?? false,
+      createdAt: _parseDateTime(json['start_time']) ?? DateTime.now(),
+      feedingMethod: feedingMethod,
+      amountMl: (payload['amount_ml'] as num?)?.toDouble(),
+      leftSeconds: (payload['left_sec'] as num?)?.toInt(),
+      rightSeconds: (payload['right_sec'] as num?)?.toInt(),
+      formulaBrand: payload['brand'] as String?,
+      foodName: payload['food_name'] as String?,
+      foodAmount: foodAmountStr,
+      foodUnit: _foodUnitApiToUi[payload['unit']] ?? payload['unit'] as String?,
+      firstTry: payload['is_first_try'] as bool? ?? false,
+      acceptance: _acceptanceApiToUi[payload['acceptance']] ??
+          payload['acceptance'] as String?,
+      diaperKind: diaperKind,
+      urineAmount: _urineAmountApiToUi[payload['pee_amount']] ??
+          payload['pee_amount'] as String?,
+      urineColor: _urineColorApiToUi[payload['pee_color']] ??
+          payload['pee_color'] as String?,
+      stoolAmount: _urineAmountApiToUi[payload['poop_amount']] ??
+          payload['poop_amount'] as String?,
+      stoolColor: _stoolColorApiToUi[payload['stool_color']] ??
+          payload['stool_color'] as String?,
+      stoolConsistency: consistencies,
+      rash: payload['red_butt'] as bool? ?? false,
+      barrierCream: payload['diaper_cream'] as bool? ?? false,
+      temperatureC: (payload['temp_c'] as num?)?.toDouble(),
+      medicineName: payload['medicine_name'] as String?,
+      medicineDose: payload['dose'] as String?,
+      spitAmount: _spitApiToUi[payload['severity']] ??
+          payload['severity'] as String?,
+      mood: _moodApiToUi[payload['mood']] ?? payload['mood'] as String?,
+      skinStatus: payload['skin_status'] as String?,
+      note: noteText,
+      tags: tags,
+      sleepKind: sleepKind,
+    );
+  }
+
+  static Map<String, dynamic> careCreatePayload(
+    CareRecord record, {
+    bool force = false,
+  }) {
+    final (category, subType, detail) = _extractCategorySubTypePayload(record);
+    final body = <String, dynamic>{
+      'id': record.id,
+      'category': category,
+      'sub_type': subType,
+      'start_time': record.at.toUtc().toIso8601String(),
+      'detail_payload': detail,
+      'detail_schema_version': 1,
+      'tags': record.tags.take(3).toList(),
+      'is_backfill': record.isBackfill,
+      'force': force,
+    };
+    if (record.endAt != null) {
+      body['end_time'] = record.endAt!.toUtc().toIso8601String();
+    }
+    if (record.note != null && record.note!.trim().isNotEmpty) {
+      body['note'] = record.note!.trim();
+    }
+    return body;
+  }
+
+  static Map<String, dynamic> careUpdatePayload(CareRecord record) {
+    final (_, subType, detail) = _extractCategorySubTypePayload(record);
+    final body = <String, dynamic>{
+      'sub_type': subType,
+      'start_time': record.at.toUtc().toIso8601String(),
+      'detail_payload': detail,
+      'detail_schema_version': 1,
+      'tags': record.tags.take(3).toList(),
+    };
+    if (record.type == CareType.sleep && record.endAt != null) {
+      body['end_time'] = record.endAt!.toUtc().toIso8601String();
+    }
+    if (record.note != null) {
+      body['note'] = record.note!.trim();
+    }
+    return body;
+  }
+
+  static (String, String, Map<String, dynamic>) _extractCategorySubTypePayload(
+      CareRecord record) {
+    switch (record.type) {
+      case CareType.feeding:
+        switch (record.feedingMethod ?? FeedingMethod.formula) {
+          case FeedingMethod.formula:
+            final p = <String, dynamic>{
+              'amount_ml': (record.amountMl ?? 0).round().clamp(0, 500),
+            };
+            if (record.formulaBrand != null &&
+                record.formulaBrand!.trim().isNotEmpty) {
+              p['brand'] = record.formulaBrand!.trim();
+            }
+            return ('feeding', 'formula', p);
+          case FeedingMethod.bottle:
+            return (
+              'feeding',
+              'bottle',
+              {'amount_ml': (record.amountMl ?? 0).round().clamp(0, 500)},
+            );
+          case FeedingMethod.breast:
+            var left = record.leftSeconds ?? 0;
+            var right = record.rightSeconds ?? 0;
+            if (left + right < 1) left = 60;
+            final durMin = ((left + right + 30) ~/ 60).clamp(1, 1440);
+            return (
+              'feeding',
+              'breast_direct',
+              {
+                'left_sec': left,
+                'right_sec': right,
+                'duration_min': durMin,
+                'last_side': right >= left ? 'right' : 'left',
+              },
+            );
+          case FeedingMethod.solids:
+            final name = (record.foodName ?? '').trim().isEmpty
+                ? '辅食'
+                : record.foodName!.trim();
+            final foodType = (name.contains('水') || record.foodUnit == 'ml')
+                ? 'water'
+                : 'solid';
+            final p = <String, dynamic>{
+              'food_type': foodType,
+              'food_name': name,
+              'unit': _foodUnitUiToApi[record.foodUnit] ?? 'spoon',
+              'is_first_try': record.firstTry,
+            };
+            final parsedAmt = double.tryParse(record.foodAmount ?? '');
+            if (parsedAmt != null && parsedAmt >= 0) {
+              p['amount'] = parsedAmt;
+            }
+            final acc = _acceptanceUiToApi[record.acceptance];
+            if (acc != null) {
+              p['acceptance'] = acc;
+            }
+            return ('feeding', 'food', p);
+        }
+
+      case CareType.diaper:
+        final kind = record.diaperKind ?? DiaperKind.pee;
+        final p = <String, dynamic>{
+          'red_butt': record.rash,
+          'diaper_cream': record.barrierCream,
+        };
+        if (kind == DiaperKind.dry) {
+          return ('diaper', 'dry', p);
+        }
+        if (kind == DiaperKind.pee || kind == DiaperKind.both) {
+          p['pee_amount'] = _urineAmountUiToApi[record.urineAmount] ?? 'medium';
+          p['pee_color'] =
+              _urineColorUiToApi[record.urineColor] ?? 'light_yellow';
+        }
+        if (kind == DiaperKind.poop || kind == DiaperKind.both) {
+          p['poop_amount'] = _urineAmountUiToApi[record.stoolAmount] ?? 'medium';
+          p['stool_color'] =
+              _stoolColorUiToApi[record.stoolColor] ?? 'golden_yellow';
+          final mappedCons = record.stoolConsistency
+              .map((c) => _consistencyUiToApi[c] ?? c)
+              .toSet()
+              .toList();
+          p['consistency'] =
+              mappedCons.isEmpty ? const ['mushy'] : mappedCons;
+        }
+        return ('diaper', kind.name, p);
+
+      case CareType.sleep:
+        final isNight = record.sleepKind == '夜间睡眠' ||
+            record.at.hour >= 20 ||
+            record.at.hour < 6;
+        final dur = record.endAt == null
+            ? 0
+            : record.endAt!.difference(record.at).inMinutes.clamp(0, 1440);
+        return (
+          'sleep',
+          isNight ? 'night_sleep' : 'nap',
+          {'duration_min': dur},
+        );
+
+      case CareType.temperature:
+        return (
+          'status_note',
+          'temp',
+          {
+            'temp_c': (record.temperatureC ?? 36.5).clamp(34.0, 43.0),
+            'site': 'axillary',
+          },
+        );
+
+      case CareType.medicine:
+        final p = <String, dynamic>{
+          'medicine_name': (record.medicineName ?? '').trim().isEmpty
+              ? '用药'
+              : record.medicineName!.trim(),
+        };
+        if (record.medicineDose != null &&
+            record.medicineDose!.trim().isNotEmpty) {
+          p['dose'] = record.medicineDose!.trim();
+        }
+        return ('status_note', 'med', p);
+
+      case CareType.spitUp:
+        return (
+          'status_note',
+          'spit_up',
+          {'severity': _spitUiToApi[record.spitAmount] ?? 'small'},
+        );
+
+      case CareType.mood:
+        return (
+          'status_note',
+          'mood',
+          {'mood': _moodUiToApi[record.mood] ?? 'happy'},
+        );
+
+      case CareType.skin:
+        return (
+          'status_note',
+          'skin',
+          {
+            'skin_status': (record.skinStatus ?? '').trim().isEmpty
+                ? '正常'
+                : record.skinStatus!.trim(),
+          },
+        );
+
+      case CareType.note:
+        final text = (record.note ?? '').trim().isEmpty
+            ? '随手记'
+            : record.note!.trim();
+        return (
+          'status_note',
+          'other',
+          {'text': text.length > 100 ? text.substring(0, 100) : text},
+        );
+    }
+  }
+
+  // ------------------------------------------------------------------ Vaccine
+
+  static VaccineStatus vaccineStatusFromApi(String? displayStatus) {
+    switch (displayStatus) {
+      case 'overdue':
+        return VaccineStatus.overdue;
+      case 'scheduled':
+        return VaccineStatus.booked;
+      case 'completed':
+        return VaccineStatus.done;
+      case 'skipped':
+        return VaccineStatus.skipped;
+      case 'pending':
+      default:
+        return VaccineStatus.due;
+    }
+  }
+
+  static VaccineRecord vaccineFromApi(Map<String, dynamic> json) {
+    final sched = _parseDate(json['scheduled_date']) ?? DateTime.now();
+    final actual = _parseDate(json['actual_date']);
+    final status = vaccineStatusFromApi(
+      json['display_status'] as String? ?? json['status'] as String?,
+    );
+    final clinic = json['clinic_name'] as String?;
+    final batch = json['batch_number'] as String?;
+    final reaction = json['reaction_note'] as String?;
+    final noteParts = <String>[
+      if (status == VaccineStatus.done && actual != null)
+        '${actual.month}月${actual.day}日完成',
+      if (status == VaccineStatus.booked)
+        '已预约 ${sched.month}月${sched.day}日',
+      if (clinic != null && clinic.isNotEmpty) clinic,
+      if (batch != null && batch.isNotEmpty) '批号 $batch',
+      if (reaction != null && reaction.isNotEmpty) '反应：$reaction',
+    ];
+    return VaccineRecord(
+      id: json['id'] as String,
+      name: json['vaccine_name'] as String? ?? '',
+      dose: (json['dose_number'] as num?)?.toInt() ?? 1,
+      total: (json['total_doses'] as num?)?.toInt() ?? 1,
+      type: (json['is_free'] as bool? ?? true)
+          ? VaccineType.free
+          : VaccineType.paid,
+      status: status,
+      dueDate: sched,
+      doneAt: actual,
+      bookedAt: status == VaccineStatus.booked ? sched : null,
+      note: noteParts.join(' · '),
+      reminder: json['special_reminder'] as String?,
+      clinicName: clinic,
+      batchNumber: batch,
+      reactionNote: reaction,
+    );
+  }
+
+  // ------------------------------------------------------------------ Helpers
+
+  static DateTime? _parseDateTime(Object? raw) {
+    if (raw is! String || raw.isEmpty) return null;
+    return DateTime.tryParse(raw)?.toLocal();
+  }
+
+  static DateTime? _parseDate(Object? raw) {
+    if (raw is! String || raw.isEmpty) return null;
+    final dt = DateTime.tryParse(raw);
+    if (dt == null) return null;
+    return DateTime(dt.year, dt.month, dt.day);
+  }
+
+  static double? _parseLeadingNumber(String raw) {
+    final match = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(raw.trim());
+    if (match == null) return null;
+    return double.tryParse(match.group(1)!);
+  }
+
+  static String _fmtNum(double v) {
+    if (v == v.roundToDouble()) return v.toInt().toString();
+    return v.toString();
+  }
+}

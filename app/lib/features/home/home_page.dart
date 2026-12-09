@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -91,17 +92,21 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           children: [
             Expanded(
-              child: SingleChildScrollView(
-                controller: _scrollController,
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Column(
-                  children: [
-                    _header(context, store, palette),
-                    if (store.selectedDateIsToday && store.bannerVisible)
-                      _banner(context, store, palette),
-                    _summary(context, store, palette),
-                    _timeline(context, store, palette),
-                  ],
+              child: RefreshIndicator(
+                onRefresh: store.syncNow,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    children: [
+                      _header(context, store, palette),
+                      if (store.selectedDateIsToday && store.bannerVisible)
+                        _banner(context, store, palette),
+                      _summary(context, store, palette),
+                      _timeline(context, store, palette),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -787,8 +792,16 @@ class _HomePageState extends State<HomePage> {
       showToast(context, '当前身份为只读，无法新增记录');
       return;
     }
-    await store.startSleep();
-    if (context.mounted) showToast(context, '宝宝开始睡觉啦');
+    if (!store.selectedDateIsToday) {
+      await _openSleepSheet(context);
+      return;
+    }
+    try {
+      await store.startSleep();
+      if (context.mounted) showToast(context, '宝宝开始睡觉啦');
+    } on ApiException catch (e) {
+      if (context.mounted) showToast(context, e.message);
+    }
   }
 
   Future<void> _stopSleepFlow(BuildContext context, AppStore store) async {
@@ -806,22 +819,26 @@ class _HomePageState extends State<HomePage> {
       confirmText: '结束睡眠',
     );
     if (!confirmed || !context.mounted) return;
-    if (duration.inMinutes < 5) {
-      final keep = await showConfirmDialog(
-        context,
-        title: '睡眠时间过短',
-        message: '本次睡眠仅 ${duration.inMinutes} 分钟，时间过短，是否仍然记录？',
-        confirmText: '仍然记录',
-        cancelText: '不记录',
-      );
-      await store.stopSleep(keep: keep);
+    try {
+      if (duration.inMinutes < 5) {
+        final keep = await showConfirmDialog(
+          context,
+          title: '睡眠时间过短',
+          message: '本次睡眠仅 ${duration.inMinutes} 分钟，时间过短，是否仍然记录？',
+          confirmText: '仍然记录',
+          cancelText: '不记录',
+        );
+        await store.stopSleep(keep: keep);
+        if (!context.mounted) return;
+        showToast(context, keep ? '已记录本次短睡眠' : '已丢弃本次短睡眠');
+        return;
+      }
+      await store.stopSleep(keep: true);
       if (!context.mounted) return;
-      showToast(context, keep ? '已记录本次短睡眠' : '已丢弃本次短睡眠');
-      return;
+      showToast(context, '已记录本次睡眠 · ${formatDurationHm(duration.inMinutes)}');
+    } on ApiException catch (e) {
+      if (context.mounted) showToast(context, e.message);
     }
-    await store.stopSleep(keep: true);
-    if (!context.mounted) return;
-    showToast(context, '已记录本次睡眠 · ${formatDurationHm(duration.inMinutes)}');
   }
 
   // ---------------------------------------------------------------- timeline
@@ -938,7 +955,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      recordSubline(record, store),
+                      recordSubline(record, store, includeTags: false),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11.2, color: palette.muted),
@@ -1014,8 +1031,12 @@ class _HomePageState extends State<HomePage> {
       danger: true,
     );
     if (!confirmed || !context.mounted) return;
-    await store.deleteRecord(record.id);
-    if (context.mounted) showToast(context, '记录已删除');
+    try {
+      await store.deleteRecord(record.id);
+      if (context.mounted) showToast(context, '记录已删除');
+    } on ApiException catch (e) {
+      if (context.mounted) showToast(context, e.message);
+    }
   }
 
   // ------------------------------------------------------------- bottom area
@@ -1416,6 +1437,12 @@ class _HomePageState extends State<HomePage> {
               () => _openFeed(context, FeedingMethod.solids)),
         ];
       case 'sleep':
+        if (!store.selectedDateIsToday) {
+          return [
+            _QuickOption('补录睡眠', Icons.history_rounded, palette.blueSoft, palette.blueInk,
+                () => _openSleepSheet(context)),
+          ];
+        }
         if (store.isSleeping) {
           return [
             _QuickOption('醒了', Icons.wb_sunny_rounded, palette.coralSoft, palette.coralInk,
@@ -1636,42 +1663,20 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _addComposerTag(BuildContext context, AppStore store) async {
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppPalette.of(context).card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text('新增全家共用标签'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 8,
-          decoration: const InputDecoration(
-            hintText: '标签名，最多 8 字',
-            counterText: '',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+    final name = await showTextInputDialog(
+      context,
+      title: '新增全家共用标签',
+      hintText: '标签名，最多 8 字',
+      maxLength: 8,
     );
-    controller.dispose();
     if (name == null || name.isEmpty) return;
     try {
       await store.addCustomTag(name);
       if (mounted) setState(() => _composerTag = name);
     } on ArgumentError catch (error) {
       if (context.mounted) showToast(context, error.message.toString());
+    } on ApiException catch (error) {
+      if (context.mounted) showToast(context, error.message);
     }
   }
 
@@ -1782,7 +1787,13 @@ class _HomePageState extends State<HomePage> {
       if (!confirmed || !context.mounted) return;
     }
 
-    await store.addRecord(record);
+    final ok = await saveCareRecordWithGuards(
+      context,
+      store,
+      record,
+      isEdit: false,
+    );
+    if (!ok) return;
     _noteController.clear();
     _noteFocus.unfocus();
     if (!mounted || !context.mounted) return;
