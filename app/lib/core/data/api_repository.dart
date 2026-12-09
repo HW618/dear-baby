@@ -176,6 +176,7 @@ class ApiRepository {
       'family_name': familyName.trim(),
       'admin_username': adminUsername.trim(),
       'privacy_consent': true,
+      'platform': _platform,
       'baby': {
         'nickname': babyNickname.trim(),
         'gender': ApiMapper.genderToApi(babyGender),
@@ -608,7 +609,7 @@ class ApiRepository {
       '/api/v1/babies/$babyId/care-records',
       query: {
         'date': dateKey(date),
-        'tz': 'Asia/Shanghai',
+        'tz': deviceTimeZoneParam(DateTime(date.year, date.month, date.day, 12)),
         'limit': 200,
       },
     );
@@ -670,10 +671,12 @@ class ApiRepository {
     String? since,
     String? sinceId,
     int limit = 200,
+    bool includeDiary = true,
   }) async {
     final query = <String, dynamic>{'limit': limit};
     if (since != null && since.isNotEmpty) query['since'] = since;
     if (sinceId != null && sinceId.isNotEmpty) query['since_id'] = sinceId;
+    if (!includeDiary) query['include_diary'] = 'false';
     final json = await client.getJson(
       '/api/v1/babies/$babyId/growth/sync',
       query: query,
@@ -783,7 +786,9 @@ class ApiRepository {
       query: {
         'start_date': dateKey(startDate),
         'end_date': dateKey(endDate),
-        'tz': 'Asia/Shanghai',
+        'tz': deviceTimeZoneParam(
+          DateTime(endDate.year, endDate.month, endDate.day, 12),
+        ),
       },
     );
   }

@@ -981,5 +981,159 @@ void main() {
 
       store.dispose();
     });
+
+    test('offline duplicate conflict preservation and update/delete rollback',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = SessionStorage(prefs);
+      await storage.writeTokens(
+        AuthTokenPair(
+          accessToken: 'tok-1',
+          refreshToken: 'rt-1',
+          expiresInSeconds: 7200,
+        ),
+      );
+      await storage.writeAuthMeta(
+        AuthMeta(
+          familyId: 'f-1',
+          familyCode: '628413',
+          memberId: 'm-1',
+          babyId: 'b-1',
+        ),
+      );
+
+      var offline = true;
+      var allowForceCreate = false;
+      final dio = Dio(BaseOptions(baseUrl: 'http://example.test'));
+      dio.httpClientAdapter = _MockAdapter((opts) async {
+        if (offline) {
+          throw DioException(
+            requestOptions: opts,
+            type: DioExceptionType.connectionError,
+          );
+        }
+        if (opts.path == '/api/v1/babies/b-1/care-records' &&
+            opts.method == 'POST') {
+          final body = (opts.data as Map).cast<String, dynamic>();
+          if (body['force'] != true || !allowForceCreate) {
+            return _jsonResp(409, {
+              'code': 'DUPLICATE_WITHIN_5_MINUTES',
+              'message': '5 分钟内已有同类记录',
+              'details': {
+                'minutes_ago': 2,
+                'previous_record': {'creator_name': '爸爸'},
+              },
+            });
+          }
+          return _jsonResp(201, {
+            'id': body['id'],
+            'category': body['category'],
+            'sub_type': body['sub_type'],
+            'start_time': body['start_time'],
+            'status': 'completed',
+            'detail_payload': body['detail_payload'],
+            'creator_id': 'm-1',
+            'creator_name': '妈妈',
+            'tags': body['tags'] ?? [],
+            'is_backfill': false,
+            'is_deleted': false,
+            'version': 1,
+            'updated_at': body['start_time'],
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-1/care-records/rec-edit-1' &&
+            opts.method == 'PATCH') {
+          return _jsonResp(422, {
+            'code': 'UNPROCESSABLE',
+            'message': '记录校验失败',
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-1/care-records/rec-del-1' &&
+            opts.method == 'DELETE') {
+          return _jsonResp(403, {
+            'code': 'FORBIDDEN',
+            'message': '无权删除他人记录',
+          });
+        }
+        return _jsonResp(200, {});
+      });
+
+      final repo = ApiRepository(
+        ApiClient(
+          baseUrl: 'http://example.test',
+          dio: dio,
+          readTokens: () async => storage.readTokens(),
+          writeTokens: (t) async => storage.writeTokens(t),
+        ),
+      );
+      final store = AppStore(api: repo, enableRemote: true);
+      await store.load();
+
+      final origEdit = CareRecord(
+        id: 'rec-edit-1',
+        type: CareType.feeding,
+        at: DateTime.utc(2026, 12, 9, 8, 0),
+        recorder: '妈妈',
+        feedingMethod: FeedingMethod.formula,
+        amountMl: 120,
+        note: '原始备注',
+        version: 3,
+      );
+      final origDel = CareRecord(
+        id: 'rec-del-1',
+        type: CareType.diaper,
+        at: DateTime.utc(2026, 12, 9, 8, 10),
+        recorder: '爸爸',
+        diaperKind: DiaperKind.pee,
+        version: 2,
+      );
+      store.records = [origEdit, origDel];
+
+      // 1. Offline unforced create, offline edit, and offline delete
+      await store.addRecord(
+        CareRecord(
+          id: 'rec-dup-1',
+          type: CareType.feeding,
+          at: DateTime.utc(2026, 12, 9, 8, 20),
+          recorder: '妈妈',
+          feedingMethod: FeedingMethod.formula,
+          amountMl: 100,
+        ),
+      );
+      await store.updateRecord(origEdit.copyWith(note: '离线修改备注'));
+      await store.deleteRecord('rec-del-1');
+      expect(store.pendingOfflineCount, 3);
+
+      // 2. Reconnect flush:
+      // - unforced createCare 409 DUPLICATE_WITHIN_5_MINUTES moves to pendingDuplicateConflicts & stays in records
+      // - failed PATCH rolls back note & version (back to 3, not stuck at 4) and adds notice
+      // - failed DELETE (403) restores deleted record and adds notice
+      offline = false;
+      await store.flushOfflineQueue();
+      expect(store.pendingOfflineCount, 0);
+      expect(store.pendingDuplicateConflicts.length, 1);
+      expect(store.pendingDuplicateConflicts.first.creatorName, '爸爸');
+      expect(store.records.any((r) => r.id == 'rec-dup-1'), isTrue);
+
+      final rolledBackEdit =
+          store.records.firstWhere((r) => r.id == 'rec-edit-1');
+      expect(rolledBackEdit.note, '原始备注');
+      expect(rolledBackEdit.version, 3);
+
+      expect(store.records.any((r) => r.id == 'rec-del-1'), isTrue);
+      expect(store.syncNotices.length, 2);
+
+      // 3. Resolving duplicate conflict with forceSave: true retries and clears conflict
+      allowForceCreate = true;
+      await store.resolveDuplicateConflict(
+        store.pendingDuplicateConflicts.first,
+        forceSave: true,
+      );
+      expect(store.pendingDuplicateConflicts, isEmpty);
+      expect(store.records.any((r) => r.id == 'rec-dup-1'), isTrue);
+
+      store.dispose();
+    });
   });
 }

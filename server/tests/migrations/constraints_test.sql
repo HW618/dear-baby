@@ -635,3 +635,41 @@ BEGIN
   EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected invalid char family_code';
   END;
 END $$;
+
+\echo 'T42 admin account lifecycle (000009): columns and single active super'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_name='admin_users' AND column_name='must_change_password') THEN
+    RAISE EXCEPTION 'FAILED: must_change_password column missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_name='admin_users' AND column_name='password_updated_at') THEN
+    RAISE EXCEPTION 'FAILED: password_updated_at column missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_name='admin_users' AND column_name='disabled_reason') THEN
+    RAISE EXCEPTION 'FAILED: disabled_reason column missing';
+  END IF;
+
+  BEGIN
+    INSERT INTO admin_users (name,email,role,password_hash)
+    VALUES ('Second Super','second_super_t42@example.com','platform_super','x');
+    RAISE EXCEPTION 'FAILED: second active platform_super accepted';
+  EXCEPTION WHEN unique_violation THEN
+    RAISE NOTICE 'PASS rejected second active platform_super';
+  END;
+
+  UPDATE admin_users SET status='disabled' WHERE email='admin@example.com';
+
+  INSERT INTO admin_users (name,email,role,password_hash)
+  VALUES ('Replacement Super','replacement_t42@example.com','platform_super','x');
+  RAISE NOTICE 'PASS allowed new active super after old disabled';
+
+  BEGIN
+    UPDATE admin_users SET status='active' WHERE email='admin@example.com';
+    RAISE EXCEPTION 'FAILED: re-enabled second active super accepted';
+  EXCEPTION WHEN unique_violation THEN
+    RAISE NOTICE 'PASS rejected re-enabling second active super';
+  END;
+END $$;

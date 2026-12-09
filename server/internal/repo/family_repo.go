@@ -101,19 +101,38 @@ func (r *FamilyRepo) PurgeFamily(ctx context.Context, familyID, actorID, actorLa
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var famName, famCode string
-	err = tx.QueryRow(ctx, `SELECT name, family_code FROM families WHERE id = $1 FOR UPDATE`, familyID).Scan(&famName, &famCode)
-	if IsNoRows(err) {
-		return nil, nil, domain.ErrNotFound("家庭不存在")
-	}
+	memberIDs, objs, _, _, err := purgeFamilyTx(ctx, tx, familyID, "member", actorID, actorLabel,
+		"超级管理员注销并硬删除家庭", "", clientIP)
 	if err != nil {
 		return nil, nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+	return memberIDs, objs, nil
+}
+
+// purgeFamilyTx deletes a family and everything that cascades from it inside an
+// existing transaction, returning member IDs and S3 objects for post-commit
+// cleanup. actorType is "member", "admin", or "system".
+func purgeFamilyTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	familyID, actorType, actorID, actorLabel, action, reason, clientIP string,
+) ([]string, []StorageObjectRef, string, string, error) {
+	var famName, famCode string
+	err := tx.QueryRow(ctx, `SELECT name, family_code FROM families WHERE id = $1 FOR UPDATE`, familyID).Scan(&famName, &famCode)
+	if IsNoRows(err) {
+		return nil, nil, "", "", domain.ErrNotFound("家庭不存在")
+	}
+	if err != nil {
+		return nil, nil, "", "", err
 	}
 
 	memberIDs := make([]string, 0)
 	mRows, err := tx.Query(ctx, `SELECT id FROM members WHERE family_id = $1`, familyID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", "", err
 	}
 	for mRows.Next() {
 		var mid string
@@ -126,7 +145,7 @@ func (r *FamilyRepo) PurgeFamily(ctx context.Context, familyID, actorID, actorLa
 	objs := make([]StorageObjectRef, 0)
 	oRows, err := tx.Query(ctx, `SELECT bucket, object_key FROM storage_objects WHERE family_id = $1 AND status <> 'deleted'`, familyID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", "", err
 	}
 	for oRows.Next() {
 		var o StorageObjectRef
@@ -137,28 +156,34 @@ func (r *FamilyRepo) PurgeFamily(ctx context.Context, familyID, actorID, actorLa
 	oRows.Close()
 
 	if _, err := tx.Exec(ctx, `DELETE FROM families WHERE id = $1`, familyID); err != nil {
-		return nil, nil, err
+		return nil, nil, "", "", err
 	}
 
+	var actorPtr *string
+	if strings.TrimSpace(actorID) != "" {
+		actorPtr = &actorID
+	}
+	var reasonPtr *string
+	if strings.TrimSpace(reason) != "" {
+		reasonPtr = &reason
+	}
 	if err := InsertAuditLog(ctx, tx, AuditEntry{
-		ActorType:   "member",
-		ActorID:     &actorID,
+		ActorType:   actorType,
+		ActorID:     actorPtr,
 		ActorLabel:  actorLabel,
 		Module:      domain.AuditModuleFamily,
 		TargetType:  "family",
 		TargetID:    familyID,
 		TargetLabel: fmt.Sprintf("%s (%s)", famName, famCode),
-		Action:      "超级管理员注销并硬删除家庭",
+		Action:      action,
 		RiskLevel:   domain.RiskHigh,
+		Reason:      reasonPtr,
 		IPAddress:   clientIP,
 	}); err != nil {
-		return nil, nil, err
+		return nil, nil, "", "", err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, err
-	}
-	return memberIDs, objs, nil
+	return memberIDs, objs, famName, famCode, nil
 }
 
 func (r *FamilyRepo) ListMembers(ctx context.Context, familyID string, now time.Time) ([]domain.MemberSummary, []string, error) {

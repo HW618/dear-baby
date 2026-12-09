@@ -20,10 +20,17 @@ func Bootstrap(ctx context.Context, cfg config.Config, adminAuthRepo *repo.Admin
 		if err != nil {
 			return err
 		}
-		if err := adminAuthRepo.CreateBootstrapAdmin(ctx, cfg.BootstrapAdminName, cfg.BootstrapAdminEmail, hash); err != nil {
+		mustChange := !cfg.BootstrapPasswordProvided
+		if err := adminAuthRepo.CreateBootstrapAdmin(ctx, cfg.BootstrapAdminName, cfg.BootstrapAdminEmail, hash, mustChange, true); err != nil {
 			return err
 		}
-		slog.Info("bootstrapped initial platform_super admin", "email", cfg.BootstrapAdminEmail)
+		if mustChange {
+			slog.Warn("bootstrap admin uses the default password; first login must change it", "email", cfg.BootstrapAdminEmail)
+		}
+		if cfg.AppEnv == "production" && mustChange {
+			slog.Error("BOOTSTRAP_ADMIN_PASSWORD is not set in production; default password is active until first login")
+		}
+		slog.Info("bootstrapped initial platform_super admin", "email", cfg.BootstrapAdminEmail, "must_change_password", mustChange)
 	}
 	return adminInfraRepo.BootstrapInfraConfigs(
 		ctx,

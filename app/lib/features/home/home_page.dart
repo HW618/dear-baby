@@ -8,6 +8,7 @@ import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/quick_actions.dart';
+import 'package:dear_baby/core/storage/session_storage.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -111,6 +112,10 @@ class _HomePageState extends State<HomePage> {
                       _header(context, store, palette),
                       if (store.pendingOfflineCount > 0)
                         _offlineBanner(context, store, palette),
+                      if (store.pendingDuplicateConflicts.isNotEmpty)
+                        _duplicateConflictBanner(context, store, palette),
+                      if (store.syncNotices.isNotEmpty)
+                        _syncNoticeBanner(context, store, palette),
                       if (store.selectedDateIsToday && store.bannerVisible)
                         _banner(context, store, palette),
                       _summary(context, store, palette),
@@ -303,6 +308,145 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _duplicateConflictBanner(
+    BuildContext context,
+    AppStore store,
+    AppPalette palette,
+  ) {
+    final conflicts = store.pendingDuplicateConflicts;
+    if (conflicts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Material(
+        color: palette.coralSoft,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => _resolveDuplicateConflict(context, store, conflicts.first),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded,
+                    size: 16, color: palette.coralInk),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '有 ${conflicts.length} 条离线记录 5 分钟内存在家人重复，请确认是否保留',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: palette.coralInk,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '立即处理',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: palette.coralInk,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _resolveDuplicateConflict(
+    BuildContext context,
+    AppStore store,
+    OfflineSyncConflict conflict,
+  ) async {
+    final palette = AppPalette.of(context);
+    final rec = CareRecord.fromJson(conflict.mutation.payload);
+    final lead = formatDuplicateLead(conflict.minutesAgo);
+    final typeName = careTypeLabel(rec.type);
+    final decision = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: palette.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('5 分钟内已有同类记录'),
+        content: Text(
+          '$lead【${conflict.creatorName}】刚记录过一次$typeName，是否仍要保存这条离线记录？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            style: TextButton.styleFrom(foregroundColor: palette.danger),
+            child: const Text('放弃记录'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('仍然保存'),
+          ),
+        ],
+      ),
+    );
+    if (decision == null || !context.mounted) return;
+    try {
+      await store.resolveDuplicateConflict(conflict, forceSave: decision);
+      if (context.mounted) {
+        showToast(context, decision ? '已保留并同步记录' : '已放弃该离线记录');
+      }
+    } on ApiException catch (e) {
+      if (context.mounted) showToast(context, e.message);
+    }
+  }
+
+  Widget _syncNoticeBanner(
+    BuildContext context,
+    AppStore store,
+    AppPalette palette,
+  ) {
+    final notices = store.syncNotices;
+    if (notices.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Material(
+        color: palette.amberSoft,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              Icon(Icons.info_outline_rounded,
+                  size: 16, color: palette.amberInk),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  notices.first,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.amberInk,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: store.dismissSyncNotices,
+                child: Text(
+                  '知道了',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: palette.coralInk,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

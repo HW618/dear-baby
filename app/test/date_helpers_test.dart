@@ -140,5 +140,18 @@ void main() {
       expect(formatDurationHm(95, compact: false), '1小时35分钟');
       expect(formatTimer(const Duration(seconds: 3661)), '01:01:01');
     });
+
+    test('deviceTimeZoneParam formats UTC and local offsets cleanly', () {
+      expect(deviceTimeZoneParam(DateTime.utc(2026, 12, 8, 12)), 'UTC');
+      final localTz = deviceTimeZoneParam(DateTime(2026, 12, 8, 12));
+      expect(localTz, isNotEmpty);
+      expect(
+        localTz == 'UTC' ||
+            localTz == 'Asia/Shanghai' ||
+            localTz.startsWith('Etc/GMT') ||
+            RegExp(r'^[+-]\d{2}:\d{2}$').hasMatch(localTz),
+        isTrue,
+      );
+    });
   });
 }

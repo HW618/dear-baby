@@ -171,6 +171,7 @@ LIMIT 1;
 | 成员即时踢下线 | `auth:member_ver:{member_id}` | 与 Access JWT 同长（e.g. 2h） | 停用/移除/改密/超管重置时写入最新 `token_version`，中间件比对 JWT 内版本号 |
 | 管理员即时踢下线 | `auth:admin_ver:{admin_id}` | 与 Admin JWT 同长 | 强踢下线/停用/改角色时刷新 |
 | 管理员一次性设置密码 | `admin:setup:{token_hash}` | 24 小时 | 创建管理员后发送一次性 `setup_url`，`/admin/auth/setup` 消费即删除 |
+| 管理员当前初始化链接索引 | `admin:setup:current:{admin_id}` | 24 小时 | 重发链接时删除旧 `admin:setup:{token_hash}`，保证旧链接立即失效 |
 | 图形验证码 | `captcha:{captcha_id}` | 5 分钟 | 管理后台登录与防爆破兜底 |
 
 > 注意：后台「清理 Redis 缓存」接口（`POST /api/v1/admin/services/cache-clear`）**严禁删除 `auth:member_ver:*` 与 `auth:admin_ver:*`**，仅清理限流与查询缓存键。
@@ -231,7 +232,28 @@ LIMIT 1;
 | 数据库 & 对象存储配置修改 / 孤儿清理 / 服务重启 / 清缓存 | ✅ | ✅ | ❌ |
 | 疫苗目录维护与批量导入 | ✅ | ✅ | ❌ |
 | 管理员账号创建 / 改角色 / 强踢 / 停用 | ✅ | 只读 | ❌ |
+| 重置管理员密码 / 重发初始化链接 | ✅ | ❌ | ❌ |
+| 转让平台超级管理员 | ✅ | ❌ | ❌ |
+| 紧急硬删除家庭 | ✅ | ❌ | ❌ |
+| 高风险运维申请审批（`ops.approve`） | ✅ | ✅ | ❌ |
 | 导出操作日志 | ✅ | ✅ | 只读 |
+
+> 平台超级管理员唯一：数据库部分唯一索引 `uq_admin_users_single_active_super` 保证最多一个 `active` 的 `platform_super`。超管变更只能通过“转让超管”或宿主机 break-glass CLI；审批人必须 ≠ 申请人。
+
+### 5.3 管理员账号生命周期与受限 Token
+
+| 场景 | 契约 | 关键约束 |
+| :--- | :--- | :--- |
+| 首次登录 | `POST /api/v1/admin/auth/login` | 若 `must_change_password = TRUE`，只签发 `scope=password_change` 的 Access Token；除 `GET/PATCH /admin/me`、`POST /admin/auth/change-password`、`POST /admin/auth/logout` 外一律 `403 MUST_CHANGE_PASSWORD` |
+| 修改密码 | `POST /api/v1/admin/auth/change-password` | 校验当前密码；新密码 12–64 位、非常见口令、不含邮箱账号名；成功后 `token_version + 1` 并吊销全部 Session，必须重新登录 |
+| 修改资料 | `PATCH /api/v1/admin/me` | 姓名 1–20 字；修改邮箱必须重验当前密码；改邮箱后 `token_version + 1` 并强制重登 |
+| 重发初始化链接 | `POST /api/v1/admin/admins/{id}/password-reset-link` | 仅超管；需当前密码 + 原因 + `ack`；旧 `admin:setup:*` 立即删除；目标全部会话失效并置 `must_change_password=TRUE` |
+| 硬删除管理员 | `DELETE /api/v1/admin/admins/{id}` | 仅超管；不能删除自己或唯一超管；仅当 `registration_invites.created_by`、`password_reset_links.created_by`、`ops_requests.requested_by` 均无记录时允许，否则 `409 ADMIN_HAS_BUSINESS_HISTORY`，只能停用 |
+| 转让超管 | `POST /api/v1/admin/admins/{id}/transfer-super` | 仅当前超管；需当前密码 + 原因 + `ack`；事务内旧超管降为 `ops`、目标升为 `platform_super`；双方 Session 全部失效 |
+| 停用超管 | `POST /api/v1/admin/admins/{id}/status` | 禁止停用唯一 `platform_super`，返回 `403 LAST_SUPER_ADMIN_PROTECTED` |
+| 2FA 强制 | 登录响应与中间件 | `force_twofa_setup=TRUE && twofa_enabled=FALSE` 时只签发 `scope=twofa_setup`，仅允许 2FA 绑定与登出 |
+| 初始超管 | 启动 `Bootstrap` | 未设置 `BOOTSTRAP_ADMIN_PASSWORD` 时使用默认口令并置 `must_change_password=TRUE`、`force_twofa_setup=TRUE`；设置后不强制改密但强制 2FA |
+| Break-glass | `make admin-reset-super EMAIL=...` | 仅宿主机可执行；必要时降级现有超管并提升目标，生成 24h 一次性 setup URL，写管理员审计 |
 
 ---
 

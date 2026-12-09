@@ -66,6 +66,8 @@ type RegisterFamilyRequest struct {
 	FamilyName             string            `json:"family_name"`
 	AdminUsername          string            `json:"admin_username"`
 	PrivacyConsent         bool              `json:"privacy_consent"`
+	DeviceName             string            `json:"device_name,omitempty"`
+	Platform               string            `json:"platform,omitempty"`
 	Baby                   RegisterBabyInput `json:"baby"`
 }
 
@@ -381,14 +383,18 @@ type SensitiveActionGuard struct {
 
 // AdminUserItem matches components.schemas.AdminUserItem.
 type AdminUserItem struct {
-	ID           string     `json:"id"`
-	Name         string     `json:"name"`
-	Email        string     `json:"email"`
-	Role         string     `json:"role"`
-	TwoFAEnabled bool       `json:"twofa_enabled"`
-	Status       string     `json:"status"`
-	LastLoginAt  *time.Time `json:"last_login_at"`
-	LastLoginIP  *string    `json:"last_login_ip"`
+	ID                 string     `json:"id"`
+	Name               string     `json:"name"`
+	Email              string     `json:"email"`
+	Role               string     `json:"role"`
+	TwoFAEnabled       bool       `json:"twofa_enabled"`
+	Status             string     `json:"status"`
+	LastLoginAt        *time.Time `json:"last_login_at"`
+	LastLoginIP        *string    `json:"last_login_ip"`
+	MustChangePassword bool       `json:"must_change_password"`
+	PasswordUpdatedAt  *time.Time `json:"password_updated_at"`
+	HasBusinessHistory bool       `json:"has_business_history"`
+	CanDelete          bool       `json:"can_delete"`
 }
 
 // AdminCreateResult matches components.schemas.AdminCreateResult.
@@ -402,6 +408,29 @@ type AdminCreateResult struct {
 type AdminAuthResponse struct {
 	Tokens AuthTokens    `json:"tokens"`
 	Admin  AdminUserItem `json:"admin"`
+}
+
+// UpdateAdminMeRequest matches components.schemas.UpdateAdminMeRequest.
+type UpdateAdminMeRequest struct {
+	Name            *string `json:"name"`
+	Email           *string `json:"email"`
+	CurrentPassword string  `json:"current_password"`
+}
+
+// AdminReauthRequest matches components.schemas.AdminReauthRequest.
+type AdminReauthRequest struct {
+	AdminPassword string `json:"admin_password"`
+	Reason        string `json:"reason"`
+	Ack           bool   `json:"ack"`
+}
+
+// FamilyPurgeRequest matches components.schemas.FamilyPurgeRequest.
+type FamilyPurgeRequest struct {
+	ConfirmFamilyCode string `json:"confirm_family_code"`
+	AdminPassword     string `json:"admin_password"`
+	Reason            string `json:"reason"`
+	ReasonDetail      string `json:"reason_detail"`
+	Ack               bool   `json:"ack"`
 }
 
 // ServiceHealthNode matches components.schemas.ServiceHealthNode.
@@ -943,4 +972,5 @@ type AdminPrincipal struct {
 	Role               string
 	TokenVersion       int64
 	TwoFASetupRequired bool
+	Scope              string
 }

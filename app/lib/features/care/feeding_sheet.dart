@@ -464,20 +464,17 @@ class _FeedingSheetState extends State<FeedingSheet> {
       ..sort((a, b) => b.at.compareTo(a.at));
     final recentAmounts =
         recent.take(3).map((record) => record.amountMl!).toList();
+    final max = bottleMax(unit);
     final fraction = unit == VolumeUnit.oz
-        ? ((double.tryParse(_amount.text) ?? 0) / 8.0).clamp(0.0, 1.0)
-        : (_amountMl / 240).clamp(0.0, 1.0);
+        ? ((double.tryParse(_amount.text) ?? 0) / max).clamp(0.0, 1.0)
+        : (_amountMl / max).clamp(0.0, 1.0);
 
-    const bottleHeight = 200.0;
-    const bodyTop = bottleHeight * 0.20;
-    const bodyBottom = bottleHeight * 0.94;
-    const bodySpan = bodyBottom - bodyTop;
-    final tickFractions = unit == VolumeUnit.oz
-        ? [1.0, 0.75, 0.50, 0.25]
-        : [1.0, 0.75, 0.50, 0.25];
+    const bottleHeight = _BottleGeometry.height;
+    const labelBoxHeight = 18.0;
+    const tickFractions = [1.0, 0.75, 0.50, 0.25, 0.0];
     final tickLabels = unit == VolumeUnit.oz
-        ? ['8oz', '6oz', '4oz', '2oz']
-        : ['240ml', '180ml', '120ml', '60ml'];
+        ? const ['8oz', '6oz', '4oz', '2oz', '0oz']
+        : const ['240ml', '180ml', '120ml', '60ml', '0ml'];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -485,90 +482,101 @@ class _FeedingSheetState extends State<FeedingSheet> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            SizedBox(
-              width: 38,
-              height: bottleHeight,
-              child: Stack(
-                children: [
-                  for (var i = 0; i < tickFractions.length; i++)
-                    Positioned(
-                      right: 0,
-                      top: bodyTop + bodySpan * (1 - tickFractions[i]) - 7,
-                      child: _TickLabel(tickLabels[i]),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 4),
-            SizedBox(
-              width: 118,
-              child: Column(
-                children: [
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (details) =>
-                        _handleBottleDrag(details.localPosition, bottleHeight),
-                    onVerticalDragStart: (details) {
-                      setState(() => _draggingBottle = true);
-                      _handleBottleDrag(details.localPosition, bottleHeight);
-                    },
-                    onVerticalDragUpdate: (details) =>
-                        _handleBottleDrag(details.localPosition, bottleHeight),
-                    onVerticalDragEnd: (_) =>
-                        setState(() => _draggingBottle = false),
-                    onVerticalDragCancel: () =>
-                        setState(() => _draggingBottle = false),
-                    child: SizedBox(
-                      width: 118,
+            Column(
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 42,
                       height: bottleHeight,
                       child: Stack(
-                        clipBehavior: Clip.none,
                         children: [
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: _BottlePainter(
-                                fraction: fraction,
-                                palette: palette,
-                              ),
-                            ),
-                          ),
-                          if (_draggingBottle)
+                          for (var i = 0; i < tickFractions.length; i++)
                             Positioned(
-                              top: (bodyTop +
-                                      bodySpan * (1 - fraction.clamp(0.05, 1.0)) -
-                                      28)
-                                  .clamp(4.0, bottleHeight - 30),
-                              left: 12,
-                              right: 12,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 3),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: palette.ink,
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                                child: Text(
-                                  formatVolume(_amountMl, unit),
-                                  style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                                ),
+                              right: 0,
+                              top: _BottleGeometry.yForFraction(
+                                      tickFractions[i]) -
+                                  labelBoxHeight / 2,
+                              height: labelBoxHeight,
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: _TickLabel(tickLabels[i]),
                               ),
                             ),
                         ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
+                    const SizedBox(width: 4),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (details) =>
+                          _handleBottleDrag(details.localPosition),
+                      onVerticalDragStart: (details) {
+                        setState(() => _draggingBottle = true);
+                        _handleBottleDrag(details.localPosition);
+                      },
+                      onVerticalDragUpdate: (details) =>
+                          _handleBottleDrag(details.localPosition),
+                      onVerticalDragEnd: (_) =>
+                          setState(() => _draggingBottle = false),
+                      onVerticalDragCancel: () =>
+                          setState(() => _draggingBottle = false),
+                      child: SizedBox(
+                        width: 118,
+                        height: bottleHeight,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: _BottlePainter(
+                                  fraction: fraction,
+                                  palette: palette,
+                                  dragging: _draggingBottle,
+                                ),
+                              ),
+                            ),
+                            if (_draggingBottle)
+                              Positioned(
+                                top: (_BottleGeometry.yForFraction(fraction) -
+                                        30)
+                                    .clamp(4.0, bottleHeight - 30),
+                                left: 12,
+                                right: 12,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 3),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: palette.ink,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    formatVolume(_amountMl, unit),
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Padding(
+                  padding: const EdgeInsets.only(left: 46),
+                  child: Text(
                     '上下拖动奶瓶',
                     style: TextStyle(fontSize: 10, color: palette.muted2),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -712,11 +720,8 @@ class _FeedingSheetState extends State<FeedingSheet> {
     );
   }
 
-  void _handleBottleDrag(Offset position, double height) {
-    final bodyTop = height * 0.20;
-    final bodyBottom = height * 0.94;
-    final fraction = 1 - ((position.dy - bodyTop) / (bodyBottom - bodyTop));
-    _setBottleFraction(fraction);
+  void _handleBottleDrag(Offset position) {
+    _setBottleFraction(_BottleGeometry.fractionForDy(position.dy));
   }
 
   Widget _stepButton(AppPalette palette, IconData icon, VoidCallback onTap) {
@@ -1086,29 +1091,44 @@ class _TickLabel extends StatelessWidget {
   }
 }
 
+class _BottleGeometry {
+  static const double height = 200.0;
+  static const double bodyTop = height * 0.20;
+  static const double bodyBottom = height * 0.94;
+  static const double cornerRadius = 16.0;
+  static const double scaleTop = bodyTop + cornerRadius;
+  static const double scaleBottom = bodyBottom - cornerRadius;
+  static const double scaleSpan = scaleBottom - scaleTop;
+
+  static double yForFraction(double fraction) =>
+      scaleBottom - scaleSpan * fraction.clamp(0.0, 1.0);
+
+  static double fractionForDy(double dy) =>
+      ((scaleBottom - dy) / scaleSpan).clamp(0.0, 1.0);
+}
+
 class _BottlePainter extends CustomPainter {
   _BottlePainter({
     required this.fraction,
     required this.palette,
+    this.dragging = false,
   });
 
   final double fraction;
   final AppPalette palette;
+  final bool dragging;
 
   @override
   void paint(Canvas canvas, Size size) {
     final centerX = size.width / 2;
-    final bodyTop = size.height * 0.20;
-    final bodyBottom = size.height * 0.94;
+    const bodyTop = _BottleGeometry.bodyTop;
+    const bodyBottom = _BottleGeometry.bodyBottom;
     final bodyWidth = size.width * 0.78;
+    final bodyLeft = centerX - bodyWidth / 2;
+    final bodyRight = centerX + bodyWidth / 2;
     final bodyRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-        centerX - bodyWidth / 2,
-        bodyTop,
-        bodyWidth,
-        bodyBottom - bodyTop,
-      ),
-      Radius.circular(bodyWidth * 0.26),
+      Rect.fromLTRB(bodyLeft, bodyTop, bodyRight, bodyBottom),
+      const Radius.circular(_BottleGeometry.cornerRadius),
     );
 
     // Nipple.
@@ -1148,51 +1168,71 @@ class _BottlePainter extends CustomPainter {
         ..strokeWidth = 2,
     );
 
-    // Milk.
-    final milkTop = bodyTop + (bodyBottom - bodyTop) * (1 - fraction.clamp(.02, 1));
-    final milkRect = RRect.fromRectAndCorners(
-      Rect.fromLTRB(
-        centerX - bodyWidth / 2 + 3,
-        milkTop,
-        centerX + bodyWidth / 2 - 3,
-        bodyBottom - 3,
-      ),
-      topLeft: Radius.circular(bodyWidth * 0.16),
-      topRight: Radius.circular(bodyWidth * 0.16),
-      bottomLeft: Radius.circular(bodyWidth * 0.30),
-      bottomRight: Radius.circular(bodyWidth * 0.30),
-    );
-    canvas.save();
-    canvas.clipRRect(bodyRect);
-    canvas.drawRRect(milkRect, Paint()..color = const Color(0xFFF2D5A8));
-    final wave = Path()
-      ..moveTo(centerX - bodyWidth / 2, milkTop)
-      ..quadraticBezierTo(
-        centerX,
-        milkTop - 6,
-        centerX + bodyWidth / 2,
-        milkTop,
+    // Milk clipped inside glass body, aligned cleanly to scaleY at edges.
+    final milkY = _BottleGeometry.yForFraction(fraction);
+    if (fraction > 0) {
+      final innerBody = bodyRect.deflate(2);
+      final waveLeft = bodyLeft + 2;
+      final waveRight = bodyRight - 2;
+      final waveWidth = waveRight - waveLeft;
+      final waveAmplitude = fraction < 0.03 ? 0.8 : 2.2;
+      canvas.save();
+      canvas.clipRRect(innerBody);
+      final milkPath = Path()
+        ..moveTo(waveLeft, milkY)
+        ..cubicTo(
+          waveLeft + waveWidth * 0.25,
+          milkY - waveAmplitude,
+          waveLeft + waveWidth * 0.75,
+          milkY + waveAmplitude,
+          waveRight,
+          milkY,
+        )
+        ..lineTo(waveRight, bodyBottom)
+        ..lineTo(waveLeft, bodyBottom)
+        ..close();
+      canvas.drawPath(milkPath, Paint()..color = const Color(0xFFF2D5A8));
+      final wave = Path()
+        ..moveTo(waveLeft, milkY)
+        ..cubicTo(
+          waveLeft + waveWidth * 0.25,
+          milkY - waveAmplitude,
+          waveLeft + waveWidth * 0.75,
+          milkY + waveAmplitude,
+          waveRight,
+          milkY,
+        );
+      canvas.drawPath(
+        wave,
+        Paint()
+          ..color = const Color(0xFFE9C183)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4,
       );
-    canvas.drawPath(
-      wave,
-      Paint()
-        ..color = const Color(0xFFE9C183)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3,
-    );
-    canvas.restore();
+      canvas.restore();
+    }
 
-    // Internal graduation lines.
+    // Internal graduation lines matching external tick labels and drag mapping.
     final tickPaint = Paint()
       ..color = const Color(0xFFCDB49E)
       ..strokeWidth = 1.4;
     for (var i = 0; i <= 8; i++) {
-      final y = bodyTop + (bodyBottom - bodyTop) * i / 8;
+      final y = _BottleGeometry.yForFraction(1 - i / 8);
       final long = i % 2 == 0;
       canvas.drawLine(
-        Offset(centerX - bodyWidth / 2 + 8, y),
-        Offset(centerX - bodyWidth / 2 + (long ? 24 : 17), y),
+        Offset(bodyLeft + 7, y),
+        Offset(bodyLeft + (long ? 23 : 16), y),
         tickPaint,
+      );
+    }
+
+    if (dragging) {
+      canvas.drawLine(
+        Offset(bodyLeft + 3, milkY),
+        Offset(bodyRight - 3, milkY),
+        Paint()
+          ..color = palette.coral.withValues(alpha: .75)
+          ..strokeWidth = 1.6,
       );
     }
 
@@ -1213,5 +1253,7 @@ class _BottlePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BottlePainter oldDelegate) =>
-      oldDelegate.fraction != fraction || oldDelegate.palette != palette;
+      oldDelegate.fraction != fraction ||
+      oldDelegate.palette != palette ||
+      oldDelegate.dragging != dragging;
 }

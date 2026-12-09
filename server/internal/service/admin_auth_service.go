@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/mail"
 	"strings"
 	"time"
@@ -139,6 +140,7 @@ func (s *AdminAuthService) Refresh(ctx context.Context, refreshToken, userAgent,
 		Role:               rec.Item.Role,
 		TokenVersion:       rec.TokenVersion,
 		TwoFASetupRequired: rec.ForceTwoFASetup && !rec.Item.TwoFAEnabled,
+		Scope:              adminScope(rec),
 	}, now)
 	if err != nil {
 		return domain.AuthTokens{}, err
@@ -151,8 +153,8 @@ func (s *AdminAuthService) Refresh(ctx context.Context, refreshToken, userAgent,
 }
 
 func (s *AdminAuthService) SetupAccount(ctx context.Context, rawToken, newPassword, userAgent, clientIP string) (domain.AdminAuthResponse, error) {
-	if len(newPassword) < 8 || len(newPassword) > 64 {
-		return domain.AdminAuthResponse{}, domain.ErrValidation("管理员密码长度需在 8–64 个字符之间")
+	if err := domain.ValidateAdminPassword(newPassword, ""); err != nil {
+		return domain.AdminAuthResponse{}, err
 	}
 	token := strings.TrimSpace(rawToken)
 	if token == "" {
@@ -328,15 +330,18 @@ func (s *AdminAuthService) Disable2FA(ctx context.Context, p domain.AdminPrincip
 }
 
 func (s *AdminAuthService) ListAdmins(ctx context.Context, p domain.AdminPrincipal) ([]domain.AdminUserItem, error) {
-	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
+	if !domain.HasPermission(p.Role, domain.PermAdminRead) {
 		return nil, domain.ErrForbidden("当前角色无权查看管理员列表")
 	}
-	return s.adminAuthRepo.ListAdmins(ctx)
+	return s.adminAuthRepo.ListAdmins(ctx, p.AdminID)
 }
 
 func (s *AdminAuthService) CreateAdmin(ctx context.Context, p domain.AdminPrincipal, name, email, role string, forceTwoFA bool, clientIP string) (domain.AdminCreateResult, error) {
 	if p.Role != domain.AdminRolePlatformSuper {
 		return domain.AdminCreateResult{}, domain.ErrForbidden("仅平台超级管理员可创建管理员账号")
+	}
+	if role == domain.AdminRolePlatformSuper {
+		return domain.AdminCreateResult{}, domain.ErrConflict(domain.ErrCodeSuperAdminExists, "平台超级管理员唯一，请使用转让超管")
 	}
 	name = strings.TrimSpace(name)
 	if n := utf8.RuneCountInString(name); n < 1 || n > 20 {
@@ -346,7 +351,7 @@ func (s *AdminAuthService) CreateAdmin(ctx context.Context, p domain.AdminPrinci
 	if _, err := mail.ParseAddress(email); err != nil {
 		return domain.AdminCreateResult{}, domain.ErrValidation("邮箱格式不正确")
 	}
-	if role != domain.AdminRolePlatformSuper && role != domain.AdminRoleOps && role != domain.AdminRoleSupport {
+	if role != domain.AdminRoleOps && role != domain.AdminRoleSupport {
 		return domain.AdminCreateResult{}, domain.ErrValidation("管理员角色无效")
 	}
 
@@ -369,7 +374,11 @@ func (s *AdminAuthService) CreateAdmin(ctx context.Context, p domain.AdminPrinci
 		return domain.AdminCreateResult{}, err
 	}
 	ttl := 24 * time.Hour
-	if err := s.redis.StoreAdminSetupToken(ctx, domain.SHA256Hex(rawSetupTok), item.ID, ttl); err != nil {
+	setupHash := domain.SHA256Hex(rawSetupTok)
+	if err := s.redis.StoreAdminSetupToken(ctx, setupHash, item.ID, ttl); err != nil {
+		return domain.AdminCreateResult{}, err
+	}
+	if err := s.redis.StoreAdminSetupCurrent(ctx, item.ID, setupHash, ttl); err != nil {
 		return domain.AdminCreateResult{}, err
 	}
 	adminPath := s.cfg.AdminPath
@@ -408,11 +417,21 @@ func (s *AdminAuthService) UpdateAdminRole(ctx context.Context, p domain.AdminPr
 	if p.Role != domain.AdminRolePlatformSuper {
 		return domain.AdminUserItem{}, domain.ErrForbidden("仅平台超级管理员可修改管理员角色")
 	}
-	if role != domain.AdminRolePlatformSuper && role != domain.AdminRoleOps && role != domain.AdminRoleSupport {
+	if role == domain.AdminRolePlatformSuper {
+		return domain.AdminUserItem{}, domain.ErrConflict(domain.ErrCodeSuperAdminExists, "平台超级管理员唯一，请使用转让超管")
+	}
+	if role != domain.AdminRoleOps && role != domain.AdminRoleSupport {
 		return domain.AdminUserItem{}, domain.ErrValidation("管理员角色无效")
 	}
 	if targetID == p.AdminID {
 		return domain.AdminUserItem{}, domain.ErrForbidden("不能修改自己的角色")
+	}
+	target, err := s.adminAuthRepo.FindAdminByID(ctx, targetID)
+	if err != nil {
+		return domain.AdminUserItem{}, err
+	}
+	if target.Item.Role == domain.AdminRolePlatformSuper {
+		return domain.AdminUserItem{}, domain.ErrForbidden("不能直接降级平台超级管理员，请先转让超管")
 	}
 	item, newVer, err := s.adminAuthRepo.UpdateAdminRole(ctx, targetID, role)
 	if err != nil {
@@ -458,7 +477,7 @@ func (s *AdminAuthService) KickAdmin(ctx context.Context, p domain.AdminPrincipa
 	return nil
 }
 
-func (s *AdminAuthService) UpdateAdminStatus(ctx context.Context, p domain.AdminPrincipal, targetID, status, clientIP string) (domain.AdminUserItem, error) {
+func (s *AdminAuthService) UpdateAdminStatus(ctx context.Context, p domain.AdminPrincipal, targetID, status, reason, clientIP string) (domain.AdminUserItem, error) {
 	if p.Role != domain.AdminRolePlatformSuper {
 		return domain.AdminUserItem{}, domain.ErrForbidden("仅平台超级管理员可停用或启用管理员")
 	}
@@ -468,7 +487,14 @@ func (s *AdminAuthService) UpdateAdminStatus(ctx context.Context, p domain.Admin
 	if targetID == p.AdminID && status == domain.AdminStatusDisabled {
 		return domain.AdminUserItem{}, domain.ErrForbidden("不能停用自己")
 	}
-	item, newVer, err := s.adminAuthRepo.UpdateAdminStatus(ctx, targetID, status)
+	target, err := s.adminAuthRepo.FindAdminByID(ctx, targetID)
+	if err != nil {
+		return domain.AdminUserItem{}, err
+	}
+	if target.Item.Role == domain.AdminRolePlatformSuper && status == domain.AdminStatusDisabled {
+		return domain.AdminUserItem{}, domain.NewAppError(http.StatusForbidden, domain.ErrCodeLastSuperProtected, "不能停用唯一平台超级管理员")
+	}
+	item, newVer, err := s.adminAuthRepo.UpdateAdminStatus(ctx, targetID, status, reason)
 	if err != nil {
 		return domain.AdminUserItem{}, err
 	}
@@ -488,25 +514,36 @@ func (s *AdminAuthService) UpdateAdminStatus(ctx context.Context, p domain.Admin
 	return item, nil
 }
 
-func (s *AdminAuthService) VerifyAdminTokenActive(ctx context.Context, p domain.AdminPrincipal) (bool, error) {
-	if !p.TwoFASetupRequired {
-		cachedVer, ok, err := s.redis.GetAdminTokenVersion(ctx, p.AdminID)
-		if err == nil && ok {
-			if cachedVer != p.TokenVersion {
-				return false, domain.ErrUnauthorized("管理员登录状态已失效")
-			}
-			return false, nil
-		}
-	}
-	dbVer, status, _, twoFAEnabled, forceTwoFA, err := s.adminAuthRepo.GetAdminRuntimeStatus(ctx, p.AdminID)
+func (s *AdminAuthService) VerifyAdminTokenActive(ctx context.Context, p domain.AdminPrincipal) (string, error) {
+	// Always read runtime flags from the database. The Redis token-version cache
+	// only tells us whether the session was revoked; it cannot express the
+	// must-change-password/2FA scopes, and trusting it would let an old full
+	// token bypass a freshly enforced password change.
+	dbVer, status, _, twoFAEnabled, forceTwoFA, mustChange, err := s.adminAuthRepo.GetAdminRuntimeStatus(ctx, p.AdminID)
 	if err != nil || status != domain.AdminStatusActive {
-		return false, domain.ErrUnauthorized("管理员凭证无效或已停用")
+		return "", domain.ErrUnauthorized("管理员凭证无效或已停用")
 	}
 	_ = s.redis.SetAdminTokenVersion(ctx, p.AdminID, dbVer, s.cfg.JWTAccessTTL)
 	if dbVer != p.TokenVersion {
-		return false, domain.ErrUnauthorized("管理员登录状态已失效")
+		return "", domain.ErrUnauthorized("管理员登录状态已失效")
 	}
-	return forceTwoFA && !twoFAEnabled, nil
+	if mustChange {
+		return domain.AdminScopePasswordChange, nil
+	}
+	if forceTwoFA && !twoFAEnabled {
+		return domain.AdminScopeTwoFASetup, nil
+	}
+	return domain.AdminScopeFull, nil
+}
+
+func adminScope(rec repo.AdminRecord) string {
+	if rec.MustChangePassword {
+		return domain.AdminScopePasswordChange
+	}
+	if rec.ForceTwoFASetup && !rec.Item.TwoFAEnabled {
+		return domain.AdminScopeTwoFASetup
+	}
+	return domain.AdminScopeFull
 }
 
 func (s *AdminAuthService) buildAdminAuthResponse(ctx context.Context, rec repo.AdminRecord, refreshRaw string, now time.Time) (domain.AdminAuthResponse, error) {
@@ -518,6 +555,7 @@ func (s *AdminAuthService) buildAdminAuthResponse(ctx context.Context, rec repo.
 		Role:               rec.Item.Role,
 		TokenVersion:       rec.TokenVersion,
 		TwoFASetupRequired: rec.ForceTwoFASetup && !rec.Item.TwoFAEnabled,
+		Scope:              adminScope(rec),
 	}, now)
 	if err != nil {
 		return domain.AdminAuthResponse{}, err
@@ -530,4 +568,261 @@ func (s *AdminAuthService) buildAdminAuthResponse(ctx context.Context, rec repo.
 		},
 		Admin: rec.Item,
 	}, nil
+}
+
+func (s *AdminAuthService) ChangePassword(ctx context.Context, p domain.AdminPrincipal, currentPassword, newPassword, clientIP string) error {
+	rec, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
+	if err != nil {
+		return err
+	}
+	if !domain.VerifyPassword(rec.PasswordHash, currentPassword) {
+		return domain.ErrUnauthorized("当前密码不正确")
+	}
+	if err := domain.ValidateAdminPassword(newPassword, rec.Item.Email); err != nil {
+		return err
+	}
+	if domain.VerifyPassword(rec.PasswordHash, newPassword) {
+		return domain.ErrValidation("新密码不能与当前密码相同")
+	}
+	hash, err := domain.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	newVer, err := s.adminAuthRepo.ChangeAdminPassword(ctx, p.AdminID, hash)
+	if err != nil {
+		return err
+	}
+	_ = s.redis.SetAdminTokenVersion(ctx, p.AdminID, newVer, s.cfg.JWTAccessTTL)
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleAccount,
+		TargetType:  "admin_user",
+		TargetID:    p.AdminID,
+		TargetLabel: p.Email,
+		Action:      "修改管理员密码",
+		RiskLevel:   domain.RiskHigh,
+		IPAddress:   clientIP,
+	})
+	return nil
+}
+
+func (s *AdminAuthService) GetMe(ctx context.Context, p domain.AdminPrincipal) (domain.AdminUserItem, error) {
+	rec, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
+	if err != nil {
+		return domain.AdminUserItem{}, err
+	}
+	return rec.Item, nil
+}
+
+func (s *AdminAuthService) UpdateMe(ctx context.Context, p domain.AdminPrincipal, req domain.UpdateAdminMeRequest, clientIP string) (domain.AdminUserItem, bool, error) {
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if n := utf8.RuneCountInString(name); n < 1 || n > 20 {
+			return domain.AdminUserItem{}, false, domain.ErrValidation("管理员姓名长度需在 1–20 字之间")
+		}
+		if _, err := s.adminAuthRepo.UpdateAdminName(ctx, p.AdminID, name); err != nil {
+			return domain.AdminUserItem{}, false, err
+		}
+	}
+	if req.Email == nil {
+		item, err := s.GetMe(ctx, p)
+		return item, false, err
+	}
+	email := strings.ToLower(strings.TrimSpace(*req.Email))
+	if _, err := mail.ParseAddress(email); err != nil {
+		return domain.AdminUserItem{}, false, domain.ErrValidation("邮箱格式不正确")
+	}
+	rec, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
+	if err != nil {
+		return domain.AdminUserItem{}, false, err
+	}
+	if !domain.VerifyPassword(rec.PasswordHash, req.CurrentPassword) {
+		return domain.AdminUserItem{}, false, domain.ErrUnauthorized("修改邮箱需要验证当前密码")
+	}
+	item, _, err := s.adminAuthRepo.UpdateAdminEmail(ctx, p.AdminID, email)
+	if err != nil {
+		return item, false, err
+	}
+	newVer, err := s.adminAuthRepo.RevokeAllAdminSessions(ctx, p.AdminID)
+	if err != nil {
+		return item, false, err
+	}
+	_ = s.redis.SetAdminTokenVersion(ctx, p.AdminID, newVer, s.cfg.JWTAccessTTL)
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleAccount,
+		TargetType:  "admin_user",
+		TargetID:    p.AdminID,
+		TargetLabel: email,
+		Action:      "修改管理员登录邮箱",
+		RiskLevel:   domain.RiskHigh,
+		IPAddress:   clientIP,
+	})
+	return item, true, nil
+}
+
+func (s *AdminAuthService) resolveAdminPath(ctx context.Context) string {
+	adminPath := s.cfg.AdminPath
+	if adminPath == "" {
+		adminPath = "/admin"
+	}
+	if s.adminPathResolver != nil {
+		if resolved := strings.TrimSpace(s.adminPathResolver(ctx)); resolved != "" {
+			adminPath = resolved
+		}
+	}
+	return adminPath
+}
+
+func (s *AdminAuthService) ReissueSetupLink(ctx context.Context, p domain.AdminPrincipal, targetID string, req domain.AdminReauthRequest, clientIP string) (domain.AdminCreateResult, error) {
+	if !domain.HasPermission(p.Role, domain.PermAdminResetPassword) {
+		return domain.AdminCreateResult{}, domain.ErrForbidden("仅平台超级管理员可重置管理员密码")
+	}
+	if !req.Ack {
+		return domain.AdminCreateResult{}, domain.ErrValidation("敏感操作必须勾选二次确认 (ack=true)")
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if n := utf8.RuneCountInString(reason); n < 4 || n > 300 {
+		return domain.AdminCreateResult{}, domain.ErrValidation("操作原因长度需在 4–300 字之间")
+	}
+	actor, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
+	if err != nil {
+		return domain.AdminCreateResult{}, err
+	}
+	if !domain.VerifyPassword(actor.PasswordHash, req.AdminPassword) {
+		return domain.AdminCreateResult{}, domain.ErrUnauthorized("管理员登录密码验证失败")
+	}
+	target, err := s.adminAuthRepo.FindAdminByID(ctx, targetID)
+	if err != nil {
+		return domain.AdminCreateResult{}, err
+	}
+	if target.Item.Status != domain.AdminStatusActive {
+		return domain.AdminCreateResult{}, domain.ErrConflict(domain.ErrCodeConflict, "目标管理员已停用，无法生成初始化链接")
+	}
+
+	raw, err := domain.RandomURLToken(24)
+	if err != nil {
+		return domain.AdminCreateResult{}, err
+	}
+	hash := domain.SHA256Hex(raw)
+	if old, ok, _ := s.redis.GetAdminSetupCurrent(ctx, targetID); ok && old != "" {
+		_ = s.redis.DeleteAdminSetupToken(ctx, old)
+	}
+	ttl := 24 * time.Hour
+	if err := s.redis.StoreAdminSetupToken(ctx, hash, targetID, ttl); err != nil {
+		return domain.AdminCreateResult{}, err
+	}
+	if err := s.redis.StoreAdminSetupCurrent(ctx, targetID, hash, ttl); err != nil {
+		return domain.AdminCreateResult{}, err
+	}
+	newVer, err := s.adminAuthRepo.RevokeAllAdminSessions(ctx, targetID)
+	if err != nil {
+		return domain.AdminCreateResult{}, err
+	}
+	_ = s.redis.SetAdminTokenVersion(ctx, targetID, newVer, s.cfg.JWTAccessTTL)
+	_ = s.adminAuthRepo.SetAdminMustChangePassword(ctx, targetID, true)
+
+	setupURL := fmt.Sprintf("%s%s/setup?token=%s", s.cfg.PublicBaseURL, s.resolveAdminPath(ctx), raw)
+	expiresAt := time.Now().UTC().Add(ttl)
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleAccount,
+		TargetType:  "admin_user",
+		TargetID:    targetID,
+		TargetLabel: target.Item.Email,
+		Action:      "重新生成管理员初始化链接",
+		RiskLevel:   domain.RiskHigh,
+		Reason:      &reason,
+		IPAddress:   clientIP,
+	})
+	return domain.AdminCreateResult{Admin: target.Item, SetupURL: setupURL, ExpiresAt: expiresAt}, nil
+}
+
+func (s *AdminAuthService) DeleteAdmin(ctx context.Context, p domain.AdminPrincipal, targetID, clientIP string) error {
+	if !domain.HasPermission(p.Role, domain.PermAdminWrite) {
+		return domain.ErrForbidden("当前角色无权删除管理员")
+	}
+	if targetID == p.AdminID {
+		return domain.ErrForbidden("不能删除自己")
+	}
+	target, err := s.adminAuthRepo.FindAdminByID(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if target.Item.Role == domain.AdminRolePlatformSuper {
+		return domain.NewAppError(http.StatusForbidden, domain.ErrCodeLastSuperProtected, "不能删除唯一平台超级管理员")
+	}
+	has, err := s.adminAuthRepo.AdminHasBusinessHistory(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if has {
+		return domain.ErrConflict(domain.ErrCodeAdminHasHistory, "该管理员已产生业务记录，只能停用")
+	}
+	if err := s.adminAuthRepo.DeleteAdmin(ctx, targetID); err != nil {
+		return err
+	}
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleAccount,
+		TargetType:  "admin_user",
+		TargetID:    targetID,
+		TargetLabel: fmt.Sprintf("%s (%s)", target.Item.Name, target.Item.Email),
+		Action:      "删除管理员账号",
+		RiskLevel:   domain.RiskHigh,
+		IPAddress:   clientIP,
+	})
+	return nil
+}
+
+func (s *AdminAuthService) TransferSuper(ctx context.Context, p domain.AdminPrincipal, targetID string, req domain.AdminReauthRequest, clientIP string) error {
+	if !domain.HasPermission(p.Role, domain.PermAdminTransferSuper) {
+		return domain.ErrForbidden("仅平台超级管理员可转让超管")
+	}
+	if targetID == p.AdminID {
+		return domain.ErrForbidden("不能转让给自己")
+	}
+	if !req.Ack {
+		return domain.ErrValidation("敏感操作必须勾选二次确认 (ack=true)")
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if n := utf8.RuneCountInString(reason); n < 4 || n > 300 {
+		return domain.ErrValidation("操作原因长度需在 4–300 字之间")
+	}
+	actor, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
+	if err != nil {
+		return err
+	}
+	if !domain.VerifyPassword(actor.PasswordHash, req.AdminPassword) {
+		return domain.ErrUnauthorized("管理员登录密码验证失败")
+	}
+	cur, tgt, curVer, tgtVer, err := s.adminAuthRepo.TransferSuper(ctx, p.AdminID, targetID)
+	if err != nil {
+		return err
+	}
+	_ = s.redis.SetAdminTokenVersion(ctx, cur.ID, curVer, s.cfg.JWTAccessTTL)
+	_ = s.redis.SetAdminTokenVersion(ctx, tgt.ID, tgtVer, s.cfg.JWTAccessTTL)
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType: "admin", ActorID: &p.AdminID, ActorLabel: p.Name,
+		Module: domain.AuditModuleAccount, TargetType: "admin_user",
+		TargetID: cur.ID, TargetLabel: cur.Email,
+		Action: "转让平台超级管理员（降为 ops）", RiskLevel: domain.RiskHigh,
+		Reason: &reason, IPAddress: clientIP,
+	})
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType: "admin", ActorID: &p.AdminID, ActorLabel: p.Name,
+		Module: domain.AuditModuleAccount, TargetType: "admin_user",
+		TargetID: tgt.ID, TargetLabel: tgt.Email,
+		Action: "接收平台超级管理员转让", RiskLevel: domain.RiskHigh,
+		Reason: &reason, IPAddress: clientIP,
+	})
+	return nil
 }

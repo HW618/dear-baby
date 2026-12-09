@@ -382,7 +382,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
                   (value) => setState(() => _rash = value),
                   palette,
                 ),
-                Divider(color: palette.line, height: 1),
+                Container(height: 1, width: double.infinity, color: palette.line),
                 _switchRow(
                   '已涂护臀膏',
                   _barrierCream,

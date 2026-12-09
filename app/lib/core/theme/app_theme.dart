@@ -205,7 +205,9 @@ ThemeData buildAppTheme(AppPalette palette, {required Brightness brightness}) {
 
   return base.copyWith(
     textTheme: textTheme,
-    splashFactory: InkSparkle.splashFactory,
+    // Avoid InkSparkle's complex fragment shader which can trigger Impeller
+    // rendering artifacts on some iOS devices.
+    splashFactory: InkRipple.splashFactory,
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
@@ -284,6 +286,9 @@ ThemeData buildAppTheme(AppPalette palette, {required Brightness brightness}) {
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       modalBackgroundColor: Colors.transparent,
+      shadowColor: Colors.transparent,
+      elevation: 0,
+      modalElevation: 0,
       showDragHandle: false,
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: palette.coral),

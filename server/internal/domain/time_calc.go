@@ -2,16 +2,46 @@ package domain
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
 
+// parseFixedOffsetLocation parses fixed UTC offset strings such as "+05:30",
+// "-03:30", "UTC+08:00", or "UTC-05:00" for fractional-hour timezones.
+func parseFixedOffsetLocation(tz string) (*time.Location, bool) {
+	s := strings.TrimSpace(tz)
+	if strings.HasPrefix(s, "UTC") && len(s) > 3 {
+		s = s[3:]
+	}
+	if len(s) != 6 || (s[0] != '+' && s[0] != '-') || s[3] != ':' {
+		return nil, false
+	}
+	hh, errH := strconv.Atoi(s[1:3])
+	mm, errM := strconv.Atoi(s[4:6])
+	if errH != nil || errM != nil || hh < 0 || hh > 14 || mm < 0 || mm >= 60 {
+		return nil, false
+	}
+	totalMinutes := hh*60 + mm
+	if s[0] == '-' {
+		totalMinutes = -totalMinutes
+	}
+	if totalMinutes < -12*60 || totalMinutes > 14*60 {
+		return nil, false
+	}
+	return time.FixedZone("UTC"+s, totalMinutes*60), true
+}
+
 // LoadLocation loads the requested IANA timezone or falls back to Asia/Shanghai.
 func LoadLocation(tz string) *time.Location {
-	if strings.TrimSpace(tz) == "" {
-		tz = DefaultTimeZone
+	trimmed := strings.TrimSpace(tz)
+	if trimmed == "" {
+		trimmed = DefaultTimeZone
 	}
-	loc, err := time.LoadLocation(tz)
+	if loc, ok := parseFixedOffsetLocation(trimmed); ok {
+		return loc
+	}
+	loc, err := time.LoadLocation(trimmed)
 	if err != nil {
 		loc, err = time.LoadLocation(DefaultTimeZone)
 		if err != nil {
@@ -21,12 +51,15 @@ func LoadLocation(tz string) *time.Location {
 	return loc
 }
 
-// LoadLocationStrict loads a valid IANA timezone (defaulting to Asia/Shanghai when empty)
-// and rejects unrecognized timezones such as "Mars/Base".
+// LoadLocationStrict loads a valid IANA timezone or fixed UTC offset (defaulting to
+// Asia/Shanghai when empty) and rejects unrecognized timezones such as "Mars/Base".
 func LoadLocationStrict(tz string) (*time.Location, error) {
 	trimmed := strings.TrimSpace(tz)
 	if trimmed == "" {
 		return LoadLocation(DefaultTimeZone), nil
+	}
+	if loc, ok := parseFixedOffsetLocation(trimmed); ok {
+		return loc, nil
 	}
 	loc, err := time.LoadLocation(trimmed)
 	if err != nil {

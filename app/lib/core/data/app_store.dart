@@ -44,6 +44,7 @@ class AppStore extends ChangeNotifier {
   Map<String, String> _customTagIds = {};
   final Set<String> _hydratedDates = {};
   final Set<String> _pendingOfflineRecordIds = {};
+  final List<String> _syncNotices = [];
 
   bool loggedIn = false;
   bool mustChangePassword = false;
@@ -64,14 +65,25 @@ class AppStore extends ChangeNotifier {
   bool get isOnlineMode => _api != null;
   bool get isDemoMode => _api == null;
   int get pendingOfflineCount => _session?.readOfflineQueue().length ?? 0;
+  List<OfflineSyncConflict> get pendingDuplicateConflicts =>
+      _session?.readOfflineConflicts() ?? const [];
+  List<String> get syncNotices => List.unmodifiable(_syncNotices);
   bool isRecordPendingSync(String recordId) =>
       _pendingOfflineRecordIds.contains(recordId);
+
+  void dismissSyncNotices() {
+    if (_syncNotices.isEmpty) return;
+    _syncNotices.clear();
+    notifyListeners();
+  }
 
   void _refreshPendingOfflineIds() {
     _pendingOfflineRecordIds
       ..clear()
       ..addAll((_session?.readOfflineQueue() ?? const [])
-          .map((item) => item.recordId));
+          .map((item) => item.recordId))
+      ..addAll((_session?.readOfflineConflicts() ?? const [])
+          .map((c) => c.mutation.recordId));
   }
 
   Future<void> load() async {
@@ -183,6 +195,7 @@ class AppStore extends ChangeNotifier {
     _customTagIds = {};
     _hydratedDates.clear();
     _pendingOfflineRecordIds.clear();
+    _syncNotices.clear();
     selectedDate = dateOnly(DateTime.now());
     loggedIn = false;
     mustChangePassword = false;
@@ -716,12 +729,14 @@ class AppStore extends ChangeNotifier {
   Future<void> _syncGrowthLoop(ApiRepository api, String babyId) async {
     var cursor = _session?.readGrowthSyncCursor();
     var pages = 0;
-    while (pages < 10) {
+    while (pages < 50) {
       pages++;
       final res = await api.syncGrowthDiary(
         babyId,
         since: cursor?.since,
         sinceId: cursor?.sinceId,
+        limit: cursor == null ? 500 : 200,
+        includeDiary: false,
       );
       _mergeGrowthSyncResult(res);
       if (res.nextSince.isNotEmpty) {
@@ -757,7 +772,12 @@ class AppStore extends ChangeNotifier {
     if (queue.isEmpty) return;
 
     final remaining = <OfflineMutation>[];
-    var rolledBackLocal = false;
+    final conflicts = List<OfflineSyncConflict>.from(
+      session.readOfflineConflicts(),
+    );
+    var stateChanged = false;
+    var conflictsChanged = false;
+    var noticeAdded = false;
     for (var i = 0; i < queue.length; i++) {
       final item = queue[i];
       try {
@@ -825,38 +845,181 @@ class AppStore extends ChangeNotifier {
             break;
         }
       } on ApiException catch (e) {
-        if (e.isNetworkError) {
+        if (e.isNetworkError || e.isUnauthorized) {
           remaining.addAll(queue.sublist(i));
           break;
         }
-        // Roll back rejected optimistic create/sleep records so local state stays aligned.
-        if (item.type == OfflineOpType.createCare ||
-            item.type == OfflineOpType.startSleep ||
-            item.type == OfflineOpType.stopSleep) {
-          final before = records.length;
-          records = records.where((r) => r.id != item.recordId).toList();
-          if (records.length != before) {
-            rolledBackLocal = true;
-            if (item.type == OfflineOpType.startSleep ||
-                item.type == OfflineOpType.stopSleep) {
-              lastWakeAt = lastCompletedSleepOverall()?.endAt;
-            }
+        // Preserve unforced 5-minute duplicate care records for explicit user confirmation.
+        if (item.type == OfflineOpType.createCare &&
+            !item.force &&
+            e.isDuplicateWithin5Min) {
+          final creator =
+              e.previousRecord?['creator_name'] as String? ?? '家人';
+          if (!conflicts.any((c) => c.mutation.recordId == item.recordId)) {
+            conflicts.add(
+              OfflineSyncConflict(
+                mutation: item,
+                creatorName: creator,
+                minutesAgo: e.minutesAgo,
+                message: e.message,
+              ),
+            );
+            conflictsChanged = true;
           }
-        } else if (item.type == OfflineOpType.createGrowth) {
-          final before = growthMeasurements.length;
-          growthMeasurements = growthMeasurements
-              .where((g) => g.id != item.recordId)
-              .toList();
-          if (growthMeasurements.length != before) {
-            rolledBackLocal = true;
-          }
+          continue;
+        }
+        if (_rollbackFailedMutation(item, e)) {
+          stateChanged = true;
+        }
+        if (_recordSyncNotice(item, e)) {
+          noticeAdded = true;
         }
       }
     }
     await session.writeOfflineQueue(remaining);
+    if (conflictsChanged) {
+      await session.writeOfflineConflicts(conflicts);
+    }
     _refreshPendingOfflineIds();
-    if (rolledBackLocal) {
+    if (stateChanged) {
       await save();
+    } else if (conflictsChanged || noticeAdded) {
+      notifyListeners();
+    }
+  }
+
+  bool _rollbackFailedMutation(OfflineMutation item, ApiException e) {
+    switch (item.type) {
+      case OfflineOpType.createCare:
+      case OfflineOpType.startSleep:
+        final before = records.length;
+        records = records.where((r) => r.id != item.recordId).toList();
+        if (records.length != before) {
+          if (item.type == OfflineOpType.startSleep) {
+            lastWakeAt = lastCompletedSleepOverall()?.endAt;
+          }
+          return true;
+        }
+        return false;
+      case OfflineOpType.stopSleep:
+        if (item.rollbackSnapshot != null) {
+          _upsertLocalRecord(CareRecord.fromJson(item.rollbackSnapshot!));
+          lastWakeAt = lastCompletedSleepOverall()?.endAt;
+          return true;
+        }
+        final before = records.length;
+        records = records.where((r) => r.id != item.recordId).toList();
+        if (records.length != before) {
+          lastWakeAt = lastCompletedSleepOverall()?.endAt;
+          return true;
+        }
+        return false;
+      case OfflineOpType.updateCare:
+        if (item.rollbackSnapshot != null &&
+            records.any((r) => r.id == item.recordId)) {
+          _upsertLocalRecord(CareRecord.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+      case OfflineOpType.deleteCare:
+        if (e.statusCode == 404) return false;
+        if (item.rollbackSnapshot != null) {
+          _upsertLocalRecord(CareRecord.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+      case OfflineOpType.createGrowth:
+        final before = growthMeasurements.length;
+        growthMeasurements =
+            growthMeasurements.where((g) => g.id != item.recordId).toList();
+        return growthMeasurements.length != before;
+      case OfflineOpType.updateGrowth:
+        if (item.rollbackSnapshot != null &&
+            growthMeasurements.any((g) => g.id == item.recordId)) {
+          _upsertLocalGrowth(GrowthMeasurement.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+      case OfflineOpType.deleteGrowth:
+        if (e.statusCode == 404) return false;
+        if (item.rollbackSnapshot != null) {
+          _upsertLocalGrowth(GrowthMeasurement.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+    }
+  }
+
+  bool _recordSyncNotice(OfflineMutation item, ApiException e) {
+    if ((item.type == OfflineOpType.deleteCare ||
+            item.type == OfflineOpType.deleteGrowth) &&
+        e.statusCode == 404) {
+      return false;
+    }
+    final String msg;
+    if (e.isPreconditionFailed) {
+      msg = '离线修改未同步：数据已被家人更新，已为你恢复最新状态';
+    } else if (e.isForbidden) {
+      msg = '离线操作被拒绝：${e.message}';
+    } else {
+      msg = '离线操作同步失败（${e.message}），已恢复本地状态';
+    }
+    if (!_syncNotices.contains(msg)) {
+      _syncNotices.add(msg);
+    }
+    return true;
+  }
+
+  Future<void> resolveDuplicateConflict(
+    OfflineSyncConflict conflict, {
+    required bool forceSave,
+  }) async {
+    final session = _session;
+    final api = _api;
+    final conflicts = List<OfflineSyncConflict>.from(
+      session?.readOfflineConflicts() ?? const [],
+    )..removeWhere((c) => c.mutation.opId == conflict.mutation.opId);
+
+    if (!forceSave) {
+      records =
+          records.where((r) => r.id != conflict.mutation.recordId).toList();
+      await session?.writeOfflineConflicts(conflicts);
+      _refreshPendingOfflineIds();
+      await save();
+      return;
+    }
+
+    if (api == null) return;
+    final rec = CareRecord.fromJson(conflict.mutation.payload);
+    try {
+      final saved = await api.createCareRecord(
+        conflict.mutation.babyId,
+        rec,
+        force: true,
+      );
+      _upsertLocalRecord(saved);
+      await session?.writeOfflineConflicts(conflicts);
+      _refreshPendingOfflineIds();
+      await save();
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        await _enqueueMutation(
+          OfflineMutation(
+            opId: conflict.mutation.opId,
+            type: OfflineOpType.createCare,
+            babyId: conflict.mutation.babyId,
+            recordId: conflict.mutation.recordId,
+            payload: conflict.mutation.payload,
+            createdAt: conflict.mutation.createdAt,
+            force: true,
+          ),
+        );
+        await session?.writeOfflineConflicts(conflicts);
+        _refreshPendingOfflineIds();
+        notifyListeners();
+        return;
+      }
+      rethrow;
     }
   }
 
@@ -1164,6 +1327,7 @@ class AppStore extends ChangeNotifier {
     var updated = record;
     final api = _api;
     if (api != null && baby.id.isNotEmpty) {
+      final existing = records.where((r) => r.id == record.id).toList();
       try {
         updated = await api.updateCareRecord(baby.id, record);
       } on ApiException catch (e) {
@@ -1180,6 +1344,8 @@ class AppStore extends ChangeNotifier {
               recordId: record.id,
               payload: record.toJson(),
               createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  existing.isNotEmpty ? existing.first.toJson() : null,
             ),
           );
           updated = record.copyWith(version: record.version + 1);
@@ -1199,6 +1365,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteRecord(String id) async {
+    final target = records.where((r) => r.id == id).toList();
     final api = _api;
     if (api != null && baby.id.isNotEmpty) {
       try {
@@ -1213,6 +1380,8 @@ class AppStore extends ChangeNotifier {
               recordId: id,
               payload: const {},
               createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  target.isNotEmpty ? target.first.toJson() : null,
             ),
           );
         } else {
@@ -1221,7 +1390,6 @@ class AppStore extends ChangeNotifier {
       }
     }
 
-    final target = records.where((r) => r.id == id).toList();
     records = records.where((record) => record.id != id).toList();
     if (target.isNotEmpty && target.first.type == CareType.sleep) {
       lastWakeAt = lastCompletedSleepOverall()?.endAt;
@@ -1311,6 +1479,7 @@ class AppStore extends ChangeNotifier {
                 'keep': keep,
               },
               createdAt: DateTime.now(),
+              rollbackSnapshot: active.toJson(),
             ),
           );
         } else {
@@ -1401,6 +1570,8 @@ class AppStore extends ChangeNotifier {
     var updated = measurement;
     final api = _api;
     if (api != null && baby.id.isNotEmpty) {
+      final existing =
+          growthMeasurements.where((g) => g.id == measurement.id).toList();
       try {
         updated = await api.updateGrowthMeasurement(baby.id, measurement);
       } on ApiException catch (e) {
@@ -1417,6 +1588,8 @@ class AppStore extends ChangeNotifier {
               recordId: measurement.id,
               payload: measurement.toJson(),
               createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  existing.isNotEmpty ? existing.first.toJson() : null,
             ),
           );
           updated = measurement.copyWith(version: measurement.version + 1);
@@ -1437,6 +1610,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteGrowthMeasurement(String id) async {
+    final target = growthMeasurements.where((g) => g.id == id).toList();
     final api = _api;
     if (api != null && baby.id.isNotEmpty) {
       try {
@@ -1451,6 +1625,8 @@ class AppStore extends ChangeNotifier {
               recordId: id,
               payload: const {},
               createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  target.isNotEmpty ? target.first.toJson() : null,
             ),
           );
         } else {

@@ -198,7 +198,29 @@ func (r *Redis) ConsumeAdminSetupToken(ctx context.Context, tokenHash string) (s
 	if err != nil {
 		return "", false, err
 	}
+	_ = r.Client.Del(ctx, "admin:setup:current:"+val).Err()
 	return val, true, nil
+}
+
+// StoreAdminSetupCurrent remembers the active setup token hash per admin so a
+// reissued link can invalidate the previous one.
+func (r *Redis) StoreAdminSetupCurrent(ctx context.Context, adminID, tokenHash string, ttl time.Duration) error {
+	return r.Client.Set(ctx, "admin:setup:current:"+adminID, tokenHash, ttl).Err()
+}
+
+func (r *Redis) GetAdminSetupCurrent(ctx context.Context, adminID string) (string, bool, error) {
+	val, err := r.Client.Get(ctx, "admin:setup:current:"+adminID).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}
+
+func (r *Redis) DeleteAdminSetupToken(ctx context.Context, tokenHash string) error {
+	return r.Client.Del(ctx, "admin:setup:"+tokenHash).Err()
 }
 
 // ClearSafeCache deletes ONLY rate-limit, captcha, and query cache keys.

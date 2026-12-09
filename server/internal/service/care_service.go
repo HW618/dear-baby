@@ -181,7 +181,7 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 		return domain.CareRecord{}, false, domain.ErrValidation("非睡眠记录不能传 end_time")
 	}
 
-	validatedTags, err := s.validateCareRecordTags(ctx, p.FamilyID, req.Tags)
+	validatedTags, err := s.validateCareRecordTags(ctx, p.FamilyID, req.Tags, nil)
 	if err != nil {
 		return domain.CareRecord{}, false, err
 	}
@@ -353,7 +353,7 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 	}
 	tags := cur.Tags
 	if req.Tags != nil {
-		validatedTags, err := s.validateCareRecordTags(ctx, p.FamilyID, *req.Tags)
+		validatedTags, err := s.validateCareRecordTags(ctx, p.FamilyID, *req.Tags, cur.Tags)
 		if err != nil {
 			return domain.CareRecord{}, err
 		}
@@ -584,7 +584,9 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 	return report, nil
 }
 
-func (s *CareService) validateCareRecordTags(ctx context.Context, familyID string, rawTags []string) ([]string, error) {
+// validateCareRecordTags verifies that every submitted tag is a preset tag,
+// an active family custom tag, or (for updates) already preserved on the record.
+func (s *CareService) validateCareRecordTags(ctx context.Context, familyID string, rawTags, preservedTags []string) ([]string, error) {
 	if len(rawTags) == 0 {
 		return nil, nil
 	}
@@ -595,9 +597,14 @@ func (s *CareService) validateCareRecordTags(ctx context.Context, familyID strin
 	if err != nil {
 		return nil, err
 	}
-	allowedCustom := make(map[string]struct{}, len(customTags))
+	allowedCustom := make(map[string]struct{}, len(customTags)+len(preservedTags))
 	for _, ct := range customTags {
 		allowedCustom[ct.Name] = struct{}{}
+	}
+	for _, pt := range preservedTags {
+		if trimmed := strings.TrimSpace(pt); trimmed != "" {
+			allowedCustom[trimmed] = struct{}{}
+		}
 	}
 	seen := make(map[string]struct{}, len(rawTags))
 	out := make([]string, 0, len(rawTags))

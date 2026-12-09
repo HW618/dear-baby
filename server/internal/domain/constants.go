@@ -30,6 +30,14 @@ const (
 	AdminStatusDisabled = "disabled"
 )
 
+// Admin access token scopes. A scoped token only permits the endpoints needed
+// to finish the forced step (password change or 2FA setup).
+const (
+	AdminScopeFull           = "full"
+	AdminScopePasswordChange = "password_change"
+	AdminScopeTwoFASetup     = "twofa_setup"
+)
+
 // Care record categories (care_records.category).
 const (
 	CareCategoryFeeding    = "feeding"
@@ -169,6 +177,12 @@ const (
 	ErrCodeRegistrationClosed  = "REGISTRATION_CLOSED"
 	ErrCodeCaptchaRequired     = "CAPTCHA_REQUIRED"
 	ErrCodeTwoFARequired       = "TWOFA_REQUIRED"
+	ErrCodeTwoFASetupRequired  = "TWO_FA_SETUP_REQUIRED"
+	ErrCodeMustChangePassword  = "MUST_CHANGE_PASSWORD"
+	ErrCodeSuperAdminExists    = "SUPER_ADMIN_EXISTS"
+	ErrCodeLastSuperProtected  = "LAST_SUPER_ADMIN_PROTECTED"
+	ErrCodeAdminHasHistory     = "ADMIN_HAS_BUSINESS_HISTORY"
+	ErrCodeFamilyPurgeConfirm  = "FAMILY_PURGE_CONFIRMATION_REQUIRED"
 	ErrCodeTagLimitReached     = "TAG_LIMIT_REACHED"
 	ErrCodeRateLimited         = "RATE_LIMITED"
 	ErrCodeQuotaExceeded       = "QUOTA_EXCEEDED"

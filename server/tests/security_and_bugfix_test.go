@@ -72,9 +72,11 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 	if err := service.Bootstrap(ctx, cfg, adminAuthRepo, adminInfraRepo); err != nil {
 		t.Fatalf("bootstrap failed: %v", err)
 	}
+	normalizeBootstrapAdmin(ctx, t, pg, cfg)
 
 	jwtSvc := service.NewJWTService(cfg)
 	cronSched := service.NewCronScheduler(pg, storage)
+	cronSched.SetRetentionDeps(rdb, adminOpsRepo, 180)
 	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, storage, jwtSvc)
 	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, rdb, storage)
 	babySvc := service.NewBabyService(cfg, babyRepo, storage)
@@ -598,12 +600,12 @@ func TestFinding9_ForceTwoFASetupEnforcement(t *testing.T) {
 	}, nil), 200, &adm3Setup)
 	authAdm3 := map[string]string{"Authorization": "Bearer " + adm3Setup.Tokens.AccessToken}
 
-	// Before binding 2FA, /dashboard must return 403 TWOFA_REQUIRED
+	// Before binding 2FA, /dashboard must return 403 TWO_FA_SETUP_REQUIRED
 	dashBlocked := h.doReq("GET", "/api/v1/admin/dashboard", nil, authAdm3)
 	var errResp api.ErrorResponse
 	_ = json.Unmarshal(dashBlocked.Body.Bytes(), &errResp)
-	if dashBlocked.Code != 403 || errResp.Code != domain.ErrCodeTwoFARequired {
-		t.Fatalf("expected 403 TWOFA_REQUIRED before 2FA setup, got %d %+v", dashBlocked.Code, errResp)
+	if dashBlocked.Code != 403 || errResp.Code != domain.ErrCodeTwoFASetupRequired {
+		t.Fatalf("expected 403 TWO_FA_SETUP_REQUIRED before 2FA setup, got %d %+v", dashBlocked.Code, errResp)
 	}
 
 	// Re-login without 2FA bound still issues a restricted token
@@ -654,16 +656,16 @@ func TestFinding10_ManualBackupHonestRecording(t *testing.T) {
 
 	var adm2Create domain.AdminCreateResult
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/admins", map[string]any{
-		"name":              "备份审批超管",
+		"name":              "备份审批运维",
 		"email":             "backup-approver@it-test.local",
-		"role":              "platform_super",
+		"role":              "ops",
 		"force_twofa_setup": false,
 	}, authAdm1), 201, &adm2Create)
 	setupTok := strings.Split(adm2Create.SetupURL, "token=")[1]
 	var adm2Auth domain.AdminAuthResponse
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/setup", map[string]any{
 		"token":        setupTok,
-		"new_password": "ApproverPass!2026",
+		"new_password": "{{SECRET_3yupm2vt}}",
 	}, nil), 200, &adm2Auth)
 	authAdm2 := map[string]string{"Authorization": "Bearer " + adm2Auth.Tokens.AccessToken}
 
@@ -676,7 +678,7 @@ func TestFinding10_ManualBackupHonestRecording(t *testing.T) {
 	}, authAdm1), 202, &req1)
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/ops-requests/"+req1.ID+"/approve", domain.SensitiveActionGuard{
 		Reason:        "IT-审批手动备份",
-		AdminPassword: "ApproverPass!2026",
+		AdminPassword: "{{SECRET_3yupm2vt}}",
 		Ack:           true,
 	}, authAdm2), 200, nil)
 
