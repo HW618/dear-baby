@@ -9,6 +9,8 @@ const _authMetaKey = 'dear_baby_auth_meta_v1';
 const _syncCursorKey = 'dear_baby_sync_cursor_v1';
 const _offlineQueueKey = 'dear_baby_offline_queue_v1';
 const _customTagIdsKey = 'dear_baby_custom_tag_ids_v1';
+const _hydratedDatesKey = 'dear_baby_hydrated_dates_v1';
+const _avatarCacheIndexKey = 'dear_baby_avatar_cache_v1';
 
 class AuthMeta {
   AuthMeta({
@@ -219,11 +221,75 @@ class SessionStorage {
     );
   }
 
+  Set<String> readHydratedDates(String babyId) {
+    if (babyId.isEmpty) return {};
+    final raw = _prefs.getString(_hydratedDatesKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final list = (map[babyId] as List?)?.whereType<String>() ?? const [];
+      return list.toSet();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> writeHydratedDates(String babyId, Set<String> dates) async {
+    if (babyId.isEmpty) return;
+    Map<String, dynamic> map = {};
+    final raw = _prefs.getString(_hydratedDatesKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      } catch (_) {}
+    }
+    final sorted = dates.toList()..sort();
+    map[babyId] = sorted;
+    await _prefs.setString(_hydratedDatesKey, jsonEncode(map));
+  }
+
+  Map<String, ({String key, String localPath})> readAvatarCacheIndex() {
+    final raw = _prefs.getString(_avatarCacheIndexKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final result = <String, ({String key, String localPath})>{};
+      for (final entry in decoded.entries) {
+        final v = entry.value;
+        if (v is Map) {
+          final key = v['key'] as String? ?? '';
+          final localPath = v['localPath'] as String? ?? '';
+          if (key.isNotEmpty && localPath.isNotEmpty) {
+            result[entry.key] = (key: key, localPath: localPath);
+          }
+        }
+      }
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> writeAvatarCacheIndex(
+    Map<String, ({String key, String localPath})> index,
+  ) async {
+    final encoded = <String, dynamic>{
+      for (final entry in index.entries)
+        entry.key: {
+          'key': entry.value.key,
+          'localPath': entry.value.localPath,
+        },
+    };
+    await _prefs.setString(_avatarCacheIndexKey, jsonEncode(encoded));
+  }
+
   Future<void> clearSession() async {
     await _prefs.remove(_authTokensKey);
     await _prefs.remove(_authMetaKey);
     await _prefs.remove(_syncCursorKey);
     await _prefs.remove(_offlineQueueKey);
     await _prefs.remove(_customTagIdsKey);
+    await _prefs.remove(_hydratedDatesKey);
+    await _prefs.remove(_avatarCacheIndexKey);
   }
 }

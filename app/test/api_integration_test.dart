@@ -351,11 +351,11 @@ void main() {
       await store.syncNow();
       expect(store.pendingOfflineCount, 0);
 
-      // Logout clears session but keeps local elderMode preference
+      // Logout clears session, family data, and resets local UI preferences
       await store.logout();
       expect(store.loggedIn, isFalse);
       expect(storage.readTokens(), isNull);
-      expect(store.settings.elderMode, isTrue);
+      expect(store.settings.elderMode, isFalse);
 
       store.dispose();
     });

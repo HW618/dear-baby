@@ -30,6 +30,7 @@ class BabyAvatar extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          gaplessPlayback: true,
           errorBuilder: (_, __, ___) => _painted(palette),
         );
       } else {
@@ -39,6 +40,7 @@ class BabyAvatar extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          gaplessPlayback: true,
           errorBuilder: (_, __, ___) => _painted(palette),
         );
       }
@@ -511,6 +513,7 @@ class SheetFrame extends StatelessWidget {
     this.footer,
     this.onClose,
     this.maxHeightFactor = .9,
+    this.scrollPhysics,
   });
 
   final String title;
@@ -519,6 +522,7 @@ class SheetFrame extends StatelessWidget {
   final Widget? footer;
   final VoidCallback? onClose;
   final double maxHeightFactor;
+  final ScrollPhysics? scrollPhysics;
 
   @override
   Widget build(BuildContext context) {
@@ -583,7 +587,12 @@ class SheetFrame extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  onPressed: onClose ?? () => Navigator.of(context).maybePop(),
+                  onPressed: onClose ??
+                      () {
+                        if (ModalRoute.of(context)?.isCurrent == true) {
+                          Navigator.of(context).maybePop();
+                        }
+                      },
                   style: IconButton.styleFrom(
                     backgroundColor: palette.coralSoft,
                     foregroundColor: palette.coralInk,
@@ -596,6 +605,7 @@ class SheetFrame extends StatelessWidget {
           ),
           Flexible(
             child: SingleChildScrollView(
+              physics: scrollPhysics,
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               child: child,
             ),
@@ -616,6 +626,7 @@ class SheetFrame extends StatelessWidget {
 }
 
 Future<T?> showAppSheet<T>(BuildContext context, Widget child) {
+  FocusManager.instance.primaryFocus?.unfocus();
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -628,7 +639,7 @@ Future<T?> showAppSheet<T>(BuildContext context, Widget child) {
       ),
       child: child,
     ),
-  );
+  ).whenComplete(() => FocusManager.instance.primaryFocus?.unfocus());
 }
 
 Future<bool> showConfirmDialog(
@@ -698,10 +709,11 @@ Future<String?> showTextInputDialog(
   int minLines = 1,
   int maxLines = 1,
   TextInputType? keyboardType,
-  bool autofocus = true,
+  bool autofocus = false,
   String confirmText = '保存',
   String cancelText = '取消',
 }) {
+  FocusManager.instance.primaryFocus?.unfocus();
   return showDialog<String>(
     context: context,
     builder: (_) => _TextInputDialog(

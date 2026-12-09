@@ -522,7 +522,7 @@ class SettingsPage extends StatelessWidget {
     final confirmed = await showConfirmDialog(
       context,
       title: '退出登录？',
-      message: '退出后需要凭家庭 ID 和密码，或新的邀请链接重新登录。',
+      message: '退出后将清理本机缓存的家庭数据与偏好设置，需要凭家庭 ID 和密码，或新的邀请链接重新登录。',
       confirmText: '退出登录',
       danger: true,
     );

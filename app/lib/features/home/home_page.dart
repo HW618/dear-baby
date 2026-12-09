@@ -44,6 +44,8 @@ class _HomePageState extends State<HomePage> {
   Timer? _minuteTimer;
   bool _stripHintVisible = false;
   bool _composerExpanded = false;
+  bool _historyRecorderExpanded = false;
+  DateTime? _lastObservedDate;
   String _composerTag = '随手记';
   int _bannerIndex = 0;
 
@@ -86,6 +88,11 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final store = StoreProvider.of(context);
     final palette = AppPalette.of(context);
+    if (_lastObservedDate == null ||
+        !isSameDate(_lastObservedDate!, store.selectedDate)) {
+      _lastObservedDate = store.selectedDate;
+      _historyRecorderExpanded = false;
+    }
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -129,7 +136,7 @@ class _HomePageState extends State<HomePage> {
             onTap: () => openBabyAvatarSheet(context, store),
             child: BabyAvatar(
               size: 44,
-              avatarPath: store.baby.avatarPath,
+              avatarPath: store.resolvedBabyAvatarPath,
               showRing: true,
             ),
           ),
@@ -227,16 +234,26 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _pickDate(BuildContext context, AppStore store) async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: store.selectedDate,
-      firstDate: dateOnly(store.baby.birthday),
-      lastDate: dateOnly(DateTime.now()),
-      helpText: '选择要查看的日期',
-      cancelText: '取消',
-      confirmText: '查看',
+    FocusManager.instance.primaryFocus?.unfocus();
+    final picked = await showAppSheet<DateTime>(
+      context,
+      _MonthCalendarSheet(
+        initialDate: store.selectedDate,
+        firstDate: dateOnly(store.baby.birthday),
+        lastDate: dateOnly(DateTime.now()),
+        recordCountForDate: (date) => store.recordsOn(date).length,
+      ),
     );
-    if (picked != null) store.selectDate(picked);
+    if (picked != null) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      if (mounted) {
+        setState(() {
+          _historyRecorderExpanded = false;
+          _composerExpanded = false;
+        });
+      }
+      store.selectDate(picked);
+    }
   }
 
   // ------------------------------------------------------------------ banner
@@ -1051,6 +1068,11 @@ class _HomePageState extends State<HomePage> {
     ];
     final width = MediaQuery.sizeOf(context).width;
     final itemWidth = ((width - 32 - 16) / 3).clamp(96.0, 140.0);
+    final isToday = store.selectedDateIsToday;
+    final showHistoryControls = !isToday;
+    final showRecorderArea =
+        isToday || (_historyRecorderExpanded && store.canRecord);
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       decoration: BoxDecoration(
@@ -1066,61 +1088,150 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!store.selectedDateIsToday)
+          if (showHistoryControls)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: SizedBox(
-                width: itemWidth,
-                height: 54,
-                child: FilledButton.icon(
-                  onPressed: store.goToToday,
-                  style: FilledButton.styleFrom(
-                    minimumSize: Size(itemWidth, 54),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
+              padding: EdgeInsets.only(bottom: showRecorderArea ? 10 : 2),
+              child: store.canRecord
+                  ? Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 50,
+                            child: FilledButton.icon(
+                              onPressed: () {
+                                FocusManager.instance.primaryFocus?.unfocus();
+                                setState(() => _historyRecorderExpanded = false);
+                                store.goToToday();
+                              },
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, 50),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                              ),
+                              icon: const Icon(Icons.chevron_left_rounded,
+                                  size: 19),
+                              label: const Text('回到今天'),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            height: 50,
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                FocusManager.instance.primaryFocus?.unfocus();
+                                setState(() {
+                                  _historyRecorderExpanded =
+                                      !_historyRecorderExpanded;
+                                  if (!_historyRecorderExpanded) {
+                                    _composerExpanded = false;
+                                  }
+                                });
+                              },
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 50),
+                                backgroundColor: _historyRecorderExpanded
+                                    ? palette.coralSoft
+                                    : palette.card,
+                                foregroundColor: palette.coralInk,
+                                side: BorderSide(
+                                  color: palette.coral.withValues(alpha: .55),
+                                ),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                              ),
+                              icon: Icon(
+                                _historyRecorderExpanded
+                                    ? Icons.close_rounded
+                                    : Icons.add_rounded,
+                                size: 19,
+                              ),
+                              label: Text(
+                                _historyRecorderExpanded ? '收起记录' : '添加记录',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : SizedBox(
+                      width: itemWidth,
+                      height: 50,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _historyRecorderExpanded = false);
+                          store.goToToday();
+                        },
+                        style: FilledButton.styleFrom(
+                          minimumSize: Size(itemWidth, 50),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
+                        icon: const Icon(Icons.chevron_left_rounded, size: 19),
+                        label: const Text('回到今天'),
+                      ),
                     ),
-                  ),
-                  icon: const Icon(Icons.chevron_left_rounded, size: 19),
-                  label: const Text('回到今天'),
-                ),
-              ),
             ),
-          if (_stripHintVisible)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: Text(
-                '左滑查看更多记录方式',
-                style: TextStyle(fontSize: 10.5, color: palette.muted2),
-              ),
-            ),
-          NotificationListener<ScrollNotification>(
-            onNotification: (notification) {
-              if (notification is ScrollStartNotification) _dismissStripHint();
-              return false;
-            },
-            child: SizedBox(
-              key: _quickBarKey,
-              height: 70,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: items.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final action = items[index];
-                  return _quickButton(
-                    context,
-                    store,
-                    palette,
-                    action,
-                    itemWidth,
-                  );
-                },
-              ),
-            ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: showRecorderArea
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_stripHintVisible)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 7),
+                          child: Text(
+                            '左滑查看更多记录方式',
+                            style: TextStyle(
+                                fontSize: 10.5, color: palette.muted2),
+                          ),
+                        ),
+                      NotificationListener<ScrollNotification>(
+                        onNotification: (notification) {
+                          if (notification is ScrollStartNotification) {
+                            _dismissStripHint();
+                          }
+                          return false;
+                        },
+                        child: SizedBox(
+                          key: _quickBarKey,
+                          height: 70,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: items.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(width: 8),
+                            itemBuilder: (context, index) {
+                              final action = items[index];
+                              return _quickButton(
+                                context,
+                                store,
+                                palette,
+                                action,
+                                itemWidth,
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _composer(context, store, palette),
+                    ],
+                  )
+                : const SizedBox.shrink(),
           ),
-          const SizedBox(height: 8),
-          _composer(context, store, palette),
         ],
       ),
     );
@@ -1535,7 +1646,6 @@ class _HomePageState extends State<HomePage> {
                 GestureDetector(
                   onTap: () {
                     setState(() => _composerExpanded = !_composerExpanded);
-                    if (_composerExpanded) _noteFocus.requestFocus();
                   },
                   child: Container(
                     padding:
@@ -1796,8 +1906,12 @@ class _HomePageState extends State<HomePage> {
     if (!ok) return;
     _noteController.clear();
     _noteFocus.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!mounted || !context.mounted) return;
-    setState(() => _composerExpanded = false);
+    setState(() {
+      _composerExpanded = false;
+      if (isBackfill) _historyRecorderExpanded = false;
+    });
     showToast(
       context,
       isBackfill ? '已补录到 ${formatMonthDay(store.selectedDate)}' : '已记下 · $tag',
@@ -1966,4 +2080,289 @@ class _QuickOption {
   final Color soft;
   final Color tone;
   final VoidCallback onTap;
+}
+
+class _MonthCalendarSheet extends StatefulWidget {
+  const _MonthCalendarSheet({
+    required this.initialDate,
+    required this.firstDate,
+    required this.lastDate,
+    required this.recordCountForDate,
+  });
+
+  final DateTime initialDate;
+  final DateTime firstDate;
+  final DateTime lastDate;
+  final int Function(DateTime date) recordCountForDate;
+
+  @override
+  State<_MonthCalendarSheet> createState() => _MonthCalendarSheetState();
+}
+
+class _MonthCalendarSheetState extends State<_MonthCalendarSheet> {
+  late DateTime _pendingDate;
+  late DateTime _displayMonth;
+
+  @override
+  void initState() {
+    super.initState();
+    _pendingDate = dateOnly(widget.initialDate);
+    _displayMonth = DateTime(_pendingDate.year, _pendingDate.month, 1);
+  }
+
+  bool get _canGoPrevMonth {
+    final prevMonthEnd = DateTime(_displayMonth.year, _displayMonth.month, 0);
+    return !prevMonthEnd.isBefore(widget.firstDate);
+  }
+
+  bool get _canGoNextMonth {
+    final nextMonthStart =
+        DateTime(_displayMonth.year, _displayMonth.month + 1, 1);
+    return !nextMonthStart.isAfter(widget.lastDate);
+  }
+
+  void _shiftMonth(int delta) {
+    setState(() {
+      _displayMonth =
+          DateTime(_displayMonth.year, _displayMonth.month + delta, 1);
+    });
+  }
+
+  void _jumpToToday() {
+    final today = dateOnly(widget.lastDate);
+    setState(() {
+      _pendingDate = today;
+      _displayMonth = DateTime(today.year, today.month, 1);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final today = dateOnly(DateTime.now());
+    final weekNames = ['日', '一', '二', '三', '四', '五', '六'];
+    final firstOfMonth = DateTime(_displayMonth.year, _displayMonth.month, 1);
+    final offset = (firstOfMonth.weekday + 6) % 7;
+    final gridStart = firstOfMonth.subtract(Duration(days: offset));
+    final pickedCount = widget.recordCountForDate(_pendingDate);
+    final todayCount = widget.recordCountForDate(today);
+    final pendingIsToday = isSameDate(_pendingDate, today);
+
+    return SheetFrame(
+      title: '选择日期',
+      subtitle:
+          '今天 ${today.month}月${today.day}日 · 周${weekNames[today.weekday % 7]}',
+      footer: Row(
+        children: [
+          Expanded(
+            child: SizedBox(
+              height: 46,
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.muted,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text('取消'),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SizedBox(
+              height: 46,
+              child: FilledButton.tonal(
+                onPressed: _jumpToToday,
+                style: FilledButton.styleFrom(
+                  backgroundColor: palette.coralSoft,
+                  foregroundColor: palette.coralInk,
+                  minimumSize: const Size(0, 46),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text('今天'),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SizedBox(
+              height: 46,
+              child: FilledButton(
+                onPressed: () => Navigator.of(context).pop(_pendingDate),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 46),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text('查看'),
+              ),
+            ),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              IconButton(
+                onPressed: _canGoPrevMonth ? () => _shiftMonth(-1) : null,
+                style: IconButton.styleFrom(
+                  backgroundColor: palette.bgDeep,
+                  minimumSize: const Size(40, 40),
+                ),
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              Text(
+                '${_displayMonth.year} 年 ${_displayMonth.month} 月',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: palette.ink,
+                ),
+              ),
+              IconButton(
+                onPressed: _canGoNextMonth ? () => _shiftMonth(1) : null,
+                style: IconButton.styleFrom(
+                  backgroundColor: palette.bgDeep,
+                  minimumSize: const Size(40, 40),
+                ),
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              for (final w in ['一', '二', '三', '四', '五', '六', '日'])
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      w,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: palette.muted,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              mainAxisSpacing: 4,
+              crossAxisSpacing: 4,
+              childAspectRatio: 1.05,
+            ),
+            itemCount: 42,
+            itemBuilder: (context, index) {
+              final day = dateOnly(gridStart.add(Duration(days: index)));
+              final inMonth = day.month == _displayMonth.month;
+              final disabled = day.isBefore(widget.firstDate) ||
+                  day.isAfter(widget.lastDate);
+              final isTodayCell = isSameDate(day, today);
+              final isPicked = isSameDate(day, _pendingDate);
+              final count = widget.recordCountForDate(day);
+
+              Color bg = Colors.transparent;
+              Color fg = !inMonth || disabled ? palette.muted2 : palette.ink;
+              Border? border;
+              if (isTodayCell) {
+                bg = palette.coral;
+                fg = Colors.white;
+              } else if (isPicked) {
+                bg = palette.coralSoft;
+                fg = palette.coralInk;
+              }
+              if (isPicked) {
+                border = Border.all(
+                  color: isTodayCell ? palette.ink : palette.coral,
+                  width: 2,
+                );
+              }
+
+              return Material(
+                color: bg,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: disabled
+                      ? null
+                      : () => setState(() {
+                            _pendingDate = day;
+                            if (day.month != _displayMonth.month ||
+                                day.year != _displayMonth.year) {
+                              _displayMonth = DateTime(day.year, day.month, 1);
+                            }
+                          }),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      border: border,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          '${day.day}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: isTodayCell || isPicked
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: fg,
+                          ),
+                        ),
+                        if (count > 0 && !disabled)
+                          Container(
+                            margin: const EdgeInsets.only(top: 2),
+                            width: 4,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: isTodayCell
+                                  ? Colors.white.withValues(alpha: .9)
+                                  : palette.coral,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: palette.bgDeep,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              pendingIsToday
+                  ? '今天有 $todayCount 条记录。点击「查看」回到今天，或先选择其他日期。'
+                  : '已选中 ${formatMonthDay(_pendingDate)} · 周${weekNames[_pendingDate.weekday % 7]}，共 $pickedCount 条记录。${pickedCount > 0 ? '点击「查看」切换。' : '点击「查看」后可补录这一天的数据。'}',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.muted,
+                height: 1.5,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
