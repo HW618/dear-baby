@@ -1061,8 +1061,8 @@ func TestOpenAPI_All138OperationsRouted(t *testing.T) {
 			}
 		}
 	}
-	if checked != 138 {
-		t.Fatalf("expected 138 OpenAPI operations checked, got %d", checked)
+	if checked != 143 {
+		t.Fatalf("expected 143 OpenAPI operations checked, got %d", checked)
 	}
 }
 
@@ -1160,9 +1160,9 @@ func TestBugfixes_V11M2M3_Regression(t *testing.T) {
 		t.Fatalf("expected 409 reusing already-bound storage object, got %d %s", dupObj.Code, dupObj.Body.String())
 	}
 
-	// 5. Migration version reflects 000006
-	if ver := h.pg.CurrentMigrationVersion(context.Background()); ver != "000006_v11_growth_voice_m2_m3" {
-		t.Fatalf("expected migration version 000006_v11_growth_voice_m2_m3, got %q", ver)
+	// 5. Migration version reflects 000007
+	if ver := h.pg.CurrentMigrationVersion(context.Background()); ver != "000007_admin_console_enhancements" {
+		t.Fatalf("expected migration version 000007_admin_console_enhancements, got %q", ver)
 	}
 
 	// 6. Email login failure rate-limit is isolated per email (does not trigger CAPTCHA for another family)

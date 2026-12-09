@@ -131,6 +131,7 @@ const (
 	SettingRegistrationKeepJoinEntry = "registration.keep_join_entry"
 	SettingRegistrationEmailVerify   = "registration.email_verify_enabled"
 	SettingRegistrationSMSVerify     = "registration.sms_verify_enabled"
+	SettingRegistrationRateLimit     = "registration.rate_limit"
 	SettingMessagingSMTP             = "messaging.smtp_config"
 	SettingMessagingSMS              = "messaging.sms_config"
 	SettingDisabledFamilyRetention   = "audit.disabled_family_retention_days"

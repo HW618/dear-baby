@@ -419,14 +419,22 @@ func (r *AdminOpsRepo) GetAdminRegistrationPolicy(ctx context.Context) (domain.A
 	if err != nil {
 		return domain.AdminRegistrationPolicy{}, err
 	}
+	rl, err := GetRegistrationRateLimit(ctx, r.pg.Pool)
+	if err != nil {
+		return domain.AdminRegistrationPolicy{}, err
+	}
 	res := domain.AdminRegistrationPolicy{
-		OpenRegistration:   base.OpenRegistration,
-		ClosedTip:          base.ClosedTip,
-		KeepIssuedInvites:  base.KeepIssuedInvites,
-		KeepJoinEntry:      base.KeepJoinEntry,
-		EmailVerifyEnabled: base.EmailVerifyEnabled,
-		SMSVerifyEnabled:   base.SMSVerifyEnabled,
-		RecentLogs:         []domain.AuditLogItem{},
+		OpenRegistration:     base.OpenRegistration,
+		ClosedTip:            base.ClosedTip,
+		KeepIssuedInvites:    base.KeepIssuedInvites,
+		KeepJoinEntry:        base.KeepJoinEntry,
+		EmailVerifyEnabled:   base.EmailVerifyEnabled,
+		SMSVerifyEnabled:     base.SMSVerifyEnabled,
+		RateLimitEnabled:     rl.Enabled,
+		RateLimitWindowHours: rl.WindowHours,
+		RateLimitMaxPerIP:    rl.MaxPerIP,
+		RateLimitMaxPerEmail: rl.MaxPerEmail,
+		RecentLogs:           []domain.AuditLogItem{},
 	}
 	_, logs, err := r.ListAuditLogs(ctx, "", domain.AuditModuleInvite, "", 1, 10)
 	if err == nil {
@@ -438,6 +446,7 @@ func (r *AdminOpsRepo) GetAdminRegistrationPolicy(ctx context.Context) (domain.A
 func (r *AdminOpsRepo) PatchRegistrationPolicy(
 	ctx context.Context,
 	openReg *bool, closedTip *string, keepInvites, keepJoin, emailVerify, smsVerify *bool,
+	rateLimit *domain.RegistrationRateLimitPolicy,
 	adminID string,
 ) error {
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
@@ -473,6 +482,11 @@ func (r *AdminOpsRepo) PatchRegistrationPolicy(
 	}
 	if smsVerify != nil {
 		if err := upsertPlatformSetting(ctx, tx, domain.SettingRegistrationSMSVerify, *smsVerify, &adminID); err != nil {
+			return err
+		}
+	}
+	if rateLimit != nil {
+		if err := upsertPlatformSetting(ctx, tx, domain.SettingRegistrationRateLimit, *rateLimit, &adminID); err != nil {
 			return err
 		}
 	}

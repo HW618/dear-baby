@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -839,5 +840,378 @@ func TestPhase1_ServerBugfixes_S1ToS10(t *testing.T) {
 	}
 	if rec := h.doReq("GET", "/api/v1/family", nil, auth); rec.Code != 401 {
 		t.Fatalf("expected 401 after logout with same access token, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminConsoleEnhancements_All6Requirements(t *testing.T) {
+	// Start with empty env SMTP/SMS secrets to prove console-configured encrypted credentials work end-to-end.
+	h, adminSvc := setupCustomHarness(t, func(cfg *config.Config) {
+		cfg.SMTPPassword = ""
+		cfg.SMSAccessKey = ""
+	})
+	ctx := context.Background()
+
+	admSuper := h.adminLogin(h.cfg.BootstrapAdminEmail, h.cfg.BootstrapAdminPassword, "")
+	authSuper := map[string]string{"Authorization": "Bearer " + admSuper.Tokens.AccessToken}
+
+	// Create an ops admin to verify super-admin-only RBAC on DB/Storage/Messaging edits
+	var opsCreate domain.AdminCreateResult
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/admins", map[string]any{
+		"name":              "测试运维",
+		"email":             "ops-rbac@it-test.local",
+		"role":              "ops",
+		"force_twofa_setup": false,
+	}, authSuper), 201, &opsCreate)
+	opsTok := strings.Split(opsCreate.SetupURL, "token=")[1]
+	var opsAuth domain.AdminAuthResponse
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/setup", map[string]any{
+		"token":        opsTok,
+		"new_password": "OpsPassword!2026",
+	}, nil), 200, &opsAuth)
+	authOps := map[string]string{"Authorization": "Bearer " + opsAuth.Tokens.AccessToken}
+
+	// 1. Configurable registration rate limit policy
+	var pol domain.AdminRegistrationPolicy
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/registration/policy", map[string]any{
+		"rate_limit_enabled":       true,
+		"rate_limit_window_hours":  12,
+		"rate_limit_max_per_ip":    1,
+		"rate_limit_max_per_email": 2,
+	}, authSuper), 200, &pol)
+	if !pol.RateLimitEnabled || pol.RateLimitWindowHours != 12 || pol.RateLimitMaxPerIP != 1 || pol.RateLimitMaxPerEmail != 2 {
+		t.Fatalf("unexpected rate limit policy: %+v", pol)
+	}
+	regIP := map[string]string{"X-Forwarded-For": "10.99.1.1"}
+	h.mustJSON(h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
+		Email: "rl1@it-test.local", Password: "secret123", FamilyName: "限流家1", AdminUsername: "妈妈",
+		PrivacyConsent: true, Baby: domain.RegisterBabyInput{Nickname: "宝宝1", Birthday: "2026-06-01"},
+	}, regIP), 201, nil)
+	rlBlocked := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
+		Email: "rl2@it-test.local", Password: "secret123", FamilyName: "限流家2", AdminUsername: "妈妈",
+		PrivacyConsent: true, Baby: domain.RegisterBabyInput{Nickname: "宝宝2", Birthday: "2026-06-01"},
+	}, regIP)
+	if rlBlocked.Code != 429 {
+		t.Fatalf("expected 429 when max_per_ip=1 exceeded, got %d %s", rlBlocked.Code, rlBlocked.Body.String())
+	}
+	// Disable rate limit -> 2nd registration from same IP succeeds
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/registration/policy", map[string]any{
+		"rate_limit_enabled": false,
+	}, authSuper), 200, nil)
+	h.mustJSON(h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
+		Email: "rl2@it-test.local", Password: "secret123", FamilyName: "限流家2", AdminUsername: "妈妈",
+		PrivacyConsent: true, Baby: domain.RegisterBabyInput{Nickname: "宝宝2", Birthday: "2026-06-01"},
+	}, regIP), 201, nil)
+
+	// 2. Custom expiry & max_uses & extend for registration invites
+	var inv domain.RegistrationInviteItem
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/registration/invites", map[string]any{
+		"expiry_hours": 48,
+		"max_uses":     50,
+		"note":         "IT-自定义次数和有效期",
+	}, authSuper), 201, &inv)
+	if inv.MaxUses != 50 || inv.RemainingUses != 50 {
+		t.Fatalf("expected max_uses=50, got %+v", inv)
+	}
+	var invExt domain.RegistrationInviteItem
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/registration/invites/"+inv.ID+"/extend", map[string]any{
+		"extend_hours": 36,
+	}, authSuper), 200, &invExt)
+	if !invExt.ExpiresAt.After(inv.ExpiresAt.Add(35 * time.Hour)) {
+		t.Fatalf("expected custom extend_hours=36 to extend expires_at, before=%s after=%s", inv.ExpiresAt, invExt.ExpiresAt)
+	}
+
+	// 3. Console Email (SMTP) & SMS channel configuration + real delivery + no secret echo
+	smtpSrv := startMockSMTPServer(t)
+	smtpHost, smtpPortStr, _ := net.SplitHostPort(smtpSrv.addr)
+	var smtpPort int
+	_, _ = fmt.Sscanf(smtpPortStr, "%d", &smtpPort)
+
+	var smsPayloads []string
+	smsMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body bytes.Buffer
+		_, _ = body.ReadFrom(r.Body)
+		smsPayloads = append(smsPayloads, body.String())
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer smsMock.Close()
+
+	// Ops cannot modify messaging config
+	if rec := h.doReq("PATCH", "/api/v1/admin/messaging", map[string]any{
+		"reason": "IT-运维越权测试", "admin_password": "OpsPassword!2026", "ack": true,
+		"smtp": map[string]any{"host": smtpHost, "port": smtpPort, "encryption": "none", "sender_email": "no-reply@dearbaby.app", "sender_name": "亲亲宝贝"},
+	}, authOps); rec.Code != 403 {
+		t.Fatalf("expected 403 when ops patches messaging config, got %d", rec.Code)
+	}
+
+	var msgResp domain.AdminMessagingResponse
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/messaging", map[string]any{
+		"reason":         "IT-控制台配置邮件和短信通道",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"smtp": map[string]any{
+			"host":         smtpHost,
+			"port":         smtpPort,
+			"encryption":   "none",
+			"sender_email": "no-reply@dearbaby.app",
+			"sender_name":  "亲亲宝贝测试",
+			"username":     "mailer",
+			"new_password": "console-smtp-secret",
+		},
+		"sms": map[string]any{
+			"provider":              "custom_http",
+			"sign_name":             "亲亲宝贝",
+			"template_code":         "SMS_CONSOLE_01",
+			"endpoint":              smsMock.URL,
+			"access_key_id":         "AKID_CONSOLE_123456",
+			"new_access_key_secret": "console-sms-secret",
+		},
+	}, authSuper), 200, &msgResp)
+	if !msgResp.SMTP.Configured || msgResp.SMTP.SecretSource != "console" {
+		t.Fatalf("expected SMTP configured via console, got %+v", msgResp.SMTP)
+	}
+	if !msgResp.SMS.Configured || msgResp.SMS.SecretSource != "console" || msgResp.SMS.AccessKeyMasked != "AKID****3456" {
+		t.Fatalf("expected SMS configured via console with masked key, got %+v", msgResp.SMS)
+	}
+	msgRawBytes, _ := json.Marshal(msgResp)
+	if strings.Contains(string(msgRawBytes), "console-smtp-secret") || strings.Contains(string(msgRawBytes), "console-sms-secret") {
+		t.Fatalf("messaging response leaked plaintext secret!")
+	}
+	// Test both email and sms test delivery + enable sms_verify_enabled
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/messaging/test", map[string]any{"channel": "email", "recipient": "test@it-test.local"}, authOps), 200, nil)
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/messaging/test", map[string]any{"channel": "sms", "recipient": "13800138000"}, authOps), 200, nil)
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/registration/policy", map[string]any{"email_verify_enabled": true, "sms_verify_enabled": true}, authSuper), 200, nil)
+	if len(smsPayloads) != 1 || len(smtpSrv.messages) != 1 {
+		t.Fatalf("expected 1 SMS and 1 SMTP message delivered via console config, got sms=%d smtp=%d", len(smsPayloads), len(smtpSrv.messages))
+	}
+
+	// 4. Storage & Database config with credentials + Super-Admin-only RBAC
+	if rec := h.doReq("PATCH", "/api/v1/admin/database", map[string]any{
+		"reason": "IT-运维越权测试", "admin_password": "OpsPassword!2026", "ack": true,
+		"host": h.cfg.PostgresHost, "port": h.cfg.PostgresPort, "db_name": h.cfg.PostgresDB, "db_user": h.cfg.PostgresUser,
+	}, authOps); rec.Code != 403 {
+		t.Fatalf("expected 403 when ops patches database config, got %d", rec.Code)
+	}
+	if rec := h.doReq("PATCH", "/api/v1/admin/storage", map[string]any{
+		"reason": "IT-运维越权测试", "admin_password": "OpsPassword!2026", "ack": true,
+		"bucket": h.cfg.S3Bucket, "endpoint": h.cfg.S3Endpoint, "max_file_mb": 5,
+	}, authOps); rec.Code != 403 {
+		t.Fatalf("expected 403 when ops patches storage config, got %d", rec.Code)
+	}
+
+	var dbUpdated domain.AdminDatabaseResponse
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/database", map[string]any{
+		"reason":         "IT-超管配置数据库密码和SSL",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"host":           h.cfg.PostgresHost,
+		"port":           h.cfg.PostgresPort,
+		"db_name":        h.cfg.PostgresDB,
+		"db_user":        h.cfg.PostgresUser,
+		"ssl_mode":       "disable",
+		"pool_min":       4,
+		"pool_max":       40,
+		"new_password":   h.cfg.PostgresPassword,
+	}, authSuper), 200, &dbUpdated)
+	if !dbUpdated.Config.PasswordConfigured || dbUpdated.Config.SecretSource != "console" || !dbUpdated.Config.PendingRestart {
+		t.Fatalf("expected DB console password configured and pending_restart=true, got %+v", dbUpdated.Config)
+	}
+	var dbTest domain.InfraTestResult
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/database/test", nil, authOps), 200, &dbTest)
+	if !dbTest.OK {
+		t.Fatalf("expected pending_restart DB test to succeed with encrypted console password, got %+v", dbTest)
+	}
+
+	var stUpdated domain.AdminStorageResponse
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/storage", map[string]any{
+		"reason":          "IT-超管配置对象存储凭证",
+		"admin_password":  h.cfg.BootstrapAdminPassword,
+		"ack":             true,
+		"vendor":          "s3_minio",
+		"bucket":          h.cfg.S3Bucket,
+		"endpoint":        h.cfg.S3Endpoint,
+		"public_endpoint": h.cfg.S3PublicEndpoint,
+		"region":          h.cfg.S3Region,
+		"use_path_style":  h.cfg.S3UsePathStyle,
+		"max_file_mb":     8,
+		"access_key":      h.cfg.S3AccessKey,
+		"new_secret_key":  h.cfg.S3SecretKey,
+	}, authSuper), 200, &stUpdated)
+	if !stUpdated.Config.SecretConfigured || stUpdated.Config.SecretSource != "console" || !stUpdated.Config.AccessKeyConfigured {
+		t.Fatalf("expected storage console credentials configured, got %+v", stUpdated.Config)
+	}
+	if err := adminSvc.ApplyPersistedStorageConfig(ctx); err != nil {
+		t.Fatalf("ApplyPersistedStorageConfig failed: %v", err)
+	}
+
+	// 5. Redis monitoring & safe key management
+	var rdStatus domain.AdminRedisResponse
+	h.mustJSON(h.doReq("GET", "/api/v1/admin/redis", nil, authOps), 200, &rdStatus)
+	if rdStatus.Status != "healthy" || rdStatus.Info.Version == "" || len(rdStatus.PrefixStats) == 0 {
+		t.Fatalf("unexpected Redis status: %+v", rdStatus)
+	}
+	var rdTest domain.InfraTestResult
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/redis/test", nil, authOps), 200, &rdTest)
+	if !rdTest.OK {
+		t.Fatalf("Redis test failed: %+v", rdTest)
+	}
+	_ = h.rdb.Client.Set(ctx, "rl:it:probe", "secret-val-never-returned", time.Minute).Err()
+	var rdKeys domain.AdminRedisKeysResponse
+	h.mustJSON(h.doReq("GET", "/api/v1/admin/redis/keys?prefix=rl:&q=it:probe", nil, authOps), 200, &rdKeys)
+	if len(rdKeys.Items) != 1 || rdKeys.Items[0].Key != "rl:it:probe" || !rdKeys.Items[0].Deletable {
+		t.Fatalf("expected rl:it:probe in redis keys list, got %+v", rdKeys)
+	}
+	keysRaw, _ := json.Marshal(rdKeys)
+	if strings.Contains(string(keysRaw), "secret-val-never-returned") {
+		t.Fatalf("Redis key value leaked in /admin/redis/keys!")
+	}
+	// Protected auth key deletion must be rejected with 403
+	protDel := h.doReq("POST", "/api/v1/admin/redis/keys/delete", map[string]any{
+		"reason":         "IT-尝试删除受保护键",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"keys":           []string{"auth:admin_ver:" + admSuper.Admin.ID},
+	}, authSuper)
+	if protDel.Code != 403 {
+		t.Fatalf("expected 403 deleting protected auth key, got %d %s", protDel.Code, protDel.Body.String())
+	}
+	// Safe key deletion succeeds
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/redis/keys/delete", map[string]any{
+		"reason":         "IT-清理测试限流键",
+		"admin_password": "OpsPassword!2026",
+		"ack":            true,
+		"keys":           []string{"rl:it:probe"},
+	}, authOps), 200, nil)
+
+	// Invalid redis prefix must fail 400; prefix=auth: must also return admin:setup:* (marked non-deletable)
+	if badPrefix := h.doReq("GET", "/api/v1/admin/redis/keys?prefix=invalid:", nil, authOps); badPrefix.Code != 400 {
+		t.Fatalf("expected 400 for invalid redis prefix, got %d %s", badPrefix.Code, badPrefix.Body.String())
+	}
+	_ = h.rdb.Client.Set(ctx, "admin:setup:itprobe", "setup-secret-val", time.Minute).Err()
+	defer func() { _ = h.rdb.Client.Del(ctx, "admin:setup:itprobe").Err() }()
+	var authPrefixKeys domain.AdminRedisKeysResponse
+	h.mustJSON(h.doReq("GET", "/api/v1/admin/redis/keys?prefix=auth:&q=itprobe", nil, authOps), 200, &authPrefixKeys)
+	if len(authPrefixKeys.Items) != 1 || authPrefixKeys.Items[0].Key != "admin:setup:itprobe" || authPrefixKeys.Items[0].Deletable {
+		t.Fatalf("expected admin:setup:itprobe with deletable=false under prefix=auth:, got %+v", authPrefixKeys)
+	}
+
+	// Verify DB special-char password escaping in TestDatabase DSN and restore original password
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/database", map[string]any{
+		"reason":         "IT-测试特殊字符数据库密码",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"host":           h.cfg.PostgresHost,
+		"port":           h.cfg.PostgresPort,
+		"db_name":        h.cfg.PostgresDB,
+		"db_user":        h.cfg.PostgresUser,
+		"ssl_mode":       "disable",
+		"pool_min":       4,
+		"pool_max":       40,
+		"new_password":   "P@ss:w0rd/#?%!",
+	}, authSuper), 200, nil)
+	var specialPwdTest domain.InfraTestResult
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/database/test", nil, authOps), 200, &specialPwdTest)
+	if specialPwdTest.OK {
+		t.Fatalf("expected wrong special-char password to fail auth")
+	}
+	if strings.Contains(specialPwdTest.Message, "invalid port") || strings.Contains(specialPwdTest.Message, "parse ") {
+		t.Fatalf("expected valid URL-encoded DSN (auth failure, not parse error), got %q", specialPwdTest.Message)
+	}
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/database", map[string]any{
+		"reason":         "IT-恢复正确数据库密码",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"host":           h.cfg.PostgresHost,
+		"port":           h.cfg.PostgresPort,
+		"db_name":        h.cfg.PostgresDB,
+		"db_user":        h.cfg.PostgresUser,
+		"ssl_mode":       "disable",
+		"pool_min":       4,
+		"pool_max":       40,
+		"new_password":   h.cfg.PostgresPassword,
+	}, authSuper), 200, nil)
+
+	// Verify invalid storage endpoint fails 400 before mutating DB, and invalid SMS endpoint fails 400
+	if badSt := h.doReq("PATCH", "/api/v1/admin/storage", map[string]any{
+		"reason":         "IT-错误存储端点校验",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"bucket":         h.cfg.S3Bucket,
+		"endpoint":       "ftp://bad-storage.invalid",
+		"max_file_mb":    8,
+	}, authSuper); badSt.Code != 400 {
+		t.Fatalf("expected 400 for invalid storage endpoint, got %d %s", badSt.Code, badSt.Body.String())
+	}
+	var stAfterBad domain.AdminStorageResponse
+	h.mustJSON(h.doReq("GET", "/api/v1/admin/storage", nil, authOps), 200, &stAfterBad)
+	if stAfterBad.Config.Endpoint != h.cfg.S3Endpoint {
+		t.Fatalf("expected failed UpdateStorage not to mutate stored endpoint %q, got %q", h.cfg.S3Endpoint, stAfterBad.Config.Endpoint)
+	}
+	if badSMS := h.doReq("PATCH", "/api/v1/admin/messaging", map[string]any{
+		"reason":         "IT-错误短信端点校验",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"sms": map[string]any{
+			"provider":      "custom_http",
+			"sign_name":     "亲亲宝贝",
+			"template_code": "SMS_CONSOLE_01",
+			"endpoint":      "ftp://bad-sms.invalid",
+		},
+	}, authSuper); badSMS.Code != 400 {
+		t.Fatalf("expected 400 for invalid SMS endpoint, got %d %s", badSMS.Code, badSMS.Body.String())
+	}
+
+	// Verify bounce_email can be set and then cleared with empty string
+	var msgWithBounce domain.AdminMessagingResponse
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/messaging", map[string]any{
+		"reason":         "IT-设置并清空退信邮箱",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"smtp": map[string]any{
+			"host":         smtpHost,
+			"port":         smtpPort,
+			"encryption":   "none",
+			"sender_email": "no-reply@dearbaby.app",
+			"sender_name":  "亲亲宝贝测试",
+			"bounce_email": "bounce@dearbaby.app",
+		},
+	}, authSuper), 200, &msgWithBounce)
+	if msgWithBounce.SMTP.BounceEmail != "bounce@dearbaby.app" {
+		t.Fatalf("expected bounce_email set, got %q", msgWithBounce.SMTP.BounceEmail)
+	}
+	var msgCleared domain.AdminMessagingResponse
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/messaging", map[string]any{
+		"reason":         "IT-清空退信邮箱",
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"smtp": map[string]any{
+			"host":         smtpHost,
+			"port":         smtpPort,
+			"encryption":   "none",
+			"sender_email": "no-reply@dearbaby.app",
+			"sender_name":  "亲亲宝贝测试",
+			"bounce_email": "",
+		},
+	}, authSuper), 200, &msgCleared)
+	if msgCleared.SMTP.BounceEmail != "" {
+		t.Fatalf("expected bounce_email cleared to empty string, got %q", msgCleared.SMTP.BounceEmail)
+	}
+
+	// 6. 2FA initialization returns QR Data URL + otpauth_url + secret
+	var init2fa struct {
+		Secret     string `json:"secret"`
+		OtpauthURL string `json:"otpauth_url"`
+		QRDataURL  string `json:"qr_data_url"`
+	}
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/2fa", nil, authSuper), 201, &init2fa)
+	if init2fa.Secret == "" || !strings.HasPrefix(init2fa.OtpauthURL, "otpauth://totp/") || !strings.HasPrefix(init2fa.QRDataURL, "data:image/png;base64,") {
+		t.Fatalf("unexpected 2FA init payload: %+v", init2fa)
+	}
+
+	// Verify admin SSR UI contains new Redis view & 2FA QR toggle
+	htmlBytes, _ := os.ReadFile("../internal/web/templates/admin.html")
+	jsBytes, _ := os.ReadFile("../internal/web/static/admin.js")
+	if !strings.Contains(string(htmlBytes), `data-view="redis"`) || !strings.Contains(string(jsBytes), "qr_data_url") || !strings.Contains(string(jsBytes), "toggle2FAModeLink") {
+		t.Fatalf("admin SSR assets missing Redis view or 2FA QR/URL switch")
 	}
 }

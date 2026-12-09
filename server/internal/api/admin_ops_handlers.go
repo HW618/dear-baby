@@ -183,12 +183,16 @@ func (h *adminOpsHandler) getRegPolicy(w http.ResponseWriter, r *http.Request) {
 
 func (h *adminOpsHandler) patchRegPolicy(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		OpenRegistration   *bool   `json:"open_registration"`
-		ClosedTip          *string `json:"closed_tip"`
-		KeepIssuedInvites  *bool   `json:"keep_issued_invites"`
-		KeepJoinEntry      *bool   `json:"keep_join_entry"`
-		EmailVerifyEnabled *bool   `json:"email_verify_enabled"`
-		SMSVerifyEnabled   *bool   `json:"sms_verify_enabled"`
+		OpenRegistration     *bool   `json:"open_registration"`
+		ClosedTip            *string `json:"closed_tip"`
+		KeepIssuedInvites    *bool   `json:"keep_issued_invites"`
+		KeepJoinEntry        *bool   `json:"keep_join_entry"`
+		EmailVerifyEnabled   *bool   `json:"email_verify_enabled"`
+		SMSVerifyEnabled     *bool   `json:"sms_verify_enabled"`
+		RateLimitEnabled     *bool   `json:"rate_limit_enabled"`
+		RateLimitWindowHours *int    `json:"rate_limit_window_hours"`
+		RateLimitMaxPerIP    *int    `json:"rate_limit_max_per_ip"`
+		RateLimitMaxPerEmail *int    `json:"rate_limit_max_per_email"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
@@ -197,7 +201,9 @@ func (h *adminOpsHandler) patchRegPolicy(w http.ResponseWriter, r *http.Request)
 	res, err := h.adminSvc.PatchRegistrationPolicy(
 		r.Context(), adminFromCtx(r.Context()),
 		req.OpenRegistration, req.ClosedTip, req.KeepIssuedInvites, req.KeepJoinEntry,
-		req.EmailVerifyEnabled, req.SMSVerifyEnabled, extractClientIP(r),
+		req.EmailVerifyEnabled, req.SMSVerifyEnabled,
+		req.RateLimitEnabled, req.RateLimitWindowHours, req.RateLimitMaxPerIP, req.RateLimitMaxPerEmail,
+		extractClientIP(r),
 	)
 	if err != nil {
 		writeError(w, err)

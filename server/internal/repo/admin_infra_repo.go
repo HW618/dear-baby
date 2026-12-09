@@ -119,33 +119,48 @@ func (r *AdminInfraRepo) QueryDashboardData(ctx context.Context, days int, now t
 	return kpis, dist, trends, nil
 }
 
-func (r *AdminInfraRepo) GetDatabaseConfigAndBackups(ctx context.Context, hasPassword bool) (domain.DatabaseConfigView, []domain.DatabaseBackup, error) {
+func (r *AdminInfraRepo) GetDatabaseConfigAndBackups(ctx context.Context, hasEnvPassword bool) (domain.DatabaseConfigView, []domain.DatabaseBackup, error) {
 	var cfg domain.DatabaseConfigView
 	var updBy *string
 	var updAt time.Time
+	var passwordEnc *string
 	err := r.pg.Pool.QueryRow(ctx, `
 		SELECT
 			d.engine, d.engine_version, d.host, d.port, d.db_name, d.db_user,
-			d.pool_min, d.pool_max, d.pending_restart, u.name, d.updated_at
+			d.ssl_mode, d.pool_min, d.pool_max, d.pending_restart,
+			d.password_enc, u.name, d.updated_at
 		FROM db_connection_configs d
 		LEFT JOIN admin_users u ON u.id = d.updated_by
 		WHERE d.is_active = TRUE
 		LIMIT 1
 	`).Scan(
 		&cfg.Engine, &cfg.EngineVersion, &cfg.Host, &cfg.Port, &cfg.DBName, &cfg.DBUser,
-		&cfg.PoolMin, &cfg.PoolMax, &cfg.PendingRestart, &updBy, &updAt,
+		&cfg.SSLMode, &cfg.PoolMin, &cfg.PoolMax, &cfg.PendingRestart,
+		&passwordEnc, &updBy, &updAt,
 	)
 	if IsNoRows(err) {
 		cfg = domain.DatabaseConfigView{
 			Engine: "postgresql", EngineVersion: "16.2", Host: "127.0.0.1", Port: 5433,
-			DBName: "dear_baby", DBUser: "dearbaby", PoolMin: 4, PoolMax: 30,
+			DBName: "dear_baby", DBUser: "dearbaby", SSLMode: "disable", PoolMin: 4, PoolMax: 30,
 		}
 	} else if err != nil {
 		return cfg, nil, err
 	}
+	if cfg.SSLMode == "" {
+		cfg.SSLMode = "disable"
+	}
 	cfg.PoolSummary = fmt.Sprintf("min %d / max %d", cfg.PoolMin, cfg.PoolMax)
 	cfg.MigrationVersion = r.pg.CurrentMigrationVersion(ctx)
-	cfg.PasswordConfigured = hasPassword
+	hasConsolePwd := passwordEnc != nil && strings.TrimSpace(*passwordEnc) != ""
+	cfg.PasswordConfigured = hasConsolePwd || hasEnvPassword
+	switch {
+	case hasConsolePwd:
+		cfg.SecretSource = "console"
+	case hasEnvPassword:
+		cfg.SecretSource = "env"
+	default:
+		cfg.SecretSource = "none"
+	}
 	if updBy != nil {
 		cfg.UpdatedSummary = fmt.Sprintf("%s · %s", *updBy, updAt.Format("2006-01-02 15:04"))
 	} else if !updAt.IsZero() {
@@ -173,22 +188,56 @@ func (r *AdminInfraRepo) GetDatabaseConfigAndBackups(ctx context.Context, hasPas
 	return cfg, backups, bRows.Err()
 }
 
-func (r *AdminInfraRepo) UpdateDatabaseConfig(ctx context.Context, host string, port int, dbName, dbUser string, poolMin, poolMax *int, adminID string) error {
+type DBRuntimeConfig struct {
+	Host           string
+	Port           int
+	DBName         string
+	DBUser         string
+	SSLMode        string
+	PasswordEnc    string
+	PendingRestart bool
+}
+
+func (r *AdminInfraRepo) GetDatabaseRuntimeConfig(ctx context.Context) (DBRuntimeConfig, error) {
+	var cfg DBRuntimeConfig
+	var pwdEnc *string
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT host, port, db_name, db_user, ssl_mode, password_enc, pending_restart
+		FROM db_connection_configs
+		WHERE is_active = TRUE
+		LIMIT 1
+	`).Scan(&cfg.Host, &cfg.Port, &cfg.DBName, &cfg.DBUser, &cfg.SSLMode, &pwdEnc, &cfg.PendingRestart)
+	if err != nil {
+		return cfg, err
+	}
+	if pwdEnc != nil {
+		cfg.PasswordEnc = *pwdEnc
+	}
+	if cfg.SSLMode == "" {
+		cfg.SSLMode = "disable"
+	}
+	return cfg, nil
+}
+
+func (r *AdminInfraRepo) UpdateDatabaseConfig(ctx context.Context, host string, port int, dbName, dbUser string, sslMode *string, poolMin, poolMax *int, passwordEnc *string, adminID string) error {
 	tag, err := r.pg.Pool.Exec(ctx, `
 		UPDATE db_connection_configs
 		SET host = $1,
 		    port = $2,
 		    db_name = $3,
 		    db_user = $4,
-		    pool_min = COALESCE($5, pool_min),
-		    pool_max = COALESCE($6, pool_max),
+		    ssl_mode = COALESCE($5, ssl_mode),
+		    pool_min = COALESCE($6, pool_min),
+		    pool_max = COALESCE($7, pool_max),
+		    password_enc = COALESCE($8, password_enc),
+		    secret_ref = CASE WHEN $8 IS NOT NULL THEN 'db:encrypted' ELSE secret_ref END,
 		    pending_restart = TRUE,
-		    updated_by = $7
+		    updated_by = $9
 		WHERE is_active = TRUE
-	`, host, port, dbName, dbUser, poolMin, poolMax, adminID)
+	`, host, port, dbName, dbUser, sslMode, poolMin, poolMax, passwordEnc, adminID)
 	if err != nil {
 		if IsCheckViolation(err) {
-			return domain.ErrValidation("连接池参数超出允许范围 (1 <= pool_min <= pool_max <= 1000)")
+			return domain.ErrValidation("数据库连接参数超出允许范围 (pool_min <= pool_max 或 ssl_mode 无效)")
 		}
 		return err
 	}
@@ -256,33 +305,58 @@ func (r *AdminInfraRepo) RecordDBBackup(ctx context.Context, backupType, bucket,
 	return id, nil
 }
 
-func (r *AdminInfraRepo) GetStorageConfigAndMetrics(ctx context.Context, secretConfigured bool, now time.Time) (domain.StorageConfigView, domain.StorageMetricsView, error) {
+func (r *AdminInfraRepo) GetStorageConfigAndMetrics(ctx context.Context, envAccessKey, envPublicEndpoint string, envSecretPresent bool, now time.Time) (domain.StorageConfigView, domain.StorageMetricsView, error) {
 	var cfg domain.StorageConfigView
 	var updBy *string
 	var updAt time.Time
+	var pubEP, dbAccessKey, dbSecretEnc *string
 	err := r.pg.Pool.QueryRow(ctx, `
 		SELECT
-			s.vendor, s.bucket, s.endpoint, s.region, s.cdn_domain,
-			s.signed_url_ttl_minutes, s.max_file_mb, s.allowed_types,
-			u.name, s.updated_at
+			s.vendor, s.bucket, s.endpoint, s.public_endpoint, s.region, s.use_path_style,
+			s.cdn_domain, s.signed_url_ttl_minutes, s.max_file_mb, s.allowed_types,
+			s.access_key, s.secret_key_enc, u.name, s.updated_at
 		FROM storage_configs s
 		LEFT JOIN admin_users u ON u.id = s.updated_by
 		WHERE s.is_active = TRUE
 		LIMIT 1
 	`).Scan(
-		&cfg.Vendor, &cfg.Bucket, &cfg.Endpoint, &cfg.Region, &cfg.CDNDomain,
-		&cfg.SignedURLTTLMinutes, &cfg.MaxFileMB, &cfg.AllowedTypes,
-		&updBy, &updAt,
+		&cfg.Vendor, &cfg.Bucket, &cfg.Endpoint, &pubEP, &cfg.Region, &cfg.UsePathStyle,
+		&cfg.CDNDomain, &cfg.SignedURLTTLMinutes, &cfg.MaxFileMB, &cfg.AllowedTypes,
+		&dbAccessKey, &dbSecretEnc, &updBy, &updAt,
 	)
 	if IsNoRows(err) {
 		cfg = domain.StorageConfigView{
 			Vendor: "s3_minio", Bucket: "dear-baby-dev", Endpoint: "http://127.0.0.1:9000",
-			Region: "us-east-1", SignedURLTTLMinutes: 15, MaxFileMB: 5, AllowedTypes: "JPG / PNG / WebP",
+			PublicEndpoint: envPublicEndpoint, Region: "us-east-1", UsePathStyle: true,
+			SignedURLTTLMinutes: 15, MaxFileMB: 5, AllowedTypes: "JPG / PNG / WebP",
 		}
 	} else if err != nil {
 		return cfg, domain.StorageMetricsView{}, err
 	}
-	cfg.SecretConfigured = secretConfigured
+	if pubEP != nil && strings.TrimSpace(*pubEP) != "" {
+		cfg.PublicEndpoint = strings.TrimSpace(*pubEP)
+	} else if strings.TrimSpace(envPublicEndpoint) != "" {
+		cfg.PublicEndpoint = strings.TrimSpace(envPublicEndpoint)
+	} else {
+		cfg.PublicEndpoint = cfg.Endpoint
+	}
+	effectiveAK := strings.TrimSpace(envAccessKey)
+	if dbAccessKey != nil && strings.TrimSpace(*dbAccessKey) != "" {
+		effectiveAK = strings.TrimSpace(*dbAccessKey)
+	}
+	cfg.AccessKeyConfigured = effectiveAK != ""
+	cfg.AccessKeyMasked = domain.MaskAccessKey(effectiveAK)
+
+	hasConsoleSecret := dbSecretEnc != nil && strings.TrimSpace(*dbSecretEnc) != ""
+	cfg.SecretConfigured = hasConsoleSecret || envSecretPresent
+	switch {
+	case hasConsoleSecret:
+		cfg.SecretSource = "console"
+	case envSecretPresent:
+		cfg.SecretSource = "env"
+	default:
+		cfg.SecretSource = "none"
+	}
 	if updBy != nil {
 		cfg.UpdatedSummary = fmt.Sprintf("%s · %s", *updBy, updAt.Format("2006-01-02 15:04"))
 	} else if !updAt.IsZero() {
@@ -312,32 +386,86 @@ func (r *AdminInfraRepo) GetStorageConfigAndMetrics(ctx context.Context, secretC
 	return cfg, m, nil
 }
 
+type StorageRuntimeRecord struct {
+	Vendor              string
+	Bucket              string
+	Endpoint            string
+	PublicEndpoint      string
+	Region              string
+	UsePathStyle        bool
+	SignedURLTTLMinutes int
+	AccessKey           string
+	SecretKeyEnc        string
+}
+
+func (r *AdminInfraRepo) GetStorageRuntimeRecord(ctx context.Context) (StorageRuntimeRecord, bool, error) {
+	var rec StorageRuntimeRecord
+	var pubEP, ak, skEnc *string
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT vendor, bucket, endpoint, public_endpoint, region, use_path_style, signed_url_ttl_minutes, access_key, secret_key_enc
+		FROM storage_configs
+		WHERE is_active = TRUE
+		LIMIT 1
+	`).Scan(&rec.Vendor, &rec.Bucket, &rec.Endpoint, &pubEP, &rec.Region, &rec.UsePathStyle, &rec.SignedURLTTLMinutes, &ak, &skEnc)
+	if IsNoRows(err) {
+		return rec, false, nil
+	}
+	if err != nil {
+		return rec, false, err
+	}
+	if pubEP != nil {
+		rec.PublicEndpoint = strings.TrimSpace(*pubEP)
+	}
+	if ak != nil {
+		rec.AccessKey = strings.TrimSpace(*ak)
+	}
+	if skEnc != nil {
+		rec.SecretKeyEnc = strings.TrimSpace(*skEnc)
+	}
+	return rec, true, nil
+}
+
 func (r *AdminInfraRepo) UpdateStorageConfig(
 	ctx context.Context,
+	vendor *string,
 	bucket, endpoint string,
-	region, cdnDomain *string,
+	publicEndpoint, region *string,
+	usePathStyle *bool,
+	cdnDomain *string,
 	maxFileMB int,
 	signedTTL *int,
 	allowedTypes *string,
+	accessKey, secretKeyEnc *string,
 	adminID string,
-) (domain.StorageConfigView, error) {
-	_, err := r.pg.Pool.Exec(ctx, `
+) error {
+	tag, err := r.pg.Pool.Exec(ctx, `
 		UPDATE storage_configs
-		SET bucket = $1,
-		    endpoint = $2,
-		    region = COALESCE($3, region),
-		    cdn_domain = $4,
-		    max_file_mb = $5,
-		    signed_url_ttl_minutes = COALESCE($6, signed_url_ttl_minutes),
-		    allowed_types = COALESCE($7, allowed_types),
-		    updated_by = $8
+		SET vendor = COALESCE($1, vendor),
+		    bucket = $2,
+		    endpoint = $3,
+		    public_endpoint = $4,
+		    region = COALESCE($5, region),
+		    use_path_style = COALESCE($6, use_path_style),
+		    cdn_domain = $7,
+		    max_file_mb = $8,
+		    signed_url_ttl_minutes = COALESCE($9, signed_url_ttl_minutes),
+		    allowed_types = COALESCE($10, allowed_types),
+		    access_key = COALESCE($11, access_key),
+		    secret_key_enc = COALESCE($12, secret_key_enc),
+		    secret_ref = CASE WHEN $12 IS NOT NULL THEN 'db:encrypted' ELSE secret_ref END,
+		    updated_by = $13
 		WHERE is_active = TRUE
-	`, bucket, endpoint, region, cdnDomain, maxFileMB, signedTTL, allowedTypes, adminID)
+	`, vendor, bucket, endpoint, publicEndpoint, region, usePathStyle, cdnDomain, maxFileMB, signedTTL, allowedTypes, accessKey, secretKeyEnc, adminID)
 	if err != nil {
-		return domain.StorageConfigView{}, err
+		if IsCheckViolation(err) {
+			return domain.ErrValidation("存储类型或参数不符合规范")
+		}
+		return err
 	}
-	cfg, _, err := r.GetStorageConfigAndMetrics(ctx, true, time.Now().UTC())
-	return cfg, err
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound("未找到活跃对象存储配置")
+	}
+	return nil
 }
 
 func (r *AdminInfraRepo) UpdateStorageTestStatus(ctx context.Context, ok bool) {
@@ -417,43 +545,72 @@ func (r *AdminInfraRepo) MarkOrphansDeleted(ctx context.Context, objectIDs []str
 	return out, rows.Err()
 }
 
-func (r *AdminInfraRepo) GetMessagingData(ctx context.Context, smtpSecretPresent, smsSecretPresent bool, page, pageSize int, now time.Time) (domain.AdminMessagingResponse, error) {
+func (r *AdminInfraRepo) GetMessagingData(ctx context.Context, envSMTPPassword, envSMSAccessKey string, page, pageSize int, now time.Time) (domain.AdminMessagingResponse, error) {
 	if page < 1 {
 		page = 1
 	}
 	if pageSize < 1 || pageSize > 100 {
 		pageSize = 20
 	}
-	res := domain.AdminMessagingResponse{
-		SMTP:       domain.SMTPConfigView{Host: "smtp.dearbaby.app", Port: 465, Encryption: "ssl_tls", SenderEmail: "no-reply@dearbaby.app", SenderName: "亲亲宝贝"},
-		SMS:        domain.SMSConfigView{Provider: "aliyun_sms", SignName: "亲亲宝贝", TemplateCode: "SMS_2048"},
-		RecentLogs: []domain.MessagingLog{},
+	smtpCfg, err := r.GetSMTPRuntimeConfig(ctx)
+	if err != nil {
+		return domain.AdminMessagingResponse{}, err
+	}
+	smsCfg, err := r.GetSMSRuntimeConfig(ctx)
+	if err != nil {
+		return domain.AdminMessagingResponse{}, err
 	}
 
-	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT key, value FROM platform_settings
-		WHERE key IN ('messaging.smtp_config', 'messaging.sms_config')
-	`)
-	if err == nil {
-		for rows.Next() {
-			var k string
-			var raw []byte
-			if err := rows.Scan(&k, &raw); err == nil {
-				switch k {
-				case domain.SettingMessagingSMTP:
-					_ = json.Unmarshal(raw, &res.SMTP)
-				case domain.SettingMessagingSMS:
-					_ = json.Unmarshal(raw, &res.SMS)
-				}
-			}
-		}
-		rows.Close()
+	hasConsoleSMTP := strings.TrimSpace(smtpCfg.PasswordEnc) != ""
+	hasEnvSMTP := strings.TrimSpace(envSMTPPassword) != ""
+	smtpSource := "none"
+	if hasConsoleSMTP {
+		smtpSource = "console"
+	} else if hasEnvSMTP {
+		smtpSource = "env"
 	}
-	if smtpSecretPresent && strings.TrimSpace(res.SMTP.Host) != "" {
-		res.SMTP.Configured = true
+	smtpConfigured := (hasConsoleSMTP || hasEnvSMTP) && strings.TrimSpace(smtpCfg.Host) != "" && smtpCfg.Port > 0 && strings.TrimSpace(smtpCfg.SenderEmail) != ""
+
+	hasConsoleSMSSecret := strings.TrimSpace(smsCfg.AccessKeySecretEnc) != ""
+	hasEnvSMS := strings.TrimSpace(envSMSAccessKey) != ""
+	smsSource := "none"
+	if hasConsoleSMSSecret {
+		smsSource = "console"
+	} else if hasEnvSMS {
+		smsSource = "env"
 	}
-	res.SMS.Configured = false
-	_ = smsSecretPresent
+	var smsConfigured bool
+	if smsCfg.Provider == "custom_http" {
+		smsConfigured = strings.TrimSpace(smsCfg.Endpoint) != "" && strings.TrimSpace(smsCfg.SignName) != "" && strings.TrimSpace(smsCfg.TemplateCode) != ""
+	} else {
+		smsConfigured = (hasConsoleSMSSecret || hasEnvSMS) && strings.TrimSpace(smsCfg.AccessKeyID) != "" && strings.TrimSpace(smsCfg.SignName) != "" && strings.TrimSpace(smsCfg.TemplateCode) != ""
+	}
+
+	res := domain.AdminMessagingResponse{
+		SMTP: domain.SMTPConfigView{
+			Host:         smtpCfg.Host,
+			Port:         smtpCfg.Port,
+			Encryption:   smtpCfg.Encryption,
+			SenderEmail:  smtpCfg.SenderEmail,
+			SenderName:   smtpCfg.SenderName,
+			BounceEmail:  smtpCfg.BounceEmail,
+			Username:     smtpCfg.Username,
+			Configured:   smtpConfigured,
+			SecretSource: smtpSource,
+		},
+		SMS: domain.SMSConfigView{
+			Provider:        smsCfg.Provider,
+			SignName:        smsCfg.SignName,
+			TemplateCode:    smsCfg.TemplateCode,
+			Region:          smsCfg.Region,
+			Endpoint:        smsCfg.Endpoint,
+			SDKAppID:        smsCfg.SDKAppID,
+			AccessKeyMasked: domain.MaskAccessKey(smsCfg.AccessKeyID),
+			Configured:      smsConfigured,
+			SecretSource:    smsSource,
+		},
+		RecentLogs: []domain.MessagingLog{},
+	}
 
 	_ = r.pg.Pool.QueryRow(ctx, `
 		SELECT
@@ -494,7 +651,10 @@ type SMTPRuntimeConfig struct {
 	Encryption  string `json:"encryption"`
 	SenderEmail string `json:"sender_email"`
 	SenderName  string `json:"sender_name"`
+	BounceEmail string `json:"bounce_email,omitempty"`
 	Username    string `json:"username"`
+	PasswordEnc string `json:"password_enc,omitempty"`
+	SecretRef   string `json:"secret_ref,omitempty"`
 }
 
 func (r *AdminInfraRepo) GetSMTPRuntimeConfig(ctx context.Context) (SMTPRuntimeConfig, error) {
@@ -505,6 +665,7 @@ func (r *AdminInfraRepo) GetSMTPRuntimeConfig(ctx context.Context) (SMTPRuntimeC
 		SenderEmail: "no-reply@dearbaby.app",
 		SenderName:  "亲亲宝贝",
 		Username:    "smtp-prod",
+		SecretRef:   "env:SMTP_PASSWORD",
 	}
 	var raw []byte
 	err := r.pg.Pool.QueryRow(ctx, `SELECT value FROM platform_settings WHERE key = $1`, domain.SettingMessagingSMTP).Scan(&raw)
@@ -514,6 +675,44 @@ func (r *AdminInfraRepo) GetSMTPRuntimeConfig(ctx context.Context) (SMTPRuntimeC
 		return cfg, err
 	}
 	return cfg, nil
+}
+
+func (r *AdminInfraRepo) UpsertSMTPRuntimeConfig(ctx context.Context, cfg SMTPRuntimeConfig, adminID string) error {
+	return upsertPlatformSetting(ctx, r.pg.Pool, domain.SettingMessagingSMTP, cfg, &adminID)
+}
+
+type SMSRuntimeConfig struct {
+	Provider           string `json:"provider"`
+	SignName           string `json:"sign_name"`
+	TemplateCode       string `json:"template_code"`
+	Region             string `json:"region,omitempty"`
+	Endpoint           string `json:"endpoint,omitempty"`
+	SDKAppID           string `json:"sdk_app_id,omitempty"`
+	AccessKeyID        string `json:"access_key_id,omitempty"`
+	AccessKeySecretEnc string `json:"access_key_secret_enc,omitempty"`
+	SecretRef          string `json:"secret_ref,omitempty"`
+}
+
+func (r *AdminInfraRepo) GetSMSRuntimeConfig(ctx context.Context) (SMSRuntimeConfig, error) {
+	cfg := SMSRuntimeConfig{
+		Provider:     "aliyun_sms",
+		SignName:     "亲亲宝贝",
+		TemplateCode: "SMS_2048",
+		Region:       "cn-hangzhou",
+		SecretRef:    "env:SMS_ACCESS_KEY",
+	}
+	var raw []byte
+	err := r.pg.Pool.QueryRow(ctx, `SELECT value FROM platform_settings WHERE key = $1`, domain.SettingMessagingSMS).Scan(&raw)
+	if err == nil {
+		_ = json.Unmarshal(raw, &cfg)
+	} else if !IsNoRows(err) {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func (r *AdminInfraRepo) UpsertSMSRuntimeConfig(ctx context.Context, cfg SMSRuntimeConfig, adminID string) error {
+	return upsertPlatformSetting(ctx, r.pg.Pool, domain.SettingMessagingSMS, cfg, &adminID)
 }
 
 func (r *AdminInfraRepo) InsertMessagingLog(ctx context.Context, channel, recipientMasked, templateCode, status string, latencyMs *int, errSummary *string) error {

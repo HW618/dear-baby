@@ -2793,10 +2793,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [secret, otpauth_url]
+                required: [secret, otpauth_url, qr_data_url]
                 properties:
                   secret: { type: string }
                   otpauth_url: { type: string, format: uri }
+                  qr_data_url: { type: string, description: Base64 PNG Data URL 形式的 TOTP 二维码 }
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3009,7 +3010,7 @@ paths:
     patch:
       operationId: patchAdminDatabase
       tags: [AdminInfra]
-      summary: 受控修改数据库连接配置（标记待重启生效）
+      summary: 受控修改数据库连接配置（仅平台超管；标记待重启生效）
       security:
         - AdminBearerAuth: []
       requestBody:
@@ -3026,6 +3027,7 @@ paths:
                     port: { type: integer, minimum: 1, maximum: 65535 }
                     db_name: { type: string }
                     db_user: { type: string }
+                    ssl_mode: { type: string, enum: [disable, require, verify-ca, verify-full] }
                     pool_min: { type: integer, minimum: 1, maximum: 1000 }
                     pool_max: { type: integer, minimum: 1, maximum: 1000 }
                     new_password: { type: string, description: 留空表示不修改 }
@@ -3148,7 +3150,7 @@ paths:
     patch:
       operationId: patchAdminStorage
       tags: [AdminInfra]
-      summary: 受控修改对象存储配置（新写入立即生效，历史不迁移）
+      summary: 受控修改对象存储配置（仅平台超管；新写入立即生效，历史不迁移）
       security:
         - AdminBearerAuth: []
       requestBody:
@@ -3161,14 +3163,18 @@ paths:
                 - type: object
                   required: [bucket, endpoint, max_file_mb]
                   properties:
+                    vendor: { type: string, enum: [s3_minio, aliyun_oss, tencent_cos] }
                     bucket: { type: string }
                     endpoint: { type: string }
+                    public_endpoint: { type: string, nullable: true }
                     region: { type: string }
+                    use_path_style: { type: boolean }
                     cdn_domain: { type: string, nullable: true }
                     max_file_mb: { type: integer, minimum: 1, maximum: 50 }
                     signed_url_ttl_minutes: { type: integer, minimum: 1, maximum: 1440 }
                     allowed_types: { type: string, maxLength: 120 }
-                    new_secret_key: { type: string }
+                    access_key: { type: string, description: 留空表示不修改 }
+                    new_secret_key: { type: string, description: 留空表示不修改 }
       responses:
         "200":
           description: 配置已保存并测试读写通过
@@ -3300,6 +3306,60 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: patchAdminMessaging
+      tags: [AdminInfra]
+      summary: 受控修改邮件 (SMTP) 或短信 (SMS) 通道配置（仅平台超管）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SensitiveActionGuard"
+                - type: object
+                  properties:
+                    smtp:
+                      type: object
+                      required: [host, port, encryption, sender_email, sender_name]
+                      properties:
+                        host: { type: string }
+                        port: { type: integer, minimum: 1, maximum: 65535 }
+                        encryption: { type: string, enum: [ssl_tls, starttls, none] }
+                        sender_email: { type: string, format: email }
+                        sender_name: { type: string, maxLength: 60 }
+                        bounce_email: { type: string, nullable: true }
+                        username: { type: string }
+                        new_password: { type: string, description: 留空表示不修改 }
+                    sms:
+                      type: object
+                      required: [provider, sign_name, template_code]
+                      properties:
+                        provider: { type: string, enum: [aliyun_sms, tencent_sms, custom_http] }
+                        sign_name: { type: string, maxLength: 40 }
+                        template_code: { type: string, maxLength: 80 }
+                        region: { type: string, maxLength: 64 }
+                        endpoint: { type: string, maxLength: 255 }
+                        sdk_app_id: { type: string, maxLength: 64 }
+                        access_key_id: { type: string, description: 留空表示不修改 }
+                        new_access_key_secret: { type: string, description: 留空表示不修改 }
+      responses:
+        "200":
+          description: 通道配置已保存（密钥已加密落库，永不回显）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminMessagingResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/admin/messaging/test:
     post:
@@ -3325,6 +3385,120 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/redis:
+    get:
+      operationId: getAdminRedis
+      tags: [AdminInfra]
+      summary: Redis 7.2 状态监控、内存与命中率指标及键前缀分布
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: Redis 运行状态与指标
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRedisResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/redis/test:
+    post:
+      operationId: postAdminRedisTest
+      tags: [AdminInfra]
+      summary: 测试 Redis 连通性与响应延迟
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 连通性测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfraTestResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/redis/keys:
+    get:
+      operationId: getAdminRedisKeys
+      tags: [AdminInfra]
+      summary: 检索 Redis 键元数据（仅返回键名、类型与 TTL，不返回键值）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: prefix
+          in: query
+          schema:
+            type: string
+            enum: [all, "rl:", "otp:", "captcha:", "qr:", "wechat:", "cache:", "auth:"]
+            default: all
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Redis 键元数据列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRedisKeysResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/redis/keys/delete:
+    post:
+      operationId: postAdminRedisKeysDelete
+      tags: [AdminInfra]
+      summary: 安全删除指定 Redis 键或安全前缀（严禁删除 auth:* 与 admin:setup:*）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/SensitiveActionGuard"
+                - type: object
+                  properties:
+                    keys:
+                      type: array
+                      items: { type: string }
+                    prefix:
+                      type: string
+                      enum: ["rl:", "otp:", "captcha:", "qr:", "wechat:", "cache:"]
+      responses:
+        "200":
+          description: 删除结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted_count, message]
+                properties:
+                  deleted_count: { type: integer, format: int64 }
+                  message: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3620,6 +3794,10 @@ paths:
                 keep_join_entry: { type: boolean }
                 email_verify_enabled: { type: boolean }
                 sms_verify_enabled: { type: boolean }
+                rate_limit_enabled: { type: boolean }
+                rate_limit_window_hours: { type: integer, minimum: 1, maximum: 720 }
+                rate_limit_max_per_ip: { type: integer, minimum: 1, maximum: 1000 }
+                rate_limit_max_per_email: { type: integer, minimum: 1, maximum: 100 }
       responses:
         "200":
           description: 已保存并写入日志
@@ -3700,13 +3878,14 @@ paths:
                 expiry_hours:
                   type: integer
                   minimum: 1
-                  maximum: 720
-                  description: 常用 24 / 72 / 168，自定义 1-30 天对应 24-720 小时
+                  maximum: 8760
+                  description: 常用 24 / 72 / 168 / 720，支持自定义 1–8760 小时（最长 365 天）
                 max_uses:
                   type: integer
                   minimum: 1
-                  maximum: 20
+                  maximum: 10000
                   default: 1
+                  description: 预设 1 / 5 / 10 / 20，支持自定义 1–10000 次
                 note:
                   type: string
                   minLength: 1
@@ -3747,7 +3926,9 @@ paths:
               properties:
                 extend_hours:
                   type: integer
-                  enum: [24, 72, 168]
+                  minimum: 1
+                  maximum: 8760
+                  description: 常用 24 / 72 / 168，支持自定义 1–8760 小时
       responses:
         "200":
           description: 延期成功
@@ -5584,7 +5765,7 @@ components:
       properties:
         config:
           type: object
-          required: [engine, engine_version, host, port, db_name, db_user, pool_min, pool_max, pool_summary, migration_version, pending_restart, password_configured]
+          required: [engine, engine_version, host, port, db_name, db_user, ssl_mode, pool_min, pool_max, pool_summary, migration_version, pending_restart, password_configured, secret_source]
           properties:
             engine: { type: string, example: postgresql }
             engine_version: { type: string, example: "16.2" }
@@ -5592,12 +5773,14 @@ components:
             port: { type: integer }
             db_name: { type: string }
             db_user: { type: string }
+            ssl_mode: { type: string }
             pool_min: { type: integer }
             pool_max: { type: integer }
             pool_summary: { type: string }
             migration_version: { type: string }
             pending_restart: { type: boolean }
             password_configured: { type: boolean }
+            secret_source: { type: string, enum: [env, console, none] }
             updated_summary: { type: string }
         metrics:
           type: object
@@ -5627,17 +5810,22 @@ components:
       properties:
         config:
           type: object
-          required: [vendor, bucket, endpoint, region, signed_url_ttl_minutes, max_file_mb, allowed_types, secret_configured]
+          required: [vendor, bucket, endpoint, public_endpoint, region, use_path_style, signed_url_ttl_minutes, max_file_mb, allowed_types, access_key_configured, secret_configured, secret_source]
           properties:
             vendor: { type: string }
             bucket: { type: string }
             endpoint: { type: string }
+            public_endpoint: { type: string }
             region: { type: string }
+            use_path_style: { type: boolean }
             cdn_domain: { type: string, nullable: true }
             signed_url_ttl_minutes: { type: integer }
             max_file_mb: { type: integer }
             allowed_types: { type: string }
+            access_key_masked: { type: string }
+            access_key_configured: { type: boolean }
             secret_configured: { type: boolean }
+            secret_source: { type: string, enum: [env, console, none] }
             updated_summary: { type: string }
         metrics:
           type: object
@@ -5662,7 +5850,7 @@ components:
       properties:
         smtp:
           type: object
-          required: [host, port, encryption, sender_email, sender_name, configured]
+          required: [host, port, encryption, sender_email, sender_name, username, configured, secret_source]
           properties:
             host: { type: string }
             port: { type: integer }
@@ -5670,15 +5858,22 @@ components:
             sender_email: { type: string }
             sender_name: { type: string }
             bounce_email: { type: string }
+            username: { type: string }
             configured: { type: boolean }
+            secret_source: { type: string, enum: [env, console, none] }
         sms:
           type: object
-          required: [provider, sign_name, template_code, configured]
+          required: [provider, sign_name, template_code, configured, secret_source]
           properties:
             provider: { type: string }
             sign_name: { type: string }
             template_code: { type: string }
+            region: { type: string }
+            endpoint: { type: string }
+            sdk_app_id: { type: string }
+            access_key_masked: { type: string }
             configured: { type: boolean }
+            secret_source: { type: string, enum: [env, console, none] }
         stats_24h:
           type: object
           required: [email_sent, email_failed, sms_sent, avg_latency_ms]
@@ -5796,6 +5991,10 @@ components:
         - keep_join_entry
         - email_verify_enabled
         - sms_verify_enabled
+        - rate_limit_enabled
+        - rate_limit_window_hours
+        - rate_limit_max_per_ip
+        - rate_limit_max_per_email
         - recent_logs
       properties:
         open_registration: { type: boolean }
@@ -5804,10 +6003,78 @@ components:
         keep_join_entry: { type: boolean }
         email_verify_enabled: { type: boolean }
         sms_verify_enabled: { type: boolean }
+        rate_limit_enabled: { type: boolean }
+        rate_limit_window_hours: { type: integer }
+        rate_limit_max_per_ip: { type: integer }
+        rate_limit_max_per_email: { type: integer }
         recent_logs:
           type: array
           items:
             $ref: "#/components/schemas/AuditLogItem"
+
+    AdminRedisResponse:
+      type: object
+      required: [status, latency_ms, config, info, prefix_stats]
+      properties:
+        status: { type: string, enum: [healthy, down] }
+        latency_ms: { type: integer }
+        error_message: { type: string, nullable: true }
+        config:
+          type: object
+          required: [addr, db, password_configured]
+          properties:
+            addr: { type: string }
+            db: { type: integer }
+            password_configured: { type: boolean }
+        info:
+          type: object
+          required: [version, mode, role, uptime_seconds, connected_clients, blocked_clients, used_memory_bytes, used_memory_human, used_memory_rss_bytes, maxmemory_bytes, mem_fragmentation_ratio, total_keys, ops_per_sec, keyspace_hits, keyspace_misses, hit_rate_percent, evicted_keys, expired_keys]
+          properties:
+            version: { type: string }
+            mode: { type: string }
+            role: { type: string }
+            uptime_seconds: { type: integer, format: int64 }
+            connected_clients: { type: integer }
+            blocked_clients: { type: integer }
+            used_memory_bytes: { type: integer, format: int64 }
+            used_memory_human: { type: string }
+            used_memory_rss_bytes: { type: integer, format: int64 }
+            maxmemory_bytes: { type: integer, format: int64 }
+            mem_fragmentation_ratio: { type: number }
+            total_keys: { type: integer, format: int64 }
+            ops_per_sec: { type: integer, format: int64 }
+            keyspace_hits: { type: integer, format: int64 }
+            keyspace_misses: { type: integer, format: int64 }
+            hit_rate_percent: { type: number }
+            evicted_keys: { type: integer, format: int64 }
+            expired_keys: { type: integer, format: int64 }
+        prefix_stats:
+          type: array
+          items:
+            type: object
+            required: [prefix, label, count, protected]
+            properties:
+              prefix: { type: string }
+              label: { type: string }
+              count: { type: integer, format: int64 }
+              protected: { type: boolean }
+
+    AdminRedisKeysResponse:
+      type: object
+      required: [total_scanned, items]
+      properties:
+        total_scanned: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, category, type, ttl_seconds, deletable]
+            properties:
+              key: { type: string }
+              category: { type: string }
+              type: { type: string }
+              ttl_seconds: { type: integer, format: int64 }
+              deletable: { type: boolean }
 
     RegistrationInviteItem:
       type: object

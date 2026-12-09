@@ -76,6 +76,11 @@ func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsVi
 
 // CurrentMigrationVersion reports the highest detected migration baseline.
 func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
+	var has007 bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'storage_configs' AND column_name = 'secret_key_enc')`).Scan(&has007)
+	if has007 {
+		return "000007_admin_console_enhancements"
+	}
 	var hasAlbum bool
 	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'baby_album_items')`).Scan(&hasAlbum)
 	if hasAlbum {

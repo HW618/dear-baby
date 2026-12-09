@@ -163,15 +163,18 @@ func (h *testHarness) cleanupState(ctx context.Context) {
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM milestone_catalog WHERE code LIKE 'it_%'`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM db_backups WHERE object_key LIKE 'backups/%' OR object_key = ''`)
 	_, _ = h.pg.Pool.Exec(ctx, `DELETE FROM storage_objects WHERE purpose = 'db_backup' AND object_key LIKE 'backups/%'`)
-	_, _ = h.pg.Pool.Exec(ctx, `UPDATE db_connection_configs SET host = $1, port = $2, db_name = $3, db_user = $4, pending_restart = FALSE WHERE is_active = TRUE`,
+	_, _ = h.pg.Pool.Exec(ctx, `UPDATE db_connection_configs SET host = $1, port = $2, db_name = $3, db_user = $4, ssl_mode = 'disable', password_enc = NULL, secret_ref = 'env:POSTGRES_PASSWORD', pending_restart = FALSE WHERE is_active = TRUE`,
 		h.cfg.PostgresHost, h.cfg.PostgresPort, h.cfg.PostgresDB, h.cfg.PostgresUser)
-	_, _ = h.pg.Pool.Exec(ctx, `UPDATE storage_configs SET bucket = $1, endpoint = $2, max_file_mb = 5 WHERE is_active = TRUE`,
+	_, _ = h.pg.Pool.Exec(ctx, `UPDATE storage_configs SET vendor = 's3_minio', bucket = $1, endpoint = $2, public_endpoint = NULL, use_path_style = TRUE, max_file_mb = 5, allowed_types = 'JPG / PNG / WebP', access_key = NULL, secret_key_enc = NULL, secret_ref = 'env:S3_SECRET_KEY' WHERE is_active = TRUE`,
 		h.cfg.S3Bucket, h.cfg.S3Endpoint)
 	_, _ = h.pg.Pool.Exec(ctx, `
 		UPDATE platform_settings SET value = 'true'::jsonb WHERE key IN ('registration.open', 'registration.keep_issued_invites', 'registration.keep_join_entry', 'voice.enabled');
 		UPDATE platform_settings SET value = '100'::jsonb WHERE key = 'voice.daily_quota_per_family';
 		UPDATE platform_settings SET value = 'false'::jsonb WHERE key IN ('registration.email_verify_enabled', 'registration.sms_verify_enabled');
 		UPDATE platform_settings SET value = '"当前仅限邀请注册，请联系客服获取邀请链接"'::jsonb WHERE key = 'registration.closed_tip';
+		UPDATE platform_settings SET value = '{"enabled":true,"window_hours":24,"max_per_ip":3,"max_per_email":3}'::jsonb WHERE key = 'registration.rate_limit';
+		UPDATE platform_settings SET value = '{"host":"smtp.dearbaby.app","port":465,"encryption":"ssl_tls","sender_email":"no-reply@dearbaby.app","sender_name":"亲亲宝贝","bounce_email":"bounce@dearbaby.app","username":"smtp-prod","secret_ref":"env:SMTP_PASSWORD","configured":false}'::jsonb WHERE key = 'messaging.smtp_config';
+		UPDATE platform_settings SET value = '{"provider":"aliyun_sms","sign_name":"亲亲宝贝","template_code":"SMS_2048","secret_ref":"env:SMS_ACCESS_KEY","configured":false}'::jsonb WHERE key = 'messaging.sms_config';
 		UPDATE platform_settings SET value = '180'::jsonb WHERE key = 'audit.disabled_family_retention_days';
 	`)
 	_, _ = h.pg.Pool.Exec(ctx, `TRUNCATE TABLE audit_logs, messaging_logs`)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -271,4 +272,288 @@ func (r *Redis) ConsumeWeChatBindTicket(ctx context.Context, ticket string) (str
 		return "", false, err
 	}
 	return val, true, nil
+}
+
+// IsProtectedRedisKey reports whether key belongs to protected revocation or setup namespaces.
+func IsProtectedRedisKey(key string) bool {
+	return strings.HasPrefix(key, "auth:") || strings.HasPrefix(key, "admin:setup:")
+}
+
+// ClassifyRedisKey returns category code and whether the key can be safely deleted by admins.
+func ClassifyRedisKey(key string) (category string, deletable bool) {
+	switch {
+	case strings.HasPrefix(key, "auth:") || strings.HasPrefix(key, "admin:setup:"):
+		return "protected", false
+	case strings.HasPrefix(key, "rl:"):
+		return "rate_limit", true
+	case strings.HasPrefix(key, "otp:"):
+		return "otp", true
+	case strings.HasPrefix(key, "captcha:"):
+		return "captcha", true
+	case strings.HasPrefix(key, "qr:"):
+		return "qr_session", true
+	case strings.HasPrefix(key, "wechat:"):
+		return "wechat_bind", true
+	case strings.HasPrefix(key, "cache:"):
+		return "cache", true
+	default:
+		return "other", true
+	}
+}
+
+func parseRedisInfo(raw string) map[string]string {
+	m := make(map[string]string)
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if idx := strings.IndexByte(line, ':'); idx > 0 {
+			m[line[:idx]] = line[idx+1:]
+		}
+	}
+	return m
+}
+
+func infoInt64(m map[string]string, k string) int64 {
+	v, _ := strconv.ParseInt(m[k], 10, 64)
+	return v
+}
+
+func infoFloat(m map[string]string, k string) float64 {
+	v, _ := strconv.ParseFloat(m[k], 64)
+	return v
+}
+
+// InspectInfo collects Redis INFO metrics, DBSIZE, and bounded prefix counts.
+func (r *Redis) InspectInfo(ctx context.Context) (domain.AdminRedisInfoView, []domain.AdminRedisPrefixStat, error) {
+	var info domain.AdminRedisInfoView
+	rawInfo, err := r.Client.Info(ctx, "server", "clients", "memory", "stats").Result()
+	if err != nil {
+		return info, nil, err
+	}
+	kv := parseRedisInfo(rawInfo)
+	dbSize, _ := r.Client.DBSize(ctx).Result()
+
+	hits := infoInt64(kv, "keyspace_hits")
+	misses := infoInt64(kv, "keyspace_misses")
+	var hitRate float64
+	if hits+misses > 0 {
+		hitRate = float64(int(float64(hits)*10000.0/float64(hits+misses)+0.5)) / 100.0
+	}
+
+	info = domain.AdminRedisInfoView{
+		Version:               kv["redis_version"],
+		Mode:                  kv["redis_mode"],
+		Role:                  kv["role"],
+		UptimeSeconds:         infoInt64(kv, "uptime_in_seconds"),
+		ConnectedClients:      int(infoInt64(kv, "connected_clients")),
+		BlockedClients:        int(infoInt64(kv, "blocked_clients")),
+		UsedMemoryBytes:       infoInt64(kv, "used_memory"),
+		UsedMemoryHuman:       kv["used_memory_human"],
+		UsedMemoryRSSBytes:    infoInt64(kv, "used_memory_rss"),
+		MaxMemoryBytes:        infoInt64(kv, "maxmemory"),
+		MemFragmentationRatio: infoFloat(kv, "mem_fragmentation_ratio"),
+		TotalKeys:             dbSize,
+		OpsPerSec:             infoInt64(kv, "instantaneous_ops_per_sec"),
+		KeyspaceHits:          hits,
+		KeyspaceMisses:        misses,
+		HitRatePercent:        hitRate,
+		EvictedKeys:           infoInt64(kv, "evicted_keys"),
+		ExpiredKeys:           infoInt64(kv, "expired_keys"),
+	}
+
+	counts := map[string]int64{
+		"rl:":      0,
+		"otp:":     0,
+		"captcha:": 0,
+		"qr:":      0,
+		"wechat:":  0,
+		"cache:":   0,
+		"auth:":    0,
+		"other":    0,
+	}
+	var cursor uint64
+	scanned := 0
+	const maxSample = 5000
+	for {
+		keys, next, err := r.Client.Scan(ctx, cursor, "*", 500).Result()
+		if err != nil {
+			break
+		}
+		for _, k := range keys {
+			scanned++
+			matched := false
+			for _, p := range []string{"rl:", "otp:", "captcha:", "qr:", "wechat:", "cache:", "auth:"} {
+				if strings.HasPrefix(k, p) {
+					counts[p]++
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				if strings.HasPrefix(k, "admin:setup:") {
+					counts["auth:"]++
+				} else {
+					counts["other"]++
+				}
+			}
+		}
+		cursor = next
+		if cursor == 0 || scanned >= maxSample {
+			break
+		}
+	}
+
+	stats := []domain.AdminRedisPrefixStat{
+		{Prefix: "rl:", Label: "频率限制 (rl:*)", Count: counts["rl:"], Protected: false},
+		{Prefix: "otp:", Label: "验证码与冷却 (otp:*)", Count: counts["otp:"], Protected: false},
+		{Prefix: "captcha:", Label: "图形验证码 (captcha:*)", Count: counts["captcha:"], Protected: false},
+		{Prefix: "qr:", Label: "扫码登录会话 (qr:*)", Count: counts["qr:"], Protected: false},
+		{Prefix: "wechat:", Label: "微信绑定票据 (wechat:*)", Count: counts["wechat:"], Protected: false},
+		{Prefix: "cache:", Label: "查询缓存 (cache:*)", Count: counts["cache:"], Protected: false},
+		{Prefix: "auth:", Label: "会话吊销与初始化 (受保护)", Count: counts["auth:"], Protected: true},
+		{Prefix: "other", Label: "其他键", Count: counts["other"], Protected: false},
+	}
+	return info, stats, nil
+}
+
+// ListKeysMeta scans matching Redis keys and returns metadata ONLY (never key values).
+func (r *Redis) ListKeysMeta(ctx context.Context, prefix, q string, limit int) (int, []domain.AdminRedisKeyItem, error) {
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+	patterns := []string{"*"}
+	if prefix == "auth:" {
+		patterns = []string{"auth:*", "admin:setup:*"}
+	} else if prefix != "" && prefix != "all" {
+		patterns = []string{prefix + "*"}
+	}
+	qLower := strings.ToLower(strings.TrimSpace(q))
+
+	var matchedKeys []string
+	seen := make(map[string]struct{})
+	scanned := 0
+	const maxScan = 3000
+	for _, pat := range patterns {
+		var cursor uint64
+		for len(matchedKeys) < limit && scanned < maxScan {
+			keys, next, err := r.Client.Scan(ctx, cursor, pat, 300).Result()
+			if err != nil {
+				return scanned, nil, err
+			}
+			scanned += len(keys)
+			for _, k := range keys {
+				if _, dup := seen[k]; dup {
+					continue
+				}
+				if qLower != "" && !strings.Contains(strings.ToLower(k), qLower) {
+					continue
+				}
+				seen[k] = struct{}{}
+				matchedKeys = append(matchedKeys, k)
+				if len(matchedKeys) >= limit {
+					break
+				}
+			}
+			cursor = next
+			if cursor == 0 {
+				break
+			}
+		}
+		if len(matchedKeys) >= limit || scanned >= maxScan {
+			break
+		}
+	}
+
+	if len(matchedKeys) == 0 {
+		return scanned, []domain.AdminRedisKeyItem{}, nil
+	}
+
+	pipe := r.Client.Pipeline()
+	typeCmds := make([]*redis.StatusCmd, len(matchedKeys))
+	ttlCmds := make([]*redis.DurationCmd, len(matchedKeys))
+	for i, k := range matchedKeys {
+		typeCmds[i] = pipe.Type(ctx, k)
+		ttlCmds[i] = pipe.TTL(ctx, k)
+	}
+	_, _ = pipe.Exec(ctx)
+
+	items := make([]domain.AdminRedisKeyItem, 0, len(matchedKeys))
+	for i, k := range matchedKeys {
+		cat, deletable := ClassifyRedisKey(k)
+		kType := typeCmds[i].Val()
+		if kType == "" {
+			kType = "unknown"
+		}
+		ttlDur := ttlCmds[i].Val()
+		var ttlSec int64 = -1
+		if ttlDur >= 0 {
+			ttlSec = int64(ttlDur.Seconds())
+		} else if ttlDur == -2 {
+			ttlSec = -2
+		}
+		items = append(items, domain.AdminRedisKeyItem{
+			Key:        k,
+			Category:   cat,
+			Type:       kType,
+			TTLSeconds: ttlSec,
+			Deletable:  deletable,
+		})
+	}
+	return scanned, items, nil
+}
+
+// DeleteSafeKeys deletes explicit safe keys or all keys under an allowed safe prefix.
+// Protected keys (auth:*, admin:setup:*) are NEVER deleted.
+func (r *Redis) DeleteSafeKeys(ctx context.Context, keys []string, prefix string) (int64, error) {
+	if len(keys) > 0 {
+		for _, k := range keys {
+			if IsProtectedRedisKey(k) {
+				return 0, domain.ErrForbidden("禁止删除受保护的会话/初始化键: " + k)
+			}
+		}
+		n, err := r.Client.Del(ctx, keys...).Result()
+		return n, err
+	}
+
+	allowedPrefixes := map[string]bool{
+		"rl:":      true,
+		"otp:":     true,
+		"captcha:": true,
+		"qr:":      true,
+		"wechat:":  true,
+		"cache:":   true,
+	}
+	if !allowedPrefixes[prefix] {
+		return 0, domain.ErrForbidden("仅允许按安全前缀清理 (rl: / otp: / captcha: / qr: / wechat: / cache:)")
+	}
+
+	var deleted int64
+	var cursor uint64
+	for {
+		batch, next, err := r.Client.Scan(ctx, cursor, prefix+"*", 300).Result()
+		if err != nil {
+			return deleted, err
+		}
+		safe := make([]string, 0, len(batch))
+		for _, k := range batch {
+			if IsProtectedRedisKey(k) {
+				continue
+			}
+			safe = append(safe, k)
+		}
+		if len(safe) > 0 {
+			n, err := r.Client.Del(ctx, safe...).Result()
+			if err != nil {
+				return deleted, err
+			}
+			deleted += n
+		}
+		cursor = next
+		if cursor == 0 {
+			break
+		}
+	}
+	return deleted, nil
 }

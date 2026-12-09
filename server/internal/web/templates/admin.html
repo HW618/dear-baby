@@ -200,6 +200,9 @@
         <button class="nav-item" data-view="database">
           <svg class="icon" aria-hidden="true"><use href="#i-database"></use></svg><span class="label">数据库</span>
         </button>
+        <button class="nav-item" data-view="redis">
+          <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg><span class="label">Redis 缓存</span>
+        </button>
         <button class="nav-item" data-view="storage">
           <svg class="icon" aria-hidden="true"><use href="#i-cloud"></use></svg><span class="label">对象存储</span>
         </button>
@@ -514,6 +517,74 @@
       </div>
     </section>
 
+    <!-- Redis 缓存 -->
+    <section class="page-view" data-view="redis" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>Redis 状态监控与管理</h1><p>Redis 7.2 内存、连接、命中率监控及安全键管理。仅展示键元数据，严禁回显或删除会话吊销键。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" data-action="refresh-redis"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新</button>
+            <button class="btn btn-ghost" type="button" data-action="test-redis"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试连接</button>
+            <button class="btn btn-primary" type="button" data-action="clear-cache"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>安全清理缓存</button>
+          </div>
+        </div>
+        <div class="split-grid">
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head">
+                <div><h2>节点状态与配置</h2><p>Redis 7.2 · 限流、验证码与会话状态缓存</p></div>
+                <span class="badge badge-sage" id="redisStateBadge"><i class="dot"></i>检测中</span>
+              </div>
+              <dl class="kv-grid" id="redisConfigKV"></dl>
+              <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><div><code>auth:member_ver:*</code>、<code>auth:admin_ver:*</code> 与 <code>admin:setup:*</code> 为受保护安全键，系统强制禁止删除。</div></div>
+            </article>
+            <article class="card config-card">
+              <div class="config-head"><div><h2>键空间分类分布</h2><p>按命名空间前缀采样统计</p></div></div>
+              <div id="redisPrefixList"></div>
+            </article>
+          </div>
+          <div class="stack">
+            <article class="card config-card">
+              <div class="config-head"><div><h2>内存与性能指标</h2><p>Redis INFO 实时探测</p></div><button class="text-btn" type="button" data-action="refresh-redis">刷新</button></div>
+              <div class="stat-strip" style="grid-template-columns:1fr 1fr" id="redisMetricsGrid"></div>
+              <div class="meter" style="margin-top:12px"><i id="redisMemBar" style="width:10%"></i></div>
+              <div class="meter-line" id="redisMetricsMeter"></div>
+            </article>
+          </div>
+        </div>
+        <article class="card table-card" style="margin-top:16px">
+          <div class="card-head">
+            <div><h2>键空间检索与治理</h2><p>仅返回键名、类型与 TTL（不读取键内容）。支持按前缀或单个安全键清理（如解除误触发的限流 IP）。</p></div>
+            <button class="btn btn-danger btn-sm" type="button" id="redisDeletePrefixBtn" hidden>清理当前前缀</button>
+          </div>
+          <div class="toolbar">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input class="input" id="redisKeySearch" type="search" placeholder="搜索键名关键词，如 127.0.0.1" autocomplete="off" aria-label="搜索 Redis 键" />
+            </div>
+            <div class="pills" id="redisPrefixPills" role="group" aria-label="Redis 键前缀筛选">
+              <button class="pill is-active" type="button" data-prefix="all">全部</button>
+              <button class="pill" type="button" data-prefix="rl:">限流 rl:</button>
+              <button class="pill" type="button" data-prefix="otp:">验证码 otp:</button>
+              <button class="pill" type="button" data-prefix="captcha:">图形码 captcha:</button>
+              <button class="pill" type="button" data-prefix="qr:">扫码 qr:</button>
+              <button class="pill" type="button" data-prefix="wechat:">微信 wechat:</button>
+              <button class="pill" type="button" data-prefix="cache:">缓存 cache:</button>
+              <button class="pill" type="button" data-prefix="auth:">受保护 auth:</button>
+            </div>
+            <span class="toolbar-note" id="redisKeyCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>键名</th><th>分类</th><th>类型</th><th>剩余 TTL</th><th>状态 / 操作</th></tr></thead>
+              <tbody id="redisKeyTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="redisKeyFoot"></span></div>
+        </article>
+      </div>
+    </section>
+
     <!-- 对象存储 -->
     <section class="page-view" data-view="storage" hidden>
       <div class="page">
@@ -569,15 +640,30 @@
         <div class="split-grid">
           <div class="stack">
             <article class="card config-card">
-              <div class="config-head"><div><h2>邮件通道</h2><p>SMTP · 密码重置与邀请邮件</p></div><span class="badge badge-muted" id="msgSmtpBadge">检测中</span></div>
+              <div class="config-head">
+                <div><h2>邮件通道</h2><p>SMTP · 密码重置与邀请邮件</p></div>
+                <div class="config-actions">
+                  <span class="badge badge-muted" id="msgSmtpBadge">检测中</span>
+                  <button class="btn btn-ghost btn-sm" type="button" data-action="edit-smtp"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>配置</button>
+                </div>
+              </div>
               <dl class="kv-grid" id="msgSmtpKV"></dl>
               <div class="config-actions" style="margin-top:12px">
                 <button class="btn btn-ghost btn-sm" type="button" data-action="test-email"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>测试邮件</button>
               </div>
             </article>
             <article class="card config-card">
-              <div class="config-head"><div><h2>短信通道</h2><p>验证码兜底</p></div><span class="badge badge-muted" id="msgSmsBadge">检测中</span></div>
+              <div class="config-head">
+                <div><h2>短信通道</h2><p>阿里云 / 腾讯云 / 自定义 HTTP 网关</p></div>
+                <div class="config-actions">
+                  <span class="badge badge-muted" id="msgSmsBadge">检测中</span>
+                  <button class="btn btn-ghost btn-sm" type="button" data-action="edit-sms"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>配置</button>
+                </div>
+              </div>
               <dl class="kv-grid" id="msgSmsKV"></dl>
+              <div class="config-actions" style="margin-top:12px">
+                <button class="btn btn-ghost btn-sm" type="button" data-action="test-sms"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg>测试短信</button>
+              </div>
             </article>
           </div>
           <div class="stack">
@@ -704,8 +790,25 @@
               </div>
               <div class="note-strip" id="regVerifyNote" style="margin-top:10px"></div>
               <div class="setting-row">
-                <div class="setting-copy"><strong>注册频率限制</strong><span>同一 IP 24 小时最多 3 次</span></div>
-                <span class="badge badge-muted">固定策略</span>
+                <div class="setting-copy"><strong>注册频率限制</strong><span id="regRateLimitPreview">同一 IP 24 小时最多 3 次</span></div>
+                <div class="config-actions">
+                  <span class="badge badge-sage" id="regRateLimitBadge"><i class="dot"></i>已启用</span>
+                  <label class="switch"><input type="checkbox" id="regRateLimitEnabled" aria-label="启用注册频率限制" /><span class="track"></span></label>
+                </div>
+              </div>
+              <div class="form-grid" id="regRateLimitFields" style="margin-top:10px;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+                <div class="field">
+                  <label class="field-label" for="regRateLimitWindow">统计窗口 (小时)</label>
+                  <input class="input mono" id="regRateLimitWindow" type="number" min="1" max="720" value="24" />
+                </div>
+                <div class="field" style="margin-top:0">
+                  <label class="field-label" for="regRateLimitMaxIP">同 IP 上限 (次)</label>
+                  <input class="input mono" id="regRateLimitMaxIP" type="number" min="1" max="1000" value="3" />
+                </div>
+                <div class="field" style="margin-top:0">
+                  <label class="field-label" for="regRateLimitMaxEmail">同邮箱上限 (次)</label>
+                  <input class="input mono" id="regRateLimitMaxEmail" type="number" min="1" max="100" value="3" />
+                </div>
               </div>
               <div class="setting-row">
                 <div class="setting-copy"><strong>注册后默认角色</strong><span>新家庭创建者自动成为家庭超级管理员</span></div>
@@ -792,8 +895,8 @@
                   <tr><td>重置家庭超管密码</td><td class="perm-yes">✓</td><td class="perm-no">—</td><td class="perm-yes">✓</td></tr>
                   <tr><td>停用 / 恢复家庭</td><td class="perm-yes">✓</td><td class="perm-no">—</td><td class="perm-yes">✓</td></tr>
                   <tr><td>注册开关与注册邀请</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td></tr>
-                  <tr><td>数据库 / 存储配置</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-no">—</td></tr>
-                  <tr><td>服务重启与缓存清理</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-no">—</td></tr>
+                  <tr><td>数据库 / 存储 / 通道配置修改</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td><td class="perm-no">—</td></tr>
+                  <tr><td>服务重启、Redis 与缓存治理</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-no">—</td></tr>
                   <tr><td>管理员账号与角色</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td><td class="perm-no">—</td></tr>
                   <tr><td>操作日志导出</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td></tr>
                 </tbody>

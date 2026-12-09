@@ -58,6 +58,10 @@ func (r *AuthRepo) GetRegistrationPolicy(ctx context.Context) (domain.PublicRegi
 	return GetPlatformPolicy(ctx, r.pg.Pool)
 }
 
+func (r *AuthRepo) GetRegistrationRateLimit(ctx context.Context) (domain.RegistrationRateLimitPolicy, error) {
+	return GetRegistrationRateLimit(ctx, r.pg.Pool)
+}
+
 // GetPublicInvitePreview fetches read-only preview info for a member invite token.
 func (r *AuthRepo) GetPublicInvitePreview(ctx context.Context, tokenHash string, now time.Time) (domain.PublicInvitePreview, error) {
 	var res domain.PublicInvitePreview
