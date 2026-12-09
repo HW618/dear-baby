@@ -367,7 +367,7 @@ paths:
                   type: string
                   minLength: 6
                   maxLength: 20
-                  pattern: "^[A-Za-z0-9_]{6,20}$"
+                  pattern: "^(?=.*[A-Za-z0-9])[A-Za-z0-9_]{6,20}$"
                   description: 6~20 位自定义家庭 ID（兼容存量 6 位数字，不区分大小写）；家庭超级管理员邮箱双轨登录时可不传
                 username:
                   type: string
@@ -681,7 +681,7 @@ paths:
               required: [code]
               properties:
                 code: { type: string, minLength: 1, maxLength: 128 }
-                family_code: { type: string, minLength: 6, maxLength: 20, pattern: "^[A-Za-z0-9_]{6,20}$" }
+                family_code: { type: string, minLength: 6, maxLength: 20, pattern: "^(?=.*[A-Za-z0-9])[A-Za-z0-9_]{6,20}$" }
                 member_id: { type: string, format: uuid }
                 device_name: { type: string, maxLength: 80 }
       responses:
@@ -842,7 +842,7 @@ paths:
                   type: string
                   minLength: 6
                   maxLength: 20
-                  pattern: "^[A-Za-z0-9_]{6,20}$"
+                  pattern: "^(?=.*[A-Za-z0-9])[A-Za-z0-9_]{6,20}$"
                 ack:
                   type: boolean
                   enum: [true]
@@ -3724,7 +3724,7 @@ paths:
                   type: string
                   minLength: 6
                   maxLength: 20
-                  pattern: "^[A-Za-z0-9_]{6,20}$"
+                  pattern: "^(?=.*[A-Za-z0-9])[A-Za-z0-9_]{6,20}$"
                 admin_password:
                   type: string
                   minLength: 6
@@ -4935,7 +4935,7 @@ components:
         type: string
         minLength: 6
         maxLength: 20
-        pattern: "^[A-Za-z0-9_]{6,20}$"
+        pattern: "^(?=.*[A-Za-z0-9])[A-Za-z0-9_]{6,20}$"
     PageParam:
       name: page
       in: query
@@ -5128,7 +5128,7 @@ components:
           type: string
           minLength: 6
           maxLength: 20
-          pattern: "^[A-Za-z0-9_]{6,20}$"
+          pattern: "^(?=.*[A-Za-z0-9])[A-Za-z0-9_]{6,20}$"
           description: 用户自定义全局唯一家庭 ID（6~20 位字母、数字、下划线，至少含 1 个字母或数字，不区分大小写）
         family_name: { type: string, minLength: 1, maxLength: 40 }
         admin_username:
@@ -5185,7 +5185,7 @@ components:
       required: [id, family_code, name, status, allow_mutual_edit]
       properties:
         id: { type: string, format: uuid }
-        family_code: { type: string, minLength: 6, maxLength: 20, pattern: "^[A-Za-z0-9_]{6,20}$" }
+        family_code: { type: string, minLength: 6, maxLength: 20, pattern: "^(?=.*[A-Za-z0-9])[A-Za-z0-9_]{6,20}$" }
         name: { type: string }
         status: { type: string, enum: [active, attention, disabled] }
         allow_mutual_edit: { type: boolean }
