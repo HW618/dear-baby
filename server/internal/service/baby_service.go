@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,6 +43,7 @@ func verifyUploadedImageObject(ctx context.Context, storage *repo.Storage, bucke
 	}
 	info, err := storage.StatObject(ctx, bucket, objectKey)
 	if err != nil {
+		slog.Warn("storage stat image object failed", "bucket", bucket, "object_key", objectKey, "err", err)
 		return 0, false, domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
 	}
 	if info.Size < 1 || info.Size > maxBytes {

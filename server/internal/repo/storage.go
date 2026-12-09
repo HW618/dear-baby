@@ -182,12 +182,19 @@ func (s *Storage) PresignPutObject(ctx context.Context, objectKey, contentType s
 }
 
 // StatObject fetches metadata (size, content-type) for an uploaded object in S3/MinIO.
+// Falls back to the public signer client if the internal endpoint check fails.
 func (s *Storage) StatObject(ctx context.Context, bucket, objectKey string) (minio.ObjectInfo, error) {
-	cfg, client, _ := s.snapshot()
+	cfg, client, signer := s.snapshot()
 	if bucket == "" {
 		bucket = cfg.Bucket
 	}
-	return client.StatObject(ctx, bucket, objectKey, minio.StatObjectOptions{})
+	info, err := client.StatObject(ctx, bucket, objectKey, minio.StatObjectOptions{})
+	if err != nil && signer != nil && signer != client {
+		if pubInfo, pubErr := signer.StatObject(ctx, bucket, objectKey, minio.StatObjectOptions{}); pubErr == nil {
+			return pubInfo, nil
+		}
+	}
+	return info, err
 }
 
 // PresignGetObject generates a presigned GET URL using the public endpoint signer.
@@ -208,11 +215,17 @@ func (s *Storage) PresignGetObject(ctx context.Context, bucket, objectKey string
 
 // RemoveObject deletes an object from S3/MinIO (ignores missing object error).
 func (s *Storage) RemoveObject(ctx context.Context, bucket, objectKey string) error {
-	cfg, client, _ := s.snapshot()
+	cfg, client, signer := s.snapshot()
 	if bucket == "" {
 		bucket = cfg.Bucket
 	}
-	return client.RemoveObject(ctx, bucket, objectKey, minio.RemoveObjectOptions{})
+	err := client.RemoveObject(ctx, bucket, objectKey, minio.RemoveObjectOptions{})
+	if err != nil && signer != nil && signer != client {
+		if pubErr := signer.RemoveObject(ctx, bucket, objectKey, minio.RemoveObjectOptions{}); pubErr == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // PutObjectBytes uploads raw bytes to the configured bucket.
