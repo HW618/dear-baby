@@ -95,6 +95,9 @@ func main() {
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
 	adminSvc.SetVoiceRepo(voiceRepo)
+	if err := adminSvc.ApplyPersistedStorageConfig(bootCtx); err != nil {
+		logger.Warn("apply persisted storage config failed", "err", err)
+	}
 
 	webHandler, err := web.NewHandler(cfg, authSvc)
 	if err != nil {

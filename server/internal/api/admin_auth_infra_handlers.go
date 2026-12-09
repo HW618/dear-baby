@@ -48,7 +48,12 @@ func registerAdminAuthAndInfraRoutes(mux *http.ServeMux, jwtSvc *service.JWTServ
 	mux.HandleFunc("GET /api/v1/admin/storage/orphans", auth(h.getStorageOrphans))
 	mux.HandleFunc("POST /api/v1/admin/storage/orphans/clean", auth(h.postStorageOrphansClean))
 	mux.HandleFunc("GET /api/v1/admin/messaging", auth(h.getMessaging))
+	mux.HandleFunc("PATCH /api/v1/admin/messaging", auth(h.patchMessaging))
 	mux.HandleFunc("POST /api/v1/admin/messaging/test", auth(h.postMessagingTest))
+	mux.HandleFunc("GET /api/v1/admin/redis", auth(h.getRedis))
+	mux.HandleFunc("POST /api/v1/admin/redis/test", auth(h.postRedisTest))
+	mux.HandleFunc("GET /api/v1/admin/redis/keys", auth(h.getRedisKeys))
+	mux.HandleFunc("POST /api/v1/admin/redis/keys/delete", auth(h.postRedisKeysDelete))
 }
 
 func (h *adminAuthInfraHandler) getCaptcha(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +132,7 @@ func (h *adminAuthInfraHandler) get2FA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *adminAuthInfraHandler) post2FAInit(w http.ResponseWriter, r *http.Request) {
-	secret, otpauthURL, err := h.authSvc.Init2FA(r.Context(), adminFromCtx(r.Context()))
+	secret, otpauthURL, qrDataURL, err := h.authSvc.Init2FA(r.Context(), adminFromCtx(r.Context()))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -135,6 +140,7 @@ func (h *adminAuthInfraHandler) post2FAInit(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusCreated, map[string]string{
 		"secret":      secret,
 		"otpauth_url": otpauthURL,
+		"qr_data_url": qrDataURL,
 	})
 }
 
@@ -370,6 +376,20 @@ func (h *adminAuthInfraHandler) getMessaging(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (h *adminAuthInfraHandler) patchMessaging(w http.ResponseWriter, r *http.Request) {
+	var in service.UpdateMessagingInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.adminSvc.UpdateMessaging(r.Context(), adminFromCtx(r.Context()), in, extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (h *adminAuthInfraHandler) postMessagingTest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Channel   string `json:"channel"`
@@ -384,4 +404,59 @@ func (h *adminAuthInfraHandler) postMessagingTest(w http.ResponseWriter, r *http
 		return
 	}
 	writeJSON(w, http.StatusOK, domain.MessageResponse{Message: "测试消息已发送并记录脱敏日志"})
+}
+
+func (h *adminAuthInfraHandler) getRedis(w http.ResponseWriter, r *http.Request) {
+	res, err := h.adminSvc.GetRedisStatus(r.Context(), adminFromCtx(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminAuthInfraHandler) postRedisTest(w http.ResponseWriter, r *http.Request) {
+	res, err := h.adminSvc.TestRedis(r.Context(), adminFromCtx(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminAuthInfraHandler) getRedisKeys(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 50
+	if l := strings.TrimSpace(q.Get("limit")); l != "" {
+		if n, err := strconv.Atoi(l); err == nil && n >= 1 && n <= 100 {
+			limit = n
+		}
+	}
+	res, err := h.adminSvc.ListRedisKeys(r.Context(), adminFromCtx(r.Context()), q.Get("prefix"), q.Get("q"), limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminAuthInfraHandler) postRedisKeysDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		domain.SensitiveActionGuard
+		Keys   []string `json:"keys"`
+		Prefix string   `json:"prefix"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	deleted, err := h.adminSvc.DeleteRedisKeys(r.Context(), adminFromCtx(r.Context()), req.SensitiveActionGuard, req.Keys, req.Prefix, extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted_count": deleted,
+		"message":       fmt.Sprintf("已安全删除 %d 个 Redis 键", deleted),
+	})
 }

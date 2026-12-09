@@ -121,19 +121,33 @@ func (s *AuthService) SendVerificationCode(ctx context.Context, channel, target,
 	}
 
 	masked := domain.MaskRecipient(channel, target)
+	var smtpCfg repo.SMTPRuntimeConfig
+	var smtpPass string
+	var smsCfg repo.SMSRuntimeConfig
+	var smsSecret string
+
 	if channel == "sms" {
-		errMsg := "短信通道未接入真实运营商网关"
-		_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", nil, &errMsg)
-		return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "短信验证码通道尚未配置，请联系管理员")
-	}
-	if strings.TrimSpace(s.cfg.SMTPPassword) == "" {
-		errMsg := "SMTP_PASSWORD 未配置"
-		_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", nil, &errMsg)
-		return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件验证码通道未配置，请联系管理员")
-	}
-	smtpCfg, err := s.adminInfra.GetSMTPRuntimeConfig(ctx)
-	if err != nil {
-		return 0, err
+		var rErr error
+		smsCfg, smsSecret, rErr = resolveSMSCredentials(ctx, s.adminInfra, s.cfg)
+		if rErr != nil {
+			return 0, rErr
+		}
+		if !smsConfigured(smsCfg, smsSecret) {
+			errMsg := "短信通道未配置完整"
+			_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", nil, &errMsg)
+			return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "短信验证码通道尚未配置，请联系管理员")
+		}
+	} else {
+		var rErr error
+		smtpCfg, smtpPass, rErr = resolveSMTPCredentials(ctx, s.adminInfra, s.cfg)
+		if rErr != nil {
+			return 0, rErr
+		}
+		if strings.TrimSpace(smtpPass) == "" || strings.TrimSpace(smtpCfg.Host) == "" {
+			errMsg := "SMTP_PASSWORD 未配置"
+			_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", nil, &errMsg)
+			return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件验证码通道未配置，请联系管理员")
+		}
 	}
 
 	code, err := domain.RandomDigits(6)
@@ -149,8 +163,20 @@ func (s *AuthService) SendVerificationCode(ctx context.Context, channel, target,
 		return 0, domain.ErrRateLimited("发送冷却中，请 60 秒后再试")
 	}
 
+	if channel == "sms" {
+		msg := fmt.Sprintf("【%s】您的注册验证码为 %s，10 分钟内有效。", smsCfg.SignName, code)
+		lat, sendErr := sendSMSMessage(ctx, smsCfg, smsSecret, target, code, msg)
+		if sendErr != nil {
+			s.redis.DeleteOTP(ctx, purpose, channel, targetHash)
+			_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", &lat, truncateErrSummary(sendErr))
+			return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "短信验证码发送失败，请稍后重试")
+		}
+		_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "delivered", &lat, nil)
+		return 60, nil
+	}
+
 	body := fmt.Sprintf("您的亲亲宝贝注册验证码为：%s，10 分钟内有效。如非本人操作请忽略本邮件。", code)
-	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, s.cfg.SMTPPassword, target, "亲亲宝贝 · 注册验证码", body)
+	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, smtpPass, target, "亲亲宝贝 · 注册验证码", body)
 	if sendErr != nil {
 		s.redis.DeleteOTP(ctx, purpose, channel, targetHash)
 		_ = s.adminInfra.InsertMessagingLog(ctx, channel, masked, "verification_code", "failed", &lat, truncateErrSummary(sendErr))
@@ -252,17 +278,24 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 		}
 	}
 
-	// Rate limit: max 3 family registrations per IP per 24h (API-SPEC §4.4)
-	if clientIP != "" {
-		ipCnt, err := s.redis.IncrWithTTL(ctx, "rl:reg:ip:"+clientIP, 24*time.Hour)
-		if err == nil && ipCnt > 3 {
-			return out, domain.ErrRateLimited("同一 IP 24 小时内最多创建 3 个家庭")
-		}
+	// Rate limit: configurable registration rate limit policy
+	rlPolicy, err := s.authRepo.GetRegistrationRateLimit(ctx)
+	if err != nil {
+		return out, err
 	}
-	if policy.EmailVerifyEnabled {
-		emailCnt, err := s.redis.IncrWithTTL(ctx, "rl:reg:email:"+domain.SHA256Hex(req.Email), 24*time.Hour)
-		if err == nil && emailCnt > 3 {
-			return out, domain.ErrRateLimited("同一邮箱 24 小时内注册次数过多")
+	if rlPolicy.Enabled {
+		window := time.Duration(rlPolicy.WindowHours) * time.Hour
+		if clientIP != "" {
+			ipCnt, err := s.redis.IncrWithTTL(ctx, "rl:reg:ip:"+clientIP, window)
+			if err == nil && ipCnt > int64(rlPolicy.MaxPerIP) {
+				return out, domain.ErrRateLimited(fmt.Sprintf("同一 IP %d 小时内最多创建 %d 个家庭", rlPolicy.WindowHours, rlPolicy.MaxPerIP))
+			}
+		}
+		if policy.EmailVerifyEnabled {
+			emailCnt, err := s.redis.IncrWithTTL(ctx, "rl:reg:email:"+domain.SHA256Hex(req.Email), window)
+			if err == nil && emailCnt > int64(rlPolicy.MaxPerEmail) {
+				return out, domain.ErrRateLimited(fmt.Sprintf("同一邮箱 %d 小时内注册次数过多（上限 %d 次）", rlPolicy.WindowHours, rlPolicy.MaxPerEmail))
+			}
 		}
 	}
 

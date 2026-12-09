@@ -6,8 +6,10 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -18,9 +20,18 @@ import (
 	"github.com/HW618/dear-baby/server/internal/config"
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
+	"github.com/jackc/pgx/v5"
 )
 
 var vaccineCodeRe = regexp.MustCompile(`^[a-z0-9_]{2,40}$`)
+
+func validateHTTPURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("invalid http/https url")
+	}
+	return nil
+}
 
 type AdminService struct {
 	cfg            config.Config
@@ -137,7 +148,7 @@ func (s *AdminService) collectServiceNodes(ctx context.Context) []domain.Service
 	}
 	nodes = append(nodes, s3Node)
 
-	msgData, _ := s.adminInfraRepo.GetMessagingData(ctx, s.cfg.SMTPPassword != "", s.cfg.SMSAccessKey != "", 1, 1, time.Now().UTC())
+	msgData, _ := s.adminInfraRepo.GetMessagingData(ctx, s.cfg.SMTPPassword, s.cfg.SMSAccessKey, 1, 1, time.Now().UTC())
 	msgNode := domain.ServiceHealthNode{Key: "messaging", Name: "邮件与短信通道", State: "healthy", Meta: "通道已配置", LatencyMs: &zero}
 	if !msgData.SMTP.Configured && !msgData.SMS.Configured {
 		msgNode.State = "warning"
@@ -267,18 +278,19 @@ func (s *AdminService) GetDatabase(ctx context.Context, p domain.AdminPrincipal)
 
 type UpdateDBConfigInput struct {
 	domain.SensitiveActionGuard
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	DBName      string `json:"db_name"`
-	DBUser      string `json:"db_user"`
-	PoolMin     *int   `json:"pool_min"`
-	PoolMax     *int   `json:"pool_max"`
-	NewPassword string `json:"new_password"`
+	Host        string  `json:"host"`
+	Port        int     `json:"port"`
+	DBName      string  `json:"db_name"`
+	DBUser      string  `json:"db_user"`
+	SSLMode     *string `json:"ssl_mode"`
+	PoolMin     *int    `json:"pool_min"`
+	PoolMax     *int    `json:"pool_max"`
+	NewPassword string  `json:"new_password"`
 }
 
 func (s *AdminService) UpdateDatabase(ctx context.Context, p domain.AdminPrincipal, in UpdateDBConfigInput, clientIP string) (domain.AdminDatabaseResponse, error) {
-	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
-		return domain.AdminDatabaseResponse{}, domain.ErrForbidden("仅平台超管或运维可修改数据库配置")
+	if p.Role != domain.AdminRolePlatformSuper {
+		return domain.AdminDatabaseResponse{}, domain.ErrForbidden("仅平台超级管理员可修改数据库配置")
 	}
 	if err := s.verifySensitiveGuard(ctx, p, in.SensitiveActionGuard); err != nil {
 		return domain.AdminDatabaseResponse{}, err
@@ -289,7 +301,24 @@ func (s *AdminService) UpdateDatabase(ctx context.Context, p domain.AdminPrincip
 	if in.Host == "" || in.Port < 1 || in.Port > 65535 || in.DBName == "" || in.DBUser == "" {
 		return domain.AdminDatabaseResponse{}, domain.ErrValidation("数据库连接参数不合法")
 	}
-	if err := s.adminInfraRepo.UpdateDatabaseConfig(ctx, in.Host, in.Port, in.DBName, in.DBUser, in.PoolMin, in.PoolMax, p.AdminID); err != nil {
+	if in.SSLMode != nil {
+		m := strings.TrimSpace(*in.SSLMode)
+		switch m {
+		case "disable", "require", "verify-ca", "verify-full":
+			in.SSLMode = &m
+		default:
+			return domain.AdminDatabaseResponse{}, domain.ErrValidation("ssl_mode 仅支持 disable / require / verify-ca / verify-full")
+		}
+	}
+	var passwordEnc *string
+	if strings.TrimSpace(in.NewPassword) != "" {
+		enc, err := domain.EncryptString(s.cfg.TOTPEncKey, in.NewPassword)
+		if err != nil {
+			return domain.AdminDatabaseResponse{}, err
+		}
+		passwordEnc = &enc
+	}
+	if err := s.adminInfraRepo.UpdateDatabaseConfig(ctx, in.Host, in.Port, in.DBName, in.DBUser, in.SSLMode, in.PoolMin, in.PoolMax, passwordEnc, p.AdminID); err != nil {
 		return domain.AdminDatabaseResponse{}, err
 	}
 	reason := strings.TrimSpace(in.Reason)
@@ -312,6 +341,44 @@ func (s *AdminService) TestDatabase(ctx context.Context, p domain.AdminPrincipal
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.InfraTestResult{}, domain.ErrForbidden("仅平台超管或运维可测试数据库连接")
 	}
+	rt, err := s.adminInfraRepo.GetDatabaseRuntimeConfig(ctx)
+	if err == nil && rt.PendingRestart {
+		pwd := s.cfg.PostgresPassword
+		if rt.PasswordEnc != "" {
+			dec, dErr := domain.DecryptString(s.cfg.TOTPEncKey, rt.PasswordEnc)
+			if dErr != nil {
+				s.adminInfraRepo.UpdateDBTestStatus(ctx, false, 0)
+				return domain.InfraTestResult{OK: false, LatencyMs: 0, Message: "数据库密码解密失败，请重新配置密码"}, nil
+			}
+			pwd = dec
+		}
+		u := &url.URL{
+			Scheme:   "postgres",
+			User:     url.UserPassword(rt.DBUser, pwd),
+			Host:     net.JoinHostPort(rt.Host, strconv.Itoa(rt.Port)),
+			Path:     "/" + strings.TrimPrefix(rt.DBName, "/"),
+			RawQuery: url.Values{"sslmode": []string{rt.SSLMode}}.Encode(),
+		}
+		dsn := u.String()
+		start := time.Now()
+		tCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		conn, cErr := pgx.Connect(tCtx, dsn)
+		if cErr != nil {
+			lat := elapsedMs(start)
+			s.adminInfraRepo.UpdateDBTestStatus(ctx, false, lat)
+			return domain.InfraTestResult{OK: false, LatencyMs: lat, Message: "新连接配置探测失败: " + cErr.Error()}, nil
+		}
+		pErr := conn.Ping(tCtx)
+		_ = conn.Close(tCtx)
+		lat := elapsedMs(start)
+		s.adminInfraRepo.UpdateDBTestStatus(ctx, pErr == nil, lat)
+		if pErr != nil {
+			return domain.InfraTestResult{OK: false, LatencyMs: lat, Message: pErr.Error()}, nil
+		}
+		return domain.InfraTestResult{OK: true, LatencyMs: lat, Message: "PostgreSQL 16.2 新连接配置测试通过（待重启生效）"}, nil
+	}
+
 	lat, err := s.pg.Ping(ctx)
 	s.adminInfraRepo.UpdateDBTestStatus(ctx, err == nil, lat)
 	if err != nil {
@@ -393,28 +460,73 @@ func (s *AdminService) GetStorage(ctx context.Context, p domain.AdminPrincipal) 
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.AdminStorageResponse{}, domain.ErrForbidden("仅平台超管或运维可查看对象存储")
 	}
-	cfgView, metrics, err := s.adminInfraRepo.GetStorageConfigAndMetrics(ctx, s.cfg.S3SecretKey != "", time.Now().UTC())
+	cfgView, metrics, err := s.adminInfraRepo.GetStorageConfigAndMetrics(ctx, s.cfg.S3AccessKey, s.cfg.S3PublicEndpoint, s.cfg.S3SecretKey != "", time.Now().UTC())
 	if err != nil {
 		return domain.AdminStorageResponse{}, err
 	}
 	return domain.AdminStorageResponse{Config: cfgView, Metrics: metrics}, nil
 }
 
+// ApplyPersistedStorageConfig applies DB-persisted storage overrides onto the live Storage client on startup.
+func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
+	if s.storage == nil || s.adminInfraRepo == nil {
+		return nil
+	}
+	rec, ok, err := s.adminInfraRepo.GetStorageRuntimeRecord(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	ak := s.cfg.S3AccessKey
+	if rec.AccessKey != "" {
+		ak = rec.AccessKey
+	}
+	sk := s.cfg.S3SecretKey
+	if rec.SecretKeyEnc != "" {
+		dec, dErr := domain.DecryptString(s.cfg.TOTPEncKey, rec.SecretKeyEnc)
+		if dErr != nil {
+			return dErr
+		}
+		sk = dec
+	}
+	pubEP := s.cfg.S3PublicEndpoint
+	if rec.PublicEndpoint != "" {
+		pubEP = rec.PublicEndpoint
+	}
+	ttl := 15 * time.Minute
+	if rec.SignedURLTTLMinutes > 0 {
+		ttl = time.Duration(rec.SignedURLTTLMinutes) * time.Minute
+	}
+	return s.storage.UpdateConfig(repo.StorageConfigParams{
+		Endpoint:       rec.Endpoint,
+		PublicEndpoint: pubEP,
+		Region:         rec.Region,
+		Bucket:         rec.Bucket,
+		AccessKey:      ak,
+		SecretKey:      sk,
+		UsePathStyle:   rec.UsePathStyle,
+		SignedURLTTL:   ttl,
+	})
+}
+
 type UpdateStorageConfigInput struct {
 	domain.SensitiveActionGuard
+	Vendor              *string `json:"vendor"`
 	Bucket              string  `json:"bucket"`
 	Endpoint            string  `json:"endpoint"`
+	PublicEndpoint      *string `json:"public_endpoint"`
 	Region              *string `json:"region"`
+	UsePathStyle        *bool   `json:"use_path_style"`
 	CDNDomain           *string `json:"cdn_domain"`
 	MaxFileMB           int     `json:"max_file_mb"`
 	SignedURLTTLMinutes *int    `json:"signed_url_ttl_minutes"`
 	AllowedTypes        *string `json:"allowed_types"`
+	AccessKey           *string `json:"access_key"`
 	NewSecretKey        string  `json:"new_secret_key"`
 }
 
 func (s *AdminService) UpdateStorage(ctx context.Context, p domain.AdminPrincipal, in UpdateStorageConfigInput, clientIP string) (domain.AdminStorageResponse, error) {
-	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
-		return domain.AdminStorageResponse{}, domain.ErrForbidden("仅平台超管或运维可修改对象存储配置")
+	if p.Role != domain.AdminRolePlatformSuper {
+		return domain.AdminStorageResponse{}, domain.ErrForbidden("仅平台超级管理员可修改对象存储配置")
 	}
 	if err := s.verifySensitiveGuard(ctx, p, in.SensitiveActionGuard); err != nil {
 		return domain.AdminStorageResponse{}, err
@@ -424,34 +536,132 @@ func (s *AdminService) UpdateStorage(ctx context.Context, p domain.AdminPrincipa
 	if in.Bucket == "" || in.Endpoint == "" || in.MaxFileMB < 1 || in.MaxFileMB > 50 {
 		return domain.AdminStorageResponse{}, domain.ErrValidation("对象存储配置参数无效")
 	}
-	if _, err := s.adminInfraRepo.UpdateStorageConfig(ctx, in.Bucket, in.Endpoint, in.Region, in.CDNDomain, in.MaxFileMB, in.SignedURLTTLMinutes, in.AllowedTypes, p.AdminID); err != nil {
+	if err := validateHTTPURL(in.Endpoint); err != nil {
+		return domain.AdminStorageResponse{}, domain.ErrValidation("对象存储 Endpoint 格式无效，需为 http/https URL")
+	}
+	if in.SignedURLTTLMinutes != nil && (*in.SignedURLTTLMinutes < 1 || *in.SignedURLTTLMinutes > 1440) {
+		return domain.AdminStorageResponse{}, domain.ErrValidation("签名 URL 有效期必须在 1 到 1440 分钟之间")
+	}
+	if in.AllowedTypes != nil {
+		at := strings.TrimSpace(*in.AllowedTypes)
+		if utf8.RuneCountInString(at) > 120 {
+			return domain.AdminStorageResponse{}, domain.ErrValidation("允许文件类型描述不能超过 120 字")
+		}
+		in.AllowedTypes = &at
+	}
+	if in.Vendor != nil {
+		v := strings.TrimSpace(*in.Vendor)
+		switch v {
+		case "s3_minio", "aliyun_oss", "tencent_cos":
+			in.Vendor = &v
+		default:
+			return domain.AdminStorageResponse{}, domain.ErrValidation("存储类型仅支持 s3_minio / aliyun_oss / tencent_cos")
+		}
+	}
+	if in.PublicEndpoint != nil {
+		pe := strings.TrimSpace(*in.PublicEndpoint)
+		if pe == "" {
+			in.PublicEndpoint = nil
+		} else {
+			if err := validateHTTPURL(pe); err != nil {
+				return domain.AdminStorageResponse{}, domain.ErrValidation("公网访问端点格式无效，需为 http/https URL")
+			}
+			in.PublicEndpoint = &pe
+		}
+	}
+	if in.Region != nil {
+		r := strings.TrimSpace(*in.Region)
+		in.Region = &r
+	}
+	var akPtr *string
+	if in.AccessKey != nil && strings.TrimSpace(*in.AccessKey) != "" {
+		ak := strings.TrimSpace(*in.AccessKey)
+		akPtr = &ak
+	}
+	var skEncPtr *string
+	if strings.TrimSpace(in.NewSecretKey) != "" {
+		enc, err := domain.EncryptString(s.cfg.TOTPEncKey, strings.TrimSpace(in.NewSecretKey))
+		if err != nil {
+			return domain.AdminStorageResponse{}, err
+		}
+		skEncPtr = &enc
+	}
+
+	curRec, hasCurRec, err := s.adminInfraRepo.GetStorageRuntimeRecord(ctx)
+	if err != nil {
+		return domain.AdminStorageResponse{}, err
+	}
+	ak := s.cfg.S3AccessKey
+	if hasCurRec && curRec.AccessKey != "" {
+		ak = curRec.AccessKey
+	}
+	if akPtr != nil {
+		ak = *akPtr
+	}
+	sk := s.cfg.S3SecretKey
+	if strings.TrimSpace(in.NewSecretKey) != "" {
+		sk = strings.TrimSpace(in.NewSecretKey)
+	} else if hasCurRec && curRec.SecretKeyEnc != "" {
+		dec, dErr := domain.DecryptString(s.cfg.TOTPEncKey, curRec.SecretKeyEnc)
+		if dErr != nil {
+			return domain.AdminStorageResponse{}, domain.ErrValidation("现有存储 SecretKey 解密失败，请重新输入新 SecretKey")
+		}
+		sk = dec
+	}
+	pubEP := s.cfg.S3PublicEndpoint
+	if in.PublicEndpoint != nil {
+		pubEP = *in.PublicEndpoint
+	}
+	region := s.cfg.S3Region
+	if hasCurRec && curRec.Region != "" {
+		region = curRec.Region
+	}
+	if in.Region != nil && *in.Region != "" {
+		region = *in.Region
+	}
+	usePathStyle := s.cfg.S3UsePathStyle
+	if hasCurRec {
+		usePathStyle = curRec.UsePathStyle
+	}
+	if in.UsePathStyle != nil {
+		usePathStyle = *in.UsePathStyle
+	}
+	ttl := 15 * time.Minute
+	if hasCurRec && curRec.SignedURLTTLMinutes > 0 {
+		ttl = time.Duration(curRec.SignedURLTTLMinutes) * time.Minute
+	}
+	if in.SignedURLTTLMinutes != nil {
+		ttl = time.Duration(*in.SignedURLTTLMinutes) * time.Minute
+	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelProbe()
+	if _, probeErr := repo.NewStorage(probeCtx, repo.StorageConfigParams{
+		Endpoint:       in.Endpoint,
+		PublicEndpoint: pubEP,
+		Region:         region,
+		Bucket:         in.Bucket,
+		AccessKey:      ak,
+		SecretKey:      sk,
+		UsePathStyle:   usePathStyle,
+		SignedURLTTL:   ttl,
+	}); probeErr != nil {
+		return domain.AdminStorageResponse{}, domain.ErrValidation("对象存储连接或凭据验证失败: " + probeErr.Error())
+	}
+
+	if err := s.adminInfraRepo.UpdateStorageConfig(
+		ctx, in.Vendor, in.Bucket, in.Endpoint, in.PublicEndpoint, in.Region,
+		in.UsePathStyle, in.CDNDomain, in.MaxFileMB, in.SignedURLTTLMinutes,
+		in.AllowedTypes, akPtr, skEncPtr, p.AdminID,
+	); err != nil {
 		return domain.AdminStorageResponse{}, err
 	}
 
-	// Hot-update runtime storage signer/client settings
-	reg := s.cfg.S3Region
-	if in.Region != nil && *in.Region != "" {
-		reg = *in.Region
+	if err := s.ApplyPersistedStorageConfig(ctx); err != nil {
+		return domain.AdminStorageResponse{}, err
 	}
-	secKey := s.cfg.S3SecretKey
-	if strings.TrimSpace(in.NewSecretKey) != "" {
-		secKey = strings.TrimSpace(in.NewSecretKey)
+	if err := s.storage.EnsureBucket(ctx); err != nil {
+		return domain.AdminStorageResponse{}, err
 	}
-	ttl := 15 * time.Minute
-	if in.SignedURLTTLMinutes != nil && *in.SignedURLTTLMinutes > 0 {
-		ttl = time.Duration(*in.SignedURLTTLMinutes) * time.Minute
-	}
-	_ = s.storage.UpdateConfig(repo.StorageConfigParams{
-		Endpoint:       in.Endpoint,
-		PublicEndpoint: s.cfg.S3PublicEndpoint,
-		Region:         reg,
-		Bucket:         in.Bucket,
-		AccessKey:      s.cfg.S3AccessKey,
-		SecretKey:      secKey,
-		UsePathStyle:   s.cfg.S3UsePathStyle,
-		SignedURLTTL:   ttl,
-	})
-	_ = s.storage.EnsureBucket(ctx)
 
 	reason := strings.TrimSpace(in.Reason)
 	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
@@ -524,7 +734,156 @@ func (s *AdminService) GetMessaging(ctx context.Context, p domain.AdminPrincipal
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.AdminMessagingResponse{}, domain.ErrForbidden("仅平台超管或运维可查看发信通道")
 	}
-	return s.adminInfraRepo.GetMessagingData(ctx, s.cfg.SMTPPassword != "", s.cfg.SMSAccessKey != "", page, pageSize, time.Now().UTC())
+	return s.adminInfraRepo.GetMessagingData(ctx, s.cfg.SMTPPassword, s.cfg.SMSAccessKey, page, pageSize, time.Now().UTC())
+}
+
+type UpdateSMTPConfigInput struct {
+	Host        string  `json:"host"`
+	Port        int     `json:"port"`
+	Encryption  string  `json:"encryption"`
+	SenderEmail string  `json:"sender_email"`
+	SenderName  string  `json:"sender_name"`
+	BounceEmail *string `json:"bounce_email"`
+	Username    string  `json:"username"`
+	NewPassword string  `json:"new_password"`
+}
+
+type UpdateSMSConfigInput struct {
+	Provider           string `json:"provider"`
+	SignName           string `json:"sign_name"`
+	TemplateCode       string `json:"template_code"`
+	Region             string `json:"region"`
+	Endpoint           string `json:"endpoint"`
+	SDKAppID           string `json:"sdk_app_id"`
+	AccessKeyID        string `json:"access_key_id"`
+	NewAccessKeySecret string `json:"new_access_key_secret"`
+}
+
+type UpdateMessagingInput struct {
+	domain.SensitiveActionGuard
+	SMTP *UpdateSMTPConfigInput `json:"smtp"`
+	SMS  *UpdateSMSConfigInput  `json:"sms"`
+}
+
+func (s *AdminService) UpdateMessaging(ctx context.Context, p domain.AdminPrincipal, in UpdateMessagingInput, clientIP string) (domain.AdminMessagingResponse, error) {
+	if p.Role != domain.AdminRolePlatformSuper {
+		return domain.AdminMessagingResponse{}, domain.ErrForbidden("仅平台超级管理员可修改邮件与短信通道配置")
+	}
+	if in.SMTP == nil && in.SMS == nil {
+		return domain.AdminMessagingResponse{}, domain.ErrValidation("请至少提交邮件或短信通道中的一项配置")
+	}
+	if err := s.verifySensitiveGuard(ctx, p, in.SensitiveActionGuard); err != nil {
+		return domain.AdminMessagingResponse{}, err
+	}
+
+	var updatedTargets []string
+	if in.SMTP != nil {
+		host := strings.TrimSpace(in.SMTP.Host)
+		senderEmail := strings.TrimSpace(in.SMTP.SenderEmail)
+		senderName := strings.TrimSpace(in.SMTP.SenderName)
+		encMode := strings.ToLower(strings.TrimSpace(in.SMTP.Encryption))
+		if host == "" || in.SMTP.Port < 1 || in.SMTP.Port > 65535 || senderName == "" {
+			return domain.AdminMessagingResponse{}, domain.ErrValidation("邮件通道主机、端口与发件名称不能为空")
+		}
+		if _, err := mail.ParseAddress(senderEmail); err != nil {
+			return domain.AdminMessagingResponse{}, domain.ErrValidation("发件人邮箱格式不正确")
+		}
+		if encMode != "ssl_tls" && encMode != "starttls" && encMode != "none" {
+			return domain.AdminMessagingResponse{}, domain.ErrValidation("加密方式仅支持 ssl_tls / starttls / none")
+		}
+		curSMTP, err := s.adminInfraRepo.GetSMTPRuntimeConfig(ctx)
+		if err != nil {
+			return domain.AdminMessagingResponse{}, err
+		}
+		curSMTP.Host = host
+		curSMTP.Port = in.SMTP.Port
+		curSMTP.Encryption = encMode
+		curSMTP.SenderEmail = senderEmail
+		curSMTP.SenderName = senderName
+		curSMTP.Username = strings.TrimSpace(in.SMTP.Username)
+		if in.SMTP.BounceEmail != nil {
+			be := strings.TrimSpace(*in.SMTP.BounceEmail)
+			if be != "" {
+				if _, err := mail.ParseAddress(be); err != nil {
+					return domain.AdminMessagingResponse{}, domain.ErrValidation("退信邮箱格式不正确")
+				}
+			}
+			curSMTP.BounceEmail = be
+		}
+		if strings.TrimSpace(in.SMTP.NewPassword) != "" {
+			enc, err := domain.EncryptString(s.cfg.TOTPEncKey, strings.TrimSpace(in.SMTP.NewPassword))
+			if err != nil {
+				return domain.AdminMessagingResponse{}, err
+			}
+			curSMTP.PasswordEnc = enc
+			curSMTP.SecretRef = "db:encrypted"
+		}
+		if err := s.adminInfraRepo.UpsertSMTPRuntimeConfig(ctx, curSMTP, p.AdminID); err != nil {
+			return domain.AdminMessagingResponse{}, err
+		}
+		updatedTargets = append(updatedTargets, "邮件通道(SMTP)")
+	}
+
+	if in.SMS != nil {
+		provider := strings.TrimSpace(in.SMS.Provider)
+		signName := strings.TrimSpace(in.SMS.SignName)
+		tplCode := strings.TrimSpace(in.SMS.TemplateCode)
+		if provider != "aliyun_sms" && provider != "tencent_sms" && provider != "custom_http" {
+			return domain.AdminMessagingResponse{}, domain.ErrValidation("短信服务商仅支持 aliyun_sms / tencent_sms / custom_http")
+		}
+		if signName == "" || tplCode == "" {
+			return domain.AdminMessagingResponse{}, domain.ErrValidation("短信签名与模板编码不能为空")
+		}
+		smsEndpoint := strings.TrimSpace(in.SMS.Endpoint)
+		if provider == "custom_http" && smsEndpoint == "" {
+			return domain.AdminMessagingResponse{}, domain.ErrValidation("自定义 HTTP 短信网关必须填写 Endpoint 地址")
+		}
+		if smsEndpoint != "" {
+			if err := validateHTTPURL(smsEndpoint); err != nil {
+				return domain.AdminMessagingResponse{}, domain.ErrValidation("短信网关 Endpoint 格式无效，需为 http/https URL")
+			}
+		}
+		curSMS, err := s.adminInfraRepo.GetSMSRuntimeConfig(ctx)
+		if err != nil {
+			return domain.AdminMessagingResponse{}, err
+		}
+		curSMS.Provider = provider
+		curSMS.SignName = signName
+		curSMS.TemplateCode = tplCode
+		curSMS.Region = strings.TrimSpace(in.SMS.Region)
+		curSMS.Endpoint = strings.TrimSpace(in.SMS.Endpoint)
+		curSMS.SDKAppID = strings.TrimSpace(in.SMS.SDKAppID)
+		if strings.TrimSpace(in.SMS.AccessKeyID) != "" {
+			curSMS.AccessKeyID = strings.TrimSpace(in.SMS.AccessKeyID)
+		}
+		if strings.TrimSpace(in.SMS.NewAccessKeySecret) != "" {
+			enc, err := domain.EncryptString(s.cfg.TOTPEncKey, strings.TrimSpace(in.SMS.NewAccessKeySecret))
+			if err != nil {
+				return domain.AdminMessagingResponse{}, err
+			}
+			curSMS.AccessKeySecretEnc = enc
+			curSMS.SecretRef = "db:encrypted"
+		}
+		if err := s.adminInfraRepo.UpsertSMSRuntimeConfig(ctx, curSMS, p.AdminID); err != nil {
+			return domain.AdminMessagingResponse{}, err
+		}
+		updatedTargets = append(updatedTargets, "短信通道(SMS)")
+	}
+
+	reason := strings.TrimSpace(in.Reason)
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleConfig,
+		TargetType:  "messaging_config",
+		TargetLabel: strings.Join(updatedTargets, " & "),
+		Action:      "修改发信通道配置: " + strings.Join(updatedTargets, "、"),
+		RiskLevel:   domain.RiskHigh,
+		Reason:      &reason,
+		IPAddress:   clientIP,
+	})
+	return s.GetMessaging(ctx, p, 1, 20)
 }
 
 func (s *AdminService) TestMessaging(ctx context.Context, p domain.AdminPrincipal, channel, recipient, clientIP string) error {
@@ -545,26 +904,41 @@ func (s *AdminService) TestMessaging(ctx context.Context, p domain.AdminPrincipa
 	}
 	masked := domain.MaskRecipient(channel, recipient)
 	if channel == "sms" {
-		errMsg := "短信发送通道未接入真实网关"
-		_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", nil, &errMsg)
-		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "短信发送通道尚未接入真实网关，无法发送测试短信")
-	}
-	if strings.TrimSpace(s.cfg.SMTPPassword) == "" {
-		errMsg := "SMTP_PASSWORD 未配置"
-		_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", nil, &errMsg)
-		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件通道未配置 SMTP_PASSWORD，无法发送测试邮件")
-	}
-	smtpCfg, err := s.adminInfraRepo.GetSMTPRuntimeConfig(ctx)
-	if err != nil {
-		return err
-	}
-	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, s.cfg.SMTPPassword, recipient, "亲亲宝贝 · 发信通道测试", "这是一封来自亲亲宝贝管理后台的 SMTP 连通性测试邮件。")
-	if sendErr != nil {
-		_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", &lat, truncateErrSummary(sendErr))
-		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "测试邮件发送失败: "+sendErr.Error())
-	}
-	if err := s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "delivered", &lat, nil); err != nil {
-		return err
+		smsCfg, smsSecret, err := resolveSMSCredentials(ctx, s.adminInfraRepo, s.cfg)
+		if err != nil {
+			return err
+		}
+		if !smsConfigured(smsCfg, smsSecret) {
+			errMsg := "短信通道未配置完整"
+			_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", nil, &errMsg)
+			return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "短信发送通道尚未配置完整，无法发送测试短信")
+		}
+		lat, sendErr := sendSMSMessage(ctx, smsCfg, smsSecret, recipient, "123456", "【"+smsCfg.SignName+"】亲亲宝贝管理后台短信通道连通性测试，验证码 123456。")
+		if sendErr != nil {
+			_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", &lat, truncateErrSummary(sendErr))
+			return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "测试短信发送失败: "+sendErr.Error())
+		}
+		if err := s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "delivered", &lat, nil); err != nil {
+			return err
+		}
+	} else {
+		smtpCfg, smtpPass, err := resolveSMTPCredentials(ctx, s.adminInfraRepo, s.cfg)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(smtpPass) == "" || strings.TrimSpace(smtpCfg.Host) == "" {
+			errMsg := "SMTP_PASSWORD 未配置"
+			_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", nil, &errMsg)
+			return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件通道未配置密码，无法发送测试邮件")
+		}
+		lat, sendErr := sendSMTPEmail(ctx, smtpCfg, smtpPass, recipient, "亲亲宝贝 · 发信通道测试", "这是一封来自亲亲宝贝管理后台的 SMTP 连通性测试邮件。")
+		if sendErr != nil {
+			_ = s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "failed", &lat, truncateErrSummary(sendErr))
+			return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "测试邮件发送失败: "+sendErr.Error())
+		}
+		if err := s.adminInfraRepo.InsertMessagingLog(ctx, channel, masked, "test_message", "delivered", &lat, nil); err != nil {
+			return err
+		}
 	}
 	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
 		ActorType:   "admin",
@@ -578,6 +952,112 @@ func (s *AdminService) TestMessaging(ctx context.Context, p domain.AdminPrincipa
 		IPAddress:   clientIP,
 	})
 	return nil
+}
+
+// Redis Monitoring & Safe Key Management
+
+func (s *AdminService) GetRedisStatus(ctx context.Context, p domain.AdminPrincipal) (domain.AdminRedisResponse, error) {
+	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
+		return domain.AdminRedisResponse{}, domain.ErrForbidden("仅平台超管或运维可查看 Redis 监控")
+	}
+	res := domain.AdminRedisResponse{
+		Status: "down",
+		Config: domain.AdminRedisConfigView{
+			Addr:               s.cfg.RedisAddr,
+			DB:                 s.cfg.RedisDB,
+			PasswordConfigured: strings.TrimSpace(s.cfg.RedisPassword) != "",
+		},
+		PrefixStats: []domain.AdminRedisPrefixStat{},
+	}
+	if s.redis == nil {
+		msg := "Redis 客户端未初始化"
+		res.ErrorMessage = &msg
+		return res, nil
+	}
+	lat, pingErr := s.redis.Ping(ctx)
+	res.LatencyMs = lat
+	if pingErr != nil {
+		msg := pingErr.Error()
+		res.ErrorMessage = &msg
+		return res, nil
+	}
+	info, stats, err := s.redis.InspectInfo(ctx)
+	if err != nil {
+		msg := err.Error()
+		res.ErrorMessage = &msg
+		return res, nil
+	}
+	res.Status = "healthy"
+	res.Info = info
+	res.PrefixStats = stats
+	return res, nil
+}
+
+func (s *AdminService) TestRedis(ctx context.Context, p domain.AdminPrincipal) (domain.InfraTestResult, error) {
+	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
+		return domain.InfraTestResult{}, domain.ErrForbidden("仅平台超管或运维可测试 Redis 连接")
+	}
+	if s.redis == nil {
+		return domain.InfraTestResult{OK: false, LatencyMs: 0, Message: "Redis 客户端未初始化"}, nil
+	}
+	lat, err := s.redis.Ping(ctx)
+	if err != nil {
+		return domain.InfraTestResult{OK: false, LatencyMs: lat, Message: err.Error()}, nil
+	}
+	return domain.InfraTestResult{OK: true, LatencyMs: lat, Message: "Redis 7.2 连接测试通过"}, nil
+}
+
+func (s *AdminService) ListRedisKeys(ctx context.Context, p domain.AdminPrincipal, prefix, q string, limit int) (domain.AdminRedisKeysResponse, error) {
+	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
+		return domain.AdminRedisKeysResponse{}, domain.ErrForbidden("仅平台超管或运维可检索 Redis 键")
+	}
+	if s.redis == nil {
+		return domain.AdminRedisKeysResponse{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "Redis 服务不可用")
+	}
+	switch prefix {
+	case "", "all", "rl:", "otp:", "captcha:", "qr:", "wechat:", "cache:", "auth:":
+	default:
+		return domain.AdminRedisKeysResponse{}, domain.ErrValidation("不支持的 Redis 键前缀筛选")
+	}
+	scanned, items, err := s.redis.ListKeysMeta(ctx, prefix, q, limit)
+	if err != nil {
+		return domain.AdminRedisKeysResponse{}, err
+	}
+	return domain.AdminRedisKeysResponse{TotalScanned: scanned, Items: items}, nil
+}
+
+func (s *AdminService) DeleteRedisKeys(ctx context.Context, p domain.AdminPrincipal, guard domain.SensitiveActionGuard, keys []string, prefix, clientIP string) (int64, error) {
+	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
+		return 0, domain.ErrForbidden("仅平台超管或运维可清理 Redis 键")
+	}
+	if len(keys) == 0 && strings.TrimSpace(prefix) == "" {
+		return 0, domain.ErrValidation("请指定待删除的 keys 或安全前缀 prefix")
+	}
+	if err := s.verifySensitiveGuard(ctx, p, guard); err != nil {
+		return 0, err
+	}
+	deleted, err := s.redis.DeleteSafeKeys(ctx, keys, strings.TrimSpace(prefix))
+	if err != nil {
+		return 0, err
+	}
+	reason := strings.TrimSpace(guard.Reason)
+	target := prefix
+	if len(keys) > 0 {
+		target = fmt.Sprintf("%d 个指定键", len(keys))
+	}
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:   "admin",
+		ActorID:     &p.AdminID,
+		ActorLabel:  p.Name,
+		Module:      domain.AuditModuleConfig,
+		TargetType:  "redis",
+		TargetLabel: target,
+		Action:      fmt.Sprintf("安全删除 Redis 键 %d 个（已跳过受保护会话键）", deleted),
+		RiskLevel:   domain.RiskMedium,
+		Reason:      &reason,
+		IPAddress:   clientIP,
+	})
+	return deleted, nil
 }
 
 func (s *AdminService) ListFamilies(ctx context.Context, q, status string, page, pageSize int) (int, []domain.AdminFamilyListItem, error) {
@@ -750,17 +1230,17 @@ func (s *AdminService) SendResetEmail(ctx context.Context, p domain.AdminPrincip
 		return err
 	}
 	masked := domain.MaskRecipient("email", email)
-	if strings.TrimSpace(s.cfg.SMTPPassword) == "" {
-		errMsg := "SMTP_PASSWORD 未配置"
-		_ = s.adminInfraRepo.InsertMessagingLog(ctx, "email", masked, "password_reset", "failed", nil, &errMsg)
-		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件通道未配置 SMTP_PASSWORD，无法发送重置邮件")
-	}
-	smtpCfg, err := s.adminInfraRepo.GetSMTPRuntimeConfig(ctx)
+	smtpCfg, smtpPass, err := resolveSMTPCredentials(ctx, s.adminInfraRepo, s.cfg)
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(smtpPass) == "" {
+		errMsg := "SMTP_PASSWORD 未配置"
+		_ = s.adminInfraRepo.InsertMessagingLog(ctx, "email", masked, "password_reset", "failed", nil, &errMsg)
+		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "邮件通道未配置密码，无法发送重置邮件")
+	}
 	body := fmt.Sprintf("您的家庭「%s」（家庭 ID：%s）超级管理员密码重置工单 %s 已触发。请通过客服提供的安全重置链接完成新密码设置；若非本人申请，请立即联系平台客服。", famName, famCode, resetNo)
-	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, s.cfg.SMTPPassword, email, "亲亲宝贝 · 家庭超级管理员密码重置通知", body)
+	lat, sendErr := sendSMTPEmail(ctx, smtpCfg, smtpPass, email, "亲亲宝贝 · 家庭超级管理员密码重置通知", body)
 	if sendErr != nil {
 		_ = s.adminInfraRepo.InsertMessagingLog(ctx, "email", masked, "password_reset", "failed", &lat, truncateErrSummary(sendErr))
 		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "重置邮件发送失败: "+sendErr.Error())
@@ -794,16 +1274,29 @@ func (s *AdminService) GetAdminRegistrationPolicy(ctx context.Context) (domain.A
 func (s *AdminService) PatchRegistrationPolicy(
 	ctx context.Context, p domain.AdminPrincipal,
 	openReg *bool, closedTip *string, keepInvites, keepJoin, emailVerify, smsVerify *bool,
+	rlEnabled *bool, rlWindowHours, rlMaxPerIP, rlMaxPerEmail *int,
 	clientIP string,
 ) (domain.AdminRegistrationPolicy, error) {
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.AdminRegistrationPolicy{}, domain.ErrForbidden("仅平台超管或运维可修改注册与准入策略")
 	}
-	if emailVerify != nil && *emailVerify && strings.TrimSpace(s.cfg.SMTPPassword) == "" {
-		return domain.AdminRegistrationPolicy{}, domain.ErrValidation("未配置 SMTP_PASSWORD 邮件通道密钥，无法开启邮箱验证")
+	if emailVerify != nil && *emailVerify {
+		smtpCfg, smtpPass, err := resolveSMTPCredentials(ctx, s.adminInfraRepo, s.cfg)
+		if err != nil {
+			return domain.AdminRegistrationPolicy{}, err
+		}
+		if strings.TrimSpace(smtpPass) == "" || strings.TrimSpace(smtpCfg.Host) == "" {
+			return domain.AdminRegistrationPolicy{}, domain.ErrValidation("未配置 SMTP 邮件通道密码，无法开启邮箱验证")
+		}
 	}
 	if smsVerify != nil && *smsVerify {
-		return domain.AdminRegistrationPolicy{}, domain.ErrValidation("尚未接入真实短信网关，无法开启短信验证")
+		smsCfg, smsSecret, err := resolveSMSCredentials(ctx, s.adminInfraRepo, s.cfg)
+		if err != nil {
+			return domain.AdminRegistrationPolicy{}, err
+		}
+		if !smsConfigured(smsCfg, smsSecret) {
+			return domain.AdminRegistrationPolicy{}, domain.ErrValidation("短信通道未配置完整，无法开启短信验证")
+		}
 	}
 	if closedTip != nil {
 		trimmed := strings.TrimSpace(*closedTip)
@@ -812,7 +1305,38 @@ func (s *AdminService) PatchRegistrationPolicy(
 		}
 		closedTip = &trimmed
 	}
-	if err := s.adminOpsRepo.PatchRegistrationPolicy(ctx, openReg, closedTip, keepInvites, keepJoin, emailVerify, smsVerify, p.AdminID); err != nil {
+
+	var rlPatch *domain.RegistrationRateLimitPolicy
+	if rlEnabled != nil || rlWindowHours != nil || rlMaxPerIP != nil || rlMaxPerEmail != nil {
+		curRL, err := repo.GetRegistrationRateLimit(ctx, s.pg.Pool)
+		if err != nil {
+			return domain.AdminRegistrationPolicy{}, err
+		}
+		if rlEnabled != nil {
+			curRL.Enabled = *rlEnabled
+		}
+		if rlWindowHours != nil {
+			if *rlWindowHours < 1 || *rlWindowHours > 720 {
+				return domain.AdminRegistrationPolicy{}, domain.ErrValidation("注册频率统计窗口需在 1–720 小时之间")
+			}
+			curRL.WindowHours = *rlWindowHours
+		}
+		if rlMaxPerIP != nil {
+			if *rlMaxPerIP < 1 || *rlMaxPerIP > 1000 {
+				return domain.AdminRegistrationPolicy{}, domain.ErrValidation("同 IP 最大注册次数需在 1–1000 之间")
+			}
+			curRL.MaxPerIP = *rlMaxPerIP
+		}
+		if rlMaxPerEmail != nil {
+			if *rlMaxPerEmail < 1 || *rlMaxPerEmail > 100 {
+				return domain.AdminRegistrationPolicy{}, domain.ErrValidation("同邮箱最大注册次数需在 1–100 之间")
+			}
+			curRL.MaxPerEmail = *rlMaxPerEmail
+		}
+		rlPatch = &curRL
+	}
+
+	if err := s.adminOpsRepo.PatchRegistrationPolicy(ctx, openReg, closedTip, keepInvites, keepJoin, emailVerify, smsVerify, rlPatch, p.AdminID); err != nil {
 		return domain.AdminRegistrationPolicy{}, err
 	}
 	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
@@ -822,7 +1346,7 @@ func (s *AdminService) PatchRegistrationPolicy(
 		Module:      domain.AuditModuleInvite,
 		TargetType:  "platform_settings",
 		TargetLabel: "注册与准入策略",
-		Action:      "更新开放注册与验证开关",
+		Action:      "更新开放注册、验证或频率限制策略",
 		RiskLevel:   domain.RiskMedium,
 		IPAddress:   clientIP,
 	})
@@ -837,11 +1361,11 @@ func (s *AdminService) CreateRegistrationInvite(ctx context.Context, p domain.Ad
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.RegistrationInviteItem{}, domain.ErrForbidden("仅平台超管或运维可创建注册邀请")
 	}
-	if expiryHours < 1 || expiryHours > 720 {
-		return domain.RegistrationInviteItem{}, domain.ErrValidation("有效期需在 1–720 小时之间")
+	if expiryHours < 1 || expiryHours > 8760 {
+		return domain.RegistrationInviteItem{}, domain.ErrValidation("有效期需在 1–8760 小时（最长 365 天）之间")
 	}
-	if maxUses < 1 || maxUses > 20 {
-		return domain.RegistrationInviteItem{}, domain.ErrValidation("生效次数需在 1–20 次之间")
+	if maxUses < 1 || maxUses > 10000 {
+		return domain.RegistrationInviteItem{}, domain.ErrValidation("生效次数需在 1–10000 次之间")
 	}
 	note = strings.TrimSpace(note)
 	if n := utf8.RuneCountInString(note); n < 1 || n > 60 {
@@ -875,8 +1399,8 @@ func (s *AdminService) ExtendRegistrationInvite(ctx context.Context, p domain.Ad
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.RegistrationInviteItem{}, domain.ErrForbidden("仅平台超管或运维可延期注册邀请")
 	}
-	if extendHours != 24 && extendHours != 72 && extendHours != 168 {
-		return domain.RegistrationInviteItem{}, domain.ErrValidation("延期小时数仅支持 24 / 72 / 168")
+	if extendHours < 1 || extendHours > 8760 {
+		return domain.RegistrationInviteItem{}, domain.ErrValidation("延期小时数需在 1–8760 小时之间")
 	}
 	item, err := s.adminOpsRepo.ExtendRegistrationInvite(ctx, inviteID, extendHours, s.cfg.PublicBaseURL, time.Now().UTC())
 	if err != nil {

@@ -120,6 +120,11 @@ services:
           psql -v ON_ERROR_STOP=1 -f "/migrations/000005_runtime_sequences.up.sql"
         fi
         check_and_apply "public.baby_album_items" "000006_v11_growth_voice_m2_m3.up.sql"
+        has_m7=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'storage_configs' AND column_name = 'secret_key_enc');")
+        if [ "$$has_m7" != "t" ]; then
+          echo "Applying 000007_admin_console_enhancements.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000007_admin_console_enhancements.up.sql"
+        fi
         echo "Migrations up to date."
     restart: "no"
 

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skip2/go-qrcode"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -328,4 +329,32 @@ func GenerateSVGCaptcha() (code string, dataURL string, err error) {
 
 	dataURL = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg.String()))
 	return code, dataURL, nil
+}
+
+// GenerateQRCodeDataURL encodes content into a PNG QR code Data URL.
+func GenerateQRCodeDataURL(content string, size int) (string, error) {
+	if size <= 0 {
+		size = 240
+	}
+	pngBytes, err := qrcode.Encode(content, qrcode.Medium, size)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes), nil
+}
+
+// MaskAccessKey masks access keys / identifiers while keeping short prefix/suffix readable.
+func MaskAccessKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= 4 {
+		return strings.Repeat("*", len(r))
+	}
+	if len(r) <= 8 {
+		return string(r[:2]) + "****" + string(r[len(r)-2:])
+	}
+	return string(r[:4]) + "****" + string(r[len(r)-4:])
 }

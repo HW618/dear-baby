@@ -279,3 +279,32 @@ func upsertPlatformSetting(ctx context.Context, db DBTX, key string, val any, ad
 	`, key, string(raw), aid)
 	return err
 }
+
+// GetRegistrationRateLimit loads the configurable registration rate-limit policy.
+func GetRegistrationRateLimit(ctx context.Context, db DBTX) (domain.RegistrationRateLimitPolicy, error) {
+	pol := domain.RegistrationRateLimitPolicy{
+		Enabled:     true,
+		WindowHours: 24,
+		MaxPerIP:    3,
+		MaxPerEmail: 3,
+	}
+	var raw []byte
+	err := db.QueryRow(ctx, `SELECT value FROM platform_settings WHERE key = $1`, domain.SettingRegistrationRateLimit).Scan(&raw)
+	if IsNoRows(err) {
+		return pol, nil
+	}
+	if err != nil {
+		return pol, err
+	}
+	_ = json.Unmarshal(raw, &pol)
+	if pol.WindowHours < 1 {
+		pol.WindowHours = 24
+	}
+	if pol.MaxPerIP < 1 {
+		pol.MaxPerIP = 3
+	}
+	if pol.MaxPerEmail < 1 {
+		pol.MaxPerEmail = 3
+	}
+	return pol, nil
+}

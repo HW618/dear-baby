@@ -482,12 +482,14 @@ type DatabaseConfigView struct {
 	Port               int    `json:"port"`
 	DBName             string `json:"db_name"`
 	DBUser             string `json:"db_user"`
+	SSLMode            string `json:"ssl_mode"`
 	PoolMin            int    `json:"pool_min"`
 	PoolMax            int    `json:"pool_max"`
 	PoolSummary        string `json:"pool_summary"`
 	MigrationVersion   string `json:"migration_version"`
 	PendingRestart     bool   `json:"pending_restart"`
 	PasswordConfigured bool   `json:"password_configured"`
+	SecretSource       string `json:"secret_source"`
 	UpdatedSummary     string `json:"updated_summary,omitempty"`
 }
 
@@ -518,12 +520,17 @@ type StorageConfigView struct {
 	Vendor              string  `json:"vendor"`
 	Bucket              string  `json:"bucket"`
 	Endpoint            string  `json:"endpoint"`
+	PublicEndpoint      string  `json:"public_endpoint"`
 	Region              string  `json:"region"`
+	UsePathStyle        bool    `json:"use_path_style"`
 	CDNDomain           *string `json:"cdn_domain"`
 	SignedURLTTLMinutes int     `json:"signed_url_ttl_minutes"`
 	MaxFileMB           int     `json:"max_file_mb"`
 	AllowedTypes        string  `json:"allowed_types"`
+	AccessKeyMasked     string  `json:"access_key_masked"`
+	AccessKeyConfigured bool    `json:"access_key_configured"`
 	SecretConfigured    bool    `json:"secret_configured"`
+	SecretSource        string  `json:"secret_source"`
 	UpdatedSummary      string  `json:"updated_summary,omitempty"`
 }
 
@@ -561,20 +568,84 @@ type AdminMessagingResponse struct {
 }
 
 type SMTPConfigView struct {
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Encryption  string `json:"encryption"`
-	SenderEmail string `json:"sender_email"`
-	SenderName  string `json:"sender_name"`
-	BounceEmail string `json:"bounce_email,omitempty"`
-	Configured  bool   `json:"configured"`
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Encryption   string `json:"encryption"`
+	SenderEmail  string `json:"sender_email"`
+	SenderName   string `json:"sender_name"`
+	BounceEmail  string `json:"bounce_email,omitempty"`
+	Username     string `json:"username"`
+	Configured   bool   `json:"configured"`
+	SecretSource string `json:"secret_source"`
 }
 
 type SMSConfigView struct {
-	Provider     string `json:"provider"`
-	SignName     string `json:"sign_name"`
-	TemplateCode string `json:"template_code"`
-	Configured   bool   `json:"configured"`
+	Provider        string `json:"provider"`
+	SignName        string `json:"sign_name"`
+	TemplateCode    string `json:"template_code"`
+	Region          string `json:"region"`
+	Endpoint        string `json:"endpoint"`
+	SDKAppID        string `json:"sdk_app_id"`
+	AccessKeyMasked string `json:"access_key_masked"`
+	Configured      bool   `json:"configured"`
+	SecretSource    string `json:"secret_source"`
+}
+
+// AdminRedisResponse matches components.schemas.AdminRedisResponse.
+type AdminRedisResponse struct {
+	Status       string                 `json:"status"`
+	LatencyMs    int                    `json:"latency_ms"`
+	ErrorMessage *string                `json:"error_message,omitempty"`
+	Config       AdminRedisConfigView   `json:"config"`
+	Info         AdminRedisInfoView     `json:"info"`
+	PrefixStats  []AdminRedisPrefixStat `json:"prefix_stats"`
+}
+
+type AdminRedisConfigView struct {
+	Addr               string `json:"addr"`
+	DB                 int    `json:"db"`
+	PasswordConfigured bool   `json:"password_configured"`
+}
+
+type AdminRedisInfoView struct {
+	Version               string  `json:"version"`
+	Mode                  string  `json:"mode"`
+	Role                  string  `json:"role"`
+	UptimeSeconds         int64   `json:"uptime_seconds"`
+	ConnectedClients      int     `json:"connected_clients"`
+	BlockedClients        int     `json:"blocked_clients"`
+	UsedMemoryBytes       int64   `json:"used_memory_bytes"`
+	UsedMemoryHuman       string  `json:"used_memory_human"`
+	UsedMemoryRSSBytes    int64   `json:"used_memory_rss_bytes"`
+	MaxMemoryBytes        int64   `json:"maxmemory_bytes"`
+	MemFragmentationRatio float64 `json:"mem_fragmentation_ratio"`
+	TotalKeys             int64   `json:"total_keys"`
+	OpsPerSec             int64   `json:"ops_per_sec"`
+	KeyspaceHits          int64   `json:"keyspace_hits"`
+	KeyspaceMisses        int64   `json:"keyspace_misses"`
+	HitRatePercent        float64 `json:"hit_rate_percent"`
+	EvictedKeys           int64   `json:"evicted_keys"`
+	ExpiredKeys           int64   `json:"expired_keys"`
+}
+
+type AdminRedisPrefixStat struct {
+	Prefix    string `json:"prefix"`
+	Label     string `json:"label"`
+	Count     int64  `json:"count"`
+	Protected bool   `json:"protected"`
+}
+
+type AdminRedisKeyItem struct {
+	Key        string `json:"key"`
+	Category   string `json:"category"`
+	Type       string `json:"type"`
+	TTLSeconds int64  `json:"ttl_seconds"`
+	Deletable  bool   `json:"deletable"`
+}
+
+type AdminRedisKeysResponse struct {
+	TotalScanned int                 `json:"total_scanned"`
+	Items        []AdminRedisKeyItem `json:"items"`
 }
 
 type MessagingStats24h struct {
@@ -655,15 +726,27 @@ type AdminMemberInviteItem struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 }
 
+// RegistrationRateLimitPolicy represents configurable registration rate limits.
+type RegistrationRateLimitPolicy struct {
+	Enabled     bool `json:"enabled"`
+	WindowHours int  `json:"window_hours"`
+	MaxPerIP    int  `json:"max_per_ip"`
+	MaxPerEmail int  `json:"max_per_email"`
+}
+
 // AdminRegistrationPolicy matches components.schemas.AdminRegistrationPolicy.
 type AdminRegistrationPolicy struct {
-	OpenRegistration   bool           `json:"open_registration"`
-	ClosedTip          string         `json:"closed_tip"`
-	KeepIssuedInvites  bool           `json:"keep_issued_invites"`
-	KeepJoinEntry      bool           `json:"keep_join_entry"`
-	EmailVerifyEnabled bool           `json:"email_verify_enabled"`
-	SMSVerifyEnabled   bool           `json:"sms_verify_enabled"`
-	RecentLogs         []AuditLogItem `json:"recent_logs"`
+	OpenRegistration     bool           `json:"open_registration"`
+	ClosedTip            string         `json:"closed_tip"`
+	KeepIssuedInvites    bool           `json:"keep_issued_invites"`
+	KeepJoinEntry        bool           `json:"keep_join_entry"`
+	EmailVerifyEnabled   bool           `json:"email_verify_enabled"`
+	SMSVerifyEnabled     bool           `json:"sms_verify_enabled"`
+	RateLimitEnabled     bool           `json:"rate_limit_enabled"`
+	RateLimitWindowHours int            `json:"rate_limit_window_hours"`
+	RateLimitMaxPerIP    int            `json:"rate_limit_max_per_ip"`
+	RateLimitMaxPerEmail int            `json:"rate_limit_max_per_email"`
+	RecentLogs           []AuditLogItem `json:"recent_logs"`
 }
 
 // RegistrationInviteItem matches components.schemas.RegistrationInviteItem.

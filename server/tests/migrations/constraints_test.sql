@@ -559,3 +559,28 @@ BEGIN
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected wrong-purpose album item';
   END;
 END $$;
+
+\echo 'T40 admin console enhancements (000007): custom invite uses, ssl_mode, rate_limit seed'
+DO $$
+DECLARE rl_cnt INT;
+BEGIN
+  SELECT count(*) INTO rl_cnt FROM platform_settings WHERE key = 'registration.rate_limit';
+  IF rl_cnt <> 1 THEN
+    RAISE EXCEPTION 'FAILED: registration.rate_limit seed missing';
+  END IF;
+  INSERT INTO registration_invites (invite_no,code,note,max_uses,expires_at,created_by)
+  VALUES ('REG-T40','T40CODE1','custom-uses',250,NOW()+interval '7 days','eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee');
+  RAISE NOTICE 'PASS accepted custom registration invite max_uses=250';
+  BEGIN
+    INSERT INTO registration_invites (invite_no,code,note,max_uses,expires_at,created_by)
+    VALUES ('REG-T40B','T40CODE2','over-limit',10001,NOW()+interval '7 days','eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee');
+    RAISE EXCEPTION 'FAILED: max_uses > 10000 accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected max_uses > 10000';
+  END;
+  BEGIN
+    INSERT INTO db_connection_configs (host,db_name,db_user,ssl_mode,secret_ref)
+    VALUES ('db','probe2','u','invalid_ssl','env:X');
+    RAISE EXCEPTION 'FAILED: invalid ssl_mode accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected invalid db ssl_mode';
+  END;
+END $$;

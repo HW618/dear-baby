@@ -7,6 +7,7 @@
     dashboard: '平台概览',
     services: '服务状态',
     database: '数据库',
+    redis: 'Redis 缓存',
     storage: '对象存储',
     messaging: '邮件与短信',
     families: '家庭管理',
@@ -116,6 +117,8 @@
     opsFilter: { status: 'all', page: 1, pageSize: 10 },
     opsData: null,
     dbData: null,
+    redisData: null,
+    redisKeyFilter: { prefix: 'all', q: '', limit: 50 },
     storageData: null,
     msgData: { page: 1, pageSize: 15, data: null },
     familyFilter: { q: '', status: 'all', page: 1, pageSize: 12 },
@@ -453,6 +456,7 @@
 
   function applyRoleVisibility() {
     const canManageAdmins = hasRole('platform_super');
+    const canSuperConfig = hasRole('platform_super');
     const canRegWrite = hasRole('platform_super', 'ops');
     const canVaccineWrite = hasRole('platform_super', 'ops');
     const canInfraWrite = hasRole('platform_super', 'ops');
@@ -462,9 +466,12 @@
     if ($('#addVaccine')) $('#addVaccine').hidden = !canVaccineWrite;
     if ($('#importVaccines')) $('#importVaccines').hidden = !canVaccineWrite;
     if ($('#exportAudit')) $('#exportAudit').hidden = !hasRole('platform_super', 'ops');
-    $$('[data-action="edit-db"],[data-action="edit-storage"],[data-action="request-restart"],[data-action="clean-orphans"],[data-action="clear-cache"],[data-action="backup-db"],#testMessaging,[data-action="test-email"]').forEach((el) => {
-      if (!canInfraWrite) el.disabled = true;
-      else el.disabled = false;
+    $$('[data-action="edit-db"],[data-action="edit-storage"],[data-action="edit-smtp"],[data-action="edit-sms"]').forEach((el) => {
+      el.disabled = !canSuperConfig;
+      el.title = canSuperConfig ? '' : '仅平台超级管理员可修改配置';
+    });
+    $$('[data-action="request-restart"],[data-action="clean-orphans"],[data-action="clear-cache"],[data-action="backup-db"],#testMessaging,[data-action="test-email"],[data-action="test-sms"],[data-action="test-redis"],#redisDeletePrefixBtn').forEach((el) => {
+      el.disabled = !canInfraWrite;
     });
   }
 
@@ -508,6 +515,8 @@
         return loadServices();
       case 'database':
         return loadDatabase();
+      case 'redis':
+        return loadRedis();
       case 'storage':
         return loadStorage();
       case 'messaging':
@@ -842,6 +851,21 @@
     $('#opsPager').innerHTML = pagerHTML(state.opsFilter.page, ops.total || 0, state.opsFilter.pageSize);
   }
 
+  function secretSourceLabel(src, configured) {
+    if (!configured) return '未配置';
+    if (src === 'console') return '已配置（控制台加密托管 · 不可查看）';
+    if (src === 'env') return '已配置（环境变量 · 不可查看）';
+    return '已配置 · 不可查看';
+  }
+
+  function fmtUptime(seconds) {
+    const s = Number(seconds || 0);
+    if (s < 60) return `${s} 秒`;
+    if (s < 3600) return `${Math.floor(s / 60)} 分钟`;
+    if (s < 86400) return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
+    return `${Math.floor(s / 86400)} 天 ${Math.floor((s % 86400) / 3600)} 小时`;
+  }
+
   /* ============ Database ============ */
   async function loadDatabase() {
     if (!hasRole('platform_super', 'ops')) {
@@ -859,7 +883,8 @@
         `<div class="kv-item"><dt>主机 / 端口</dt><dd class="mono">${esc(c.host)}:${c.port}</dd></div>` +
         `<div class="kv-item"><dt>数据库名</dt><dd class="mono">${esc(c.db_name)}</dd></div>` +
         `<div class="kv-item"><dt>账号</dt><dd class="mono">${esc(c.db_user)}</dd></div>` +
-        `<div class="kv-item"><dt>密码</dt><dd><span class="secret">${icon('lock')}${c.password_configured ? '已配置 · 不可查看' : '未配置'}</span></dd></div>` +
+        `<div class="kv-item"><dt>SSL 模式</dt><dd class="mono">${esc(c.ssl_mode || 'disable')}</dd></div>` +
+        `<div class="kv-item"><dt>密码</dt><dd><span class="secret">${icon('lock')}${esc(secretSourceLabel(c.secret_source, c.password_configured))}</span></dd></div>` +
         `<div class="kv-item"><dt>连接池</dt><dd class="mono">${esc(c.pool_summary)}</dd></div>` +
         `<div class="kv-item"><dt>迁移版本</dt><dd class="mono">${esc(c.migration_version)}</dd></div>` +
         `<div class="kv-item"><dt>最近修改</dt><dd>${esc(c.updated_summary || '—')}</dd></div>`;
@@ -891,6 +916,92 @@
     }
   }
 
+  /* ============ Redis ============ */
+  async function loadRedis() {
+    if (!hasRole('platform_super', 'ops')) {
+      $('#redisConfigKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看 Redis 监控</dd></div>';
+      return;
+    }
+    try {
+      const data = await apiFetch('/api/v1/admin/redis');
+      state.redisData = data;
+      const ok = data.status === 'healthy';
+      $('#redisStateBadge').className = 'badge ' + (ok ? 'badge-sage' : 'badge-danger');
+      $('#redisStateBadge').innerHTML = `<i class="dot"></i>${ok ? `连接正常 · ${data.latency_ms}ms` : '连接异常'}`;
+
+      const cfg = data.config || {};
+      const info = data.info || {};
+      $('#redisConfigKV').innerHTML =
+        `<div class="kv-item"><dt>实例版本</dt><dd class="mono">${esc(info.version || '7.2')}</dd></div>` +
+        `<div class="kv-item"><dt>运行模式 / 角色</dt><dd class="mono">${esc(info.mode || 'standalone')} · ${esc(info.role || 'master')}</dd></div>` +
+        `<div class="kv-item"><dt>连接地址</dt><dd class="mono">${esc(cfg.addr || '—')}</dd></div>` +
+        `<div class="kv-item"><dt>逻辑库 (DB)</dt><dd class="mono">DB ${cfg.db ?? 0}</dd></div>` +
+        `<div class="kv-item"><dt>访问密码</dt><dd><span class="secret">${icon('lock')}${cfg.password_configured ? '已配置 · 不可查看' : '未启用密码'}</span></dd></div>` +
+        `<div class="kv-item"><dt>连续运行时长</dt><dd>${esc(fmtUptime(info.uptime_seconds))}</dd></div>`;
+
+      $('#redisMetricsGrid').innerHTML =
+        `<div class="stat-mini"><strong>${esc(info.used_memory_human || fmtBytes(info.used_memory_bytes))}</strong><span>已用内存 (RSS ${fmtBytes(info.used_memory_rss_bytes)})</span></div>` +
+        `<div class="stat-mini"><strong>${info.total_keys ?? 0}</strong><span>当前库键总数</span></div>` +
+        `<div class="stat-mini"><strong>${info.connected_clients ?? 0}</strong><span>客户端连接数 (阻塞 ${info.blocked_clients ?? 0})</span></div>` +
+        `<div class="stat-mini"><strong>${info.hit_rate_percent ?? 0}%</strong><span>命中率 (${info.ops_per_sec ?? 0} ops/s)</span></div>`;
+
+      const memPct = info.maxmemory_bytes > 0 ? Math.min(100, (info.used_memory_bytes / info.maxmemory_bytes) * 100) : 12;
+      $('#redisMemBar').style.width = `${memPct.toFixed(1)}%`;
+      $('#redisMetricsMeter').innerHTML =
+        `<span>${info.maxmemory_bytes > 0 ? `内存上限 ${fmtBytes(info.maxmemory_bytes)} (占比 ${memPct.toFixed(1)}%)` : `碎片率 ${info.mem_fragmentation_ratio || 1}`}</span>` +
+        `<span>累计过期 ${info.expired_keys || 0} · 驱逐 ${info.evicted_keys || 0}</span>`;
+
+      $('#redisPrefixList').innerHTML = (data.prefix_stats || [])
+        .map(
+          (ps) =>
+            `<div class="member-row">` +
+            `<div class="member-main"><strong>${esc(ps.label)}</strong><span class="mono">${esc(ps.prefix)}</span></div>` +
+            `<span class="badge ${ps.protected ? 'badge-amber' : 'badge-muted'} mono">${ps.count} 键</span></div>`,
+        )
+        .join('');
+
+      await loadRedisKeys();
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  async function loadRedisKeys() {
+    if (!hasRole('platform_super', 'ops')) return;
+    try {
+      const f = state.redisKeyFilter;
+      const data = await apiFetch(`/api/v1/admin/redis/keys?prefix=${encodeURIComponent(f.prefix)}&q=${encodeURIComponent(f.q)}&limit=${f.limit}`);
+      const items = data.items || [];
+      const canDelPrefix = f.prefix !== 'all' && f.prefix !== 'auth:';
+      const delPrefixBtn = $('#redisDeletePrefixBtn');
+      if (delPrefixBtn) {
+        delPrefixBtn.hidden = !canDelPrefix;
+        delPrefixBtn.textContent = `清理 ${f.prefix}* 键`;
+      }
+      $('#redisKeyCount').textContent = `扫描 ${data.total_scanned} 键 · 展示 ${items.length} 条`;
+      $('#redisKeyTbody').innerHTML = items.length
+        ? items
+            .map((it) => {
+              const ttlTxt = it.ttl_seconds === -1 ? '永不过期' : it.ttl_seconds < 0 ? '已过期' : `${it.ttl_seconds}s`;
+              return `<tr>` +
+                `<td class="mono">${esc(it.key)}</td>` +
+                `<td>${it.deletable ? badgeHTML('muted', it.category) : badgeHTML('amber', '受保护')}</td>` +
+                `<td class="mono cell-muted">${esc(it.type)}</td>` +
+                `<td class="mono cell-muted">${esc(ttlTxt)}</td>` +
+                `<td style="text-align:right">${
+                  it.deletable
+                    ? `<button class="btn btn-danger btn-sm" type="button" data-redis-del="${esc(it.key)}">删除</button>`
+                    : `<span class="cell-muted">禁止删除</span>`
+                }</td></tr>`;
+            })
+            .join('')
+        : emptyRow(5, '未检索到匹配的 Redis 键');
+      $('#redisKeyFoot').textContent = `仅展示前 ${f.limit} 条元数据（不读取键值）`;
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
   /* ============ Storage ============ */
   async function loadStorage() {
     if (!hasRole('platform_super', 'ops')) {
@@ -905,13 +1016,14 @@
       $('#storageConfigKV').innerHTML =
         `<div class="kv-item"><dt>存储类型</dt><dd>${esc(c.vendor)}</dd></div>` +
         `<div class="kv-item"><dt>Bucket</dt><dd class="mono">${esc(c.bucket)}</dd></div>` +
-        `<div class="kv-item"><dt>Endpoint</dt><dd class="mono">${esc(c.endpoint)}</dd></div>` +
-        `<div class="kv-item"><dt>Region</dt><dd class="mono">${esc(c.region)}</dd></div>` +
+        `<div class="kv-item"><dt>内网 Endpoint</dt><dd class="mono">${esc(c.endpoint)}</dd></div>` +
+        `<div class="kv-item"><dt>公网签名 Endpoint</dt><dd class="mono">${esc(c.public_endpoint || c.endpoint)}</dd></div>` +
+        `<div class="kv-item"><dt>Region / 访问风格</dt><dd class="mono">${esc(c.region)} · ${c.use_path_style ? 'Path-Style' : 'Virtual-Hosted'}</dd></div>` +
         `<div class="kv-item"><dt>CDN 域名</dt><dd class="mono">${esc(c.cdn_domain || '未配置')}</dd></div>` +
-        `<div class="kv-item"><dt>签名有效期</dt><dd>${c.signed_url_ttl_minutes} 分钟</dd></div>` +
-        `<div class="kv-item"><dt>单文件上限</dt><dd>${c.max_file_mb} MB</dd></div>` +
+        `<div class="kv-item"><dt>签名有效期 / 单文件上限</dt><dd>${c.signed_url_ttl_minutes} 分钟 / ${c.max_file_mb} MB</dd></div>` +
         `<div class="kv-item"><dt>允许类型</dt><dd>${esc(c.allowed_types)}</dd></div>` +
-        `<div class="kv-item"><dt>访问密钥</dt><dd><span class="secret">${icon('lock')}${c.secret_configured ? '已配置 · 不可查看' : '未配置'}</span></dd></div>` +
+        `<div class="kv-item"><dt>Access Key</dt><dd class="mono">${esc(c.access_key_configured ? (c.access_key_masked || '已配置') : '未配置')}</dd></div>` +
+        `<div class="kv-item"><dt>Secret Key</dt><dd><span class="secret">${icon('lock')}${esc(secretSourceLabel(c.secret_source, c.secret_configured))}</span></dd></div>` +
         `<div class="kv-item"><dt>最近修改</dt><dd>${esc(c.updated_summary || '—')}</dd></div>`;
 
       $('#storageMetricsGrid').innerHTML =
@@ -946,17 +1058,21 @@
       $('#msgSmtpBadge').innerHTML = `<i class="dot"></i>${smtp.configured ? '已配置' : '未配置密钥（测试模式）'}`;
       $('#msgSmtpKV').innerHTML =
         `<div class="kv-item"><dt>SMTP 主机</dt><dd class="mono">${esc(smtp.host)}:${smtp.port}</dd></div>` +
-        `<div class="kv-item"><dt>加密方式</dt><dd>${esc(smtp.encryption)}</dd></div>` +
+        `<div class="kv-item"><dt>加密方式</dt><dd class="mono">${esc(smtp.encryption)}</dd></div>` +
         `<div class="kv-item"><dt>发件邮箱</dt><dd class="mono">${esc(smtp.sender_email)}</dd></div>` +
-        `<div class="kv-item"><dt>发件名称</dt><dd>${esc(smtp.sender_name)}</dd></div>`;
+        `<div class="kv-item"><dt>发件名称</dt><dd>${esc(smtp.sender_name)}</dd></div>` +
+        `<div class="kv-item"><dt>认证账号</dt><dd class="mono">${esc(smtp.username || '—')}</dd></div>` +
+        `<div class="kv-item"><dt>通道密码</dt><dd><span class="secret">${icon('lock')}${esc(secretSourceLabel(smtp.secret_source, smtp.configured))}</span></dd></div>`;
 
       $('#msgSmsBadge').className = 'badge ' + (sms.configured ? 'badge-sage' : 'badge-amber');
       $('#msgSmsBadge').innerHTML = `<i class="dot"></i>${sms.configured ? '已配置' : '未配置密钥'}`;
       $('#msgSmsKV').innerHTML =
-        `<div class="kv-item"><dt>服务商</dt><dd>${esc(sms.provider)}</dd></div>` +
-        `<div class="kv-item"><dt>签名</dt><dd>${esc(sms.sign_name)}</dd></div>` +
+        `<div class="kv-item"><dt>服务商</dt><dd class="mono">${esc(sms.provider)}</dd></div>` +
+        `<div class="kv-item"><dt>短信签名</dt><dd>${esc(sms.sign_name)}</dd></div>` +
         `<div class="kv-item"><dt>模板编码</dt><dd class="mono">${esc(sms.template_code)}</dd></div>` +
-        `<div class="kv-item"><dt>AccessKey</dt><dd><span class="secret">${icon('lock')}${sms.configured ? '已配置' : '未配置'}</span></dd></div>`;
+        `<div class="kv-item"><dt>Region / Endpoint</dt><dd class="mono">${esc(sms.endpoint || sms.region || '默认官方网关')}</dd></div>` +
+        `<div class="kv-item"><dt>AccessKey ID</dt><dd class="mono">${esc(sms.access_key_masked || '未配置')}</dd></div>` +
+        `<div class="kv-item"><dt>AccessKey Secret</dt><dd><span class="secret">${icon('lock')}${esc(secretSourceLabel(sms.secret_source, sms.configured))}</span></dd></div>`;
 
       const st = data.stats_24h;
       $('#msgStatsGrid').innerHTML =
@@ -1203,6 +1319,10 @@
       $('#regKeepJoin').checked = pol.keep_join_entry;
       $('#regEmailVerify').checked = pol.email_verify_enabled;
       $('#regSmsVerify').checked = pol.sms_verify_enabled;
+      if ($('#regRateLimitEnabled')) $('#regRateLimitEnabled').checked = pol.rate_limit_enabled !== false;
+      if ($('#regRateLimitWindow')) $('#regRateLimitWindow').value = String(pol.rate_limit_window_hours || 24);
+      if ($('#regRateLimitMaxIP')) $('#regRateLimitMaxIP').value = String(pol.rate_limit_max_per_ip || 3);
+      if ($('#regRateLimitMaxEmail')) $('#regRateLimitMaxEmail').value = String(pol.rate_limit_max_per_email || 3);
       syncRegistrationUI();
 
       $('#regLogList').innerHTML = (pol.recent_logs || []).length
@@ -1235,6 +1355,24 @@
     $('#regVerifyBadge').className = 'badge ' + (bothOff ? 'badge-amber' : 'badge-sage');
     $('#regVerifyBadge').innerHTML = `<i class="dot"></i>${bothOff ? '测试模式' : '已启用验证'}`;
     $('#regVerifyNote').innerHTML = `${icon('info')}<div>${bothOff ? '当前已关闭邮箱与短信验证，测试环境无需配置发信通道即可注册。' : '已开启注册验证码校验，请确保邮箱/短信通道在「邮件与短信」页面测试可用。'}</div>`;
+
+    const rlOn = $('#regRateLimitEnabled') ? $('#regRateLimitEnabled').checked : true;
+    const winH = $('#regRateLimitWindow') ? Math.max(1, Number($('#regRateLimitWindow').value || 24)) : 24;
+    const maxIP = $('#regRateLimitMaxIP') ? Math.max(1, Number($('#regRateLimitMaxIP').value || 3)) : 3;
+    const maxEm = $('#regRateLimitMaxEmail') ? Math.max(1, Number($('#regRateLimitMaxEmail').value || 3)) : 3;
+    if ($('#regRateLimitBadge')) {
+      $('#regRateLimitBadge').className = 'badge ' + (rlOn ? 'badge-sage' : 'badge-muted');
+      $('#regRateLimitBadge').innerHTML = `<i class="dot"></i>${rlOn ? '已启用' : '已关闭'}`;
+    }
+    if ($('#regRateLimitPreview')) {
+      $('#regRateLimitPreview').textContent = rlOn
+        ? `同一 IP ${winH} 小时最多 ${maxIP} 次 · 同邮箱最多 ${maxEm} 次`
+        : '已关闭注册频率限制（仅建议内测期间临时放开）';
+    }
+    if ($('#regRateLimitFields')) {
+      $('#regRateLimitFields').style.opacity = rlOn ? '1' : '0.5';
+      $$('#regRateLimitFields input').forEach((inp) => { inp.disabled = !rlOn; });
+    }
   }
 
   async function loadRegInvites() {
@@ -1596,12 +1734,28 @@
     const forced = Boolean(opts && opts.forced);
     try {
       const res = await apiFetch('/api/v1/admin/auth/2fa', { method: 'POST' });
+      const qrBlockHTML = res.qr_data_url
+        ? `<img class="twofa-qr-img" src="${esc(res.qr_data_url)}" alt="2FA 二维码" />`
+        : `<div class="inline-error">${icon('alert')}<span>二维码生成失败，请切换至 URL 连接</span></div>`;
       openModal(
         forced ? '首次登录必须启用两步验证 (2FA)' : '启用两步验证 (2FA)',
-        '在验证器 App 中手动输入下方密钥或导入 otpauth URI，然后填写生成的 6 位验证码激活',
+        '请使用验证器 App 扫描二维码（也可点击切换为 URL 连接或手动输入密钥），然后填写生成的 6 位验证码激活',
         `<form id="enable2FAForm" class="guard-form">` +
           (forced ? `<div class="guard-warn">${icon('alert')}<div>您的账号已被策略要求强制启用两步验证，完成绑定后方可进入管理后台。</div></div>` : '') +
-          `<div class="twofa-qr-box"><strong>密钥：</strong>${esc(res.secret)}<br/><strong>URI：</strong>${esc(res.otpauth_url)}</div>` +
+          `<div class="twofa-mode-bar">` +
+          `<div class="seg" role="group" aria-label="2FA 绑定方式">` +
+          `<button type="button" class="is-active" data-twofa-mode="qr">二维码扫码</button>` +
+          `<button type="button" data-twofa-mode="url">URL 连接 / 密钥</button>` +
+          `</div>` +
+          `<button type="button" class="text-btn" id="toggle2FAModeLink">切换到 URL 连接</button>` +
+          `</div>` +
+          `<div class="twofa-qr-panel" id="twofaQRPanel">${qrBlockHTML}<span class="cell-muted">支持 Google Authenticator / 1Password / Apple 密码</span></div>` +
+          `<div class="twofa-qr-box" id="twofaURLPanel" hidden>` +
+          `<div><strong>手动密钥：</strong></div>` +
+          `<div class="twofa-uri-row"><code>${esc(res.secret)}</code><button type="button" class="copy-btn" id="copy2FASecretBtn">${icon('copy')}复制</button></div>` +
+          `<div style="margin-top:10px"><strong>otpauth URL 连接：</strong></div>` +
+          `<div class="twofa-uri-row"><code>${esc(res.otpauth_url)}</code><button type="button" class="copy-btn" id="copy2FAURLBtn">${icon('copy')}复制</button></div>` +
+          `</div>` +
           `<div class="field"><label class="field-label">6 位验证码<span class="req">*</span></label><input class="input mono" name="totp_code" maxlength="6" required placeholder="输入验证器显示的 6 位数字" /></div>` +
           `<div class="inline-error" id="modalErr" hidden></div></form>`,
         (forced
@@ -1610,6 +1764,21 @@
           `<button class="btn btn-primary" type="submit" form="enable2FAForm">验证并启用</button>`,
         { locked: forced },
       );
+
+      let cur2FAMode = 'qr';
+      const set2FAMode = (mode) => {
+        cur2FAMode = mode === 'url' ? 'url' : 'qr';
+        $('#twofaQRPanel').hidden = cur2FAMode !== 'qr';
+        $('#twofaURLPanel').hidden = cur2FAMode !== 'url';
+        $$('[data-twofa-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.twofaMode === cur2FAMode));
+        const link = $('#toggle2FAModeLink');
+        if (link) link.textContent = cur2FAMode === 'qr' ? '切换到 URL 连接' : '切换回二维码';
+      };
+      $$('[data-twofa-mode]').forEach((btn) => btn.addEventListener('click', () => set2FAMode(btn.dataset.twofaMode)));
+      $('#toggle2FAModeLink')?.addEventListener('click', () => set2FAMode(cur2FAMode === 'qr' ? 'url' : 'qr'));
+      $('#copy2FASecretBtn')?.addEventListener('click', () => copyText(res.secret, '已复制 TOTP 密钥'));
+      $('#copy2FAURLBtn')?.addEventListener('click', () => copyText(res.otpauth_url, '已复制 otpauth URL 连接'));
+
       if (forced) {
         $('#forced2FALogoutBtn')?.addEventListener('click', async () => {
           try {
@@ -1863,7 +2032,7 @@
     });
 
     // Registration policy
-    ['#regOpenSwitch', '#regClosedTip', '#regEmailVerify', '#regSmsVerify'].forEach((s) => $(s)?.addEventListener('input', syncRegistrationUI));
+    ['#regOpenSwitch', '#regClosedTip', '#regEmailVerify', '#regSmsVerify', '#regRateLimitEnabled', '#regRateLimitWindow', '#regRateLimitMaxIP', '#regRateLimitMaxEmail'].forEach((s) => $(s)?.addEventListener('input', syncRegistrationUI));
     $('#saveRegistration').addEventListener('click', async () => {
       try {
         await apiFetch('/api/v1/admin/registration/policy', {
@@ -1875,13 +2044,50 @@
             keep_join_entry: $('#regKeepJoin').checked,
             email_verify_enabled: $('#regEmailVerify').checked,
             sms_verify_enabled: $('#regSmsVerify').checked,
+            rate_limit_enabled: $('#regRateLimitEnabled').checked,
+            rate_limit_window_hours: Number($('#regRateLimitWindow').value),
+            rate_limit_max_per_ip: Number($('#regRateLimitMaxIP').value),
+            rate_limit_max_per_email: Number($('#regRateLimitMaxEmail').value),
           },
         });
         showToast('注册与准入策略已保存');
         loadRegistration();
       } catch (err) {
-        showToast(err.message, 'warn');
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
       }
+    });
+
+    // Redis keys filter & safe delete
+    $('#redisKeySearch')?.addEventListener('input', (e) => {
+      state.redisKeyFilter.q = e.target.value;
+      loadRedisKeys();
+    });
+    $$('#redisPrefixPills button').forEach((b) =>
+      b.addEventListener('click', () => {
+        $$('#redisPrefixPills button').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+        state.redisKeyFilter.prefix = b.dataset.prefix;
+        loadRedisKeys();
+      }),
+    );
+    $('#redisDeletePrefixBtn')?.addEventListener('click', () => {
+      const pfx = state.redisKeyFilter.prefix;
+      if (!pfx || pfx === 'all' || pfx === 'auth:') return;
+      openSensitiveModal({
+        title: `清理 Redis 前缀 ${pfx}*`,
+        subtitle: '批量删除指定命名空间下的缓存/限流键',
+        warnText: '将删除当前所选安全前缀下的所有键，auth:* 与 admin:setup:* 永不受影响。',
+        submitLabel: '确认清理',
+        onSubmit: async ({ reason, admin_password, ack }) => {
+          const res = await apiFetch('/api/v1/admin/redis/keys/delete', {
+            method: 'POST',
+            body: { reason, admin_password, ack, prefix: pfx },
+          });
+          showToast(res.message || '清理完成');
+          loadRedis();
+        },
+      });
     });
 
     // Reg invites
@@ -1909,24 +2115,71 @@
     $('#createRegInvite').addEventListener('click', () => {
       openModal(
         '生成注册邀请',
-        '面向新家庭的注册链接与 8 位口令（最多 20 次）',
+        '面向新家庭的注册链接与 8 位口令，支持预设及自定义有效期与生效次数',
         `<form id="createRegInvForm" class="guard-form">` +
           `<div class="form-grid">` +
-          `<div class="field"><label class="field-label">有效期</label><select class="select" name="expiry_hours"><option value="24">24 小时</option><option value="72" selected>72 小时（默认）</option><option value="168">7 天</option><option value="720">30 天</option></select></div>` +
-          `<div class="field"><label class="field-label">生效次数 (1–20)</label><input class="input" type="number" name="max_uses" min="1" max="20" value="1" required /></div>` +
+          `<div class="field"><label class="field-label">有效期</label>` +
+          `<select class="select" name="expiry_preset" id="regInvExpPreset">` +
+          `<option value="24">24 小时</option>` +
+          `<option value="72" selected>72 小时（默认）</option>` +
+          `<option value="168">7 天</option>` +
+          `<option value="720">30 天</option>` +
+          `<option value="custom">自定义时长…</option>` +
+          `</select>` +
+          `<div id="regInvExpCustomWrap" hidden style="display:flex;gap:8px;margin-top:8px">` +
+          `<input class="input mono" type="number" name="expiry_custom_val" min="1" max="8760" value="48" placeholder="数量" />` +
+          `<select class="select" name="expiry_custom_unit" style="width:100px;flex:none"><option value="hours">小时</option><option value="days">天</option></select>` +
+          `</div></div>` +
+          `<div class="field"><label class="field-label">生效次数</label>` +
+          `<select class="select" name="uses_preset" id="regInvUsesPreset">` +
+          `<option value="1" selected>1 次（默认）</option>` +
+          `<option value="5">5 次</option>` +
+          `<option value="10">10 次</option>` +
+          `<option value="20">20 次</option>` +
+          `<option value="custom">自定义次数…</option>` +
+          `</select>` +
+          `<div id="regInvUsesCustomWrap" hidden style="margin-top:8px">` +
+          `<input class="input mono" type="number" name="uses_custom_val" min="1" max="10000" value="50" placeholder="1–10000 次" />` +
+          `</div></div>` +
           `<div class="field span-2"><label class="field-label">用途备注<span class="req">*</span></label><input class="input" name="note" maxlength="60" required placeholder="如：小红书内测家长群" /></div>` +
           `</div><div class="inline-error" id="modalErr" hidden></div></form>`,
         `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="createRegInvForm">生成邀请</button>`,
       );
+      $('#regInvExpPreset').addEventListener('change', (e) => {
+        $('#regInvExpCustomWrap').hidden = e.target.value !== 'custom';
+      });
+      $('#regInvUsesPreset').addEventListener('change', (e) => {
+        $('#regInvUsesCustomWrap').hidden = e.target.value !== 'custom';
+      });
       $('#createRegInvForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        let expiryHours = Number(fd.get('expiry_preset'));
+        if (fd.get('expiry_preset') === 'custom') {
+          const v = Number(fd.get('expiry_custom_val'));
+          const u = fd.get('expiry_custom_unit');
+          expiryHours = u === 'days' ? v * 24 : v;
+        }
+        let maxUses = Number(fd.get('uses_preset'));
+        if (fd.get('uses_preset') === 'custom') {
+          maxUses = Number(fd.get('uses_custom_val'));
+        }
+        if (!expiryHours || expiryHours < 1 || expiryHours > 8760) {
+          $('#modalErr').textContent = '自定义有效期换算后需在 1–8760 小时（最长 365 天）之间';
+          $('#modalErr').hidden = false;
+          return;
+        }
+        if (!maxUses || maxUses < 1 || maxUses > 10000) {
+          $('#modalErr').textContent = '生效次数需在 1–10000 次之间';
+          $('#modalErr').hidden = false;
+          return;
+        }
         try {
           const created = await apiFetch('/api/v1/admin/registration/invites', {
             method: 'POST',
             body: {
-              expiry_hours: Number(fd.get('expiry_hours')),
-              max_uses: Number(fd.get('max_uses')),
+              expiry_hours: expiryHours,
+              max_uses: maxUses,
               note: String(fd.get('note') || '').trim(),
             },
           });
@@ -2129,7 +2382,8 @@
         URL.revokeObjectURL(url);
         showToast('已导出审计日志 CSV');
       } catch (err) {
-        showToast(err.message, 'warn');
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
       }
     });
 
@@ -2148,7 +2402,8 @@
         showToast('系统设置已保存');
         loadSettings();
       } catch (err) {
-        showToast(err.message, 'warn');
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
       }
     });
 
@@ -2160,7 +2415,7 @@
         loadMessaging();
       }
     });
-    $('#testMessaging').addEventListener('click', openTestMessagingModal);
+    $('#testMessaging').addEventListener('click', () => openTestMessagingModal('email'));
 
     // Global delegated clicks
     document.addEventListener('click', (e) => {
@@ -2260,6 +2515,25 @@
 
       const opsComp = e.target.closest('[data-ops-complete]');
       if (opsComp) return handleCompleteOps(opsComp.dataset.opsComplete);
+
+      const redisDel = e.target.closest('[data-redis-del]');
+      if (redisDel) {
+        const targetKey = redisDel.dataset.redisDel;
+        return openSensitiveModal({
+          title: '删除指定 Redis 键',
+          subtitle: targetKey,
+          warnText: '删除后对应限流计数或临时会话会立即失效；受保护键不允许删除。',
+          submitLabel: '确认删除',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            const res = await apiFetch('/api/v1/admin/redis/keys/delete', {
+              method: 'POST',
+              body: { reason, admin_password, ack, keys: [targetKey] },
+            });
+            showToast(res.message || '键已删除');
+            loadRedis();
+          },
+        });
+      }
     });
   }
 
@@ -2286,6 +2560,7 @@
           onSubmit: async ({ reason, admin_password, ack }) => {
             const res = await apiFetch('/api/v1/admin/services/cache-clear', { method: 'POST', body: { reason, admin_password, ack } });
             showToast(res.message || '缓存已清理');
+            if (state.currentView === 'redis') loadRedis();
           },
         });
       case 'refresh-db':
@@ -2300,6 +2575,16 @@
         return;
       case 'edit-db':
         return openEditDBModal();
+      case 'refresh-redis':
+        return loadRedis();
+      case 'test-redis':
+        try {
+          const r = await apiFetch('/api/v1/admin/redis/test', { method: 'POST' });
+          showToast(`${r.message} (${r.latency_ms}ms)`, r.ok ? 'ok' : 'warn');
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
       case 'backup-db':
         return openSensitiveModal({
           title: '申请手动全量备份',
@@ -2325,42 +2610,59 @@
         return openEditStorageModal();
       case 'clean-orphans':
         return openCleanOrphansModal();
+      case 'edit-smtp':
+        return openEditSMTPModal();
+      case 'edit-sms':
+        return openEditSMSModal();
       case 'test-email':
         return openTestMessagingModal('email');
+      case 'test-sms':
+        return openTestMessagingModal('sms');
     }
   }
 
   function openEditDBModal() {
+    if (!hasRole('platform_super')) {
+      return showToast('仅平台超级管理员可修改数据库配置', 'warn');
+    }
     const c = state.dbData?.config || {};
+    const ssl = c.ssl_mode || 'disable';
     openSensitiveModal({
       title: '修改受控数据库连接配置',
-      subtitle: 'PostgreSQL 16.2（不可切换数据库类型）',
-      warnText: '保存后将标记「待重启生效」，密码不在此回显。',
+      subtitle: 'PostgreSQL 16.2（仅平台超管可修改）',
+      warnText: '保存后将标记「待重启生效」，密码加密存储且永不回显；密码留空则保持不变。',
       extraFieldsHTML:
         `<div class="form-grid">` +
         `<div class="field"><label class="field-label">主机</label><input class="input mono" name="host" value="${esc(c.host || '')}" required /></div>` +
         `<div class="field"><label class="field-label">端口</label><input class="input mono" type="number" name="port" value="${esc(c.port || 5433)}" min="1" max="65535" required /></div>` +
         `<div class="field"><label class="field-label">数据库名</label><input class="input mono" name="db_name" value="${esc(c.db_name || '')}" required /></div>` +
         `<div class="field"><label class="field-label">账号</label><input class="input mono" name="db_user" value="${esc(c.db_user || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">SSL 模式</label><select class="select" name="ssl_mode">` +
+        `<option value="disable" ${ssl === 'disable' ? 'selected' : ''}>disable</option>` +
+        `<option value="require" ${ssl === 'require' ? 'selected' : ''}>require</option>` +
+        `<option value="verify-ca" ${ssl === 'verify-ca' ? 'selected' : ''}>verify-ca</option>` +
+        `<option value="verify-full" ${ssl === 'verify-full' ? 'selected' : ''}>verify-full</option></select></div>` +
+        `<div class="field"><label class="field-label">新数据库密码（留空保持不变）</label><input class="input" type="password" name="new_password" autocomplete="new-password" placeholder="留空表示不修改密码" /></div>` +
         `<div class="field"><label class="field-label">最小连接数</label><input class="input mono" type="number" name="pool_min" value="${esc(c.pool_min || 4)}" min="1" max="1000" /></div>` +
         `<div class="field"><label class="field-label">最大连接数</label><input class="input mono" type="number" name="pool_max" value="${esc(c.pool_max || 30)}" min="1" max="1000" /></div>` +
         `</div>`,
       submitLabel: '保存配置',
       onSubmit: async ({ reason, admin_password, ack, formData }) => {
-        await apiFetch('/api/v1/admin/database', {
-          method: 'PATCH',
-          body: {
-            reason,
-            admin_password,
-            ack,
-            host: String(formData.get('host') || '').trim(),
-            port: Number(formData.get('port')),
-            db_name: String(formData.get('db_name') || '').trim(),
-            db_user: String(formData.get('db_user') || '').trim(),
-            pool_min: Number(formData.get('pool_min')),
-            pool_max: Number(formData.get('pool_max')),
-          },
-        });
+        const newPwd = String(formData.get('new_password') || '');
+        const body = {
+          reason,
+          admin_password,
+          ack,
+          host: String(formData.get('host') || '').trim(),
+          port: Number(formData.get('port')),
+          db_name: String(formData.get('db_name') || '').trim(),
+          db_user: String(formData.get('db_user') || '').trim(),
+          ssl_mode: String(formData.get('ssl_mode') || 'disable'),
+          pool_min: Number(formData.get('pool_min')),
+          pool_max: Number(formData.get('pool_max')),
+        };
+        if (newPwd.trim()) body.new_password = newPwd;
+        await apiFetch('/api/v1/admin/database', { method: 'PATCH', body });
         showToast('数据库配置已更新（待重启生效）');
         loadDatabase();
       },
@@ -2368,39 +2670,156 @@
   }
 
   function openEditStorageModal() {
+    if (!hasRole('platform_super')) {
+      return showToast('仅平台超级管理员可修改对象存储配置', 'warn');
+    }
     const c = state.storageData?.config || {};
+    const vendor = c.vendor || 's3_minio';
+    const pathStyle = c.use_path_style !== false;
     openSensitiveModal({
       title: '修改对象存储配置',
-      subtitle: 'S3 兼容 / MinIO',
-      warnText: '保存后新写入即时生效，历史文件留在原 Bucket。',
+      subtitle: 'S3 兼容 / MinIO / 阿里云 OSS / 腾讯云 COS（仅平台超管可修改）',
+      warnText: '保存后新写入即时生效并加密持久化密钥，历史文件留在原 Bucket；密钥留空则保持不变。',
       extraFieldsHTML:
         `<div class="form-grid">` +
+        `<div class="field"><label class="field-label">存储类型</label><select class="select" name="vendor">` +
+        `<option value="s3_minio" ${vendor === 's3_minio' ? 'selected' : ''}>s3_minio (S3 / MinIO)</option>` +
+        `<option value="aliyun_oss" ${vendor === 'aliyun_oss' ? 'selected' : ''}>aliyun_oss (阿里云 OSS)</option>` +
+        `<option value="tencent_cos" ${vendor === 'tencent_cos' ? 'selected' : ''}>tencent_cos (腾讯云 COS)</option></select></div>` +
         `<div class="field"><label class="field-label">Bucket</label><input class="input mono" name="bucket" value="${esc(c.bucket || '')}" required /></div>` +
-        `<div class="field"><label class="field-label">Endpoint</label><input class="input mono" name="endpoint" value="${esc(c.endpoint || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">内网 Endpoint</label><input class="input mono" name="endpoint" value="${esc(c.endpoint || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">公网签名 Endpoint</label><input class="input mono" name="public_endpoint" value="${esc(c.public_endpoint || c.endpoint || '')}" /></div>` +
         `<div class="field"><label class="field-label">Region</label><input class="input mono" name="region" value="${esc(c.region || 'us-east-1')}" /></div>` +
+        `<div class="field"><label class="field-label">访问风格</label><select class="select" name="use_path_style"><option value="true" ${pathStyle ? 'selected' : ''}>Path-Style（MinIO 推荐）</option><option value="false" ${!pathStyle ? 'selected' : ''}>Virtual-Hosted（OSS/COS 推荐）</option></select></div>` +
+        `<div class="field"><label class="field-label">Access Key（留空保持不变）</label><input class="input mono" name="access_key" placeholder="${esc(c.access_key_masked || '输入新的 AccessKey')}" /></div>` +
+        `<div class="field"><label class="field-label">Secret Key（留空保持不变）</label><input class="input" type="password" name="new_secret_key" autocomplete="new-password" placeholder="留空表示不修改密钥" /></div>` +
         `<div class="field"><label class="field-label">单文件上限 (MB)</label><input class="input mono" type="number" name="max_file_mb" min="1" max="50" value="${esc(c.max_file_mb || 5)}" required /></div>` +
         `<div class="field"><label class="field-label">签名 TTL (分钟)</label><input class="input mono" type="number" name="signed_url_ttl_minutes" min="1" max="1440" value="${esc(c.signed_url_ttl_minutes || 15)}" /></div>` +
         `<div class="field"><label class="field-label">CDN 域名（选填）</label><input class="input mono" name="cdn_domain" value="${esc(c.cdn_domain || '')}" /></div>` +
+        `<div class="field"><label class="field-label">允许类型</label><input class="input" name="allowed_types" value="${esc(c.allowed_types || 'JPG / PNG / WebP')}" /></div>` +
         `</div>`,
       submitLabel: '保存配置',
       onSubmit: async ({ reason, admin_password, ack, formData }) => {
         const cdn = String(formData.get('cdn_domain') || '').trim();
-        await apiFetch('/api/v1/admin/storage', {
-          method: 'PATCH',
-          body: {
-            reason,
-            admin_password,
-            ack,
-            bucket: String(formData.get('bucket') || '').trim(),
-            endpoint: String(formData.get('endpoint') || '').trim(),
-            region: String(formData.get('region') || '').trim(),
-            cdn_domain: cdn || null,
-            max_file_mb: Number(formData.get('max_file_mb')),
-            signed_url_ttl_minutes: Number(formData.get('signed_url_ttl_minutes')),
-          },
-        });
+        const pubEP = String(formData.get('public_endpoint') || '').trim();
+        const ak = String(formData.get('access_key') || '').trim();
+        const sk = String(formData.get('new_secret_key') || '').trim();
+        const body = {
+          reason,
+          admin_password,
+          ack,
+          vendor: String(formData.get('vendor') || 's3_minio'),
+          bucket: String(formData.get('bucket') || '').trim(),
+          endpoint: String(formData.get('endpoint') || '').trim(),
+          public_endpoint: pubEP || null,
+          region: String(formData.get('region') || '').trim(),
+          use_path_style: formData.get('use_path_style') === 'true',
+          cdn_domain: cdn || null,
+          max_file_mb: Number(formData.get('max_file_mb')),
+          signed_url_ttl_minutes: Number(formData.get('signed_url_ttl_minutes')),
+          allowed_types: String(formData.get('allowed_types') || '').trim(),
+        };
+        if (ak) body.access_key = ak;
+        if (sk) body.new_secret_key = sk;
+        await apiFetch('/api/v1/admin/storage', { method: 'PATCH', body });
         showToast('对象存储配置已更新');
         loadStorage();
+      },
+    });
+  }
+
+  function openEditSMTPModal() {
+    if (!hasRole('platform_super')) {
+      return showToast('仅平台超级管理员可修改邮件通道配置', 'warn');
+    }
+    const c = state.msgData?.data?.smtp || {};
+    const enc = c.encryption || 'ssl_tls';
+    openSensitiveModal({
+      title: '配置邮件通道 (SMTP)',
+      subtitle: '用于密码重置邮件、注册验证码与通道测试',
+      warnText: 'SMTP 密码将加密持久化保存且永不回显；密码留空则保留现有密码。',
+      extraFieldsHTML:
+        `<div class="form-grid">` +
+        `<div class="field"><label class="field-label">SMTP 主机<span class="req">*</span></label><input class="input mono" name="host" value="${esc(c.host || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">端口<span class="req">*</span></label><input class="input mono" type="number" name="port" min="1" max="65535" value="${esc(c.port || 465)}" required /></div>` +
+        `<div class="field"><label class="field-label">加密方式</label><select class="select" name="encryption">` +
+        `<option value="ssl_tls" ${enc === 'ssl_tls' ? 'selected' : ''}>SSL / TLS (465)</option>` +
+        `<option value="starttls" ${enc === 'starttls' ? 'selected' : ''}>STARTTLS (587)</option>` +
+        `<option value="none" ${enc === 'none' ? 'selected' : ''}>无加密 (测试/内网)</option></select></div>` +
+        `<div class="field"><label class="field-label">发件人名称<span class="req">*</span></label><input class="input" name="sender_name" value="${esc(c.sender_name || '亲亲宝贝')}" required /></div>` +
+        `<div class="field"><label class="field-label">发件邮箱<span class="req">*</span></label><input class="input mono" type="email" name="sender_email" value="${esc(c.sender_email || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">退信邮箱（选填）</label><input class="input mono" type="email" name="bounce_email" value="${esc(c.bounce_email || '')}" /></div>` +
+        `<div class="field"><label class="field-label">认证账号 (Username)</label><input class="input mono" name="username" value="${esc(c.username || '')}" /></div>` +
+        `<div class="field"><label class="field-label">SMTP 密码 / 授权码（留空保持不变）</label><input class="input" type="password" name="new_password" autocomplete="new-password" placeholder="留空表示不修改密码" /></div>` +
+        `</div>`,
+      submitLabel: '保存邮件配置',
+      onSubmit: async ({ reason, admin_password, ack, formData }) => {
+        const bounce = String(formData.get('bounce_email') || '').trim();
+        const smtp = {
+          host: String(formData.get('host') || '').trim(),
+          port: Number(formData.get('port')),
+          encryption: String(formData.get('encryption') || 'ssl_tls'),
+          sender_name: String(formData.get('sender_name') || '').trim(),
+          sender_email: String(formData.get('sender_email') || '').trim(),
+          bounce_email: bounce,
+          username: String(formData.get('username') || '').trim(),
+        };
+        const newPwd = String(formData.get('new_password') || '');
+        if (newPwd.trim()) smtp.new_password = newPwd;
+        await apiFetch('/api/v1/admin/messaging', {
+          method: 'PATCH',
+          body: { reason, admin_password, ack, smtp },
+        });
+        showToast('邮件通道配置已保存');
+        loadMessaging();
+      },
+    });
+  }
+
+  function openEditSMSModal() {
+    if (!hasRole('platform_super')) {
+      return showToast('仅平台超级管理员可修改短信通道配置', 'warn');
+    }
+    const c = state.msgData?.data?.sms || {};
+    const prov = c.provider || 'aliyun_sms';
+    openSensitiveModal({
+      title: '配置短信通道 (SMS)',
+      subtitle: '支持阿里云短信、腾讯云短信与自定义 HTTP 短信网关',
+      warnText: 'AccessKey Secret 将加密持久化保存且永不回显；留空则保持原有密钥不变。',
+      extraFieldsHTML:
+        `<div class="form-grid">` +
+        `<div class="field"><label class="field-label">短信服务商</label><select class="select" name="provider">` +
+        `<option value="aliyun_sms" ${prov === 'aliyun_sms' ? 'selected' : ''}>aliyun_sms（阿里云短信）</option>` +
+        `<option value="tencent_sms" ${prov === 'tencent_sms' ? 'selected' : ''}>tencent_sms（腾讯云短信）</option>` +
+        `<option value="custom_http" ${prov === 'custom_http' ? 'selected' : ''}>custom_http（自定义 HTTP 网关）</option></select></div>` +
+        `<div class="field"><label class="field-label">短信签名<span class="req">*</span></label><input class="input" name="sign_name" value="${esc(c.sign_name || '亲亲宝贝')}" required /></div>` +
+        `<div class="field"><label class="field-label">模板编码 / Template ID<span class="req">*</span></label><input class="input mono" name="template_code" value="${esc(c.template_code || '')}" required /></div>` +
+        `<div class="field"><label class="field-label">Region（选填）</label><input class="input mono" name="region" value="${esc(c.region || 'cn-hangzhou')}" /></div>` +
+        `<div class="field"><label class="field-label">自定义网关 Endpoint（custom_http 必填）</label><input class="input mono" name="endpoint" value="${esc(c.endpoint || '')}" placeholder="https://sms.example.com/send" /></div>` +
+        `<div class="field"><label class="field-label">SDK AppID（腾讯云可选）</label><input class="input mono" name="sdk_app_id" value="${esc(c.sdk_app_id || '')}" /></div>` +
+        `<div class="field"><label class="field-label">AccessKey ID（留空保持不变）</label><input class="input mono" name="access_key_id" placeholder="${esc(c.access_key_masked || '输入 AccessKey ID')}" /></div>` +
+        `<div class="field"><label class="field-label">AccessKey Secret（留空保持不变）</label><input class="input" type="password" name="new_access_key_secret" autocomplete="new-password" placeholder="留空表示不修改密钥" /></div>` +
+        `</div>`,
+      submitLabel: '保存短信配置',
+      onSubmit: async ({ reason, admin_password, ack, formData }) => {
+        const sms = {
+          provider: String(formData.get('provider') || 'aliyun_sms'),
+          sign_name: String(formData.get('sign_name') || '').trim(),
+          template_code: String(formData.get('template_code') || '').trim(),
+          region: String(formData.get('region') || '').trim(),
+          endpoint: String(formData.get('endpoint') || '').trim(),
+          sdk_app_id: String(formData.get('sdk_app_id') || '').trim(),
+        };
+        const ak = String(formData.get('access_key_id') || '').trim();
+        const sk = String(formData.get('new_access_key_secret') || '').trim();
+        if (ak) sms.access_key_id = ak;
+        if (sk) sms.new_access_key_secret = sk;
+        await apiFetch('/api/v1/admin/messaging', {
+          method: 'PATCH',
+          body: { reason, admin_password, ack, sms },
+        });
+        showToast('短信通道配置已保存');
+        loadMessaging();
       },
     });
   }
@@ -2465,20 +2884,45 @@
   function openExtendRegModal(inviteId) {
     openModal(
       '延长注册邀请有效期',
-      '仅延长过期时间，不增加可用次数',
-      `<form id="extRegForm" class="guard-form"><div class="field"><label class="field-label">延长时间</label><select class="select" name="extend_hours"><option value="24">延长 24 小时</option><option value="72">延长 72 小时</option><option value="168">延长 7 天</option></select></div></form>`,
+      '仅延长过期时间，不增加可用次数；支持预设与自定义时长',
+      `<form id="extRegForm" class="guard-form">` +
+        `<div class="field"><label class="field-label">延长时间</label>` +
+        `<select class="select" name="extend_preset" id="extRegPreset">` +
+        `<option value="24">延长 24 小时</option>` +
+        `<option value="72">延长 72 小时</option>` +
+        `<option value="168">延长 7 天</option>` +
+        `<option value="custom">自定义时长…</option>` +
+        `</select>` +
+        `<div id="extRegCustomWrap" hidden style="display:flex;gap:8px;margin-top:8px">` +
+        `<input class="input mono" type="number" name="extend_custom_val" min="1" max="8760" value="48" />` +
+        `<select class="select" name="extend_custom_unit" style="width:100px;flex:none"><option value="hours">小时</option><option value="days">天</option></select>` +
+        `</div></div><div class="inline-error" id="modalErr" hidden></div></form>`,
       `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="extRegForm">确认延期</button>`,
     );
+    $('#extRegPreset').addEventListener('change', (e) => {
+      $('#extRegCustomWrap').hidden = e.target.value !== 'custom';
+    });
     $('#extRegForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const hours = Number(new FormData(e.target).get('extend_hours'));
+      const fd = new FormData(e.target);
+      let hours = Number(fd.get('extend_preset'));
+      if (fd.get('extend_preset') === 'custom') {
+        const v = Number(fd.get('extend_custom_val'));
+        hours = fd.get('extend_custom_unit') === 'days' ? v * 24 : v;
+      }
+      if (!hours || hours < 1 || hours > 8760) {
+        $('#modalErr').textContent = '延期小时数需在 1–8760 小时之间';
+        $('#modalErr').hidden = false;
+        return;
+      }
       try {
         await apiFetch(`/api/v1/admin/registration/invites/${encodeURIComponent(inviteId)}/extend`, { method: 'POST', body: { extend_hours: hours } });
         closeModal();
         showToast('有效期已延长');
         loadRegInvites();
       } catch (err) {
-        showToast(err.message, 'warn');
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
       }
     });
   }
@@ -2548,8 +2992,7 @@
         showToast('已驳回申请单');
         loadServices();
       } catch (err) {
-        $('#modalErr').textContent = err.message;
-        $('#modalErr').hidden = false;
+        showToast(err.message, 'warn');
       }
     });
   }
@@ -2612,8 +3055,7 @@
         showToast('疫苗条目已保存');
         loadVaccines();
       } catch (err) {
-        $('#modalErr').textContent = err.message;
-        $('#modalErr').hidden = false;
+        showToast(err.message, 'warn');
       }
     });
   }
@@ -2653,8 +3095,7 @@
         showToast(`导入完成：新增 ${res.imported_count} 条，跳过 ${res.skipped_count} 条`);
         loadVaccines();
       } catch (err) {
-        $('#modalErr').textContent = err.message;
-        $('#modalErr').hidden = false;
+        showToast(err.message, 'warn');
       }
     });
   }

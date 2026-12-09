@@ -220,19 +220,23 @@ func (s *AdminAuthService) Get2FAStatus(ctx context.Context, p domain.AdminPrinc
 	return rec.Item.TwoFAEnabled, rec.ForceTwoFASetup, nil
 }
 
-func (s *AdminAuthService) Init2FA(ctx context.Context, p domain.AdminPrincipal) (secret, otpauthURL string, err error) {
+func (s *AdminAuthService) Init2FA(ctx context.Context, p domain.AdminPrincipal) (secret, otpauthURL, qrDataURL string, err error) {
 	secret, otpauthURL, err = domain.GenerateTOTPSecret("亲亲宝贝管理后台", p.Email)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
+	}
+	qrDataURL, err = domain.GenerateQRCodeDataURL(otpauthURL, 240)
+	if err != nil {
+		return "", "", "", err
 	}
 	enc, err := domain.EncryptString(s.cfg.TOTPEncKey, secret)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if err := s.adminAuthRepo.SetAdminTwoFASecret(ctx, p.AdminID, enc); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	return secret, otpauthURL, nil
+	return secret, otpauthURL, qrDataURL, nil
 }
 
 func (s *AdminAuthService) Enable2FA(ctx context.Context, p domain.AdminPrincipal, totpCode, clientIP string) error {
