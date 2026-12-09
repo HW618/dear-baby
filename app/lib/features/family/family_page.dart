@@ -121,14 +121,23 @@ class FamilyPage extends StatelessWidget {
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        Text(
-                          store.family.id,
-                          style: TextStyle(
-                            fontSize: 26,
-                            letterSpacing: 3,
-                            fontWeight: FontWeight.w800,
-                            color: palette.ink,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              store.family.id,
+                              style: TextStyle(
+                                fontSize: store.family.id.length > 8 ? 22 : 26,
+                                letterSpacing:
+                                    store.family.id.length > 8 ? 1.2 : 3,
+                                fontWeight: FontWeight.w800,
+                                color: palette.ink,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),

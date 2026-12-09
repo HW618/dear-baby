@@ -69,8 +69,9 @@ void main() {
     final settings = AppSettings();
     expect(settings.volumeUnit, VolumeUnit.ml);
     expect(settings.temperatureUnit, TemperatureUnit.celsius);
+    expect(settings.weightUnit, GrowthWeightUnit.kg);
     expect(settings.quickMain, ['diaper', 'feed', 'sleep']);
-    expect(settings.quickExtras, ['temp', 'medicine', 'vaccine', 'skin']);
+    expect(settings.quickExtras, ['growth', 'temp', 'medicine', 'vaccine', 'skin']);
     expect(settings.feedPreference, FeedPreference.choose);
     expect(settings.elderMode, isFalse);
   });

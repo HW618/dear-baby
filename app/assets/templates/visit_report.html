@@ -151,6 +151,27 @@
       margin-right: 4px;
       vertical-align: -1px;
     }
+    .report-trend {
+      margin-top: 8px;
+      padding: 12px 13px;
+      border-radius: 13px;
+      background: #FBF5EE;
+      border: 1px solid #EFE2D6;
+    }
+    .report-trend .rt-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    .report-trend .rt-head span {
+      font-size: 9.5px;
+      font-weight: 600;
+      color: var(--muted-2);
+    }
     .stool-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -295,6 +316,8 @@
       {{MILK_CHART_SVG}}
       <div class="report-legend">{{MILK_LEGEND_HTML}}</div>
     </section>
+
+    {{GROWTH_TRENDS_HTML}}
 
     <section class="rd-section">
       <h2>排便异常色卡统计</h2>

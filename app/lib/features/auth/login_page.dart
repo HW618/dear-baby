@@ -37,6 +37,7 @@ class _LoginPageState extends State<LoginPage> {
   bool _captchaLoading = false;
   String? _captchaId;
   String? _captchaImageDataUrl;
+  _RegisterDraft? _registerDraft;
 
   @override
   void didChangeDependencies() {
@@ -143,9 +144,9 @@ class _LoginPageState extends State<LoginPage> {
         case _LoginMode.family:
           final famId = _familyId.text.trim();
           final trimmedName = _memberName.text.trim();
-          if (famId.length != 6) {
+          if (!_isValidFamilyCodeFormat(famId)) {
             setState(() {
-              _error = '家庭 ID 为 6 位数字';
+              _error = '家庭 ID 须为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字';
               _busy = false;
             });
             return;
@@ -234,14 +235,15 @@ class _LoginPageState extends State<LoginPage> {
         }
         break;
       case _LoginMode.family:
+        final famId = _familyId.text.trim();
         final trimmedName = _memberName.text.trim();
-        if (_familyId.text.trim().length != 6) {
-          error = '家庭 ID 为 6 位数字';
+        if (!_isValidFamilyCodeFormat(famId)) {
+          error = '家庭 ID 须为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字';
         } else if (trimmedName.length < 2 || trimmedName.length > 12) {
           error = '家庭成员称呼需为 2–12 个字';
         } else if (_password.text.length < 6) {
           error = '密码至少 6 位';
-        } else if (_familyId.text.trim() != store.family.id) {
+        } else if (famId.toLowerCase() != store.family.id.toLowerCase()) {
           error = '家庭 ID 不正确，请向管理员核对';
         } else {
           member = _memberName.text.trim();
@@ -316,7 +318,12 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _openRegisterSheet(BuildContext context, AppStore store) async {
     await showAppSheet(
       context,
-      _RegisterFamilySheet(policy: store.registrationPolicy),
+      _RegisterFamilySheet(
+        policy: store.registrationPolicy,
+        initialDraft: _registerDraft,
+        onSaveDraft: (draft) => _registerDraft = draft,
+        onClearDraft: () => _registerDraft = null,
+      ),
     );
   }
 
@@ -506,7 +513,7 @@ class _LoginPageState extends State<LoginPage> {
             ),
             child: Row(
               children: [
-                _tab('管理员', _LoginMode.admin, palette),
+                _tab('建家邮箱', _LoginMode.admin, palette),
                 _tab('家庭成员', _LoginMode.family, palette),
                 _tab('链接 / 口令', _LoginMode.link, palette),
               ],
@@ -721,7 +728,7 @@ class _LoginPageState extends State<LoginPage> {
       key: const ValueKey('admin'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _label('管理员邮箱', palette),
+        _label('建家管理员邮箱', palette),
         const SizedBox(height: 7),
         TextField(
           controller: _email,
@@ -734,7 +741,12 @@ class _LoginPageState extends State<LoginPage> {
             contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           ),
         ),
-        const SizedBox(height: 13),
+        const SizedBox(height: 6),
+        Text(
+          '仅创建家庭时绑定的邮箱可用此登录；其他管理员或成员请点「家庭成员」用家庭 ID 登录。',
+          style: TextStyle(fontSize: 11, color: palette.muted2, height: 1.45),
+        ),
+        const SizedBox(height: 12),
         _label('登录密码', palette),
         const SizedBox(height: 7),
         TextField(
@@ -760,11 +772,13 @@ class _LoginPageState extends State<LoginPage> {
         const SizedBox(height: 7),
         TextField(
           controller: _familyId,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
+          keyboardType: TextInputType.text,
+          maxLength: 20,
+          autocorrect: false,
+          enableSuggestions: false,
           onChanged: (_) => _clearError(),
           decoration: const InputDecoration(
-            hintText: '6 位数字家庭 ID',
+            hintText: '6–20 位字母、数字或下划线',
             counterText: '',
           ),
         ),
@@ -800,7 +814,7 @@ class _LoginPageState extends State<LoginPage> {
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Text(
-            '选择你在家庭中的称呼，也可以输入自定义称呼（2–12 字）。',
+            '所有家庭成员（含家庭管理员与记录者）均可用家庭 ID + 称呼（2–12 字）登录。',
             style: TextStyle(fontSize: 11, color: palette.muted2, height: 1.5),
           ),
         ),
@@ -854,10 +868,50 @@ class _LoginPageState extends State<LoginPage> {
   }
 }
 
+class _RegisterDraft {
+  const _RegisterDraft({
+    required this.email,
+    required this.emailCode,
+    required this.phone,
+    required this.smsCode,
+    required this.inviteCode,
+    required this.password,
+    required this.familyCode,
+    required this.familyName,
+    required this.adminName,
+    required this.babyNick,
+    required this.birthday,
+    required this.gender,
+    required this.consent,
+  });
+
+  final String email;
+  final String emailCode;
+  final String phone;
+  final String smsCode;
+  final String inviteCode;
+  final String password;
+  final String familyCode;
+  final String familyName;
+  final String adminName;
+  final String babyNick;
+  final DateTime birthday;
+  final String gender;
+  final bool consent;
+}
+
 class _RegisterFamilySheet extends StatefulWidget {
-  const _RegisterFamilySheet({required this.policy});
+  const _RegisterFamilySheet({
+    required this.policy,
+    this.initialDraft,
+    required this.onSaveDraft,
+    required this.onClearDraft,
+  });
 
   final PublicRegistrationPolicy? policy;
+  final _RegisterDraft? initialDraft;
+  final ValueChanged<_RegisterDraft> onSaveDraft;
+  final VoidCallback onClearDraft;
 
   @override
   State<_RegisterFamilySheet> createState() => _RegisterFamilySheetState();
@@ -870,6 +924,7 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
   final _smsCode = TextEditingController();
   final _inviteCode = TextEditingController();
   final _password = TextEditingController();
+  final _familyCode = TextEditingController();
   final _familyName = TextEditingController();
   final _adminName = TextEditingController(text: '妈妈');
   final _babyNick = TextEditingController();
@@ -877,20 +932,125 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
   String _gender = '女宝宝';
   bool _consent = false;
   bool _busy = false;
+  bool _checkingCode = false;
+  FamilyCodeCheckResult? _codeCheck;
+  Timer? _codeDebounce;
   String? _error;
+  bool _submitted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.initialDraft;
+    if (d != null) {
+      _email.text = d.email;
+      _emailCode.text = d.emailCode;
+      _phone.text = d.phone;
+      _smsCode.text = d.smsCode;
+      _inviteCode.text = d.inviteCode;
+      _password.text = d.password;
+      _familyCode.text = d.familyCode;
+      _familyName.text = d.familyName;
+      _adminName.text = d.adminName;
+      _babyNick.text = d.babyNick;
+      _birthday = d.birthday;
+      _gender = d.gender;
+      _consent = d.consent;
+    }
+  }
+
+  _RegisterDraft _currentDraft() => _RegisterDraft(
+        email: _email.text,
+        emailCode: _emailCode.text,
+        phone: _phone.text,
+        smsCode: _smsCode.text,
+        inviteCode: _inviteCode.text,
+        password: _password.text,
+        familyCode: _familyCode.text,
+        familyName: _familyName.text,
+        adminName: _adminName.text,
+        babyNick: _babyNick.text,
+        birthday: _birthday,
+        gender: _gender,
+        consent: _consent,
+      );
+
+  void _persistDraftIfNeeded() {
+    if (!_submitted) {
+      widget.onSaveDraft(_currentDraft());
+    }
+  }
 
   @override
   void dispose() {
+    _persistDraftIfNeeded();
+    _codeDebounce?.cancel();
     _email.dispose();
     _emailCode.dispose();
     _phone.dispose();
     _smsCode.dispose();
     _inviteCode.dispose();
     _password.dispose();
+    _familyCode.dispose();
     _familyName.dispose();
     _adminName.dispose();
     _babyNick.dispose();
     super.dispose();
+  }
+
+  void _onFamilyCodeChanged(String value) {
+    _codeDebounce?.cancel();
+    if (_error != null) setState(() => _error = null);
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _codeCheck = null;
+        _checkingCode = false;
+      });
+      return;
+    }
+    if (!_isValidFamilyCodeFormat(trimmed)) {
+      setState(() {
+        _codeCheck = FamilyCodeCheckResult(
+          available: false,
+          normalizedCode: trimmed.toLowerCase(),
+          reason: 'INVALID_FORMAT',
+          message: '需为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字',
+        );
+        _checkingCode = false;
+      });
+      return;
+    }
+    setState(() => _checkingCode = true);
+    _codeDebounce = Timer(const Duration(milliseconds: 260), () {
+      _runFamilyCodeCheck(trimmed);
+    });
+  }
+
+  Future<void> _runFamilyCodeCheck(String code) async {
+    final store = StoreProvider.read(context);
+    try {
+      final result = await store.checkFamilyCode(code);
+      if (!mounted || _familyCode.text.trim() != code) return;
+      setState(() {
+        _codeCheck = result;
+        _checkingCode = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted || _familyCode.text.trim() != code) return;
+      setState(() {
+        _codeCheck = FamilyCodeCheckResult(
+          available: false,
+          normalizedCode: code.toLowerCase(),
+          message: e.message,
+          suggestions: e.suggestions,
+        );
+        _checkingCode = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _checkingCode = false);
+    }
   }
 
   Future<void> _sendCode(String channel, String target) async {
@@ -919,11 +1079,22 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
   Future<void> _submit() async {
     final store = StoreProvider.read(context);
     final email = _email.text.trim();
+    final famCode = _familyCode.text.trim();
     final famName = _familyName.text.trim();
     final adminName = _adminName.text.trim();
     final babyNick = _babyNick.text.trim();
     if (!email.contains('@')) {
       setState(() => _error = '请输入有效邮箱');
+      return;
+    }
+    if (!_isValidFamilyCodeFormat(famCode)) {
+      setState(() => _error = '家庭 ID 须为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字');
+      return;
+    }
+    if (_codeCheck != null && !_codeCheck!.available) {
+      setState(() => _error = _codeCheck!.message.isNotEmpty
+          ? '${_codeCheck!.message}，请修改或点击下方推荐 ID'
+          : '该家庭 ID 不可用，请更换');
       return;
     }
     if (_password.text.length < 6 || _password.text.length > 64) {
@@ -954,6 +1125,7 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
       await store.registerFamily(
         email: email,
         password: _password.text,
+        familyCode: famCode,
         familyName: famName,
         adminUsername: adminName,
         babyNickname: babyNick,
@@ -965,10 +1137,21 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
         registrationInviteCode: _inviteCode.text,
       );
       if (!mounted) return;
+      _submitted = true;
+      widget.onClearDraft();
       Navigator.of(context).pop();
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
+        if (e.isFamilyCodeConflict) {
+          _codeCheck = FamilyCodeCheckResult(
+            available: false,
+            normalizedCode: famCode.toLowerCase(),
+            reason: 'CONFLICT',
+            message: e.message,
+            suggestions: e.suggestions,
+          );
+        }
         _error = e.message;
         _busy = false;
       });
@@ -989,10 +1172,27 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
     final needEmailCode = policy?.emailVerifyEnabled ?? false;
     final needSmsCode = policy?.smsVerifyEnabled ?? false;
 
-    return SheetFrame(
-      title: '创建我的家庭',
-      subtitle: '建家后可生成 6 位家庭 ID 与一次性链接邀请家人',
-      footer: SizedBox(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final focus = FocusManager.instance.primaryFocus;
+        final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+        if (keyboardOpen || (focus != null && focus.hasFocus)) {
+          focus?.unfocus();
+          return;
+        }
+        _persistDraftIfNeeded();
+        Navigator.of(context).pop();
+      },
+      child: SheetFrame(
+        title: '创建我的家庭',
+        subtitle: '家庭 ID 由你自定义（6–20 位），创建后不可更改',
+        onClose: () {
+          _persistDraftIfNeeded();
+          Navigator.of(context).pop();
+        },
+        footer: SizedBox(
         width: double.infinity,
         child: FilledButton(
           onPressed: _busy ? null : _submit,
@@ -1086,6 +1286,95 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
             decoration: const InputDecoration(hintText: '例如：橙子之家', counterText: ''),
           ),
           const SizedBox(height: 12),
+          Row(
+            children: [
+              Text('家庭 ID', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: palette.inkSoft)),
+              const SizedBox(width: 6),
+              Text('6–20 位，创建后不可更改', style: TextStyle(fontSize: 11, color: palette.muted2)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _familyCode,
+            maxLength: 20,
+            autocorrect: false,
+            enableSuggestions: false,
+            onChanged: _onFamilyCodeChanged,
+            decoration: const InputDecoration(
+              hintText: '例如：chengzi_home（字母、数字或下划线）',
+              counterText: '',
+            ),
+          ),
+          if (_checkingCode)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '正在检查家庭 ID 是否可用…',
+                style: TextStyle(fontSize: 11, color: palette.muted),
+              ),
+            )
+          else if (_codeCheck != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: [
+                  Icon(
+                    _codeCheck!.available
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.error_outline_rounded,
+                    size: 15,
+                    color: _codeCheck!.available
+                        ? palette.sageInk
+                        : palette.danger,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      _codeCheck!.available
+                          ? (_codeCheck!.message.isNotEmpty
+                              ? _codeCheck!.message
+                              : '这个 ID 可用，家人可用它登录')
+                          : _codeCheck!.message,
+                      style: TextStyle(
+                        fontSize: 11.2,
+                        color: _codeCheck!.available
+                            ? palette.sageInk
+                            : palette.danger,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!_codeCheck!.available && _codeCheck!.suggestions.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final sug in _codeCheck!.suggestions)
+                    ActionChip(
+                      label: Text(
+                        sug,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: palette.coralInk,
+                        ),
+                      ),
+                      backgroundColor: palette.coralSoft,
+                      side: BorderSide.none,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        _familyCode.text = sug;
+                        _onFamilyCodeChanged(sug);
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ],
+          const SizedBox(height: 12),
           Text('我的称呼（超级管理员）', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: palette.inkSoft)),
           const SizedBox(height: 6),
           TextField(
@@ -1148,14 +1437,17 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
             ],
           ),
           const SizedBox(height: 12),
-          CheckboxListTile(
-            value: _consent,
-            onChanged: (v) => setState(() => _consent = v ?? false),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: Text(
-              '我已阅读并同意《儿童个人信息保护规则及监护人须知》',
-              style: TextStyle(fontSize: 12, color: palette.inkSoft),
+          Material(
+            type: MaterialType.transparency,
+            child: CheckboxListTile(
+              value: _consent,
+              onChanged: (v) => setState(() => _consent = v ?? false),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(
+                '我已阅读并同意《儿童个人信息保护规则及监护人须知》',
+                style: TextStyle(fontSize: 12, color: palette.inkSoft),
+              ),
             ),
           ),
           if (_error != null) ...[
@@ -1164,6 +1456,7 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
           ],
         ],
       ),
+    ),
     );
   }
 }
@@ -1223,4 +1516,10 @@ class _Orb extends StatelessWidget {
       ),
     );
   }
+}
+
+bool _isValidFamilyCodeFormat(String raw) {
+  final trimmed = raw.trim();
+  return RegExp(r'^[A-Za-z0-9_]{6,20}$').hasMatch(trimmed) &&
+      RegExp(r'[A-Za-z0-9]').hasMatch(trimmed);
 }

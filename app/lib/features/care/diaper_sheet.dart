@@ -93,11 +93,12 @@ class _DiaperSheetState extends State<DiaperSheet> {
   Future<bool> _confirmDuplicate() async {
     final duplicate = _store.findRecentDuplicate(CareType.diaper, _at);
     if (duplicate == null || widget.existing != null) return true;
-    final minutes = _at.difference(duplicate.at).abs().inMinutes.clamp(1, 5);
+    final minutes = _at.difference(duplicate.at).abs().inMinutes;
+    final lead = formatDuplicateLead(minutes);
     return showConfirmDialog(
       context,
       title: '刚刚记录过一次',
-      message: '$minutes 分钟前 ${duplicate.recorder} 刚记录过一次尿布，是否仍要保存？',
+      message: '$lead ${duplicate.recorder} 刚记录过一次尿布，是否仍要保存？',
       confirmText: '仍然保存',
       cancelText: '取消',
     );
@@ -153,7 +154,14 @@ class _DiaperSheetState extends State<DiaperSheet> {
     );
     if (!ok || !mounted) return;
     Navigator.of(context).pop();
-    showToast(context, existing == null ? '已保存尿布记录' : '已更新尿布记录');
+    showToast(
+      context,
+      saveSuccessMessage(
+        _store,
+        record.id,
+        existing == null ? '已保存尿布记录' : '已更新尿布记录',
+      ),
+    );
   }
 
   @override

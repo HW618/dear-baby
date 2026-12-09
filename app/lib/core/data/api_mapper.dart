@@ -698,6 +698,46 @@ class ApiMapper {
     );
   }
 
+  // ------------------------------------------------------------------ Growth
+
+  static GrowthMeasurement growthMeasurementFromApi(Map<String, dynamic> json) {
+    return GrowthMeasurement(
+      id: json['id'] as String,
+      babyId: json['baby_id'] as String? ?? '',
+      creatorId: json['creator_id'] as String? ?? '',
+      recorder: json['creator_name'] as String? ?? '家庭成员',
+      measuredAt: _parseDateTime(json['measured_at']) ?? DateTime.now(),
+      weightKg: (json['weight_kg'] as num?)?.toDouble(),
+      heightCm: (json['height_cm'] as num?)?.toDouble(),
+      headCm: (json['head_cm'] as num?)?.toDouble(),
+      note: json['note'] as String?,
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      isDeleted: json['is_deleted'] as bool? ?? false,
+      updatedAt: _parseDateTime(json['updated_at']),
+    );
+  }
+
+  static Map<String, dynamic> growthCreatePayload(GrowthMeasurement m) {
+    return <String, dynamic>{
+      'id': m.id,
+      'measured_at': m.measuredAt.toUtc().toIso8601String(),
+      if (m.weightKg != null) 'weight_kg': m.weightKg,
+      if (m.heightCm != null) 'height_cm': m.heightCm,
+      if (m.headCm != null) 'head_cm': m.headCm,
+      if (m.note != null && m.note!.trim().isNotEmpty) 'note': m.note!.trim(),
+    };
+  }
+
+  static Map<String, dynamic> growthUpdatePayload(GrowthMeasurement m) {
+    return <String, dynamic>{
+      'measured_at': m.measuredAt.toUtc().toIso8601String(),
+      'weight_kg': m.weightKg,
+      'height_cm': m.heightCm,
+      'head_cm': m.headCm,
+      'note': (m.note ?? '').trim(),
+    };
+  }
+
   // ------------------------------------------------------------------ Helpers
 
   static DateTime? _parseDateTime(Object? raw) {

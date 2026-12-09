@@ -248,13 +248,17 @@ class _VaccineCard extends StatelessWidget {
     final ink = _statusInk(status, palette);
     final soft = _statusSoft(status, palette);
     final days = daysUntil(vaccine.dueDate);
-    final dueText = vaccine.status == VaccineStatus.done
-        ? '${vaccine.doneAt?.month ?? vaccine.dueDate.month}月${vaccine.doneAt?.day ?? vaccine.dueDate.day}日已完成'
-        : days < 0
-            ? '已逾期 ${-days} 天'
-            : days == 0
-                ? '今天接种'
-                : '还有 $days 天';
+    final dueText = switch (vaccine.status) {
+      VaccineStatus.done =>
+        '${vaccine.doneAt?.month ?? vaccine.dueDate.month}月${vaccine.doneAt?.day ?? vaccine.dueDate.day}日已完成',
+      VaccineStatus.skipped =>
+        '原计划 ${vaccine.dueDate.month}月${vaccine.dueDate.day}日 · 已跳过',
+      _ => days < 0
+          ? '已逾期 ${-days} 天'
+          : days == 0
+              ? '今天接种'
+              : '还有 $days 天',
+    };
     return AppCard(
       padding: const EdgeInsets.fromLTRB(13, 12, 12, 12),
       radius: 18,
@@ -387,13 +391,16 @@ class _VaccineDetailSheetState extends State<VaccineDetailSheet> {
     final soft = _statusSoft(status, palette);
     final pre = status == VaccineStatus.done;
     final days = daysUntil(vaccine.dueDate);
-    final dueText = vaccine.status == VaccineStatus.done
-        ? '${formatMonthDay(vaccine.doneAt ?? vaccine.dueDate)} 已完成'
-        : days < 0
-            ? '已逾期 ${-days} 天'
-            : days == 0
-                ? '今天应种'
-                : '建议 ${formatMonthDay(vaccine.dueDate)} 接种 · 还有 $days 天';
+    final dueText = switch (vaccine.status) {
+      VaccineStatus.done =>
+        '${formatMonthDay(vaccine.doneAt ?? vaccine.dueDate)} 已完成',
+      VaccineStatus.skipped => '原计划 ${formatMonthDay(vaccine.dueDate)} · 已跳过',
+      _ => days < 0
+          ? '已逾期 ${-days} 天'
+          : days == 0
+              ? '今天应种'
+              : '建议 ${formatMonthDay(vaccine.dueDate)} 接种 · 还有 $days 天',
+    };
     final tabs = switch (status) {
       VaccineStatus.done => ['接种记录', '接种后护理'],
       VaccineStatus.skipped => ['接种前注意', '接种后护理'],
@@ -1039,7 +1046,8 @@ class _AddVaccineSheetState extends State<_AddVaccineSheet> {
             ],
           ),
           const SizedBox(height: 12),
-          Text('免费 / 自费', style: TextStyle(fontSize: 12.5, color: palette.muted)),
+          Text('费用类型（默认自费 · 二类）',
+              style: TextStyle(fontSize: 12.5, color: palette.muted)),
           const SizedBox(height: 7),
           Wrap(
             spacing: 8,

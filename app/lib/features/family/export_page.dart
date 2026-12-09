@@ -1,5 +1,6 @@
-import 'dart:io';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -9,8 +10,10 @@ import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
+import 'package:dear_baby/core/utils/report_delivery.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/care/growth_chart.dart';
 import 'package:dear_baby/features/family/visit_report_builder.dart';
 
 enum _ExportKind { png, pdf, html }
@@ -30,6 +33,8 @@ class _ExportPageState extends State<ExportPage> {
   DateTime? _customEnd;
   _ExportKind? _busyKind;
   String? _lastHydratedRangeKey;
+  GrowthTrendRange _weightRange = GrowthTrendRange.all;
+  GrowthTrendRange _heightRange = GrowthTrendRange.all;
 
   @override
   void didChangeDependencies() {
@@ -69,6 +74,8 @@ class _ExportPageState extends State<ExportPage> {
       start: start,
       end: end,
       rangeLabel: rangeLabel,
+      weightRange: _weightRange,
+      heightRange: _heightRange,
     );
     final canExport = store.canRecord;
 
@@ -241,6 +248,16 @@ class _ExportPageState extends State<ExportPage> {
                               ],
                             ),
                           ),
+                          const SizedBox(height: 12),
+                          _GrowthTrendRangeCard(
+                            palette: palette,
+                            weightRange: _weightRange,
+                            heightRange: _heightRange,
+                            onWeightRangeChanged: (next) =>
+                                setState(() => _weightRange = next),
+                            onHeightRangeChanged: (next) =>
+                                setState(() => _heightRange = next),
+                          ),
                           const SizedBox(height: 14),
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -253,7 +270,7 @@ class _ExportPageState extends State<ExportPage> {
                               const SizedBox(width: 7),
                               Expanded(
                                 child: Text(
-                                  '报告采用 HTML 图表模板生成，包含每日奶量柱状图、排便异常色卡统计、每日睡眠柱条与体温变化趋势，可直接导出高清长图、PDF 或独立 HTML 文件。',
+                                  '报告采用 HTML 图表模板生成，包含每日奶量柱状图、体重与身高趋势、排便异常色卡统计、每日睡眠柱条与体温变化趋势，可直接导出高清长图、PDF 或独立 HTML 文件。',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: palette.muted,
@@ -536,14 +553,15 @@ class _ExportPageState extends State<ExportPage> {
   Future<void> _export(_ExportKind kind, MedicalReportData data) async {
     setState(() => _busyKind = kind);
     try {
-      final directory =
-          await Directory.systemTemp.createTemp('dear_baby_report_');
       if (kind == _ExportKind.html) {
         final html = await VisitReportHtmlRenderer.render(data);
-        final file = File('${directory.path}/visit_report.html');
-        await file.writeAsString(html);
+        final res = await ReportDeliveryService.deliver(
+          format: ReportExportFormat.html,
+          bytes: Uint8List.fromList(utf8.encode(html)),
+          babyName: data.baby.name,
+        );
         if (!mounted) return;
-        showToast(context, 'HTML 报告已生成：${file.path}');
+        showToast(context, 'HTML 报告已保存至${res.savedLocation}');
         return;
       }
 
@@ -558,16 +576,22 @@ class _ExportPageState extends State<ExportPage> {
         if (kind == _ExportKind.png) {
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
           if (bytes == null) throw StateError('png encode failed');
-          final file = File('${directory.path}/visit_report.png');
-          await file.writeAsBytes(bytes.buffer.asUint8List());
+          final res = await ReportDeliveryService.deliver(
+            format: ReportExportFormat.png,
+            bytes: bytes.buffer.asUint8List(),
+            babyName: data.baby.name,
+          );
           if (!mounted) return;
-          showToast(context, '报告长图已生成：${file.path}');
+          showToast(context, '报告长图已保存至${res.savedLocation}');
         } else {
           final pdfBytes = await VisitReportPdfEncoder.imageToPdfBytes(image);
-          final file = File('${directory.path}/visit_report.pdf');
-          await file.writeAsBytes(pdfBytes);
+          final res = await ReportDeliveryService.deliver(
+            format: ReportExportFormat.pdf,
+            bytes: pdfBytes,
+            babyName: data.baby.name,
+          );
           if (!mounted) return;
-          showToast(context, 'PDF 报告已生成：${file.path}');
+          showToast(context, 'PDF 报告已保存至${res.savedLocation}');
         }
       } finally {
         image.dispose();
@@ -627,7 +651,7 @@ class _PreviewSummaryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '包含每日奶量柱状图、排便色卡、睡眠时长与体温变化。',
+                  '包含每日奶量柱状图、体重与身高趋势、排便色卡、睡眠时长与体温变化。',
                   style: TextStyle(
                     fontSize: 11,
                     color: palette.muted,
@@ -687,7 +711,7 @@ class _MiniReportThumb extends StatelessWidget {
     );
     return Container(
       width: 106,
-      height: 148,
+      height: 168,
       padding: const EdgeInsets.fromLTRB(8, 9, 8, 8),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -797,6 +821,18 @@ class _MiniReportThumb extends StatelessWidget {
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
+              const SizedBox(height: 4),
+              _miniTrendRow(
+                label: '体重',
+                points: data.weightTrendPoints,
+                color: const Color(0xFFE9895B),
+              ),
+              const SizedBox(height: 3),
+              _miniTrendRow(
+                label: '身高',
+                points: data.heightTrendPoints,
+                color: const Color(0xFF9CB380),
+              ),
             ],
           ),
           Positioned(
@@ -820,6 +856,154 @@ class _MiniReportThumb extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _miniTrendRow({
+    required String label,
+    required List<GrowthChartPoint> points,
+    required Color color,
+  }) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 18,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 4.5, color: Color(0xFF8A7566)),
+          ),
+        ),
+        Expanded(
+          child: points.length < 2
+              ? const Text(
+                  '数据不足',
+                  style: TextStyle(fontSize: 4.5, color: Color(0xFF8A7566)),
+                )
+              : SizedBox(
+                  height: 10,
+                  child: CustomPaint(
+                    painter: GrowthSparklinePainter(
+                      points: points,
+                      color: color,
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GrowthTrendRangeCard extends StatelessWidget {
+  const _GrowthTrendRangeCard({
+    required this.palette,
+    required this.weightRange,
+    required this.heightRange,
+    required this.onWeightRangeChanged,
+    required this.onHeightRangeChanged,
+  });
+
+  final AppPalette palette;
+  final GrowthTrendRange weightRange;
+  final GrowthTrendRange heightRange;
+  final ValueChanged<GrowthTrendRange> onWeightRangeChanged;
+  final ValueChanged<GrowthTrendRange> onHeightRangeChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '生长趋势范围',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: palette.ink,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '体重与身高独立调整 · 默认全部',
+                style: TextStyle(fontSize: 10.5, color: palette.muted2),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _column(
+                  '体重变化趋势',
+                  weightRange,
+                  onWeightRangeChanged,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _column(
+                  '身高变化趋势',
+                  heightRange,
+                  onHeightRangeChanged,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _column(
+    String title,
+    GrowthTrendRange active,
+    ValueChanged<GrowthTrendRange> onChanged,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: palette.ink,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: [
+            for (final range in GrowthTrendRange.values)
+              GestureDetector(
+                onTap: () => onChanged(range),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: active == range ? palette.coralSoft : palette.bgDeep,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    GrowthTrendHelper.rangeLabel(range),
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: active == range ? palette.coralInk : palette.muted,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -1011,6 +1195,22 @@ class VisitReportDocument extends StatelessWidget {
                     ),
                   ),
               ],
+            ),
+            _sectionHeader('体重变化趋势'),
+            _buildReportGrowthTrendCard(
+              title: '体重变化趋势',
+              points: data.weightTrendPoints,
+              metric: GrowthTrendMetric.weight,
+              range: data.weightRange,
+              weightUnit: data.weightUnit,
+            ),
+            _sectionHeader('身高变化趋势'),
+            _buildReportGrowthTrendCard(
+              title: '身高变化趋势',
+              points: data.heightTrendPoints,
+              metric: GrowthTrendMetric.height,
+              range: data.heightRange,
+              weightUnit: data.weightUnit,
             ),
             _sectionHeader('排便异常色卡统计'),
             const Text(
@@ -1214,6 +1414,68 @@ class VisitReportDocument extends StatelessWidget {
               fontSize: 10.5,
               fontWeight: FontWeight.w700,
               color: Color(0xFF3E2C23),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReportGrowthTrendCard({
+    required String title,
+    required List<GrowthChartPoint> points,
+    required GrowthTrendMetric metric,
+    required GrowthTrendRange range,
+    required GrowthWeightUnit weightUnit,
+  }) {
+    final rangeText = GrowthTrendHelper.rangeLabel(range, forReport: true);
+    final delta = GrowthTrendHelper.formatDelta(
+      points,
+      metric,
+      weightUnit: weightUnit,
+    );
+    final meta = delta.isEmpty ? rangeText : '$rangeText · $delta';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFBF5EE),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFEFE2D6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF3E2C23),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                meta,
+                style: const TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF8A7566),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 122,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: GrowthTrendChartPainter(
+                points: points,
+                metric: metric,
+                weightUnit: weightUnit,
+              ),
             ),
           ),
         ],

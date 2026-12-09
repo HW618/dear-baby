@@ -45,6 +45,22 @@ class SyncResult {
   final Map<String, String> customTagIds;
 }
 
+class GrowthSyncResult {
+  GrowthSyncResult({
+    required this.nextSince,
+    required this.nextSinceId,
+    required this.hasMore,
+    required this.upsertedMeasurements,
+    required this.deletedMeasurementIds,
+  });
+
+  final String nextSince;
+  final String nextSinceId;
+  final bool hasMore;
+  final List<GrowthMeasurement> upsertedMeasurements;
+  final List<String> deletedMeasurementIds;
+}
+
 class ApiRepository {
   ApiRepository(this.client);
 
@@ -112,6 +128,15 @@ class ApiRepository {
     );
   }
 
+  Future<FamilyCodeCheckResult> checkFamilyCode(String familyCode) async {
+    final json = await client.getJson(
+      '/api/v1/public/auth/family-code-check',
+      query: {'family_code': familyCode.trim()},
+      skipAuth: true,
+    );
+    return FamilyCodeCheckResult.fromJson(json);
+  }
+
   // ------------------------------------------------------------------ Auth
 
   Future<int> sendVerificationCode({
@@ -133,6 +158,7 @@ class ApiRepository {
   Future<AuthSessionResult> registerFamily({
     required String email,
     required String password,
+    required String familyCode,
     required String familyName,
     required String adminUsername,
     required String babyNickname,
@@ -146,6 +172,7 @@ class ApiRepository {
     final body = <String, dynamic>{
       'email': email.trim(),
       'password': password,
+      'family_code': familyCode.trim(),
       'family_name': familyName.trim(),
       'admin_username': adminUsername.trim(),
       'privacy_consent': true,
@@ -590,6 +617,82 @@ class ApiRepository {
         .whereType<Map>()
         .map((r) => ApiMapper.careRecordFromApi(r.cast<String, dynamic>()))
         .toList();
+  }
+
+  // ------------------------------------------------------------------ Growth
+
+  Future<List<GrowthMeasurement>> listGrowthMeasurements(
+    String babyId, {
+    int limit = 200,
+  }) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/growth/measurements',
+      query: {'limit': limit},
+    );
+    final items = (json['items'] as List?) ?? const [];
+    return items
+        .whereType<Map>()
+        .map((m) =>
+            ApiMapper.growthMeasurementFromApi(m.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<GrowthMeasurement> createGrowthMeasurement(
+    String babyId,
+    GrowthMeasurement measurement,
+  ) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/growth/measurements',
+      body: ApiMapper.growthCreatePayload(measurement),
+      headers: {'Idempotency-Key': measurement.id},
+    );
+    return ApiMapper.growthMeasurementFromApi(json);
+  }
+
+  Future<GrowthMeasurement> updateGrowthMeasurement(
+    String babyId,
+    GrowthMeasurement measurement,
+  ) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/growth/measurements/${measurement.id}',
+      body: ApiMapper.growthUpdatePayload(measurement),
+      ifMatchVersion: measurement.version,
+    );
+    return ApiMapper.growthMeasurementFromApi(json);
+  }
+
+  Future<void> deleteGrowthMeasurement(String babyId, String id) async {
+    await client.deleteJson('/api/v1/babies/$babyId/growth/measurements/$id');
+  }
+
+  Future<GrowthSyncResult> syncGrowthDiary(
+    String babyId, {
+    String? since,
+    String? sinceId,
+    int limit = 200,
+  }) async {
+    final query = <String, dynamic>{'limit': limit};
+    if (since != null && since.isNotEmpty) query['since'] = since;
+    if (sinceId != null && sinceId.isNotEmpty) query['since_id'] = sinceId;
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/growth/sync',
+      query: query,
+    );
+    final upserted = ((json['upserted_measurements'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) =>
+            ApiMapper.growthMeasurementFromApi(m.cast<String, dynamic>()))
+        .toList();
+    final deleted = ((json['deleted_measurement_ids'] as List?) ?? const [])
+        .whereType<String>()
+        .toList();
+    return GrowthSyncResult(
+      nextSince: json['next_since'] as String? ?? '',
+      nextSinceId: json['next_since_id'] as String? ?? '',
+      hasMore: json['has_more'] as bool? ?? false,
+      upsertedMeasurements: upserted,
+      deletedMeasurementIds: deleted,
+    );
   }
 
   // ------------------------------------------------------------------ Vaccines

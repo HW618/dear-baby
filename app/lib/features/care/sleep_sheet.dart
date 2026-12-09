@@ -112,7 +112,7 @@ class _SleepSheetState extends State<SleepSheet> {
       final keep = await showConfirmDialog(
         context,
         title: '睡眠时间过短',
-        message: '本次睡眠仅 ${duration.inMinutes} 分钟，时间过短，是否仍然记录？',
+        message: formatShortSleepMessage(duration.inMinutes),
         confirmText: '仍然记录',
         cancelText: '不记录',
       );
@@ -120,7 +120,12 @@ class _SleepSheetState extends State<SleepSheet> {
         await _store.stopSleep(keep: keep);
         if (!mounted) return;
         Navigator.of(context).pop();
-        showToast(context, keep ? '已记录本次睡眠' : '已丢弃本次短睡眠');
+        showToast(
+          context,
+          keep
+              ? saveSuccessMessage(_store, active.id, '已记录本次睡眠')
+              : '已丢弃本次短睡眠',
+        );
       } on ApiException catch (e) {
         if (mounted) showToast(context, e.message);
       }
@@ -130,7 +135,14 @@ class _SleepSheetState extends State<SleepSheet> {
       await _store.stopSleep(keep: true);
       if (!mounted) return;
       Navigator.of(context).pop();
-      showToast(context, '已记录本次睡眠 · ${formatDurationHm(duration.inMinutes)}');
+      showToast(
+        context,
+        saveSuccessMessage(
+          _store,
+          active.id,
+          '已记录本次睡眠 · ${formatDurationHm(duration.inMinutes)}',
+        ),
+      );
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     }
@@ -181,7 +193,7 @@ class _SleepSheetState extends State<SleepSheet> {
       final keep = await showConfirmDialog(
         context,
         title: '睡眠时间过短',
-        message: '本次睡眠仅 $minutes 分钟，时间过短，是否仍然记录？',
+        message: formatShortSleepMessage(minutes),
         confirmText: '仍然记录',
         cancelText: '不记录',
       );
@@ -215,7 +227,14 @@ class _SleepSheetState extends State<SleepSheet> {
     );
     if (!ok || !mounted) return;
     Navigator.of(context).pop();
-    showToast(context, existing == null ? '已补录睡眠' : '已更新睡眠记录');
+    showToast(
+      context,
+      saveSuccessMessage(
+        _store,
+        record.id,
+        existing == null ? '已补录睡眠' : '已更新睡眠记录',
+      ),
+    );
   }
 
   @override

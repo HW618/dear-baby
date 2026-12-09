@@ -59,3 +59,18 @@ double snapBottleAmount(double raw, VolumeUnit unit) {
 double bottleStep(VolumeUnit unit) => unit == VolumeUnit.oz ? 0.2 : 5;
 
 double bottleMax(VolumeUnit unit) => unit == VolumeUnit.oz ? 8.0 : 240;
+
+double kgToJin(double kg) => kg * 2;
+
+double jinToKg(double jin) => jin / 2;
+
+double weightInputToKg(double value, GrowthWeightUnit unit) =>
+    unit == GrowthWeightUnit.jin ? jinToKg(value) : value;
+
+double kgToWeightInput(double kg, GrowthWeightUnit unit) =>
+    unit == GrowthWeightUnit.jin ? kgToJin(kg) : kg;
+
+String formatGrowthWeight(double kg, GrowthWeightUnit unit) {
+  final val = kgToWeightInput(kg, unit);
+  return '${val.toStringAsFixed(2)}${unit == GrowthWeightUnit.jin ? '斤' : 'kg'}';
+}

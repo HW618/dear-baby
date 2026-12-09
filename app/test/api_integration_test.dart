@@ -109,6 +109,37 @@ void main() {
       expect(poopBack.stoolColor, '灰白');
       expect(poopBack.stoolConsistency, containsAll(['糊状/软便', '带奶瓣']));
       expect(poopBack.rash, isTrue);
+
+      final growth = GrowthMeasurement(
+        id: '99999999-9999-4999-8999-999999999999',
+        babyId: 'b-1',
+        recorder: '妈妈',
+        measuredAt: DateTime.utc(2026, 12, 9, 9, 5),
+        weightKg: 5.92,
+        heightCm: 60.8,
+        headCm: 39.4,
+      );
+      final growthPayload = ApiMapper.growthCreatePayload(growth);
+      expect(growthPayload['weight_kg'], 5.92);
+      expect(growthPayload['height_cm'], 60.8);
+      expect(growthPayload['head_cm'], 39.4);
+      final growthBack = ApiMapper.growthMeasurementFromApi({
+        'id': growth.id,
+        'baby_id': 'b-1',
+        'creator_id': 'm-1',
+        'creator_name': '妈妈',
+        'measured_at': '2026-12-09T09:05:00Z',
+        'weight_kg': 5.92,
+        'height_cm': 60.8,
+        'head_cm': 39.4,
+        'version': 2,
+        'is_deleted': false,
+        'updated_at': '2026-12-09T09:05:00Z',
+      });
+      expect(growthBack.weightKg, 5.92);
+      expect(growthBack.heightCm, 60.8);
+      expect(growthBack.headCm, 39.4);
+      expect(growthBack.version, 2);
     });
   });
 
@@ -692,6 +723,261 @@ void main() {
       );
       expect(store.loggedIn, isFalse);
       expect(storage.readTokens(), isNull);
+
+      store.dispose();
+    });
+
+    test('v3.1 custom family code check, conflict suggestions, and growth sync/offline queue',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = SessionStorage(prefs);
+
+      var offline = false;
+      final dio = Dio(BaseOptions(baseUrl: 'http://example.test'));
+      dio.httpClientAdapter = _MockAdapter((opts) async {
+        if (offline) {
+          throw DioException(
+            requestOptions: opts,
+            type: DioExceptionType.connectionError,
+          );
+        }
+        if (opts.path == '/api/v1/public/registration-policy') {
+          return _jsonResp(200, {
+            'open_registration': true,
+            'closed_tip': '',
+            'keep_issued_invites': true,
+            'keep_join_entry': true,
+            'email_verify_enabled': false,
+            'sms_verify_enabled': false,
+          });
+        }
+        if (opts.path == '/api/v1/public/auth/family-code-check') {
+          final code = (opts.queryParameters['family_code'] as String? ?? '')
+              .toLowerCase();
+          if (code == 'taken_home') {
+            return _jsonResp(200, {
+              'available': false,
+              'normalized_code': 'taken_home',
+              'reason': 'CONFLICT',
+              'message': '该家庭 ID 已被占用',
+              'suggestions': ['taken_home_26', 'taken_home_88', 'qq_taken'],
+            });
+          }
+          return _jsonResp(200, {
+            'available': true,
+            'normalized_code': code,
+            'reason': null,
+            'message': '可用',
+            'suggestions': [],
+          });
+        }
+        if (opts.path == '/api/v1/auth/register-family' &&
+            opts.method == 'POST') {
+          final body = (opts.data as Map).cast<String, dynamic>();
+          if (body['family_code'] == 'taken_home') {
+            return _jsonResp(409, {
+              'code': 'FAMILY_CODE_CONFLICT',
+              'message': '该家庭 ID 已被占用',
+              'details': {
+                'suggestions': ['taken_home_26', 'taken_home_88', 'qq_taken'],
+              },
+            });
+          }
+          return _jsonResp(201, {
+            'tokens': {
+              'access_token': 'tok-reg',
+              'refresh_token': 'rt-reg',
+              'expires_in_seconds': 7200,
+            },
+            'member': {
+              'id': 'm-admin',
+              'username': body['admin_username'],
+              'role': 'super_admin',
+              'is_active': true,
+              'status_label': 'online',
+              'version': 1,
+            },
+            'family': {
+              'id': 'f-reg',
+              'family_code': body['family_code'],
+              'name': body['family_name'],
+              'status': 'active',
+              'allow_mutual_edit': false,
+              'created_at': '2026-12-09T00:00:00Z',
+            },
+            'babies': [
+              {
+                'id': 'b-reg',
+                'nickname': '小橙子',
+                'full_name': '小橙子',
+                'gender': 'girl',
+                'birthday': '2026-09-01',
+                'feeding_mode': 'mixed',
+                'version': 1,
+              }
+            ],
+            'must_change_password': false,
+          });
+        }
+        if (opts.path == '/api/v1/family') {
+          return _jsonResp(200, {
+            'family': {
+              'id': 'f-reg',
+              'family_code': 'taken_home_26',
+              'name': '橙子之家',
+              'status': 'active',
+              'allow_mutual_edit': false,
+              'created_at': '2026-12-09T00:00:00Z',
+            },
+            'current_member': {
+              'id': 'm-admin',
+              'username': '妈妈',
+              'role': 'super_admin',
+              'is_active': true,
+              'status_label': 'online',
+              'version': 1,
+            },
+            'babies': [
+              {
+                'id': 'b-reg',
+                'nickname': '小橙子',
+                'full_name': '小橙子',
+                'gender': 'girl',
+                'birthday': '2026-09-01',
+                'feeding_mode': 'mixed',
+                'version': 1,
+              }
+            ],
+          });
+        }
+        if (opts.path == '/api/v1/family/members' ||
+            opts.path == '/api/v1/babies/b-reg/vaccines') {
+          return _jsonResp(200, {'items': []});
+        }
+        if (opts.path == '/api/v1/babies/b-reg/sync') {
+          return _jsonResp(200, {
+            'server_time': '2026-12-09T01:00:00Z',
+            'next_since': '2026-12-09T01:00:00Z',
+            'next_since_id': '00000000-0000-0000-0000-000000000000',
+            'has_more': false,
+            'upserted_records': [],
+            'deleted_record_ids': [],
+            'custom_tags': [],
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-reg/growth/sync') {
+          return _jsonResp(200, {
+            'server_time': '2026-12-09T01:00:00Z',
+            'next_since': '2026-12-09T01:00:00Z',
+            'next_since_id': '00000000-0000-0000-0000-000000000000',
+            'has_more': false,
+            'upserted_measurements': [
+              {
+                'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                'baby_id': 'b-reg',
+                'creator_id': 'm-admin',
+                'creator_name': '妈妈',
+                'measured_at': '2026-12-09T09:05:00Z',
+                'weight_kg': 5.92,
+                'height_cm': 60.8,
+                'head_cm': 39.4,
+                'version': 1,
+                'is_deleted': false,
+                'updated_at': '2026-12-09T09:05:00Z',
+              }
+            ],
+            'deleted_measurement_ids': [],
+            'upserted_diary_entries': [],
+            'deleted_diary_entry_ids': [],
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-reg/growth/measurements' &&
+            opts.method == 'POST') {
+          final body = (opts.data as Map).cast<String, dynamic>();
+          return _jsonResp(201, {
+            'id': body['id'],
+            'baby_id': 'b-reg',
+            'creator_id': 'm-admin',
+            'creator_name': '妈妈',
+            'measured_at': body['measured_at'],
+            'weight_kg': body['weight_kg'],
+            'height_cm': body['height_cm'],
+            'head_cm': body['head_cm'],
+            'version': 1,
+            'is_deleted': false,
+            'updated_at': body['measured_at'],
+          });
+        }
+        return _jsonResp(404, {'code': 'NOT_FOUND', 'message': 'not found'});
+      });
+
+      final repo = ApiRepository(
+        ApiClient(
+          baseUrl: 'http://example.test',
+          dio: dio,
+          readTokens: () async => storage.readTokens(),
+          writeTokens: (t) async => storage.writeTokens(t),
+        ),
+      );
+      final store = AppStore(api: repo, enableRemote: true);
+      await store.load();
+
+      final check = await store.checkFamilyCode('taken_home');
+      expect(check.available, isFalse);
+      expect(check.reason, 'CONFLICT');
+      expect(check.suggestions, contains('taken_home_26'));
+
+      await expectLater(
+        () => store.registerFamily(
+          email: 'parent@example.com',
+          password: 'password123',
+          familyCode: 'taken_home',
+          familyName: '橙子之家',
+          adminUsername: '妈妈',
+          babyNickname: '小橙子',
+          babyBirthday: DateTime(2026, 9, 1),
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.isFamilyCodeConflict, 'conflict', isTrue)
+              .having((e) => e.suggestions, 'suggestions',
+                  contains('taken_home_26')),
+        ),
+      );
+
+      await store.registerFamily(
+        email: 'parent@example.com',
+        password: 'password123',
+        familyCode: 'taken_home_26',
+        familyName: '橙子之家',
+        adminUsername: '妈妈',
+        babyNickname: '小橙子',
+        babyBirthday: DateTime(2026, 9, 1),
+      );
+      expect(store.loggedIn, isTrue);
+      expect(store.family.id, 'taken_home_26');
+      expect(store.activeGrowthMeasurements.length, 1);
+
+      // Offline growth measurement queuing & flush on reconnect
+      offline = true;
+      await store.addGrowthMeasurement(
+        GrowthMeasurement(
+          id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          babyId: 'b-reg',
+          recorder: '妈妈',
+          measuredAt: DateTime.now(),
+          weightKg: 6.05,
+          heightCm: 61.2,
+        ),
+      );
+      expect(store.pendingOfflineCount, 1);
+      expect(store.activeGrowthMeasurements.length, 2);
+
+      offline = false;
+      await store.syncNow();
+      expect(store.pendingOfflineCount, 0);
+      expect(store.activeGrowthMeasurements.length, 2);
 
       store.dispose();
     });

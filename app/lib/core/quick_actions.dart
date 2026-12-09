@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/theme/app_theme.dart';
 
-/// The nine action ids available to the home quick area.
+/// The ten action ids available to the home quick area.
 class QuickAction {
   const QuickAction(this.id, this.label, this.icon, this.tone);
 
@@ -18,6 +18,7 @@ const List<QuickAction> quickActionPool = [
   QuickAction('diaper', '尿布', Icons.baby_changing_station_rounded, 'blue'),
   QuickAction('feed', '喂奶', Icons.local_drink_rounded, 'coral'),
   QuickAction('sleep', '睡眠', Icons.bedtime_rounded, 'sage'),
+  QuickAction('growth', '成长', Icons.straighten_rounded, 'sage'),
   QuickAction('temp', '体温', Icons.thermostat_rounded, 'coral'),
   QuickAction('medicine', '吃药', Icons.medication_rounded, 'amber'),
   QuickAction('vaccine', '疫苗', Icons.vaccines_rounded, 'sage'),
