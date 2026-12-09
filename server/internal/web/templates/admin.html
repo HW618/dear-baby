@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="theme-color" content="#E9895B" />
+<meta name="admin-base" content="{{.AdminBasePath}}" />
 <title>亲亲宝贝 · 管理后台</title>
 <link rel="stylesheet" href="/static/admin.css" />
 </head>
@@ -1075,6 +1076,58 @@
               </select>
             </div>
             <div class="retention-note" id="retentionNote"></div>
+          </article>
+
+          <article class="card settings-card" style="grid-column:1 / -1">
+            <h2>产品官网与管理端入口设置</h2>
+            <p class="settings-desc">配置公网首页（<code>/</code>）的品牌文案、App 下载链接及自定义管理后台路径。</p>
+            <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:14px">
+              <div class="field">
+                <label class="field-label" for="siteAdminPath">管理端访问路径（默认 /admin）</label>
+                <input class="input mono" id="siteAdminPath" type="text" placeholder="/admin 或 /ops-portal" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="siteBrandTitle">官网品牌标题</label>
+                <input class="input" id="siteBrandTitle" type="text" maxlength="40" placeholder="亲亲宝贝" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="siteAppVersion">客户端当前版本号</label>
+                <input class="input mono" id="siteAppVersion" type="text" maxlength="40" placeholder="v1.0.0" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="siteContactEmail">官网联系邮箱（选填）</label>
+                <input class="input" id="siteContactEmail" type="email" maxlength="120" placeholder="support@example.com" />
+              </div>
+              <div class="field" style="grid-column:1 / -1">
+                <label class="field-label" for="siteHeroSubtitle">官网主视觉副标题</label>
+                <input class="input" id="siteHeroSubtitle" type="text" maxlength="200" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="siteIOSUrl">iOS 下载链接（App Store / TestFlight）</label>
+                <input class="input" id="siteIOSUrl" type="text" maxlength="500" placeholder="https://apps.apple.com/..." />
+              </div>
+              <div class="field">
+                <label class="field-label" for="siteAndroidUrl">Android 下载链接（APK 或商店地址）</label>
+                <input class="input" id="siteAndroidUrl" type="text" maxlength="500" placeholder="https://..." />
+              </div>
+              <div class="field" style="grid-column:1 / -1">
+                <label class="field-label" for="siteReleaseNotes">客户端版本更新说明</label>
+                <input class="input" id="siteReleaseNotes" type="text" maxlength="500" />
+              </div>
+              <div class="field" style="grid-column:1 / -1">
+                <label class="field-label" for="siteWeChatTip">微信小程序提示文案</label>
+                <input class="input" id="siteWeChatTip" type="text" maxlength="200" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="siteICPRecord">ICP 备案号（留空不展示）</label>
+                <input class="input" id="siteICPRecord" type="text" maxlength="80" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="sitePoliceRecord">公安网备号（留空不展示）</label>
+                <input class="input" id="sitePoliceRecord" type="text" maxlength="80" />
+              </div>
+            </div>
+            <div class="retention-note" style="margin-top:12px">修改管理端访问路径并保存后，旧路径将立即失效（返回 404），浏览器将自动跳转到新路径。</div>
           </article>
         </div>
 

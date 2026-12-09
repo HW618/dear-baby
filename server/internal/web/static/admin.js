@@ -1722,6 +1722,19 @@
       $('#notifyFamily').checked = settings.notify_family;
       $('#retentionSelect').value = String(settings.disabled_family_retention_days || 180);
       $('#retentionNote').textContent = `当前策略：停用家庭的数据保留 ${settings.disabled_family_retention_days || 180} 天。`;
+      if ($('#siteAdminPath')) {
+        $('#siteAdminPath').value = settings.admin_path || '/admin';
+        $('#siteBrandTitle').value = settings.site_brand_title || '';
+        $('#siteAppVersion').value = settings.site_app_version || '';
+        $('#siteContactEmail').value = settings.site_contact_email || '';
+        $('#siteHeroSubtitle').value = settings.site_hero_subtitle || '';
+        $('#siteIOSUrl').value = settings.site_ios_download_url || '';
+        $('#siteAndroidUrl').value = settings.site_android_download_url || '';
+        $('#siteReleaseNotes').value = settings.site_release_notes || '';
+        $('#siteWeChatTip').value = settings.site_wechat_miniapp_tip || '';
+        $('#siteICPRecord').value = settings.site_icp_record || '';
+        $('#sitePoliceRecord').value = settings.site_police_record || '';
+      }
 
       $('#settingsLogTotal').textContent = logs.total || 0;
       $('#settingsHighRiskTotal').textContent = (logs.items || []).filter((x) => x.risk_level === 'high').length;
@@ -2390,20 +2403,39 @@
     // Settings
     $('#saveSettings').addEventListener('click', async () => {
       try {
-        await apiFetch('/api/v1/admin/settings', {
+        const curAdminBase = (document.querySelector('meta[name="admin-base"]')?.content || '/admin').trim();
+        const body = {
+          notify_feedback: $('#notifyFeedback').checked,
+          notify_invite: $('#notifyInvite').checked,
+          notify_family: $('#notifyFamily').checked,
+          disabled_family_retention_days: Number($('#retentionSelect').value),
+        };
+        if ($('#siteAdminPath')) {
+          body.admin_path = $('#siteAdminPath').value.trim();
+          body.site_brand_title = $('#siteBrandTitle').value.trim();
+          body.site_app_version = $('#siteAppVersion').value.trim();
+          body.site_contact_email = $('#siteContactEmail').value.trim();
+          body.site_hero_subtitle = $('#siteHeroSubtitle').value.trim();
+          body.site_ios_download_url = $('#siteIOSUrl').value.trim();
+          body.site_android_download_url = $('#siteAndroidUrl').value.trim();
+          body.site_release_notes = $('#siteReleaseNotes').value.trim();
+          body.site_wechat_miniapp_tip = $('#siteWeChatTip').value.trim();
+          body.site_icp_record = $('#siteICPRecord').value.trim();
+          body.site_police_record = $('#sitePoliceRecord').value.trim();
+        }
+        const saved = await apiFetch('/api/v1/admin/settings', {
           method: 'PATCH',
-          body: {
-            notify_feedback: $('#notifyFeedback').checked,
-            notify_invite: $('#notifyInvite').checked,
-            notify_family: $('#notifyFamily').checked,
-            disabled_family_retention_days: Number($('#retentionSelect').value),
-          },
+          body,
         });
+        if (saved && saved.admin_path && saved.admin_path !== curAdminBase) {
+          showToast('管理端路径已更新，正在前往新入口…');
+          setTimeout(() => { window.location.href = saved.admin_path + '/'; }, 600);
+          return;
+        }
         showToast('系统设置已保存');
         loadSettings();
       } catch (err) {
-        $('#modalErr').textContent = err.message;
-        $('#modalErr').hidden = false;
+        showToast(err.message || '保存设置失败', 'warn');
       }
     });
 

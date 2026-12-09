@@ -30,6 +30,7 @@ type MemberAuthRecord struct {
 type RegisterFamilyParams struct {
 	Email                  string
 	PasswordHash           string
+	FamilyCode             string
 	FamilyName             string
 	AdminUsername          string
 	RegistrationInviteCode *string
@@ -39,7 +40,6 @@ type RegisterFamilyParams struct {
 	BabyBirthday           time.Time
 	BabyExpectedBirthday   *time.Time
 	BabyAllergies          *string
-	FeistelSecret          string
 	RefreshTokenHash       string
 	RefreshExpiresAt       time.Time
 	DeviceName             string
@@ -256,6 +256,43 @@ func (r *AuthRepo) ConfirmPasswordReset(ctx context.Context, tokenHash, newPassw
 	return memberID, newVer, nil
 }
 
+// IsFamilyCodeTaken reports whether a normalized family_code already exists (case-insensitive).
+func (r *AuthRepo) IsFamilyCodeTaken(ctx context.Context, normalizedCode string) (bool, error) {
+	var exists bool
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM families WHERE LOWER(family_code) = LOWER($1))
+	`, normalizedCode).Scan(&exists)
+	return exists, err
+}
+
+// FilterTakenFamilyCodes returns a lowercase set of candidate codes that already exist in DB.
+func (r *AuthRepo) FilterTakenFamilyCodes(ctx context.Context, candidates []string) (map[string]struct{}, error) {
+	taken := make(map[string]struct{})
+	if len(candidates) == 0 {
+		return taken, nil
+	}
+	lowered := make([]string, len(candidates))
+	for i, c := range candidates {
+		lowered[i] = strings.ToLower(strings.TrimSpace(c))
+	}
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT LOWER(family_code)
+		FROM families
+		WHERE LOWER(family_code) = ANY($1)
+	`, lowered)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err == nil {
+			taken[code] = struct{}{}
+		}
+	}
+	return taken, rows.Err()
+}
+
 // RegisterFamily creates family, super_admin member, initial baby, initial 0~6y vaccine plan, and initial session atomically.
 func (r *AuthRepo) RegisterFamily(ctx context.Context, p RegisterFamilyParams) (RegisterFamilyResult, error) {
 	var out RegisterFamilyResult
@@ -287,14 +324,7 @@ func (r *AuthRepo) RegisterFamily(ctx context.Context, p RegisterFamilyParams) (
 		regInviteID = &invID
 	}
 
-	var seq int64
-	if err := tx.QueryRow(ctx, `SELECT nextval('family_code_seq')`).Scan(&seq); err != nil {
-		return out, err
-	}
-	familyCode, err := domain.GenerateFamilyCode(seq, p.FeistelSecret)
-	if err != nil {
-		return out, err
-	}
+	familyCode := domain.NormalizeFamilyCode(p.FamilyCode)
 
 	err = tx.QueryRow(ctx, `
 		INSERT INTO families (family_code, name, super_admin_email, registered_via_invite_id)
@@ -305,8 +335,13 @@ func (r *AuthRepo) RegisterFamily(ctx context.Context, p RegisterFamilyParams) (
 		&out.Family.Status, &out.Family.AllowMutualEdit, &out.Family.CreatedAt,
 	)
 	if err != nil {
-		if constraint, ok := domainOrPgUnique(err); ok && strings.Contains(constraint, "email") {
-			return out, domain.ErrConflict(domain.ErrCodeEmailAlreadyExists, "该邮箱已注册家庭")
+		if constraint, ok := domainOrPgUnique(err); ok {
+			if strings.Contains(constraint, "email") {
+				return out, domain.ErrConflict(domain.ErrCodeEmailAlreadyExists, "该邮箱已注册家庭")
+			}
+			if strings.Contains(constraint, "family_code") {
+				return out, domain.ErrConflict(domain.ErrCodeFamilyCodeConflict, "该家庭 ID 已被使用")
+			}
 		}
 		return out, err
 	}
@@ -483,7 +518,7 @@ func (r *AuthRepo) FindMemberForLogin(ctx context.Context, familyCode, username 
 			f.id, f.family_code, f.name, f.status, f.allow_mutual_edit, f.created_at
 		FROM members m
 		JOIN families f ON f.id = m.family_id
-		WHERE f.family_code = $1 AND m.username = $2
+		WHERE LOWER(f.family_code) = LOWER($1) AND m.username = $2
 	`, familyCode, username).Scan(
 		&rec.Member.ID, &rec.Member.Username, &rec.Member.Role, &rec.Member.IsActive,
 		&rec.Member.Tone, &rec.Member.LastActiveAt, &rec.Member.Version, &rec.Member.UpdatedAt,

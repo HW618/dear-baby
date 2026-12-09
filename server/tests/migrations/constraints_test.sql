@@ -584,3 +584,54 @@ BEGIN
   EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected invalid db ssl_mode';
   END;
 END $$;
+
+\echo 'T41 custom family_code (000008): 6~20 alphanumeric/underscore, case-insensitive uniqueness, site settings'
+DO $$
+DECLARE site_cnt INT;
+BEGIN
+  SELECT count(*) INTO site_cnt FROM platform_settings WHERE key LIKE 'site.%';
+  IF site_cnt < 11 THEN
+    RAISE EXCEPTION 'FAILED: site.* platform_settings seeds missing (%)', site_cnt;
+  END IF;
+
+  INSERT INTO families (family_code, name, super_admin_email)
+  VALUES ('lin_family_2026', '林家小屋', 'lin_t41@example.com');
+  RAISE NOTICE 'PASS accepted custom alphanumeric_underscore family_code';
+
+  BEGIN
+    INSERT INTO families (family_code, name, super_admin_email)
+    VALUES ('LIN_FAMILY_2026', '林家分号', 'lin2_t41@example.com');
+    RAISE EXCEPTION 'FAILED: case-variant family_code accepted';
+  EXCEPTION WHEN check_violation OR unique_violation THEN
+    RAISE NOTICE 'PASS rejected case-variant/uppercase family_code';
+  END;
+
+  BEGIN
+    INSERT INTO families (family_code, name, super_admin_email)
+    VALUES ('______', '全下划线', 'under_t41@example.com');
+    RAISE EXCEPTION 'FAILED: all-underscore family_code accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected all-underscore family_code';
+  END;
+
+  BEGIN
+    INSERT INTO families (family_code, name, super_admin_email)
+    VALUES ('abc12', '太短', 'short_t41@example.com');
+    RAISE EXCEPTION 'FAILED: <6 char family_code accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected <6 char family_code';
+  END;
+
+  BEGIN
+    INSERT INTO families (family_code, name, super_admin_email)
+    VALUES ('a12345678901234567890', '太长', 'long_t41@example.com');
+    RAISE EXCEPTION 'FAILED: >20 char family_code accepted';
+  EXCEPTION WHEN string_data_right_truncation OR check_violation THEN
+    RAISE NOTICE 'PASS rejected >20 char family_code';
+  END;
+
+  BEGIN
+    INSERT INTO families (family_code, name, super_admin_email)
+    VALUES ('lin-home!', '非法字符', 'bad_t41@example.com');
+    RAISE EXCEPTION 'FAILED: invalid char family_code accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected invalid char family_code';
+  END;
+END $$;

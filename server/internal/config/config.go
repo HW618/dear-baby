@@ -15,6 +15,7 @@ type Config struct {
 	LogLevel               string
 	TimeZone               string
 	PublicBaseURL          string
+	AdminPath              string
 	CORSAllowedOrigins     []string
 	TrustedProxyCIDRs      []string
 	DatabaseURL            string
@@ -72,6 +73,7 @@ func LoadFromEnv() Config {
 		LogLevel:               getEnv("LOG_LEVEL", "debug"),
 		TimeZone:               getEnv("TZ", "Asia/Shanghai"),
 		PublicBaseURL:          strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
+		AdminPath:              normalizeConfigAdminPath(getEnv("ADMIN_PATH", "/admin")),
 		CORSAllowedOrigins:     splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "*")),
 		TrustedProxyCIDRs:      splitCSV(os.Getenv("TRUSTED_PROXY_CIDRS")),
 		DatabaseURL:            dbURL,
@@ -184,4 +186,24 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+func normalizeConfigAdminPath(raw string) string {
+	p := strings.ToLower(strings.TrimSpace(raw))
+	if p == "" {
+		return "/admin"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = strings.TrimRight(p, "/")
+	if len(p) < 2 || len(p) > 32 {
+		return "/admin"
+	}
+	first := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 2)[0]
+	switch first {
+	case "api", "invite", "join", "reset", "static", ".well-known", "healthz", "readyz":
+		return "/admin"
+	}
+	return p
 }

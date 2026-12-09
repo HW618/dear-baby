@@ -79,6 +79,24 @@ func decodeJSON(r *http.Request, dst any) error {
 	return nil
 }
 
+func decodeJSONWithRawFields(r *http.Request, dst any) (map[string]json.RawMessage, error) {
+	if r.Body == nil {
+		return nil, domain.ErrBadRequest("请求体不能为空")
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		return nil, domain.ErrBadRequest("读取请求体失败")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, domain.ErrBadRequest("JSON 请求体格式错误")
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return nil, domain.ErrBadRequest("JSON 请求体格式错误")
+	}
+	return fields, nil
+}
+
 func parseIfMatch(r *http.Request) (*int64, error) {
 	raw := strings.TrimSpace(r.Header.Get("If-Match"))
 	if raw == "" {

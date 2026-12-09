@@ -125,6 +125,11 @@ services:
           echo "Applying 000007_admin_console_enhancements.up.sql ..."
           psql -v ON_ERROR_STOP=1 -f "/migrations/000007_admin_console_enhancements.up.sql"
         fi
+        has_m8=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM platform_settings WHERE key = 'site.admin_path');")
+        if [ "$$has_m8" != "t" ]; then
+          echo "Applying 000008_custom_family_code_and_site_settings.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000008_custom_family_code_and_site_settings.up.sql"
+        fi
         echo "Migrations up to date."
     restart: "no"
 
@@ -151,6 +156,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       TZ: ${TZ:-Asia/Shanghai}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      ADMIN_PATH: ${ADMIN_PATH:-/admin}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-dearbaby}:${POSTGRES_PASSWORD:-dearbaby_dev_change_me}@postgres:5432/${POSTGRES_DB:-dear_baby}?sslmode=disable

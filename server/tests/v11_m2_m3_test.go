@@ -29,9 +29,17 @@ func (h *testHarness) loginBootstrapSuperAdmin() string {
 func (h *testHarness) registerTestFamily(suffix string) (token, famID, famCode, babyID string) {
 	h.t.Helper()
 	email := fmt.Sprintf("fam-%s@it-test.local", suffix)
+	fc := "fc_" + strings.ReplaceAll(strings.ToLower(suffix), "-", "_")
+	if len(fc) < 6 {
+		fc += "_001"
+	}
+	if len(fc) > 20 {
+		fc = fc[:20]
+	}
 	rec := h.doReq("POST", "/api/v1/auth/register-family", map[string]any{
 		"email":           email,
 		"password":        "Pass123456!",
+		"family_code":     fc,
 		"family_name":     "测试之家-" + suffix,
 		"admin_username":  "妈妈",
 		"privacy_consent": true,
@@ -1061,8 +1069,8 @@ func TestOpenAPI_All138OperationsRouted(t *testing.T) {
 			}
 		}
 	}
-	if checked != 143 {
-		t.Fatalf("expected 143 OpenAPI operations checked, got %d", checked)
+	if checked != 145 {
+		t.Fatalf("expected 145 OpenAPI operations checked, got %d", checked)
 	}
 }
 

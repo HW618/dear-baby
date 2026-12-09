@@ -2,11 +2,14 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/HW618/dear-baby/server/internal/config"
@@ -14,11 +17,27 @@ import (
 	"github.com/HW618/dear-baby/server/internal/service"
 )
 
-// Handler serves SSR H5 landing pages (/invite/*, /join/*, /reset/*) and the Web Admin Console (/admin/*).
+// Handler serves SSR H5 landing pages (/invite/*, /join/*, /reset/*), the public product homepage (/),
+// and the dynamic Web Admin Console (default /admin/*).
 type Handler struct {
-	cfg     config.Config
-	authSvc *service.AuthService
-	tmpl    *template.Template
+	cfg      config.Config
+	authSvc  *service.AuthService
+	adminSvc *service.AdminService
+	tmpl     *template.Template
+
+	siteMu       sync.RWMutex
+	siteCache    domain.SitePublicSettings
+	siteCachedAt time.Time
+}
+
+type homePageData struct {
+	Site             domain.SitePublicSettings
+	OpenRegistration bool
+	ClosedTip        string
+}
+
+type adminPageData struct {
+	AdminBasePath string
 }
 
 type invitePageData struct {
@@ -69,30 +88,122 @@ func NewHandler(cfg config.Config, authSvc *service.AuthService) (*Handler, erro
 	}, nil
 }
 
+// SetAdminService attaches AdminService for reading dynamic site and admin_path configuration.
+func (h *Handler) SetAdminService(adminSvc *service.AdminService) {
+	h.adminSvc = adminSvc
+	h.InvalidateSiteCache()
+}
+
+// InvalidateSiteCache clears the cached site settings so changes take effect immediately.
+func (h *Handler) InvalidateSiteCache() {
+	h.siteMu.Lock()
+	h.siteCachedAt = time.Time{}
+	h.siteMu.Unlock()
+}
+
+func (h *Handler) defaultSiteSettings() domain.SitePublicSettings {
+	adminPath := h.cfg.AdminPath
+	if norm, err := domain.NormalizeAdminPath(adminPath); err == nil {
+		adminPath = norm
+	} else {
+		adminPath = "/admin"
+	}
+	return domain.SitePublicSettings{
+		AdminPath:        adminPath,
+		BrandTitle:       "亲亲宝贝",
+		HeroSubtitle:     "为家人设计的极简私密育儿记录：喂奶、尿布、睡眠、生长曲线与就医一页纸，全家实时同步。",
+		AppVersion:       "v1.0.0",
+		ReleaseNotes:     "支持单手速记、跨夜睡眠计时、身高体重趋势与一键生成就医报告。",
+		WeChatMiniappTip: "微信小程序端同步开发中，现可直接使用 iOS / Android 客户端。",
+	}
+}
+
+func (h *Handler) loadSiteSettings(ctx context.Context) domain.SitePublicSettings {
+	h.siteMu.RLock()
+	if !h.siteCachedAt.IsZero() && time.Since(h.siteCachedAt) < 5*time.Second {
+		cached := h.siteCache
+		h.siteMu.RUnlock()
+		return cached
+	}
+	h.siteMu.RUnlock()
+
+	site := h.defaultSiteSettings()
+	if h.adminSvc != nil {
+		if loaded, err := h.adminSvc.GetSitePublicSettings(ctx); err == nil {
+			site = loaded
+		}
+	}
+
+	h.siteMu.Lock()
+	h.siteCache = site
+	h.siteCachedAt = time.Now()
+	h.siteMu.Unlock()
+	return site
+}
+
+// EffectiveAdminPath returns the currently active admin console base path (e.g. "/admin").
+func (h *Handler) EffectiveAdminPath(ctx context.Context) string {
+	site := h.loadSiteSettings(ctx)
+	if norm, err := domain.NormalizeAdminPath(site.AdminPath); err == nil {
+		return norm
+	}
+	return "/admin"
+}
+
 // RegisterRoutes mounts SSR web pages onto the shared ServeMux.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/", http.StatusFound)
-	})
-	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/", http.StatusFound)
-	})
-	mux.HandleFunc("GET /admin/setup", h.handleAdminSetup)
-	mux.HandleFunc("GET /admin/", h.handleAdminApp)
-
+	mux.HandleFunc("GET /{$}", h.handleHomePage)
 	mux.HandleFunc("GET /invite/{token}", h.handleInvitePage)
 	mux.HandleFunc("GET /join/{code}", h.handleJoinPage)
 	mux.HandleFunc("GET /reset/{token}", h.handleResetPage)
+	mux.HandleFunc("/", h.handleDynamicAdminOrNotFound)
 }
 
-func (h *Handler) handleAdminApp(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) handleHomePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
-	h.renderTemplate(w, http.StatusOK, "admin.html", nil)
+	data := homePageData{
+		Site:             h.loadSiteSettings(r.Context()),
+		OpenRegistration: true,
+		ClosedTip:        "当前仅限邀请注册，请联系客服获取邀请链接",
+	}
+	if h.authSvc != nil {
+		if pol, err := h.authSvc.GetRegistrationPolicy(r.Context()); err == nil {
+			data.OpenRegistration = pol.OpenRegistration
+			if strings.TrimSpace(pol.ClosedTip) != "" {
+				data.ClosedTip = pol.ClosedTip
+			}
+		}
+	}
+	h.renderTemplate(w, http.StatusOK, "home.html", data)
 }
 
-func (h *Handler) handleAdminSetup(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) handleDynamicAdminOrNotFound(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.NotFound(w, r)
+		return
+	}
+	adminBase := h.EffectiveAdminPath(r.Context())
+	p := r.URL.Path
+	switch {
+	case p == adminBase:
+		http.Redirect(w, r, adminBase+"/", http.StatusFound)
+	case p == adminBase+"/setup":
+		h.handleAdminSetup(w, r, adminBase)
+	case p == adminBase+"/" || strings.HasPrefix(p, adminBase+"/"):
+		h.handleAdminApp(w, r, adminBase)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h *Handler) handleAdminApp(w http.ResponseWriter, _ *http.Request, adminBase string) {
 	w.Header().Set("Cache-Control", "no-cache")
-	h.renderTemplate(w, http.StatusOK, "admin_setup.html", nil)
+	h.renderTemplate(w, http.StatusOK, "admin.html", adminPageData{AdminBasePath: adminBase})
+}
+
+func (h *Handler) handleAdminSetup(w http.ResponseWriter, _ *http.Request, adminBase string) {
+	w.Header().Set("Cache-Control", "no-cache")
+	h.renderTemplate(w, http.StatusOK, "admin_setup.html", adminPageData{AdminBasePath: adminBase})
 }
 
 func (h *Handler) handleInvitePage(w http.ResponseWriter, r *http.Request) {

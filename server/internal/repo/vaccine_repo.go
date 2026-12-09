@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 type VaccineRepo struct {
 	pg *Postgres
 }
+
+const vaccineSpecialReminderExpr = `COALESCE(NULLIF(vr.detail_payload->>'special_reminder', ''), vc.special_reminder)`
 
 func NewVaccineRepo(pg *Postgres) *VaccineRepo {
 	return &VaccineRepo{pg: pg}
@@ -23,7 +26,7 @@ func (r *VaccineRepo) ListVaccines(ctx context.Context, familyID, babyID string,
 			vr.id, vr.baby_id, vr.catalog_id, vr.vaccine_name, vr.is_free,
 			vr.dose_number, vr.total_doses, vr.is_custom, vr.status,
 			vr.scheduled_date, vr.actual_date, vr.clinic_name, vr.batch_number,
-			vr.reaction_note, vc.special_reminder, vr.client_ref, vr.updated_at
+			vr.reaction_note, `+vaccineSpecialReminderExpr+`, vr.client_ref, vr.updated_at
 		FROM vaccine_records vr
 		LEFT JOIN vaccine_catalog vc ON vc.id = vr.catalog_id
 		WHERE vr.family_id = $1 AND vr.baby_id = $2 AND vr.is_deleted = FALSE
@@ -87,7 +90,7 @@ func (r *VaccineRepo) GetVaccineRecord(ctx context.Context, familyID, babyID, re
 			vr.id, vr.baby_id, vr.catalog_id, vr.vaccine_name, vr.is_free,
 			vr.dose_number, vr.total_doses, vr.is_custom, vr.status,
 			vr.scheduled_date, vr.actual_date, vr.clinic_name, vr.batch_number,
-			vr.reaction_note, vc.special_reminder, vr.client_ref, vr.updated_at
+			vr.reaction_note, `+vaccineSpecialReminderExpr+`, vr.client_ref, vr.updated_at
 		FROM vaccine_records vr
 		LEFT JOIN vaccine_catalog vc ON vc.id = vr.catalog_id
 		WHERE vr.id = $1 AND vr.family_id = $2 AND vr.baby_id = $3 AND vr.is_deleted = FALSE
@@ -106,6 +109,7 @@ func (r *VaccineRepo) CreateCustomVaccine(
 	isFree bool,
 	doseNumber, totalDoses int,
 	scheduledDate time.Time,
+	specialReminder *string,
 	now time.Time,
 ) (domain.VaccineRecord, error) {
 	if clientRef != nil && strings.TrimSpace(*clientRef) != "" {
@@ -115,7 +119,7 @@ func (r *VaccineRepo) CreateCustomVaccine(
 				vr.id, vr.baby_id, vr.catalog_id, vr.vaccine_name, vr.is_free,
 				vr.dose_number, vr.total_doses, vr.is_custom, vr.status,
 				vr.scheduled_date, vr.actual_date, vr.clinic_name, vr.batch_number,
-				vr.reaction_note, vc.special_reminder, vr.client_ref, vr.updated_at
+				vr.reaction_note, `+vaccineSpecialReminderExpr+`, vr.client_ref, vr.updated_at
 			FROM vaccine_records vr
 			LEFT JOIN vaccine_catalog vc ON vc.id = vr.catalog_id
 			WHERE vr.family_id = $1 AND vr.baby_id = $2 AND vr.client_ref = $3 AND vr.is_deleted = FALSE
@@ -126,14 +130,20 @@ func (r *VaccineRepo) CreateCustomVaccine(
 		clientRef = &ref
 	}
 
+	payload := "{}"
+	if specialReminder != nil && strings.TrimSpace(*specialReminder) != "" {
+		b, _ := json.Marshal(map[string]string{"special_reminder": strings.TrimSpace(*specialReminder)})
+		payload = string(b)
+	}
+
 	var id string
 	err := r.pg.Pool.QueryRow(ctx, `
 		INSERT INTO vaccine_records (
 			family_id, baby_id, vaccine_name, is_free, dose_number, total_doses,
-			is_custom, status, scheduled_date, updated_by_id, client_ref
-		) VALUES ($1, $2, $3, $4, $5, $6, TRUE, 'pending', $7, $8, $9)
+			is_custom, status, scheduled_date, detail_payload, updated_by_id, client_ref
+		) VALUES ($1, $2, $3, $4, $5, $6, TRUE, 'pending', $7, $8::jsonb, $9, $10)
 		RETURNING id
-	`, familyID, babyID, name, isFree, doseNumber, totalDoses, scheduledDate, memberID, clientRef).Scan(&id)
+	`, familyID, babyID, name, isFree, doseNumber, totalDoses, scheduledDate, payload, memberID, clientRef).Scan(&id)
 	if err != nil {
 		if IsCheckViolation(err) {
 			return domain.VaccineRecord{}, domain.ErrValidation("剂次或总针数超出允许范围")

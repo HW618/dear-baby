@@ -336,8 +336,9 @@ func (s *AuthService) WeChatMiniappLogin(ctx context.Context, code, familyCode, 
 	if len(matches) == 1 && strings.TrimSpace(familyCode) == "" && strings.TrimSpace(memberID) == "" {
 		chosen = &matches[0]
 	} else if strings.TrimSpace(familyCode) != "" || strings.TrimSpace(memberID) != "" {
+		normFC := domain.NormalizeFamilyCode(familyCode)
 		for i := range matches {
-			if (familyCode == "" || matches[i].FamilyCode == familyCode) && (memberID == "" || matches[i].MemberID == memberID) {
+			if (normFC == "" || strings.EqualFold(matches[i].FamilyCode, normFC)) && (memberID == "" || matches[i].MemberID == memberID) {
 				chosen = &matches[i]
 				break
 			}

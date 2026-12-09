@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"net/http"
 
 	"github.com/HW618/dear-baby/server/internal/domain"
@@ -222,9 +223,16 @@ func (h *familyBabyHandler) patchBaby(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req domain.UpdateBabyRequest
-	if err := decodeJSON(r, &req); err != nil {
+	rawFields, err := decodeJSONWithRawFields(r, &req)
+	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if rawVal, ok := rawFields["birth_weight_kg"]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+		req.ClearBirthWeight = true
+	}
+	if rawVal, ok := rawFields["birth_length_cm"]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+		req.ClearBirthLength = true
 	}
 	res, err := h.babySvc.UpdateBaby(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req, ver)
 	if err != nil {

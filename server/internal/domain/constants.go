@@ -138,6 +138,17 @@ const (
 	SettingAdminNotificationPrefs    = "admin.notification_prefs"
 	SettingVoiceEnabled              = "voice.enabled"
 	SettingVoiceDailyQuota           = "voice.daily_quota_per_family"
+	SettingSiteAdminPath             = "site.admin_path"
+	SettingSiteBrandTitle            = "site.brand_title"
+	SettingSiteHeroSubtitle          = "site.hero_subtitle"
+	SettingSiteIOSDownloadURL        = "site.ios_download_url"
+	SettingSiteAndroidDownloadURL    = "site.android_download_url"
+	SettingSiteAppVersion            = "site.app_version"
+	SettingSiteReleaseNotes          = "site.release_notes"
+	SettingSiteWeChatMiniappTip      = "site.wechat_miniapp_tip"
+	SettingSiteICPRecord             = "site.icp_record"
+	SettingSitePoliceRecord          = "site.police_record"
+	SettingSiteContactEmail          = "site.contact_email"
 )
 
 // Canonical OpenAPI ErrorResponse codes.
@@ -154,6 +165,7 @@ const (
 	ErrCodeRecordIDConflict    = "RECORD_ID_CONFLICT"
 	ErrCodeActiveSleepExists   = "ACTIVE_SLEEP_EXISTS"
 	ErrCodeEmailAlreadyExists  = "EMAIL_ALREADY_EXISTS"
+	ErrCodeFamilyCodeConflict  = "FAMILY_CODE_CONFLICT"
 	ErrCodeRegistrationClosed  = "REGISTRATION_CLOSED"
 	ErrCodeCaptchaRequired     = "CAPTCHA_REQUIRED"
 	ErrCodeTwoFARequired       = "TWOFA_REQUIRED"

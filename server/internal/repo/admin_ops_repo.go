@@ -12,11 +12,25 @@ import (
 )
 
 type AdminOpsRepo struct {
-	pg *Postgres
+	pg               *Postgres
+	defaultAdminPath string
 }
 
 func NewAdminOpsRepo(pg *Postgres) *AdminOpsRepo {
-	return &AdminOpsRepo{pg: pg}
+	return &AdminOpsRepo{pg: pg, defaultAdminPath: "/admin"}
+}
+
+func (r *AdminOpsRepo) SetDefaultAdminPath(p string) {
+	if norm, err := domain.NormalizeAdminPath(p); err == nil {
+		r.defaultAdminPath = norm
+	}
+}
+
+func (r *AdminOpsRepo) fallbackAdminPath() string {
+	if r.defaultAdminPath != "" {
+		return r.defaultAdminPath
+	}
+	return "/admin"
 }
 
 func (r *AdminOpsRepo) ListFamilies(ctx context.Context, q, status string, page, pageSize int, now time.Time) (int, []domain.AdminFamilyListItem, error) {
@@ -104,7 +118,7 @@ func (r *AdminOpsRepo) GetFamilyDetail(ctx context.Context, familyCode string, n
 			f.status, f.created_at, f.last_active_at
 		FROM families f
 		LEFT JOIN LATERAL (SELECT nickname, birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1) b ON TRUE
-		WHERE f.family_code = $1
+		WHERE LOWER(f.family_code) = LOWER($1)
 	`, familyCode).Scan(
 		&familyID, &superAdminEmail,
 		&out.Summary.FamilyCode, &out.Summary.Name, &out.Summary.BabyNickname, &bday,
@@ -225,7 +239,7 @@ func (r *AdminOpsRepo) UpdateFamilyStatus(ctx context.Context, familyCode, statu
 		UPDATE families
 		SET status = $2,
 		    disabled_at = CASE WHEN $3 THEN COALESCE(disabled_at, clock_timestamp()) ELSE NULL END
-		WHERE family_code = $1
+		WHERE LOWER(family_code) = LOWER($1)
 		RETURNING id, name
 	`, familyCode, status, isDisabled).Scan(&familyID, &familyName)
 	if IsNoRows(err) {
@@ -267,7 +281,7 @@ func (r *AdminOpsRepo) CreateSuperAdminPasswordReset(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var famName string
-	err = tx.QueryRow(ctx, `SELECT id, name FROM families WHERE family_code = $1`, familyCode).Scan(&familyID, &famName)
+	err = tx.QueryRow(ctx, `SELECT id, name FROM families WHERE LOWER(family_code) = LOWER($1)`, familyCode).Scan(&familyID, &famName)
 	if IsNoRows(err) {
 		return summary, "", "", 0, domain.ErrNotFound("家庭不存在")
 	}
@@ -1146,12 +1160,93 @@ func (r *AdminOpsRepo) ExportAuditLogs(ctx context.Context, q, module, riskLevel
 	return items, rows.Err()
 }
 
+func (r *AdminOpsRepo) GetSitePublicSettings(ctx context.Context) (domain.SitePublicSettings, error) {
+	res := domain.SitePublicSettings{
+		AdminPath:        r.fallbackAdminPath(),
+		BrandTitle:       "亲亲宝贝",
+		HeroSubtitle:     "为家人设计的极简私密育儿记录：喂奶、尿布、睡眠、生长曲线与就医一页纸，全家实时同步。",
+		AppVersion:       "v1.0.0",
+		ReleaseNotes:     "支持单手速记、跨夜睡眠计时、身高体重趋势与一键生成就医报告。",
+		WeChatMiniappTip: "微信小程序端同步开发中，现可直接使用 iOS / Android 客户端。",
+	}
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT key, value, (updated_by IS NOT NULL) AS has_updater
+		FROM platform_settings
+		WHERE key LIKE 'site.%'
+	`)
+	if err != nil {
+		return res, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var raw []byte
+		var hasUpdater bool
+		if err := rows.Scan(&k, &raw, &hasUpdater); err == nil {
+			var v string
+			if err := json.Unmarshal(raw, &v); err != nil {
+				continue
+			}
+			switch k {
+			case domain.SettingSiteAdminPath:
+				if norm, err := domain.NormalizeAdminPath(v); err == nil {
+					if hasUpdater || res.AdminPath == "/admin" {
+						res.AdminPath = norm
+					}
+				}
+			case domain.SettingSiteBrandTitle:
+				if strings.TrimSpace(v) != "" {
+					res.BrandTitle = v
+				}
+			case domain.SettingSiteHeroSubtitle:
+				if strings.TrimSpace(v) != "" {
+					res.HeroSubtitle = v
+				}
+			case domain.SettingSiteIOSDownloadURL:
+				res.IOSDownloadURL = v
+			case domain.SettingSiteAndroidDownloadURL:
+				res.AndroidDownloadURL = v
+			case domain.SettingSiteAppVersion:
+				if strings.TrimSpace(v) != "" {
+					res.AppVersion = v
+				}
+			case domain.SettingSiteReleaseNotes:
+				res.ReleaseNotes = v
+			case domain.SettingSiteWeChatMiniappTip:
+				res.WeChatMiniappTip = v
+			case domain.SettingSiteICPRecord:
+				res.ICPRecord = v
+			case domain.SettingSitePoliceRecord:
+				res.PoliceRecord = v
+			case domain.SettingSiteContactEmail:
+				res.ContactEmail = v
+			}
+		}
+	}
+	return res, rows.Err()
+}
+
 func (r *AdminOpsRepo) GetSystemSettings(ctx context.Context) (domain.AdminSystemSettings, error) {
+	site, err := r.GetSitePublicSettings(ctx)
+	if err != nil {
+		return domain.AdminSystemSettings{}, err
+	}
 	res := domain.AdminSystemSettings{
 		NotifyFeedback:              true,
 		NotifyInvite:                true,
 		NotifyFamily:                false,
 		DisabledFamilyRetentionDays: 180,
+		AdminPath:                   site.AdminPath,
+		SiteBrandTitle:              site.BrandTitle,
+		SiteHeroSubtitle:            site.HeroSubtitle,
+		SiteIOSDownloadURL:          site.IOSDownloadURL,
+		SiteAndroidDownloadURL:      site.AndroidDownloadURL,
+		SiteAppVersion:              site.AppVersion,
+		SiteReleaseNotes:            site.ReleaseNotes,
+		SiteWeChatMiniappTip:        site.WeChatMiniappTip,
+		SiteICPRecord:               site.ICPRecord,
+		SitePoliceRecord:            site.PoliceRecord,
+		SiteContactEmail:            site.ContactEmail,
 	}
 	rows, err := r.pg.Pool.Query(ctx, `
 		SELECT key, value FROM platform_settings
@@ -1210,6 +1305,32 @@ func (r *AdminOpsRepo) UpdateSystemSettings(ctx context.Context, req domain.Upda
 	}
 	if err := upsertPlatformSetting(ctx, tx, domain.SettingDisabledFamilyRetention, cur.DisabledFamilyRetentionDays, &adminID); err != nil {
 		return cur, err
+	}
+
+	siteUpdates := []struct {
+		key string
+		val *string
+		dst *string
+	}{
+		{domain.SettingSiteAdminPath, req.AdminPath, &cur.AdminPath},
+		{domain.SettingSiteBrandTitle, req.SiteBrandTitle, &cur.SiteBrandTitle},
+		{domain.SettingSiteHeroSubtitle, req.SiteHeroSubtitle, &cur.SiteHeroSubtitle},
+		{domain.SettingSiteIOSDownloadURL, req.SiteIOSDownloadURL, &cur.SiteIOSDownloadURL},
+		{domain.SettingSiteAndroidDownloadURL, req.SiteAndroidDownloadURL, &cur.SiteAndroidDownloadURL},
+		{domain.SettingSiteAppVersion, req.SiteAppVersion, &cur.SiteAppVersion},
+		{domain.SettingSiteReleaseNotes, req.SiteReleaseNotes, &cur.SiteReleaseNotes},
+		{domain.SettingSiteWeChatMiniappTip, req.SiteWeChatMiniappTip, &cur.SiteWeChatMiniappTip},
+		{domain.SettingSiteICPRecord, req.SiteICPRecord, &cur.SiteICPRecord},
+		{domain.SettingSitePoliceRecord, req.SitePoliceRecord, &cur.SitePoliceRecord},
+		{domain.SettingSiteContactEmail, req.SiteContactEmail, &cur.SiteContactEmail},
+	}
+	for _, su := range siteUpdates {
+		if su.val != nil {
+			*su.dst = *su.val
+			if err := upsertPlatformSetting(ctx, tx, su.key, *su.val, &adminID); err != nil {
+				return cur, err
+			}
+		}
 	}
 	return cur, tx.Commit(ctx)
 }

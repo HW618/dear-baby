@@ -45,6 +45,15 @@ type RegisterBabyInput struct {
 	Allergies        *string `json:"allergies,omitempty"`
 }
 
+// FamilyCodeCheckResponse matches components.schemas.FamilyCodeCheckResponse.
+type FamilyCodeCheckResponse struct {
+	Available      bool     `json:"available"`
+	NormalizedCode string   `json:"normalized_code"`
+	Reason         *string  `json:"reason,omitempty"`
+	Message        string   `json:"message,omitempty"`
+	Suggestions    []string `json:"suggestions"`
+}
+
 // RegisterFamilyRequest matches components.schemas.RegisterFamilyRequest.
 type RegisterFamilyRequest struct {
 	Email                  string            `json:"email"`
@@ -53,6 +62,7 @@ type RegisterFamilyRequest struct {
 	Phone                  *string           `json:"phone,omitempty"`
 	SMSCode                *string           `json:"sms_code,omitempty"`
 	RegistrationInviteCode *string           `json:"registration_invite_code,omitempty"`
+	FamilyCode             string            `json:"family_code"`
 	FamilyName             string            `json:"family_name"`
 	AdminUsername          string            `json:"admin_username"`
 	PrivacyConsent         bool              `json:"privacy_consent"`
@@ -129,6 +139,8 @@ type UpdateBabyRequest struct {
 	BirthLengthCm    *float64 `json:"birth_length_cm"`
 	FeedingMode      *string  `json:"feeding_mode"`
 	Note             *string  `json:"note"`
+	ClearBirthWeight bool     `json:"-"`
+	ClearBirthLength bool     `json:"-"`
 }
 
 // AuthSessionResponse matches components.schemas.AuthSessionResponse.
@@ -855,20 +867,57 @@ type AuditLogItem struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+// SitePublicSettings holds public homepage and dynamic admin path configuration.
+type SitePublicSettings struct {
+	AdminPath          string `json:"admin_path"`
+	BrandTitle         string `json:"site_brand_title"`
+	HeroSubtitle       string `json:"site_hero_subtitle"`
+	IOSDownloadURL     string `json:"site_ios_download_url"`
+	AndroidDownloadURL string `json:"site_android_download_url"`
+	AppVersion         string `json:"site_app_version"`
+	ReleaseNotes       string `json:"site_release_notes"`
+	WeChatMiniappTip   string `json:"site_wechat_miniapp_tip"`
+	ICPRecord          string `json:"site_icp_record"`
+	PoliceRecord       string `json:"site_police_record"`
+	ContactEmail       string `json:"site_contact_email"`
+}
+
 // AdminSystemSettings matches components.schemas.AdminSystemSettings.
 type AdminSystemSettings struct {
-	NotifyFeedback              bool `json:"notify_feedback"`
-	NotifyInvite                bool `json:"notify_invite"`
-	NotifyFamily                bool `json:"notify_family"`
-	DisabledFamilyRetentionDays int  `json:"disabled_family_retention_days"`
+	NotifyFeedback              bool   `json:"notify_feedback"`
+	NotifyInvite                bool   `json:"notify_invite"`
+	NotifyFamily                bool   `json:"notify_family"`
+	DisabledFamilyRetentionDays int    `json:"disabled_family_retention_days"`
+	AdminPath                   string `json:"admin_path"`
+	SiteBrandTitle              string `json:"site_brand_title"`
+	SiteHeroSubtitle            string `json:"site_hero_subtitle"`
+	SiteIOSDownloadURL          string `json:"site_ios_download_url"`
+	SiteAndroidDownloadURL      string `json:"site_android_download_url"`
+	SiteAppVersion              string `json:"site_app_version"`
+	SiteReleaseNotes            string `json:"site_release_notes"`
+	SiteWeChatMiniappTip        string `json:"site_wechat_miniapp_tip"`
+	SiteICPRecord               string `json:"site_icp_record"`
+	SitePoliceRecord            string `json:"site_police_record"`
+	SiteContactEmail            string `json:"site_contact_email"`
 }
 
 // UpdateAdminSystemSettingsRequest matches components.schemas.UpdateAdminSystemSettingsRequest.
 type UpdateAdminSystemSettingsRequest struct {
-	NotifyFeedback              *bool `json:"notify_feedback"`
-	NotifyInvite                *bool `json:"notify_invite"`
-	NotifyFamily                *bool `json:"notify_family"`
-	DisabledFamilyRetentionDays *int  `json:"disabled_family_retention_days"`
+	NotifyFeedback              *bool   `json:"notify_feedback"`
+	NotifyInvite                *bool   `json:"notify_invite"`
+	NotifyFamily                *bool   `json:"notify_family"`
+	DisabledFamilyRetentionDays *int    `json:"disabled_family_retention_days"`
+	AdminPath                   *string `json:"admin_path"`
+	SiteBrandTitle              *string `json:"site_brand_title"`
+	SiteHeroSubtitle            *string `json:"site_hero_subtitle"`
+	SiteIOSDownloadURL          *string `json:"site_ios_download_url"`
+	SiteAndroidDownloadURL      *string `json:"site_android_download_url"`
+	SiteAppVersion              *string `json:"site_app_version"`
+	SiteReleaseNotes            *string `json:"site_release_notes"`
+	SiteWeChatMiniappTip        *string `json:"site_wechat_miniapp_tip"`
+	SiteICPRecord               *string `json:"site_icp_record"`
+	SitePoliceRecord            *string `json:"site_police_record"`
+	SiteContactEmail            *string `json:"site_contact_email"`
 }
 
 // JWT claims and context principals.

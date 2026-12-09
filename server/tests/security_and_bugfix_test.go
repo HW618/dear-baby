@@ -157,6 +157,7 @@ func TestFinding1_AdminCannotIssueSuperAdminInvite(t *testing.T) {
 	reg := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:          "f1@it-test.local",
 		Password:       "secret123",
+		FamilyCode:     "sec_fam_f1",
 		FamilyName:     "越权测试家",
 		AdminUsername:  "妈妈",
 		PrivacyConsent: true,
@@ -197,6 +198,7 @@ func TestFinding2_TrustedProxyClientIP(t *testing.T) {
 	reg := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:          "f2@it-test.local",
 		Password:       "secret123",
+		FamilyCode:     "sec_fam_f2",
 		FamilyName:     "代理测试家",
 		AdminUsername:  "妈妈",
 		PrivacyConsent: true,
@@ -269,6 +271,7 @@ func TestFinding3And6_AvatarDynamicSignAndStorageLimits(t *testing.T) {
 	reg := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:          "f3@it-test.local",
 		Password:       "secret123",
+		FamilyCode:     "sec_fam_f3",
 		FamilyName:     "头像测试家",
 		AdminUsername:  "妈妈",
 		PrivacyConsent: true,
@@ -533,6 +536,7 @@ func TestFinding5And8_SleepPatchValidation(t *testing.T) {
 	reg := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:          "f5@it-test.local",
 		Password:       "secret123",
+		FamilyCode:     "sec_fam_f5",
 		FamilyName:     "睡眠校验家",
 		AdminUsername:  "妈妈",
 		PrivacyConsent: true,
@@ -883,11 +887,11 @@ func TestAdminConsoleEnhancements_All6Requirements(t *testing.T) {
 	}
 	regIP := map[string]string{"X-Forwarded-For": "10.99.1.1"}
 	h.mustJSON(h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
-		Email: "rl1@it-test.local", Password: "secret123", FamilyName: "限流家1", AdminUsername: "妈妈",
+		Email: "rl1@it-test.local", Password: "secret123", FamilyCode: "sec_rl_fam1", FamilyName: "限流家1", AdminUsername: "妈妈",
 		PrivacyConsent: true, Baby: domain.RegisterBabyInput{Nickname: "宝宝1", Birthday: "2026-06-01"},
 	}, regIP), 201, nil)
 	rlBlocked := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
-		Email: "rl2@it-test.local", Password: "secret123", FamilyName: "限流家2", AdminUsername: "妈妈",
+		Email: "rl2@it-test.local", Password: "secret123", FamilyCode: "sec_rl_fam2", FamilyName: "限流家2", AdminUsername: "妈妈",
 		PrivacyConsent: true, Baby: domain.RegisterBabyInput{Nickname: "宝宝2", Birthday: "2026-06-01"},
 	}, regIP)
 	if rlBlocked.Code != 429 {
@@ -898,7 +902,7 @@ func TestAdminConsoleEnhancements_All6Requirements(t *testing.T) {
 		"rate_limit_enabled": false,
 	}, authSuper), 200, nil)
 	h.mustJSON(h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
-		Email: "rl2@it-test.local", Password: "secret123", FamilyName: "限流家2", AdminUsername: "妈妈",
+		Email: "rl2@it-test.local", Password: "secret123", FamilyCode: "sec_rl_fam2", FamilyName: "限流家2", AdminUsername: "妈妈",
 		PrivacyConsent: true, Baby: domain.RegisterBabyInput{Nickname: "宝宝2", Birthday: "2026-06-01"},
 	}, regIP), 201, nil)
 
@@ -1213,5 +1217,135 @@ func TestAdminConsoleEnhancements_All6Requirements(t *testing.T) {
 	jsBytes, _ := os.ReadFile("../internal/web/static/admin.js")
 	if !strings.Contains(string(htmlBytes), `data-view="redis"`) || !strings.Contains(string(jsBytes), "qr_data_url") || !strings.Contains(string(jsBytes), "toggle2FAModeLink") {
 		t.Fatalf("admin SSR assets missing Redis view or 2FA QR/URL switch")
+	}
+}
+
+func TestClientServerAlignmentFixes(t *testing.T) {
+	h, _ := setupCustomHarness(t, nil)
+	ctx := context.Background()
+
+	// 1. Public PNG captcha endpoint returns PNG data URL & enforces Redis entry
+	var capResp struct {
+		CaptchaID    string `json:"captcha_id"`
+		ImageDataURL string `json:"image_data_url"`
+	}
+	h.mustJSON(h.doReq("GET", "/api/v1/public/auth/captcha", nil, nil), 200, &capResp)
+	if capResp.CaptchaID == "" || !strings.HasPrefix(capResp.ImageDataURL, "data:image/png;base64,") {
+		t.Fatalf("unexpected public captcha response: %+v", capResp)
+	}
+	code, err := h.rdb.Client.Get(ctx, "captcha:"+capResp.CaptchaID).Result()
+	if err != nil || len(code) != 4 {
+		t.Fatalf("expected stored captcha code in redis, got %q err=%v", code, err)
+	}
+
+	// 2. Register family & verify 5 failed logins require captcha, then correct captcha succeeds
+	var reg domain.AuthSessionResponse
+	email := fmt.Sprintf("align_%d@example.com", time.Now().UnixNano())
+	fc := fmt.Sprintf("align_%d", time.Now().UnixNano()%100000000)
+	h.mustJSON(h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
+		Email:          email,
+		Password:       "Pass1234",
+		FamilyCode:     fc,
+		FamilyName:     "对齐测试家",
+		AdminUsername:  "妈妈",
+		PrivacyConsent: true,
+		Baby: domain.RegisterBabyInput{
+			Nickname: "小核桃",
+			Gender:   "girl",
+			Birthday: "2026-01-15",
+		},
+	}, nil), 201, &reg)
+	authHdr := map[string]string{"Authorization": "Bearer " + reg.Tokens.AccessToken}
+	babyID := reg.Babies[0].ID
+
+	for i := 0; i < 5; i++ {
+		bad := h.doReq("POST", "/api/v1/auth/login/family", map[string]any{
+			"username": email,
+			"password": "WrongPassword!",
+		}, nil)
+		if bad.Code != 401 && bad.Code != 400 {
+			t.Fatalf("attempt %d unexpected status %d: %s", i+1, bad.Code, bad.Body.String())
+		}
+	}
+	needCap := h.doReq("POST", "/api/v1/auth/login/family", map[string]any{
+		"username": email,
+		"password": "Pass1234",
+	}, nil)
+	if needCap.Code != 401 || !strings.Contains(needCap.Body.String(), "CAPTCHA_REQUIRED") {
+		t.Fatalf("expected 401 CAPTCHA_REQUIRED after 5 failures, got %d %s", needCap.Code, needCap.Body.String())
+	}
+	var capAfter domain.AuthSessionResponse
+	h.mustJSON(h.doReq("POST", "/api/v1/auth/login/family", map[string]any{
+		"username":     email,
+		"password":     "Pass1234",
+		"captcha_id":   capResp.CaptchaID,
+		"captcha_code": code,
+	}, nil), 200, &capAfter)
+	if capAfter.Tokens.AccessToken == "" {
+		t.Fatalf("expected login success with valid captcha")
+	}
+
+	// 3. Baby birth_weight_kg / birth_length_cm can be set then cleared explicitly with JSON null
+	var setBaby domain.BabyProfile
+	h.mustJSON(h.doReq("PATCH", "/api/v1/babies/"+babyID, map[string]any{
+		"birth_weight_kg": 3.4,
+		"birth_length_cm": 50.5,
+	}, authHdr), 200, &setBaby)
+	var updatedBaby domain.BabyProfile
+	h.mustJSON(h.doReq("PATCH", "/api/v1/babies/"+babyID, map[string]any{
+		"birth_weight_kg": nil,
+		"birth_length_cm": nil,
+	}, authHdr), 200, &updatedBaby)
+	if updatedBaby.BirthWeightKg != nil || updatedBaby.BirthLengthCm != nil {
+		t.Fatalf("expected birth weight/length cleared to nil, got weight=%v length=%v", updatedBaby.BirthWeightKg, updatedBaby.BirthLengthCm)
+	}
+
+	// 4. Care record note can be cleared with empty string ""
+	recID := uuid.NewString()
+	var rec domain.CareRecord
+	h.mustJSON(h.doReq("POST", "/api/v1/babies/"+babyID+"/care-records", map[string]any{
+		"id":             recID,
+		"category":       "feeding",
+		"sub_type":       "formula",
+		"start_time":     time.Now().UTC().Format(time.RFC3339),
+		"detail_payload": map[string]any{"amount_ml": 120},
+		"note":           "喝完拍嗝",
+	}, authHdr), 201, &rec)
+	var recCleared domain.CareRecord
+	h.mustJSON(h.doReq("PATCH", "/api/v1/babies/"+babyID+"/care-records/"+recID, map[string]any{
+		"note": "",
+	}, authHdr), 200, &recCleared)
+	if recCleared.Note != nil && *recCleared.Note != "" {
+		t.Fatalf("expected care note cleared, got %q", *recCleared.Note)
+	}
+
+	// 5. Custom vaccine persists and returns special_reminder
+	var vac domain.VaccineRecord
+	h.mustJSON(h.doReq("POST", "/api/v1/babies/"+babyID+"/vaccines", map[string]any{
+		"client_ref":       uuid.NewString(),
+		"vaccine_name":     "自定义流感针",
+		"dose_number":      1,
+		"total_doses":      2,
+		"scheduled_date":   "2026-07-15",
+		"special_reminder": "接种后留观30分钟",
+	}, authHdr), 201, &vac)
+	if vac.SpecialReminder == nil || *vac.SpecialReminder != "接种后留观30分钟" {
+		t.Fatalf("expected special_reminder preserved on POST, got %v", vac.SpecialReminder)
+	}
+	var vacList struct {
+		Items []domain.VaccineRecord `json:"items"`
+	}
+	h.mustJSON(h.doReq("GET", "/api/v1/babies/"+babyID+"/vaccines", nil, authHdr), 200, &vacList)
+	found := false
+	for _, it := range vacList.Items {
+		if it.ID == vac.ID {
+			found = true
+			if it.SpecialReminder == nil || *it.SpecialReminder != "接种后留观30分钟" {
+				t.Fatalf("expected special_reminder on GET, got %v", it.SpecialReminder)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("custom vaccine %s not found in list", vac.ID)
 	}
 }

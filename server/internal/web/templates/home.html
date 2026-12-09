@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#E9895B" />
+<title>{{.Site.BrandTitle}} · 为家人设计的私密育儿记录</title>
+<meta name="description" content="{{.Site.HeroSubtitle}}" />
+<link rel="stylesheet" href="/static/home.css" />
+</head>
+<body class="site-body">
+<header class="site-nav">
+  <div class="site-wrap site-nav-inner">
+    <a class="site-brand" href="/">
+      <span class="site-brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/><path d="M12 7c-1.2-1.8-3-2.4-5.2-1.8.8 2.2 2.6 3.3 5.2 1.8z" fill="#EDF2E5"/></svg>
+      </span>
+      <span class="site-brand-text">
+        <strong>{{.Site.BrandTitle}}</strong>
+        <span>Qinqin Baby</span>
+      </span>
+    </a>
+    <nav class="site-links" aria-label="主导航">
+      <a href="#features">功能特性</a>
+      <a href="#steps">使用步骤</a>
+      <a href="#download">客户端下载</a>
+      <a href="#privacy">隐私承诺</a>
+      <a href="#faq">常见问答</a>
+    </nav>
+    <a class="site-nav-cta" href="#download">立即下载</a>
+  </div>
+</header>
+
+<main>
+  <section class="site-hero">
+    <div class="site-wrap hero-grid">
+      <div>
+        {{if .OpenRegistration}}
+        <span class="hero-pill"><i class="hero-pill-dot"></i>开放家庭注册中 · 支持自定义专属家庭 ID</span>
+        {{else}}
+        <span class="hero-pill is-invite"><i class="hero-pill-dot"></i>邀请注册模式 · 凭家庭邀请或注册口令加入</span>
+        {{end}}
+
+        <h1 class="hero-title">把宝宝的每一次<em>喂奶、睡眠与成长</em>，交给全家一起守护。</h1>
+        <p class="hero-sub">{{.Site.HeroSubtitle}}</p>
+
+        <div class="hero-actions">
+          <a class="hero-btn-primary" href="#download">下载客户端 ({{.Site.AppVersion}})</a>
+          <a class="hero-btn-ghost" href="#steps">3 步快速开始</a>
+        </div>
+
+        {{if not .OpenRegistration}}
+        <div class="invite-quick-box">
+          <p>{{.ClosedTip}}</p>
+          <form class="invite-quick-form" id="joinQuickForm">
+            <input type="text" id="joinCodeInput" maxlength="16" placeholder="输入注册邀请码直达建家页" aria-label="注册邀请码" />
+            <button type="submit">前往</button>
+          </form>
+        </div>
+        {{end}}
+
+        <div class="hero-metrics">
+          <span><strong>单手速记</strong> · 1 秒记录喂奶/尿布</span>
+          <span><strong>全家协同</strong> · 一次性链接扫码免注册</span>
+          <span><strong>零广告</strong> · 纯净私密家庭空间</span>
+        </div>
+      </div>
+
+      <div class="phone-stage">
+        <div class="phone-frame" aria-label="亲亲宝贝客户端界面预览">
+          <div class="phone-head">
+            <div class="phone-baby">
+              <div class="phone-avatar">橙</div>
+              <div>
+                <strong>小橙子 · 4月12天</strong>
+                <span>专属家庭 ID：lin_home_26</span>
+              </div>
+            </div>
+            <span class="phone-sync-tag">全家已同步</span>
+          </div>
+
+          <div class="phone-cards">
+            <div class="phone-stat is-coral">
+              <span>今日奶量</span>
+              <strong>680 ml</strong>
+            </div>
+            <div class="phone-stat is-sage">
+              <span>今日睡眠</span>
+              <strong>13h 20m</strong>
+            </div>
+            <div class="phone-stat is-blue">
+              <span>换尿布</span>
+              <strong>6 次 · 正常</strong>
+            </div>
+            <div class="phone-stat is-amber">
+              <span>最近成长</span>
+              <strong>64.5 cm · 7.1 kg</strong>
+            </div>
+          </div>
+
+          <div class="phone-curve">
+            <div class="phone-curve-head">
+              <strong>就医一页纸 · 身高体重趋势</strong>
+              <span>出生至今</span>
+            </div>
+            <svg viewBox="0 0 280 74" width="100%" height="74" role="img" aria-label="宝宝身高体重稳步增长曲线示意">
+              <path d="M12 62 H268 M12 36 H268 M12 12 H268" stroke="#EFE4D7" stroke-width="1" stroke-dasharray="3 3"/>
+              <path d="M18 58 Q85 46, 145 33 T262 15" fill="none" stroke="#9CB380" stroke-width="3" stroke-linecap="round"/>
+              <path d="M18 64 Q88 56, 148 44 T262 28" fill="none" stroke="#E9895B" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="18" cy="58" r="3.5" fill="#5F7546"/>
+              <circle cx="145" cy="33" r="3.5" fill="#5F7546"/>
+              <circle cx="262" cy="15" r="4" fill="#5F7546"/>
+              <circle cx="18" cy="64" r="3.5" fill="#B85E33"/>
+              <circle cx="148" cy="44" r="3.5" fill="#B85E33"/>
+              <circle cx="262" cy="28" r="4" fill="#B85E33"/>
+            </svg>
+          </div>
+
+          <div class="phone-quick">
+            <div class="phone-qbtn">尿布</div>
+            <div class="phone-qbtn">喂奶</div>
+            <div class="phone-qbtn">睡眠</div>
+            <div class="phone-qbtn" style="border-color:var(--sage);background:var(--sage-soft);color:var(--sage-ink)">成长</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="site-section" id="features">
+    <div class="site-wrap">
+      <div class="section-head">
+        <span class="section-kicker">Core Features</span>
+        <h2>围绕真实带娃场景打磨的核心能力</h2>
+        <p>去掉多余社交与噪音，把高频照护动作压缩到单手一两步。</p>
+      </div>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <div class="feat-icon coral">01</div>
+          <h3>单手 1 秒速记，防误触防重复</h3>
+          <p>支持母乳亲喂、奶瓶、配方奶、辅食、尿布性状色卡、跨夜睡眠实时计时；5 分钟全家庭防重提醒避免爸爸妈妈重复录入。</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon sage">02</div>
+          <h3>成长身高体重，支持 kg / 斤切换</h3>
+          <p>首页「睡眠」旁直达「成长」记录，自动以上次数据为基准快速微调，支持 kg 与斤自由切换及可选头围测量，结果同步呈现在首页时间轴与生长曲线中。</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon blue">03</div>
+          <h3>就医数据一页纸，双折线看清趋势</h3>
+          <p>看诊前一键生成宝宝近期奶量、睡眠、大便异常色卡、体温及出生至今的独立体重/身高变化折线图，支持导出高清 PDF 与 HTML。</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon amber">04</div>
+          <h3>自定义家庭 ID + 一次性口令邀家人</h3>
+          <p>建家时可自定义 6–20 位好记的家庭 ID，并生成一次性加密链接/二维码发给微信，爷爷奶奶与月嫂无需注册复杂账号即可扫码加入。</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon sage">05</div>
+          <h3>0–6 岁疫苗日历与异常提醒</h3>
+          <p>按宝宝出生日期自动生成国家一类免费与常见二类自费疫苗接种计划，支持自定义疫苗与接种前注意事项查看。</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon coral">06</div>
+          <h3>长辈大字模式 &amp; 深夜护眼</h3>
+          <p>支持本机独立切换长辈大字模式、夜间低亮度护眼模式与本地计量单位偏好（ml/oz、℃/℉、kg/斤），不干扰其他家庭成员习惯。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="site-section" id="steps">
+    <div class="site-wrap">
+      <div class="section-head">
+        <span class="section-kicker">How It Works</span>
+        <h2>三步开启全家协同育儿</h2>
+        <p>只需一位管理员建家，全家人就能在各自手机上同步查看与记录。</p>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card">
+          <div class="step-num">Step 01</div>
+          <h3>下载客户端并创建家庭</h3>
+          <p>安装「亲亲宝贝」App，填写邮箱并自定义一个好记的 6–20 位专属家庭 ID，录入宝宝小名与出生日期完成建档。</p>
+        </article>
+        <article class="step-card">
+          <div class="step-num">Step 02</div>
+          <h3>生成邀请发给家人</h3>
+          <p>在「我的家」里选择爸爸、奶奶、姥姥或月嫂角色，生成一次性安全链接或口令发到家庭微信群，点击或粘贴即可直接登录。</p>
+        </article>
+        <article class="step-card">
+          <div class="step-num">Step 03</div>
+          <h3>日常秒记 &amp; 就医一键导出</h3>
+          <p>换尿布、喂奶、睡眠、身高体重全家人实时同步；宝宝不适需要看医生时，在「就医数据」中一键导出完整趋势报告。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="site-section" id="download">
+    <div class="site-wrap">
+      <div class="dl-panel">
+        <div class="dl-meta">
+          <div>
+            <h2 style="font-size:22px;font-weight:800">客户端下载</h2>
+            <p style="margin-top:4px;font-size:13.5px;color:var(--muted-ink)">{{.Site.ReleaseNotes}}</p>
+          </div>
+          <span class="dl-ver">最新版本：{{.Site.AppVersion}}</span>
+        </div>
+        <div class="dl-grid">
+          <article class="dl-card">
+            <div>
+              <h3>iOS 客户端 (iPhone / iPad)</h3>
+              <p>适配 iOS 原生体验与 Universal Links 邀请链接直接唤起。</p>
+            </div>
+            {{if .Site.IOSDownloadURL}}
+            <a class="dl-btn" href="{{.Site.IOSDownloadURL}}" target="_blank" rel="noopener noreferrer">下载 iOS 版</a>
+            {{else}}
+            <span class="dl-btn is-disabled">暂未配置下载链接（敬请期待）</span>
+            {{end}}
+          </article>
+          <article class="dl-card">
+            <div>
+              <h3>Android 客户端</h3>
+              <p>支持 App Links、APK 直装与全功能离线缓存及 PDF 就医导出。</p>
+            </div>
+            {{if .Site.AndroidDownloadURL}}
+            <a class="dl-btn" href="{{.Site.AndroidDownloadURL}}" target="_blank" rel="noopener noreferrer">下载 Android 版</a>
+            {{else}}
+            <span class="dl-btn is-disabled">暂未配置下载链接（敬请期待）</span>
+            {{end}}
+          </article>
+          <article class="dl-card">
+            <div>
+              <h3>微信小程序</h3>
+              <p>{{.Site.WeChatMiniappTip}}</p>
+            </div>
+            <span class="dl-btn is-disabled">生态配套端</span>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="site-section" id="privacy">
+    <div class="site-wrap">
+      <div class="trust-strip">
+        <div>
+          <h3>宝宝的隐私，只属于你们一家人</h3>
+          <p>我们坚持零广告、零信息流，所有家庭空间在数据库与存储层均执行严格的租户隔离与操作审计。</p>
+        </div>
+        <div class="trust-pills">
+          <div class="trust-pill">严格租户隔离 · 跨家访问零容忍</div>
+          <div class="trust-pill">无广告无推销 · 不上传通讯录</div>
+          <div class="trust-pill">支持自主导出 · PDF / HTML 一键留存</div>
+          <div class="trust-pill">支持随时彻底注销 · 级联清空全部数据</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="site-section" id="faq">
+    <div class="site-wrap">
+      <div class="section-head">
+        <span class="section-kicker">FAQ</span>
+        <h2>常见疑问解答</h2>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary>爷爷奶奶、月嫂不太会操作手机，怎么加入家庭？</summary>
+          <p>无需老人自己注册！建家管理员只需在 App 内「我的家」生成一条一次性邀请链接或短口令发到微信，家人点击链接或在登录页选择「口令登录」粘贴即可直接进入，也可开启「长辈大字模式」。</p>
+        </details>
+        <details class="faq-item">
+          <summary>自定义家庭 ID 有什么规则？创建后能改吗？</summary>
+          <p>家庭 ID 支持 6–20 位字母、数字与下划线组合（至少包含 1 个字母或数字，登录不区分大小写）。因为家庭 ID 是全家人共用的门牌号与登录凭证，建家确认后暂不支持随意修改，请优先挑选好记的组合。</p>
+        </details>
+        <details class="faq-item">
+          <summary>换了新手机或者断网时记录的数据会丢失吗？</summary>
+          <p>不会。所有记录使用客户端 UUID 幂等同步机制，登录同一家庭账号后会自动增量拉取历史时间轴、疫苗计划与身高体重测量记录；就医报告支持随时导出 PDF/HTML 留档。</p>
+        </details>
+        <details class="faq-item">
+          <summary>如果不想继续使用，数据可以彻底删除吗？</summary>
+          <p>可以。家庭超级管理员可在 App「我的家 → 高级设置」中随时发起家庭注销，核对密码与家庭 ID 后系统会立即硬删除该家庭的全部成员、宝宝档案、护理记录与云端媒体文件。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="site-wrap footer-inner">
+    <span>© 2026 {{.Site.BrandTitle}} · Qinqin Baby. All rights reserved.</span>
+    <div class="footer-meta">
+      {{if .Site.ContactEmail}}<span>联系邮箱：<a href="mailto:{{.Site.ContactEmail}}">{{.Site.ContactEmail}}</a></span>{{end}}
+      {{if .Site.ICPRecord}}<span>{{.Site.ICPRecord}}</span>{{end}}
+      {{if .Site.PoliceRecord}}<span>{{.Site.PoliceRecord}}</span>{{end}}
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var form = document.getElementById('joinQuickForm');
+  if (!form) return;
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var inp = document.getElementById('joinCodeInput');
+    var code = (inp ? inp.value : '').trim().toUpperCase();
+    if (!code) return;
+    window.location.href = '/join/' + encodeURIComponent(code);
+  });
+})();
+</script>
+</body>
+</html>

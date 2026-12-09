@@ -26,7 +26,7 @@ func (s *VaccineService) ListVaccines(ctx context.Context, p domain.MemberPrinci
 	return s.vaccineRepo.ListVaccines(ctx, p.FamilyID, babyID, time.Now().UTC())
 }
 
-func (s *VaccineService) CreateCustomVaccine(ctx context.Context, p domain.MemberPrincipal, babyID string, clientRef *string, name string, isFree bool, doseNum, totalDoses int, schedDateStr string) (domain.VaccineRecord, error) {
+func (s *VaccineService) CreateCustomVaccine(ctx context.Context, p domain.MemberPrincipal, babyID string, clientRef *string, name string, isFree bool, doseNum, totalDoses int, schedDateStr string, specialReminder *string) (domain.VaccineRecord, error) {
 	if !isFamilyAdminRole(p.Role) {
 		return domain.VaccineRecord{}, domain.ErrForbidden("仅家庭管理员可添加自定义疫苗")
 	}
@@ -51,7 +51,18 @@ func (s *VaccineService) CreateCustomVaccine(ctx context.Context, p domain.Membe
 	if schedDate.Format("2006-01-02") < birthDate.Format("2006-01-02") {
 		return domain.VaccineRecord{}, domain.ErrUnprocessable("计划接种日期不能早于宝宝出生日期")
 	}
-	return s.vaccineRepo.CreateCustomVaccine(ctx, p.FamilyID, babyID, p.MemberID, clientRef, name, isFree, doseNum, totalDoses, schedDate, time.Now().UTC())
+	if specialReminder != nil {
+		trimmed := strings.TrimSpace(*specialReminder)
+		if utf8.RuneCountInString(trimmed) > 200 {
+			return domain.VaccineRecord{}, domain.ErrValidation("专属提醒最多 200 字")
+		}
+		if trimmed == "" {
+			specialReminder = nil
+		} else {
+			specialReminder = &trimmed
+		}
+	}
+	return s.vaccineRepo.CreateCustomVaccine(ctx, p.FamilyID, babyID, p.MemberID, clientRef, name, isFree, doseNum, totalDoses, schedDate, specialReminder, time.Now().UTC())
 }
 
 type VaccinePatchInput struct {

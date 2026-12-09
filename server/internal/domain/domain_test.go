@@ -53,6 +53,10 @@ func TestArgon2idAndCryptoHelpers(t *testing.T) {
 	if err != nil || len(code) != 4 || !strings.HasPrefix(dataURL, "data:image/svg+xml;base64,") {
 		t.Fatalf("captcha gen failed: code=%q err=%v", code, err)
 	}
+	pngCode, pngURL, err := GeneratePNGCaptcha()
+	if err != nil || len(pngCode) != 4 || !strings.HasPrefix(pngURL, "data:image/png;base64,") {
+		t.Fatalf("png captcha gen failed: code=%q err=%v", pngCode, err)
+	}
 
 	if got := ExtractTokenFromInput("https://dearbaby.app/invite/INV-123456"); got != "INV-123456" {
 		t.Fatalf("extract from URL failed: got %q", got)
@@ -166,5 +170,60 @@ func TestTimeCalcAndCSVSanitize(t *testing.T) {
 	}
 	if SanitizeCSVCell("normal") != "normal" {
 		t.Fatalf("normal string should remain unchanged")
+	}
+}
+
+func TestCustomFamilyCodeAndSiteSettingsValidation(t *testing.T) {
+	valid := []string{"100001", "lin_home", "Lin_Family_2026", "a12345", "a_123456789012345678"}
+	for _, raw := range valid {
+		norm, reason, msg := ValidateFamilyCode(raw)
+		if reason != "" || norm != strings.ToLower(strings.TrimSpace(raw)) {
+			t.Fatalf("expected valid family code %q, got norm=%q reason=%q msg=%q", raw, norm, reason, msg)
+		}
+	}
+
+	invalid := []struct {
+		raw    string
+		reason string
+	}{
+		{"abc12", "INVALID_FORMAT"},
+		{"______", "INVALID_FORMAT"},
+		{"a12345678901234567890", "INVALID_FORMAT"},
+		{"lin-home", "INVALID_FORMAT"},
+		{"admin", "INVALID_FORMAT"}, // 5 chars
+		{"system", "RESERVED"},
+		{"dearbaby", "RESERVED"},
+		{"admin_home", "RESERVED"},
+	}
+	for _, tc := range invalid {
+		_, reason, _ := ValidateFamilyCode(tc.raw)
+		if reason != tc.reason {
+			t.Fatalf("raw=%q expected reason %q, got %q", tc.raw, tc.reason, reason)
+		}
+	}
+
+	cands := BuildFamilyCodeCandidates("lin_home", 6)
+	if len(cands) != 6 {
+		t.Fatalf("expected 6 candidates, got %d", len(cands))
+	}
+	for _, c := range cands {
+		if _, reason, _ := ValidateFamilyCode(c); reason != "" {
+			t.Fatalf("generated invalid candidate %q: %s", c, reason)
+		}
+	}
+
+	if got, err := NormalizeAdminPath("/Ops-Portal/"); err != nil || got != "/ops-portal" {
+		t.Fatalf("expected /ops-portal, got %q err=%v", got, err)
+	}
+	for _, bad := range []string{"/", "/api", "/api/v1", "/invite", "/join", "/static", "/bad path"} {
+		if _, err := NormalizeAdminPath(bad); err == nil {
+			t.Fatalf("expected NormalizeAdminPath(%q) to fail", bad)
+		}
+	}
+	if _, err := ValidateOptionalURL("javascript:alert(1)"); err == nil {
+		t.Fatalf("expected javascript URL to be rejected")
+	}
+	if got, err := ValidateOptionalURL("https://example.com/app.apk"); err != nil || got != "https://example.com/app.apk" {
+		t.Fatalf("expected valid https URL, got %q err=%v", got, err)
 	}
 }

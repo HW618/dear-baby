@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/admin.css" />
 </head>
 <body>
-<main class="setup-screen">
+<main class="setup-screen" data-admin-base="{{.AdminBasePath}}">
   <div class="setup-card">
     <div class="brand-top" style="margin-bottom:20px">
       <span class="brand-mark">
@@ -77,7 +77,9 @@
         try {
           localStorage.setItem('db_admin_auth', JSON.stringify(res.d));
         } catch(err){}
-        window.location.href = '/admin/';
+        var mainEl = document.querySelector('.setup-screen');
+        var adminBase = (mainEl && mainEl.getAttribute('data-admin-base')) || '/admin';
+        window.location.href = adminBase + '/';
       })
       .catch(function(){
         errBox.textContent = '网络请求异常，请重试';

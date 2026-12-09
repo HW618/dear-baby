@@ -71,6 +71,7 @@ func main() {
 	adminAuthRepo := repo.NewAdminAuthRepo(pg)
 	adminInfraRepo := repo.NewAdminInfraRepo(pg)
 	adminOpsRepo := repo.NewAdminOpsRepo(pg)
+	adminOpsRepo.SetDefaultAdminPath(cfg.AdminPath)
 
 	if err := service.Bootstrap(bootCtx, cfg, adminAuthRepo, adminInfraRepo); err != nil {
 		logger.Error("bootstrap failed", "err", err)
@@ -104,6 +105,9 @@ func main() {
 		logger.Error("web template initialization failed", "err", err)
 		os.Exit(1)
 	}
+	webHandler.SetAdminService(adminSvc)
+	adminSvc.SetOnSiteSettingsChanged(webHandler.InvalidateSiteCache)
+	adminAuthSvc.SetAdminPathResolver(webHandler.EffectiveAdminPath)
 
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,

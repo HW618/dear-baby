@@ -227,18 +227,19 @@ func (h *careVaccineFeedbackHandler) listVaccines(w http.ResponseWriter, r *http
 
 func (h *careVaccineFeedbackHandler) createCustomVaccine(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ClientRef     *string `json:"client_ref"`
-		VaccineName   string  `json:"vaccine_name"`
-		IsFree        bool    `json:"is_free"`
-		DoseNumber    int     `json:"dose_number"`
-		TotalDoses    int     `json:"total_doses"`
-		ScheduledDate string  `json:"scheduled_date"`
+		ClientRef       *string `json:"client_ref"`
+		VaccineName     string  `json:"vaccine_name"`
+		IsFree          bool    `json:"is_free"`
+		DoseNumber      int     `json:"dose_number"`
+		TotalDoses      int     `json:"total_doses"`
+		ScheduledDate   string  `json:"scheduled_date"`
+		SpecialReminder *string `json:"special_reminder"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	rec, err := h.vaccineSvc.CreateCustomVaccine(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.ClientRef, req.VaccineName, req.IsFree, req.DoseNumber, req.TotalDoses, req.ScheduledDate)
+	rec, err := h.vaccineSvc.CreateCustomVaccine(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.ClientRef, req.VaccineName, req.IsFree, req.DoseNumber, req.TotalDoses, req.ScheduledDate, req.SpecialReminder)
 	if err != nil {
 		writeError(w, err)
 		return

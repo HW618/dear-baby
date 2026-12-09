@@ -63,8 +63,8 @@ func (s *FamilyService) PurgeFamily(ctx context.Context, p domain.MemberPrincipa
 	if p.Role != domain.MemberRoleSuperAdmin {
 		return domain.ErrForbidden("仅家庭超级管理员可注销家庭")
 	}
-	if !ack || strings.TrimSpace(confirmFamilyCode) != p.FamilyCode {
-		return domain.ErrValidation("请核对 6 位家庭 ID 并勾选确认注销")
+	if !ack || !strings.EqualFold(strings.TrimSpace(confirmFamilyCode), p.FamilyCode) {
+		return domain.ErrValidation("请核对家庭 ID 并勾选确认注销")
 	}
 	passHash, _, err := s.authRepo.GetMemberCredentials(ctx, p.FamilyID, p.MemberID)
 	if err != nil {

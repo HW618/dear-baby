@@ -2,10 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,9 +13,8 @@ import (
 	"github.com/HW618/dear-baby/server/internal/config"
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
+	"github.com/google/uuid"
 )
-
-var familyCodeRe = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 
 type AuthService struct {
 	cfg            config.Config
@@ -42,6 +41,25 @@ func NewAuthService(cfg config.Config, authRepo *repo.AuthRepo, adminAuthRepo *r
 
 func (s *AuthService) GetRegistrationPolicy(ctx context.Context) (domain.PublicRegistrationPolicy, error) {
 	return s.authRepo.GetRegistrationPolicy(ctx)
+}
+
+func (s *AuthService) GeneratePublicCaptcha(ctx context.Context, clientIP string) (captchaID, dataURL string, expiresIn int, err error) {
+	if clientIP != "" {
+		cnt, rlErr := s.redis.IncrWithTTL(ctx, "rl:captcha:ip:"+clientIP, time.Minute)
+		if rlErr == nil && cnt > 60 {
+			return "", "", 0, domain.ErrRateLimited("验证码获取过于频繁，请稍后再试")
+		}
+	}
+	code, dataURL, err := domain.GeneratePNGCaptcha()
+	if err != nil {
+		return "", "", 0, err
+	}
+	captchaID = uuid.NewString()
+	ttl := 5 * time.Minute
+	if err := s.redis.StoreCaptcha(ctx, captchaID, code, ttl); err != nil {
+		return "", "", 0, err
+	}
+	return captchaID, dataURL, int(ttl.Seconds()), nil
 }
 
 func (s *AuthService) GetPublicInvitePreview(ctx context.Context, rawToken string) (domain.PublicInvitePreview, error) {
@@ -186,6 +204,76 @@ func (s *AuthService) SendVerificationCode(ctx context.Context, channel, target,
 	return 60, nil
 }
 
+func (s *AuthService) CheckFamilyCodeAvailability(ctx context.Context, rawCode, clientIP string) (domain.FamilyCodeCheckResponse, error) {
+	if clientIP != "" {
+		cnt, err := s.redis.IncrWithTTL(ctx, "rl:fccheck:ip:"+clientIP, time.Minute)
+		if err == nil && cnt > 30 {
+			return domain.FamilyCodeCheckResponse{}, domain.ErrRateLimited("家庭 ID 校验请求过于频繁，请稍后再试")
+		}
+	}
+	trimmed := strings.TrimSpace(rawCode)
+	if trimmed == "" {
+		return domain.FamilyCodeCheckResponse{}, domain.ErrBadRequest("请提供 family_code 参数")
+	}
+
+	norm, reason, msg := domain.ValidateFamilyCode(trimmed)
+	if reason != "" {
+		suggestions, _ := s.suggestAvailableFamilyCodes(ctx, norm)
+		return domain.FamilyCodeCheckResponse{
+			Available:      false,
+			NormalizedCode: norm,
+			Reason:         &reason,
+			Message:        msg,
+			Suggestions:    suggestions,
+		}, nil
+	}
+
+	taken, err := s.authRepo.IsFamilyCodeTaken(ctx, norm)
+	if err != nil {
+		return domain.FamilyCodeCheckResponse{}, err
+	}
+	if taken {
+		conflictReason := "CONFLICT"
+		suggestions, _ := s.suggestAvailableFamilyCodes(ctx, norm)
+		return domain.FamilyCodeCheckResponse{
+			Available:      false,
+			NormalizedCode: norm,
+			Reason:         &conflictReason,
+			Message:        "该家庭 ID 已被使用，可选择以下可用推荐",
+			Suggestions:    suggestions,
+		}, nil
+	}
+
+	return domain.FamilyCodeCheckResponse{
+		Available:      true,
+		NormalizedCode: norm,
+		Message:        "该家庭 ID 可以使用",
+		Suggestions:    []string{},
+	}, nil
+}
+
+func (s *AuthService) suggestAvailableFamilyCodes(ctx context.Context, raw string) ([]string, error) {
+	candidates := domain.BuildFamilyCodeCandidates(raw, 24)
+	taken, err := s.authRepo.FilterTakenFamilyCodes(ctx, candidates)
+	if err != nil {
+		// Fallback to first 3 candidates if lookup fails; never block UX on suggestion query error.
+		if len(candidates) > 3 {
+			return candidates[:3], nil
+		}
+		return candidates, nil
+	}
+	out := make([]string, 0, 3)
+	for _, cand := range candidates {
+		if _, exists := taken[cand]; !exists {
+			out = append(out, cand)
+			if len(out) == 3 {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFamilyRequest, clientIP string) (domain.AuthSessionResponse, error) {
 	var out domain.AuthSessionResponse
 	if !req.PrivacyConsent {
@@ -198,6 +286,15 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 	if len(req.Password) < 6 || len(req.Password) > 64 {
 		return out, domain.ErrValidation("密码长度需在 6–64 个字符之间")
 	}
+	normCode, reason, codeMsg := domain.ValidateFamilyCode(req.FamilyCode)
+	if reason != "" {
+		suggestions, _ := s.suggestAvailableFamilyCodes(ctx, normCode)
+		return out, domain.ErrValidation(codeMsg, map[string]any{
+			"reason":      reason,
+			"suggestions": suggestions,
+		})
+	}
+	req.FamilyCode = normCode
 	req.FamilyName = strings.TrimSpace(req.FamilyName)
 	if n := utf8.RuneCountInString(req.FamilyName); n < 1 || n > 40 {
 		return out, domain.ErrValidation("家庭名称长度需在 1–40 字之间")
@@ -240,6 +337,19 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 			return out, domain.ErrValidation("预产期格式需为 YYYY-MM-DD")
 		}
 		expBday = &eb
+	}
+
+	taken, err := s.authRepo.IsFamilyCodeTaken(ctx, req.FamilyCode)
+	if err != nil {
+		return out, err
+	}
+	if taken {
+		suggestions, _ := s.suggestAvailableFamilyCodes(ctx, req.FamilyCode)
+		return out, domain.ErrConflict(
+			domain.ErrCodeFamilyCodeConflict,
+			"该家庭 ID 已被使用，请更换或选择推荐 ID",
+			map[string]any{"suggestions": suggestions},
+		)
 	}
 
 	policy, err := s.authRepo.GetRegistrationPolicy(ctx)
@@ -311,6 +421,7 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 	res, err := s.authRepo.RegisterFamily(ctx, repo.RegisterFamilyParams{
 		Email:                  req.Email,
 		PasswordHash:           passHash,
+		FamilyCode:             req.FamilyCode,
 		FamilyName:             req.FamilyName,
 		AdminUsername:          req.AdminUsername,
 		RegistrationInviteCode: req.RegistrationInviteCode,
@@ -320,13 +431,19 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 		BabyBirthday:           bday,
 		BabyExpectedBirthday:   expBday,
 		BabyAllergies:          req.Baby.Allergies,
-		FeistelSecret:          s.cfg.FamilyCodeSecretKey,
 		RefreshTokenHash:       domain.SHA256Hex(refreshRaw),
 		RefreshExpiresAt:       now.Add(s.cfg.JWTRefreshTTL),
 		Platform:               "ios",
 		ClientIP:               clientIP,
 	})
 	if err != nil {
+		var appErr *domain.AppError
+		if errors.As(err, &appErr) && appErr.Code == domain.ErrCodeFamilyCodeConflict {
+			suggestions, _ := s.suggestAvailableFamilyCodes(ctx, req.FamilyCode)
+			appErr.Message = "该家庭 ID 已被使用，请更换或选择推荐 ID"
+			appErr.Details = map[string]any{"suggestions": suggestions}
+			return out, appErr
+		}
 		return out, err
 	}
 
@@ -368,7 +485,7 @@ type FamilyLoginInput struct {
 
 func (s *AuthService) LoginFamily(ctx context.Context, in FamilyLoginInput, clientIP string) (domain.AuthSessionResponse, error) {
 	var out domain.AuthSessionResponse
-	in.FamilyCode = strings.TrimSpace(in.FamilyCode)
+	in.FamilyCode = domain.NormalizeFamilyCode(in.FamilyCode)
 	in.Username = strings.TrimSpace(in.Username)
 	in.Platform = normalizePlatform(in.Platform)
 
@@ -407,8 +524,8 @@ func (s *AuthService) LoginFamily(ctx context.Context, in FamilyLoginInput, clie
 	if in.FamilyCode == "" && strings.Contains(in.Username, "@") {
 		rec, err = s.authRepo.FindSuperAdminForEmailLogin(ctx, in.Username, now)
 	} else {
-		if !familyCodeRe.MatchString(in.FamilyCode) {
-			return out, domain.ErrValidation("家庭 ID 须为 6 位数字")
+		if _, reason, msg := domain.ValidateFamilyCode(in.FamilyCode); reason == "INVALID_FORMAT" {
+			return out, domain.ErrValidation(msg)
 		}
 		rec, err = s.authRepo.FindMemberForLogin(ctx, in.FamilyCode, in.Username, now)
 	}

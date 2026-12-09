@@ -341,10 +341,15 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 
 	note := cur.Note
 	if req.Note != nil {
-		if utf8.RuneCountInString(*req.Note) > 500 {
+		trimmed := strings.TrimSpace(*req.Note)
+		if utf8.RuneCountInString(trimmed) > 500 {
 			return domain.CareRecord{}, domain.ErrValidation("备注最多 500 字")
 		}
-		note = req.Note
+		if trimmed == "" {
+			note = nil
+		} else {
+			note = &trimmed
+		}
 	}
 	tags := cur.Tags
 	if req.Tags != nil {

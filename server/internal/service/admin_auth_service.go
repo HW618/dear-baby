@@ -15,11 +15,16 @@ import (
 )
 
 type AdminAuthService struct {
-	cfg           config.Config
-	adminAuthRepo *repo.AdminAuthRepo
-	pg            *repo.Postgres
-	redis         *repo.Redis
-	jwt           *JWTService
+	cfg               config.Config
+	adminAuthRepo     *repo.AdminAuthRepo
+	pg                *repo.Postgres
+	redis             *repo.Redis
+	jwt               *JWTService
+	adminPathResolver func(context.Context) string
+}
+
+func (s *AdminAuthService) SetAdminPathResolver(fn func(context.Context) string) {
+	s.adminPathResolver = fn
 }
 
 func NewAdminAuthService(cfg config.Config, adminAuthRepo *repo.AdminAuthRepo, pg *repo.Postgres, redis *repo.Redis, jwt *JWTService) *AdminAuthService {
@@ -349,7 +354,16 @@ func (s *AdminAuthService) CreateAdmin(ctx context.Context, p domain.AdminPrinci
 	if err := s.redis.StoreAdminSetupToken(ctx, domain.SHA256Hex(rawSetupTok), item.ID, ttl); err != nil {
 		return domain.AdminCreateResult{}, err
 	}
-	setupURL := fmt.Sprintf("%s/admin/setup?token=%s", s.cfg.PublicBaseURL, rawSetupTok)
+	adminPath := s.cfg.AdminPath
+	if adminPath == "" {
+		adminPath = "/admin"
+	}
+	if s.adminPathResolver != nil {
+		if resolved := strings.TrimSpace(s.adminPathResolver(ctx)); resolved != "" {
+			adminPath = resolved
+		}
+	}
+	setupURL := fmt.Sprintf("%s%s/setup?token=%s", s.cfg.PublicBaseURL, adminPath, rawSetupTok)
 	expiresAt := time.Now().UTC().Add(ttl)
 
 	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{

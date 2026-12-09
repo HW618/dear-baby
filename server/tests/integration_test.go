@@ -102,12 +102,16 @@ func setupHarness(t *testing.T) *testHarness {
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
+	adminOpsRepo.SetDefaultAdminPath(cfg.AdminPath)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
 	adminSvc.SetVoiceRepo(voiceRepo)
 	webHandler, err := web.NewHandler(cfg, authSvc)
 	if err != nil {
 		t.Fatalf("web handler failed: %v", err)
 	}
+	webHandler.SetAdminService(adminSvc)
+	adminSvc.SetOnSiteSettingsChanged(webHandler.InvalidateSiteCache)
+	adminAuthSvc.SetAdminPathResolver(webHandler.EffectiveAdminPath)
 
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,
@@ -269,10 +273,11 @@ func TestEndToEndBackend(t *testing.T) {
 		t.Fatalf("expected open registration true by default")
 	}
 
-	// 2. Register Family A (open registration)
+	// 2. Register Family A (open registration + custom family_code)
 	regA := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:          "fama@it-test.local",
 		Password:       "secret123",
+		FamilyCode:     "Orange_Home_A",
 		FamilyName:     "小橙子的家",
 		AdminUsername:  "妈妈",
 		PrivacyConsent: true,
@@ -284,16 +289,52 @@ func TestEndToEndBackend(t *testing.T) {
 	}, map[string]string{"X-Forwarded-For": "10.10.1.1"})
 	var sessA domain.AuthSessionResponse
 	h.mustJSON(regA, 201, &sessA)
-	if len(sessA.Family.FamilyCode) != 6 || len(sessA.Babies) != 1 {
+	if sessA.Family.FamilyCode != "orange_home_a" || len(sessA.Babies) != 1 {
 		t.Fatalf("unexpected family registration: %+v", sessA)
 	}
 	babyA := sessA.Babies[0].ID
 	authA := map[string]string{"Authorization": "Bearer " + sessA.Tokens.AccessToken}
 
+	// Verify case-insensitive family_code check + 3 suggestions + conflict on register
+	var fcCheck domain.FamilyCodeCheckResponse
+	h.mustJSON(h.doReq("GET", "/api/v1/public/auth/family-code-check?family_code=ORANGE_HOME_A", nil, nil), 200, &fcCheck)
+	if fcCheck.Available || len(fcCheck.Suggestions) != 3 {
+		t.Fatalf("expected conflict with 3 suggestions, got %+v", fcCheck)
+	}
+	conflictReg := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
+		Email:          "conflict@it-test.local",
+		Password:       "secret123",
+		FamilyCode:     "ORANGE_HOME_A",
+		FamilyName:     "冲突家",
+		AdminUsername:  "妈妈",
+		PrivacyConsent: true,
+		Baby:           domain.RegisterBabyInput{Nickname: "冲突宝", Birthday: "2026-08-26"},
+	}, map[string]string{"X-Forwarded-For": "10.10.1.9"})
+	if conflictReg.Code != 409 {
+		t.Fatalf("expected 409 FAMILY_CODE_CONFLICT, got %d %s", conflictReg.Code, conflictReg.Body.String())
+	}
+	var fcConflictErr struct {
+		Code    string `json:"code"`
+		Details struct {
+			Suggestions []string `json:"suggestions"`
+		} `json:"details"`
+	}
+	_ = json.Unmarshal(conflictReg.Body.Bytes(), &fcConflictErr)
+	if fcConflictErr.Code != domain.ErrCodeFamilyCodeConflict || len(fcConflictErr.Details.Suggestions) != 3 {
+		t.Fatalf("expected FAMILY_CODE_CONFLICT with 3 suggestions, got %+v", fcConflictErr)
+	}
+	// Case-insensitive family login check
+	h.mustJSON(h.doReq("POST", "/api/v1/auth/login/family", map[string]any{
+		"family_code": "ORANGE_HOME_A",
+		"username":    "妈妈",
+		"password":    "secret123",
+	}, map[string]string{"X-Forwarded-For": "10.10.1.10"}), 200, nil)
+
 	// Register Family B for cross-tenant isolation tests
 	regB := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:          "famb@it-test.local",
 		Password:       "secret123",
+		FamilyCode:     "pomelo_home_b",
 		FamilyName:     "小柚子的家",
 		AdminUsername:  "爸爸",
 		PrivacyConsent: true,
@@ -692,6 +733,7 @@ func TestEndToEndBackend(t *testing.T) {
 	closedReg := h.doReq("POST", "/api/v1/auth/register-family", domain.RegisterFamilyRequest{
 		Email:          "closed@it-test.local",
 		Password:       "secret123",
+		FamilyCode:     "closed_fam_01",
 		FamilyName:     "拦截家",
 		AdminUsername:  "妈妈",
 		PrivacyConsent: true,
@@ -716,6 +758,7 @@ func TestEndToEndBackend(t *testing.T) {
 		Email:                  "invited@it-test.local",
 		Password:               "secret123",
 		RegistrationInviteCode: &invCode,
+		FamilyCode:             "invited_fam_01",
 		FamilyName:             "受邀家庭",
 		AdminUsername:          "妈妈",
 		PrivacyConsent:         true,
@@ -726,6 +769,7 @@ func TestEndToEndBackend(t *testing.T) {
 		Email:                  "exhausted@it-test.local",
 		Password:               "secret123",
 		RegistrationInviteCode: &invCode,
+		FamilyCode:             "exhaust_fam_01",
 		FamilyName:             "超限家庭",
 		AdminUsername:          "妈妈",
 		PrivacyConsent:         true,
@@ -887,14 +931,16 @@ func TestEndToEndBackend(t *testing.T) {
 		t.Fatalf("expected formula-injection escaping in CSV export: %s", expRec.Body.String())
 	}
 
-	// Admin SSR & embedded static assets checks
+	// Public homepage, Admin SSR & dynamic admin_path checks
 	for _, tc := range []struct {
 		path   string
 		marker string
 	}{
+		{path: "/", marker: "客户端下载"},
 		{path: "/admin/", marker: "亲亲宝贝 · 管理后台"},
 		{path: "/admin/setup", marker: "管理员账号初始化"},
 		{path: "/static/admin.css", marker: "--coral"},
+		{path: "/static/home.css", marker: ".site-hero"},
 		{path: "/static/admin.js", marker: "/api/v1/admin/auth/login"},
 	} {
 		rec := h.doReq("GET", tc.path, nil, nil)
@@ -902,6 +948,27 @@ func TestEndToEndBackend(t *testing.T) {
 			t.Fatalf("expected 200 and marker %q for %s, got %d", tc.marker, tc.path, rec.Code)
 		}
 	}
+
+	// Dynamic admin_path switch + site settings update -> old /admin becomes 404 immediately
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/settings", map[string]any{
+		"admin_path":            "/secret-ops",
+		"site_brand_title":      "亲亲宝贝 Pro",
+		"site_ios_download_url": "https://apps.apple.com/app/id123456",
+	}, authAdmin1), 200, nil)
+	if oldAdmin := h.doReq("GET", "/admin/", nil, nil); oldAdmin.Code != 404 {
+		t.Fatalf("expected old /admin/ to return 404 after custom path change, got %d", oldAdmin.Code)
+	}
+	if newAdmin := h.doReq("GET", "/secret-ops/", nil, nil); newAdmin.Code != 200 || !strings.Contains(newAdmin.Body.String(), `content="/secret-ops"`) {
+		t.Fatalf("expected new /secret-ops/ 200, got %d", newAdmin.Code)
+	}
+	homeRec := h.doReq("GET", "/", nil, nil)
+	if homeRec.Code != 200 || !strings.Contains(homeRec.Body.String(), "亲亲宝贝 Pro") || !strings.Contains(homeRec.Body.String(), "https://apps.apple.com/app/id123456") || strings.Contains(homeRec.Body.String(), "/secret-ops") {
+		t.Fatalf("homepage update or admin-path hiding check failed")
+	}
+	// Restore /admin
+	h.mustJSON(h.doReq("PATCH", "/api/v1/admin/settings", map[string]any{
+		"admin_path": "/admin",
+	}, authAdmin1), 200, nil)
 
 	// 11. Family hard-delete purge
 	h.mustJSON(h.doReq("POST", "/api/v1/family/purge", map[string]any{

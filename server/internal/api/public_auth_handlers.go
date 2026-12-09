@@ -15,8 +15,10 @@ type publicAuthHandler struct {
 func registerPublicAndAuthRoutes(mux *http.ServeMux, authSvc *service.AuthService, jwtSvc *service.JWTService) {
 	h := &publicAuthHandler{authSvc: authSvc, jwtSvc: jwtSvc}
 
-	// Public endpoints (5)
+	// Public endpoints (7)
 	mux.HandleFunc("GET /api/v1/public/registration-policy", h.getRegistrationPolicy)
+	mux.HandleFunc("GET /api/v1/public/auth/captcha", h.getPublicCaptcha)
+	mux.HandleFunc("GET /api/v1/public/auth/family-code-check", h.getPublicFamilyCodeCheck)
 	mux.HandleFunc("GET /api/v1/public/invite/{token}", h.getPublicInvite)
 	mux.HandleFunc("GET /api/v1/public/password-reset/{token}", h.getPublicPasswordReset)
 	mux.HandleFunc("POST /api/v1/public/password-reset/{token}/views", h.postPasswordResetViews)
@@ -49,6 +51,30 @@ func (h *publicAuthHandler) getRegistrationPolicy(w http.ResponseWriter, r *http
 		return
 	}
 	writeJSON(w, http.StatusOK, pol)
+}
+
+func (h *publicAuthHandler) getPublicCaptcha(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id, dataURL, exp, err := h.authSvc.GeneratePublicCaptcha(r.Context(), extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"captcha_id":         id,
+		"image_data_url":     dataURL,
+		"expires_in_seconds": exp,
+	})
+}
+
+func (h *publicAuthHandler) getPublicFamilyCodeCheck(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	res, err := h.authSvc.CheckFamilyCodeAvailability(r.Context(), r.URL.Query().Get("family_code"), extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *publicAuthHandler) getPublicInvite(w http.ResponseWriter, r *http.Request) {

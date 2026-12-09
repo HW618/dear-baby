@@ -34,20 +34,29 @@ func validateHTTPURL(raw string) error {
 }
 
 type AdminService struct {
-	cfg            config.Config
-	pg             *repo.Postgres
-	redis          *repo.Redis
-	storage        *repo.Storage
-	adminAuthRepo  *repo.AdminAuthRepo
-	adminInfraRepo *repo.AdminInfraRepo
-	adminOpsRepo   *repo.AdminOpsRepo
-	voiceRepo      *repo.VoiceRepo
-	cron           *CronScheduler
-	backupRunner   func(ctx context.Context, databaseURL string) ([]byte, error)
+	cfg                   config.Config
+	pg                    *repo.Postgres
+	redis                 *repo.Redis
+	storage               *repo.Storage
+	adminAuthRepo         *repo.AdminAuthRepo
+	adminInfraRepo        *repo.AdminInfraRepo
+	adminOpsRepo          *repo.AdminOpsRepo
+	voiceRepo             *repo.VoiceRepo
+	cron                  *CronScheduler
+	backupRunner          func(ctx context.Context, databaseURL string) ([]byte, error)
+	onSiteSettingsChanged func()
 }
 
 func (s *AdminService) SetVoiceRepo(v *repo.VoiceRepo) {
 	s.voiceRepo = v
+}
+
+func (s *AdminService) SetOnSiteSettingsChanged(fn func()) {
+	s.onSiteSettingsChanged = fn
+}
+
+func (s *AdminService) GetSitePublicSettings(ctx context.Context) (domain.SitePublicSettings, error) {
+	return s.adminOpsRepo.GetSitePublicSettings(ctx)
 }
 
 func NewAdminService(
@@ -1161,8 +1170,8 @@ func (s *AdminService) ResetSuperAdminPassword(
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleSupport {
 		return domain.PasswordResetResult{}, domain.ErrForbidden("仅平台超管或客服可重置家庭超管密码")
 	}
-	if !ack || strings.TrimSpace(confirmFamilyCode) != familyCode {
-		return domain.PasswordResetResult{}, domain.ErrValidation("请核对 6 位家庭 ID 并勾选确认")
+	if !ack || !strings.EqualFold(strings.TrimSpace(confirmFamilyCode), familyCode) {
+		return domain.PasswordResetResult{}, domain.ErrValidation("请核对家庭 ID 并勾选确认")
 	}
 	switch reason {
 	case "forgot_password", "phone_or_email_changed", "suspected_compromise", "other":
@@ -1903,9 +1912,95 @@ func (s *AdminService) UpdateSettings(ctx context.Context, p domain.AdminPrincip
 			return domain.AdminSystemSettings{}, domain.ErrValidation("停用家庭保留天数仅支持 90 / 180 / 365")
 		}
 	}
+	if req.AdminPath != nil {
+		norm, err := domain.NormalizeAdminPath(*req.AdminPath)
+		if err != nil {
+			return domain.AdminSystemSettings{}, err
+		}
+		req.AdminPath = &norm
+	}
+	if req.SiteIOSDownloadURL != nil {
+		u, err := domain.ValidateOptionalURL(*req.SiteIOSDownloadURL)
+		if err != nil {
+			return domain.AdminSystemSettings{}, err
+		}
+		req.SiteIOSDownloadURL = &u
+	}
+	if req.SiteAndroidDownloadURL != nil {
+		u, err := domain.ValidateOptionalURL(*req.SiteAndroidDownloadURL)
+		if err != nil {
+			return domain.AdminSystemSettings{}, err
+		}
+		req.SiteAndroidDownloadURL = &u
+	}
+	if req.SiteBrandTitle != nil {
+		t := strings.TrimSpace(*req.SiteBrandTitle)
+		if t == "" || utf8.RuneCountInString(t) > 40 {
+			return domain.AdminSystemSettings{}, domain.ErrValidation("官网品牌标题需在 1–40 字之间")
+		}
+		req.SiteBrandTitle = &t
+	}
+	if req.SiteHeroSubtitle != nil {
+		sub := strings.TrimSpace(*req.SiteHeroSubtitle)
+		if sub == "" || utf8.RuneCountInString(sub) > 200 {
+			return domain.AdminSystemSettings{}, domain.ErrValidation("官网副标题需在 1–200 字之间")
+		}
+		req.SiteHeroSubtitle = &sub
+	}
+	if req.SiteAppVersion != nil {
+		v := strings.TrimSpace(*req.SiteAppVersion)
+		if utf8.RuneCountInString(v) > 40 {
+			return domain.AdminSystemSettings{}, domain.ErrValidation("客户端版本号最多 40 字")
+		}
+		req.SiteAppVersion = &v
+	}
+	if req.SiteReleaseNotes != nil {
+		rn := strings.TrimSpace(*req.SiteReleaseNotes)
+		if utf8.RuneCountInString(rn) > 500 {
+			return domain.AdminSystemSettings{}, domain.ErrValidation("版本更新说明最多 500 字")
+		}
+		req.SiteReleaseNotes = &rn
+	}
+	if req.SiteWeChatMiniappTip != nil {
+		tip := strings.TrimSpace(*req.SiteWeChatMiniappTip)
+		if utf8.RuneCountInString(tip) > 200 {
+			return domain.AdminSystemSettings{}, domain.ErrValidation("小程序提示文案最多 200 字")
+		}
+		req.SiteWeChatMiniappTip = &tip
+	}
+	if req.SiteICPRecord != nil {
+		icp := strings.TrimSpace(*req.SiteICPRecord)
+		if utf8.RuneCountInString(icp) > 80 {
+			return domain.AdminSystemSettings{}, domain.ErrValidation("ICP 备案号最多 80 字")
+		}
+		req.SiteICPRecord = &icp
+	}
+	if req.SitePoliceRecord != nil {
+		pol := strings.TrimSpace(*req.SitePoliceRecord)
+		if utf8.RuneCountInString(pol) > 80 {
+			return domain.AdminSystemSettings{}, domain.ErrValidation("公安网备号最多 80 字")
+		}
+		req.SitePoliceRecord = &pol
+	}
+	if req.SiteContactEmail != nil {
+		em := strings.TrimSpace(*req.SiteContactEmail)
+		if em != "" {
+			if len(em) > 120 {
+				return domain.AdminSystemSettings{}, domain.ErrValidation("联系邮箱最多 120 字符")
+			}
+			if _, err := mail.ParseAddress(em); err != nil {
+				return domain.AdminSystemSettings{}, domain.ErrValidation("官网联系邮箱格式不正确")
+			}
+		}
+		req.SiteContactEmail = &em
+	}
+
 	settings, err := s.adminOpsRepo.UpdateSystemSettings(ctx, req, p.AdminID)
 	if err != nil {
 		return domain.AdminSystemSettings{}, err
+	}
+	if s.onSiteSettingsChanged != nil {
+		s.onSiteSettingsChanged()
 	}
 	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
 		ActorType:   "admin",
@@ -1914,8 +2009,8 @@ func (s *AdminService) UpdateSettings(ctx context.Context, p domain.AdminPrincip
 		Module:      domain.AuditModuleConfig,
 		TargetType:  "platform_settings",
 		TargetLabel: "管理后台系统设置",
-		Action:      "更新通知偏好与数据保留策略",
-		RiskLevel:   domain.RiskLow,
+		Action:      "更新系统设置、官网与管理端路径配置",
+		RiskLevel:   domain.RiskMedium,
 		IPAddress:   clientIP,
 	})
 	return settings, nil

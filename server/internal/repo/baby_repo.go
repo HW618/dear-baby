@@ -71,8 +71,8 @@ func (r *BabyRepo) UpdateBaby(
 			    expected_birthday = COALESCE($7, expected_birthday),
 			    blood_type = COALESCE($8, blood_type),
 			    allergies = COALESCE($9, allergies),
-			    birth_weight_kg = COALESCE($10, birth_weight_kg),
-			    birth_length_cm = COALESCE($11, birth_length_cm),
+			    birth_weight_kg = CASE WHEN $14 THEN NULL ELSE COALESCE($10, birth_weight_kg) END,
+			    birth_length_cm = CASE WHEN $15 THEN NULL ELSE COALESCE($11, birth_length_cm) END,
 			    feeding_mode = COALESCE($12, feeding_mode),
 			    note = COALESCE($13, note)
 			WHERE id = $1 AND family_id = $2
@@ -82,7 +82,8 @@ func (r *BabyRepo) UpdateBaby(
 		FROM upd b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
 	`, babyID, familyID, req.Nickname, req.FullName, req.Gender, birthday, expectedBirthday,
-		req.BloodType, req.Allergies, req.BirthWeightKg, req.BirthLengthCm, req.FeedingMode, req.Note), now)
+		req.BloodType, req.Allergies, req.BirthWeightKg, req.BirthLengthCm, req.FeedingMode, req.Note,
+		req.ClearBirthWeight, req.ClearBirthLength), now)
 	if err != nil {
 		if IsCheckViolation(err) {
 			return out, domain.ErrValidation("宝宝档案字段不符合约束（如出生日期不能晚于今天）")
