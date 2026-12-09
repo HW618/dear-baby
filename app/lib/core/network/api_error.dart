@@ -20,6 +20,9 @@ class ApiException implements Exception {
   bool get isActiveSleepExists =>
       statusCode == 409 && code == 'ACTIVE_SLEEP_EXISTS';
 
+  bool get isFamilyCodeConflict =>
+      statusCode == 409 && code == 'FAMILY_CODE_CONFLICT';
+
   bool get isCaptchaRequired => code == 'CAPTCHA_REQUIRED';
 
   bool get isPreconditionFailed => statusCode == 412;
@@ -36,6 +39,10 @@ class ApiException implements Exception {
 
   Map<String, dynamic>? get previousRecord =>
       (details?['previous_record'] as Map?)?.cast<String, dynamic>();
+
+  List<String> get suggestions => ((details?['suggestions'] as List?) ?? const [])
+      .whereType<String>()
+      .toList();
 
   @override
   String toString() => 'ApiException($statusCode, $code): $message';

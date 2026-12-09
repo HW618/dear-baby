@@ -1,11 +1,11 @@
 # 「亲亲宝贝（Qinqin Baby / dear-baby）」数据库 DDL 与 OpenAPI 契约设计说明
 
 > **关联文档**：
-> - 产品需求：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.0）
+> - 产品需求：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.1）
 > - 技术架构：[ARCHITECTURE.md](file:///Users/user/dear-baby/docs/ARCHITECTURE.md)
 > - 移动端原型：[mobile/index.html](file:///Users/user/dear-baby/design/prototypes/mobile/index.html)
 > - 管理后台原型：[admin/index.html](file:///Users/user/dear-baby/design/prototypes/admin/index.html)
-> - DDL 迁移脚本：[000001_init_schema.up.sql](file:///Users/user/dear-baby/server/migrations/000001_init_schema.up.sql)、[000002_seed_defaults.up.sql](file:///Users/user/dear-baby/server/migrations/000002_seed_defaults.up.sql)、[000003_tenant_integrity_and_sync.up.sql](file:///Users/user/dear-baby/server/migrations/000003_tenant_integrity_and_sync.up.sql)、[000004_storage_audit_hardening.up.sql](file:///Users/user/dear-baby/server/migrations/000004_storage_audit_hardening.up.sql)
+> - DDL 迁移脚本：[000001_init_schema.up.sql](file:///Users/user/dear-baby/server/migrations/000001_init_schema.up.sql)、[000002_seed_defaults.up.sql](file:///Users/user/dear-baby/server/migrations/000002_seed_defaults.up.sql)、[000003_tenant_integrity_and_sync.up.sql](file:///Users/user/dear-baby/server/migrations/000003_tenant_integrity_and_sync.up.sql)、[000004_storage_audit_hardening.up.sql](file:///Users/user/dear-baby/server/migrations/000004_storage_audit_hardening.up.sql)、[000005_runtime_sequences.up.sql](file:///Users/user/dear-baby/server/migrations/000005_runtime_sequences.up.sql)、[000006_v11_growth_voice_m2_m3.up.sql](file:///Users/user/dear-baby/server/migrations/000006_v11_growth_voice_m2_m3.up.sql)、[000007_admin_console_enhancements.up.sql](file:///Users/user/dear-baby/server/migrations/000007_admin_console_enhancements.up.sql)、[000008_custom_family_code_and_site_settings.up.sql](file:///Users/user/dear-baby/server/migrations/000008_custom_family_code_and_site_settings.up.sql)
 > - OpenAPI 契约：[openapi.yaml](file:///Users/user/dear-baby/api/openapi.yaml)
 
 ---
@@ -22,7 +22,7 @@
 | **密码重置边界** | 普通成员**不支持自助重置**，须联系家庭管理员通过 `/family/members/{memberId}/reset-password` 重置；家庭超级管理员由平台后台生成 24h 一次性重置链接（`/public/password-reset/*`）。因此验证码用途只保留 `register_family` |
 | **增量同步游标** | `updated_at` 由 `clock_timestamp()` 生成（非事务开始时间），同步索引为 `(family_id, updated_at, id)`；客户端以 `(since, since_id)` 元组游标分页拉取，保留重叠窗口并对记录 upsert |
 | **审计日志** | `audit_logs` 为 append-only：数据库触发器拒绝 `UPDATE/DELETE`；180 天保留通过受控 `purge_audit_logs_before()` 执行，避免业务代码误删 |
-| **6 位家庭 ID** | `families.family_code` 为 `CHAR(6)`，范围 `100000`–`999999`；服务端基于自增序列经 20-bit Feistel 置换生成唯一 6 位数字，不可枚举相邻家庭 |
+| **自定义家庭 ID** | `families.family_code` 为 `VARCHAR(20)`，由建家用户自定义 6–20 位字母、数字、下划线（至少含 1 个字母或数字），统一小写存储、大小写不敏感判重，兼容存量 6 位数字；格式、保留词与唯一性校验详见 §4.8 |
 | **时间与跨夜口径** | 服务端全部存储 UTC `TIMESTAMPTZ`；按日查询需带 `tz`（默认 `Asia/Shanghai`，非法 IANA 时区返回 `422`）。护理记录 `start_time`/`end_time` 不得早于宝宝出生日期，并允许最多 **5 分钟客户端时钟偏差容差**。**跨夜睡眠整段归属到醒来时间（`end_time`）所在的日历日**；进行中睡眠（`status='in_progress'`）不计入已完成汇总 |
 | **单位归一化** | 奶量/液量统一以整数或数值 **毫升（`ml`）** 存储；体温统一以 **摄氏度（`℃`）** 存储；前端按本机设置（`ml`/`oz`、`℃`/`℉`）实时换算展示 |
 | **敏感情报边界** | 密码使用 Argon2id 哈希；一次性邀请 Token、重置链接 Token、Refresh Token 仅存 SHA-256 哈希；数据库密码与对象存储密钥仅通过 `secret_ref` 引用环境变量/KMS，永不回显 |
@@ -32,11 +32,11 @@
 
 ## 2. 数据库实体关系（ER）与分域表清单
 
-### 2.1 25 张核心数据表分域总览
+### 2.1 33 张核心数据表分域总览（含 V1.1 / M2 / M3 预留扩展表）
 
 | 业务域 | 表名 | 核心职责 |
 | :--- | :--- | :--- |
-| **家庭与成员** | `families` | 家庭主表（6位 `family_code`、超管邮箱、`allow_mutual_edit`、`status`） |
+| **家庭与成员** | `families` | 家庭主表（6–20 位自定义 `family_code`、超管邮箱、`allow_mutual_edit`、`status`） |
 | | `members` | 成员账号（预设/自定义称呼 2–12 字家庭唯一、角色、停用状态、`token_version`） |
 | | `member_sessions` | 多端并发 Refresh 会话（允许同成员多设备同时在线，停用/改密全量吊销） |
 | | `invite_tokens` | 家庭内成员一次性登录链接/口令（72h 有效、原子单次消费） |
@@ -60,6 +60,13 @@
 | | `audit_logs` | 全量操作审计日志（append-only、模块、风险等级、原因、IP，保留 180 天） |
 | **用户反馈** | `feedback_tickets` & `feedback_replies` | 家庭反馈工单与客服回复流水 |
 | | `feedback_screenshots` | 反馈截图与 `storage_objects` 的关联表（最多 4 张，校验同家庭） |
+| **V1.1 成长与扩展** | `growth_measurements` | 身高/体重/头围测量（`version` 乐观锁 + 家庭/宝宝维度同步索引 + 生理上下界校验） |
+| | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录与成长日记（里程碑/家人寄语） |
+| | `diary_entry_photos` | 成长日记配图关联表（最多 3 张，组合外键校验同家庭） |
+| | `voice_parse_logs` | V1.1 语音快记解析日志（不保存音频正文） |
+| **M2 / M3 预留** | `member_oauth_bindings` | 微信等第三方账号绑定关系（预留） |
+| | `care_record_photos` | 护理记录图片关联表（预留，按用途与家庭校验） |
+| | `baby_album_items` | 宝贝相册条目（预留） |
 
 ### 2.2 关键索引与约束设计说明
 

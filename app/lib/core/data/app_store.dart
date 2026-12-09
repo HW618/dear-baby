@@ -37,10 +37,13 @@ class AppStore extends ChangeNotifier {
   SessionStorage? _session;
   SharedPreferences? _prefs;
   Timer? _ticker;
+  int _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+  DateTime? _lastResumeSyncAt;
   bool _loading = true;
   bool _syncing = false;
   Map<String, String> _customTagIds = {};
   final Set<String> _hydratedDates = {};
+  final Set<String> _pendingOfflineRecordIds = {};
 
   bool loggedIn = false;
   bool mustChangePassword = false;
@@ -51,6 +54,7 @@ class AppStore extends ChangeNotifier {
   late BabyProfile baby;
   late List<FamilyMember> members;
   late List<CareRecord> records;
+  late List<GrowthMeasurement> growthMeasurements;
   late List<VaccineRecord> vaccines;
   DateTime? lastWakeAt;
   DateTime selectedDate = dateOnly(DateTime.now());
@@ -60,6 +64,15 @@ class AppStore extends ChangeNotifier {
   bool get isOnlineMode => _api != null;
   bool get isDemoMode => _api == null;
   int get pendingOfflineCount => _session?.readOfflineQueue().length ?? 0;
+  bool isRecordPendingSync(String recordId) =>
+      _pendingOfflineRecordIds.contains(recordId);
+
+  void _refreshPendingOfflineIds() {
+    _pendingOfflineRecordIds
+      ..clear()
+      ..addAll((_session?.readOfflineQueue() ?? const [])
+          .map((item) => item.recordId));
+  }
 
   Future<void> load() async {
     _prefs = await SharedPreferences.getInstance();
@@ -73,6 +86,7 @@ class AppStore extends ChangeNotifier {
             onSessionExpired: _handleSessionExpired,
           );
       _customTagIds = _session?.readCustomTagIds() ?? {};
+      _refreshPendingOfflineIds();
     }
 
     final raw = _prefs?.getString(_storageKey);
@@ -107,9 +121,16 @@ class AppStore extends ChangeNotifier {
     }
 
     _loading = false;
+    _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
     _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      final currentMinute = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+      final minuteChanged = currentMinute != _lastMinuteBucket;
+      if (minuteChanged) {
+        _lastMinuteBucket = currentMinute;
+      }
       if (activeSleepRecord != null ||
-          settings.themePreference == ThemePreference.scheduled) {
+          settings.themePreference == ThemePreference.scheduled ||
+          (loggedIn && minuteChanged)) {
         notifyListeners();
       }
     });
@@ -145,6 +166,7 @@ class AppStore extends ChangeNotifier {
       ),
       members: const [],
       records: const [],
+      growthMeasurements: const [],
       vaccines: const [],
       lastWakeAt: null,
     );
@@ -160,6 +182,7 @@ class AppStore extends ChangeNotifier {
     await _avatarCache.clearAll();
     _customTagIds = {};
     _hydratedDates.clear();
+    _pendingOfflineRecordIds.clear();
     selectedDate = dateOnly(DateTime.now());
     loggedIn = false;
     mustChangePassword = false;
@@ -193,6 +216,7 @@ class AppStore extends ChangeNotifier {
           ]
         : snapshot.members;
     records = snapshot.records;
+    growthMeasurements = snapshot.growthMeasurements;
     vaccines = snapshot.vaccines;
     lastWakeAt = snapshot.lastWakeAt;
     selectedDate = dateOnly(DateTime.now());
@@ -210,6 +234,7 @@ class AppStore extends ChangeNotifier {
         baby: baby,
         members: members,
         records: records,
+        growthMeasurements: growthMeasurements,
         vaccines: vaccines,
         lastWakeAt: lastWakeAt,
       );
@@ -254,6 +279,12 @@ class AppStore extends ChangeNotifier {
       canRecord &&
       (isAdmin || family.allowMutualEdit || record.recorder == currentMemberName);
 
+  bool canModifyGrowth(GrowthMeasurement measurement) =>
+      canRecord &&
+      (isAdmin ||
+          family.allowMutualEdit ||
+          measurement.recorder == currentMemberName);
+
   /// Preferred side (1 = left, 2 = right) to highlight as "推荐先喂" on the
   /// next breastfeeding session, alternating from the last recorded side.
   int recommendedBreastSide = 1;
@@ -297,9 +328,100 @@ class AppStore extends ChangeNotifier {
     return api.getPublicCaptcha();
   }
 
+  Future<FamilyCodeCheckResult> checkFamilyCode(String familyCode) async {
+    final api = _api;
+    if (api != null) {
+      return api.checkFamilyCode(familyCode);
+    }
+    return _checkFamilyCodeLocally(familyCode);
+  }
+
+  FamilyCodeCheckResult _checkFamilyCodeLocally(String raw) {
+    final norm = raw.trim().toLowerCase();
+    final validFmt = RegExp(r'^[a-z0-9_]{6,20}$').hasMatch(norm) &&
+        RegExp(r'[a-z0-9]').hasMatch(norm);
+    if (!validFmt) {
+      return FamilyCodeCheckResult(
+        available: false,
+        normalizedCode: norm,
+        reason: 'INVALID_FORMAT',
+        message: '需为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字',
+      );
+    }
+    const reserved = {
+      'admin',
+      'administrator',
+      'system',
+      'root',
+      'superuser',
+      'platform',
+      'official',
+      'support',
+      'service',
+      'public',
+      'private',
+      'invite',
+      'static',
+      'healthz',
+      'readyz',
+      'well_known',
+      'api_v1',
+      'dearbaby',
+      'dear_baby',
+      'qinqin',
+      'qinqinbaby',
+      'qinqin_baby',
+      'family',
+      'login',
+      'register',
+      'help',
+      'test',
+    };
+    if (reserved.contains(norm) ||
+        norm.startsWith('admin_') ||
+        norm.startsWith('system_') ||
+        norm.startsWith('official_') ||
+        norm.startsWith('dearbaby_')) {
+      return FamilyCodeCheckResult(
+        available: false,
+        normalizedCode: norm,
+        reason: 'RESERVED',
+        message: '这个 ID 是系统保留词，请换一个',
+        suggestions: _localFamilyCodeSuggestions(norm),
+      );
+    }
+    if (norm == family.id.trim().toLowerCase() && norm.isNotEmpty) {
+      return FamilyCodeCheckResult(
+        available: false,
+        normalizedCode: norm,
+        reason: 'CONFLICT',
+        message: '这个家庭 ID 已被占用',
+        suggestions: _localFamilyCodeSuggestions(norm),
+      );
+    }
+    return FamilyCodeCheckResult(
+      available: true,
+      normalizedCode: norm,
+      message: '这个 ID 可用，家人可用它登录',
+    );
+  }
+
+  List<String> _localFamilyCodeSuggestions(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^a-z0-9_]'), '');
+    final base = cleaned.length >= 3 ? cleaned : 'baby_home';
+    String trimBase(int maxLen) =>
+        base.length <= maxLen ? base : base.substring(0, maxLen);
+    return [
+      '${trimBase(15)}2026',
+      '${trimBase(15)}_home',
+      'qq${trimBase(18)}',
+    ];
+  }
+
   Future<void> registerFamily({
     required String email,
     required String password,
+    required String familyCode,
     required String familyName,
     required String adminUsername,
     required String babyNickname,
@@ -317,6 +439,7 @@ class AppStore extends ChangeNotifier {
     final sess = await api.registerFamily(
       email: email,
       password: password,
+      familyCode: familyCode,
       familyName: familyName,
       adminUsername: adminUsername,
       babyNickname: babyNickname,
@@ -387,6 +510,7 @@ class AppStore extends ChangeNotifier {
     baby = selectedBaby;
     members = [sess.member];
     records = [];
+    growthMeasurements = [];
     vaccines = [];
     lastWakeAt = null;
     _customTagIds = {};
@@ -515,6 +639,9 @@ class AppStore extends ChangeNotifier {
           vaccines = await api.listVaccines(baby.id);
         } catch (_) {}
         await _syncRecordsLoop(api, baby.id);
+        try {
+          await _syncGrowthLoop(api, baby.id);
+        } catch (_) {}
         unawaited(_syncBabyAvatar());
       }
 
@@ -527,6 +654,19 @@ class AppStore extends ChangeNotifier {
 
   Future<void> syncNow() async {
     await refreshFromServer();
+  }
+
+  Future<void> onAppResumed() async {
+    if (!isOnlineMode || !loggedIn || _syncing) return;
+    final now = DateTime.now();
+    if (_lastResumeSyncAt != null &&
+        now.difference(_lastResumeSyncAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastResumeSyncAt = now;
+    try {
+      await refreshFromServer();
+    } catch (_) {}
   }
 
   Future<void> _syncRecordsLoop(ApiRepository api, String babyId) async {
@@ -571,6 +711,42 @@ class AppStore extends ChangeNotifier {
     _customTagIds = res.customTagIds;
     unawaited(_session?.writeCustomTagIds(_customTagIds));
     settings = settings.copyWith(customTags: res.customTags);
+  }
+
+  Future<void> _syncGrowthLoop(ApiRepository api, String babyId) async {
+    var cursor = _session?.readGrowthSyncCursor();
+    var pages = 0;
+    while (pages < 10) {
+      pages++;
+      final res = await api.syncGrowthDiary(
+        babyId,
+        since: cursor?.since,
+        sinceId: cursor?.sinceId,
+      );
+      _mergeGrowthSyncResult(res);
+      if (res.nextSince.isNotEmpty) {
+        cursor = SyncCursor(since: res.nextSince, sinceId: res.nextSinceId);
+        await _session?.writeGrowthSyncCursor(cursor);
+      }
+      if (!res.hasMore) break;
+    }
+  }
+
+  void _mergeGrowthSyncResult(GrowthSyncResult res) {
+    final byId = <String, GrowthMeasurement>{
+      for (final g in growthMeasurements) g.id: g,
+    };
+    for (final delId in res.deletedMeasurementIds) {
+      byId.remove(delId);
+    }
+    for (final g in res.upsertedMeasurements) {
+      if (g.isDeleted) {
+        byId.remove(g.id);
+      } else {
+        byId[g.id] = g;
+      }
+    }
+    growthMeasurements = byId.values.toList();
   }
 
   Future<void> flushOfflineQueue() async {
@@ -631,6 +807,22 @@ class AppStore extends ChangeNotifier {
               records = records.where((r) => r.id != item.recordId).toList();
             }
             break;
+          case OfflineOpType.createGrowth:
+            final m = GrowthMeasurement.fromJson(item.payload);
+            final saved = await api.createGrowthMeasurement(item.babyId, m);
+            _upsertLocalGrowth(saved);
+            break;
+          case OfflineOpType.updateGrowth:
+            final m = GrowthMeasurement.fromJson(item.payload);
+            final saved = await api.updateGrowthMeasurement(item.babyId, m);
+            _upsertLocalGrowth(saved);
+            break;
+          case OfflineOpType.deleteGrowth:
+            await api.deleteGrowthMeasurement(item.babyId, item.recordId);
+            growthMeasurements = growthMeasurements
+                .where((g) => g.id != item.recordId)
+                .toList();
+            break;
         }
       } on ApiException catch (e) {
         if (e.isNetworkError) {
@@ -650,10 +842,19 @@ class AppStore extends ChangeNotifier {
               lastWakeAt = lastCompletedSleepOverall()?.endAt;
             }
           }
+        } else if (item.type == OfflineOpType.createGrowth) {
+          final before = growthMeasurements.length;
+          growthMeasurements = growthMeasurements
+              .where((g) => g.id != item.recordId)
+              .toList();
+          if (growthMeasurements.length != before) {
+            rolledBackLocal = true;
+          }
         }
       }
     }
     await session.writeOfflineQueue(remaining);
+    _refreshPendingOfflineIds();
     if (rolledBackLocal) {
       await save();
     }
@@ -665,6 +866,7 @@ class AppStore extends ChangeNotifier {
     final queue = session.readOfflineQueue();
     queue.add(mutation);
     await session.writeOfflineQueue(queue);
+    _refreshPendingOfflineIds();
   }
 
   void _upsertLocalRecord(CareRecord record) {
@@ -679,6 +881,18 @@ class AppStore extends ChangeNotifier {
     }
     if (record.type == CareType.sleep) {
       lastWakeAt = lastCompletedSleepOverall()?.endAt ?? lastWakeAt;
+    }
+  }
+
+  void _upsertLocalGrowth(GrowthMeasurement measurement) {
+    final idx = growthMeasurements.indexWhere((g) => g.id == measurement.id);
+    if (idx >= 0) {
+      growthMeasurements = [
+        for (var i = 0; i < growthMeasurements.length; i++)
+          if (i == idx) measurement else growthMeasurements[i],
+      ];
+    } else {
+      growthMeasurements = [...growthMeasurements, measurement];
     }
   }
 
@@ -1124,6 +1338,131 @@ class AppStore extends ChangeNotifier {
     await addRecord(record, force: force);
   }
 
+  // ------------------------------------------------------------------ growth
+
+  List<GrowthMeasurement> get activeGrowthMeasurements => growthMeasurements
+      .where((g) => !g.isDeleted)
+      .toList()
+    ..sort((a, b) => a.measuredAt.compareTo(b.measuredAt));
+
+  List<GrowthMeasurement> growthMeasurementsOn(DateTime date) =>
+      activeGrowthMeasurements
+          .where((g) => isSameDate(g.measuredAt, date))
+          .toList()
+        ..sort((a, b) => b.measuredAt.compareTo(a.measuredAt));
+
+  GrowthMeasurement? latestGrowth({String? metric}) {
+    final list = activeGrowthMeasurements.where((g) {
+      switch (metric) {
+        case 'weight':
+          return g.weightKg != null;
+        case 'height':
+          return g.heightCm != null;
+        case 'head':
+          return g.headCm != null;
+        default:
+          return g.weightKg != null || g.heightCm != null || g.headCm != null;
+      }
+    }).toList();
+    return list.isEmpty ? null : list.last;
+  }
+
+  Future<GrowthMeasurement> addGrowthMeasurement(
+    GrowthMeasurement measurement,
+  ) async {
+    var saved = measurement;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        saved = await api.createGrowthMeasurement(baby.id, measurement);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.createGrowth,
+              babyId: baby.id,
+              recordId: measurement.id,
+              payload: measurement.toJson(),
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+    _upsertLocalGrowth(saved);
+    await save();
+    return saved;
+  }
+
+  Future<void> updateGrowthMeasurement(GrowthMeasurement measurement) async {
+    var updated = measurement;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        updated = await api.updateGrowthMeasurement(baby.id, measurement);
+      } on ApiException catch (e) {
+        if (e.isPreconditionFailed) {
+          await syncNow();
+          rethrow;
+        }
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.updateGrowth,
+              babyId: baby.id,
+              recordId: measurement.id,
+              payload: measurement.toJson(),
+              createdAt: DateTime.now(),
+            ),
+          );
+          updated = measurement.copyWith(version: measurement.version + 1);
+        } else {
+          rethrow;
+        }
+      }
+    } else {
+      final existing =
+          growthMeasurements.where((g) => g.id == measurement.id).toList();
+      final nextVer = existing.isNotEmpty
+          ? existing.first.version + 1
+          : measurement.version + 1;
+      updated = measurement.copyWith(version: nextVer);
+    }
+    _upsertLocalGrowth(updated);
+    await save();
+  }
+
+  Future<void> deleteGrowthMeasurement(String id) async {
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        await api.deleteGrowthMeasurement(baby.id, id);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.deleteGrowth,
+              babyId: baby.id,
+              recordId: id,
+              payload: const {},
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+    growthMeasurements =
+        growthMeasurements.where((item) => item.id != id).toList();
+    await save();
+  }
+
   // ------------------------------------------------------------------ members
 
   void replaceMember(FamilyMember member, {bool notify = true}) {
@@ -1265,39 +1604,120 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
-  VaccineRecord? get bannerVaccine {
-    final muted = settings.bannerMutedUntil;
-    if (muted != null && muted.isAfter(DateTime.now())) return null;
-    if (settings.bannerDismissedOn == dateKey(DateTime.now())) return null;
-    final candidates = vaccines
-        .where((vaccine) =>
-            vaccine.status == VaccineStatus.due ||
-            vaccine.status == VaccineStatus.overdue)
-        .toList()
-      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-    return candidates.isEmpty ? null : candidates.first;
+  List<String> get _todayDismissedBannerIds {
+    final today = dateKey(DateTime.now());
+    if (settings.bannerDismissedOn != today) return const [];
+    return settings.bannerDismissedIds;
   }
 
-  CareRecord? get firstTryObservation {
+  bool get _isBannerMuted {
+    final muted = settings.bannerMutedUntil;
+    return muted != null && muted.isAfter(DateTime.now());
+  }
+
+  List<HomeReminder> get activeHomeReminders {
+    if (_isBannerMuted) return const [];
+    final dismissed = _todayDismissedBannerIds.toSet();
+    final reminders = <HomeReminder>[];
+
+    final vaccineCandidates = vaccines
+        .where((v) =>
+            v.status == VaccineStatus.overdue || v.status == VaccineStatus.due)
+        .toList()
+      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    final urgentVaccines = vaccineCandidates.where((v) {
+      final days = daysUntil(v.dueDate);
+      return v.status == VaccineStatus.overdue || days <= 3;
+    }).take(2);
+    final selectedVaccines = urgentVaccines.isNotEmpty
+        ? urgentVaccines
+        : vaccineCandidates.take(1);
+
+    for (final vaccine in selectedVaccines) {
+      final id = 'vaccine:${vaccine.id}';
+      if (dismissed.contains(id)) continue;
+      final days = daysUntil(vaccine.dueDate);
+      final when = days < 0
+          ? '已逾期 ${-days} 天'
+          : days == 0
+              ? '就是今天'
+              : '还有 $days 天';
+      reminders.add(
+        HomeReminder(
+          id: id,
+          kind: 'vaccine',
+          title: days < 0 ? '疫苗已逾期' : '疫苗倒计时',
+          copy:
+              '${vaccine.name}第 ${vaccine.dose} 针$when · ${vaccine.dueDate.month}月${vaccine.dueDate.day}日',
+          vaccine: vaccine,
+        ),
+      );
+    }
+
     final cutoff = DateTime.now().subtract(const Duration(hours: 72));
-    final candidates = activeRecords
+    final foodCandidates = activeRecords
         .where((record) =>
             record.type == CareType.feeding &&
             record.firstTry &&
             record.at.isAfter(cutoff))
         .toList()
       ..sort((a, b) => b.at.compareTo(a.at));
-    return candidates.isEmpty ? null : candidates.first;
+    for (final food in foodCandidates.take(3)) {
+      final id = 'food:${food.id}';
+      if (dismissed.contains(id)) continue;
+      reminders.add(
+        HomeReminder(
+          id: id,
+          kind: 'food',
+          title: '辅食观察',
+          copy: '${food.foodName ?? '新食材'} 观察期 72 小时，注意皮疹与便便变化',
+          foodRecord: food,
+        ),
+      );
+    }
+
+    return reminders;
   }
 
-  bool get bannerVisible =>
-      bannerVaccine != null || firstTryObservation != null;
+  VaccineRecord? get bannerVaccine {
+    final first =
+        activeHomeReminders.where((r) => r.kind == 'vaccine').toList();
+    return first.isEmpty ? null : first.first.vaccine;
+  }
 
-  Future<void> dismissBanner({required bool forOneWeek}) async {
+  CareRecord? get firstTryObservation {
+    final first = activeHomeReminders.where((r) => r.kind == 'food').toList();
+    return first.isEmpty ? null : first.first.foodRecord;
+  }
+
+  bool get bannerVisible => activeHomeReminders.isNotEmpty;
+
+  Future<void> dismissBanner({
+    required bool forOneWeek,
+    String? reminderId,
+  }) async {
+    final today = dateKey(DateTime.now());
+    if (forOneWeek) {
+      settings = settings.copyWith(
+        bannerDismissedOn: today,
+        bannerMutedUntil: DateTime.now().add(const Duration(days: 7)),
+      );
+      await save();
+      return;
+    }
+    final existingIds = settings.bannerDismissedOn == today
+        ? settings.bannerDismissedIds
+        : const <String>[];
+    final nextIds = <String>{
+      ...existingIds,
+      if (reminderId != null && reminderId.isNotEmpty)
+        reminderId
+      else
+        ...activeHomeReminders.map((r) => r.id),
+    }.toList();
     settings = settings.copyWith(
-      bannerDismissedOn: dateKey(DateTime.now()),
-      bannerMutedUntil:
-          forOneWeek ? DateTime.now().add(const Duration(days: 7)) : null,
+      bannerDismissedOn: today,
+      bannerDismissedIds: nextIds,
     );
     await save();
   }
@@ -1434,6 +1854,11 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
+  Future<void> setWeightUnit(GrowthWeightUnit unit) async {
+    settings = settings.copyWith(weightUnit: unit);
+    await save();
+  }
+
   Future<void> setFeedPreference(FeedPreference preference) async {
     settings = settings.copyWith(feedPreference: preference);
     await save();
@@ -1514,3 +1939,21 @@ const List<String> defaultCareTags = [
   '皮肤',
   '其他',
 ];
+
+class HomeReminder {
+  const HomeReminder({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.copy,
+    this.vaccine,
+    this.foodRecord,
+  });
+
+  final String id;
+  final String kind;
+  final String title;
+  final String copy;
+  final VaccineRecord? vaccine;
+  final CareRecord? foodRecord;
+}

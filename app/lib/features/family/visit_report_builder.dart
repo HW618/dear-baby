@@ -10,6 +10,7 @@ import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
+import 'package:dear_baby/features/care/growth_chart.dart';
 
 class DailyMilkStat {
   const DailyMilkStat({
@@ -85,6 +86,11 @@ class MedicalReportData {
     required this.rangeLabel,
     required this.volumeUnit,
     required this.temperatureUnit,
+    this.weightUnit = GrowthWeightUnit.kg,
+    this.weightRange = GrowthTrendRange.all,
+    this.heightRange = GrowthTrendRange.all,
+    this.weightTrendPoints = const [],
+    this.heightTrendPoints = const [],
     required this.recordersLabel,
     required this.dailyMilk,
     required this.dailySleep,
@@ -106,6 +112,11 @@ class MedicalReportData {
   final String rangeLabel;
   final VolumeUnit volumeUnit;
   final TemperatureUnit temperatureUnit;
+  final GrowthWeightUnit weightUnit;
+  final GrowthTrendRange weightRange;
+  final GrowthTrendRange heightRange;
+  final List<GrowthChartPoint> weightTrendPoints;
+  final List<GrowthChartPoint> heightTrendPoints;
   final String recordersLabel;
   final List<DailyMilkStat> dailyMilk;
   final List<DailySleepStat> dailySleep;
@@ -152,6 +163,8 @@ class MedicalReportData {
     required DateTime start,
     required DateTime end,
     required String rangeLabel,
+    GrowthTrendRange weightRange = GrowthTrendRange.all,
+    GrowthTrendRange heightRange = GrowthTrendRange.all,
     DateTime? now,
   }) {
     final first = dateOnly(start);
@@ -311,6 +324,21 @@ class MedicalReportData {
       }
     }
 
+    final weightTrendPoints = GrowthTrendHelper.buildPoints(
+      baby: store.baby,
+      measurements: store.activeGrowthMeasurements,
+      metric: GrowthTrendMetric.weight,
+      range: weightRange,
+      endCutoff: last,
+    );
+    final heightTrendPoints = GrowthTrendHelper.buildPoints(
+      baby: store.baby,
+      measurements: store.activeGrowthMeasurements,
+      metric: GrowthTrendMetric.height,
+      range: heightRange,
+      endCutoff: last,
+    );
+
     return MedicalReportData(
       baby: store.baby,
       start: first,
@@ -318,6 +346,11 @@ class MedicalReportData {
       rangeLabel: rangeLabel,
       volumeUnit: store.settings.volumeUnit,
       temperatureUnit: store.settings.temperatureUnit,
+      weightUnit: store.settings.weightUnit,
+      weightRange: weightRange,
+      heightRange: heightRange,
+      weightTrendPoints: weightTrendPoints,
+      heightTrendPoints: heightTrendPoints,
       recordersLabel: recorderSet.isEmpty ? '妈妈' : recorderSet.join(' / '),
       dailyMilk: dailyMilk,
       dailySleep: dailySleep,
@@ -418,6 +451,7 @@ class VisitReportHtmlRenderer {
           '</div>';
     }).join('');
 
+    final growthTrendsHtml = buildGrowthTrendsHtml(data);
     final tempHtml = buildTempSectionHtml(data);
     final careObsHtml = buildCareObservationsHtml(data);
     final summaryHtml = buildSummaryListHtml(data);
@@ -431,6 +465,7 @@ class VisitReportHtmlRenderer {
         .replaceAll('{{PATIENT_GRID_HTML}}', patientGridHtml)
         .replaceAll('{{MILK_CHART_SVG}}', milkSvg)
         .replaceAll('{{MILK_LEGEND_HTML}}', milkLegendHtml)
+        .replaceAll('{{GROWTH_TRENDS_HTML}}', growthTrendsHtml)
         .replaceAll('{{STOOL_GRID_HTML}}', stoolGridHtml)
         .replaceAll('{{STOOL_ALERT_HTML}}', stoolAlertHtml)
         .replaceAll('{{SLEEP_BARS_HTML}}', sleepBarsHtml)
@@ -515,6 +550,48 @@ class VisitReportHtmlRenderer {
     }
     buf.write('</svg>');
     return buf.toString();
+  }
+
+  static String buildGrowthTrendsHtml(MedicalReportData data) {
+    String cardFor({
+      required String title,
+      required List<GrowthChartPoint> points,
+      required GrowthTrendMetric metric,
+      required GrowthTrendRange range,
+    }) {
+      final rangeText = GrowthTrendHelper.rangeLabel(range, forReport: true);
+      final delta = GrowthTrendHelper.formatDelta(
+        points,
+        metric,
+        weightUnit: data.weightUnit,
+      );
+      final meta = delta.isEmpty ? rangeText : '$rangeText · $delta';
+      final svg = GrowthTrendHelper.buildSvg(
+        points: points,
+        metric: metric,
+        weightUnit: data.weightUnit,
+      );
+      return '<section class="rd-section">'
+          '<h2>${_htmlEsc(title)}</h2>'
+          '<div class="report-trend">'
+          '<div class="rt-head"><strong>${_htmlEsc(title)}</strong><span>${_htmlEsc(meta)}</span></div>'
+          '$svg'
+          '</div>'
+          '</section>';
+    }
+
+    return cardFor(
+          title: '体重变化趋势',
+          points: data.weightTrendPoints,
+          metric: GrowthTrendMetric.weight,
+          range: data.weightRange,
+        ) +
+        cardFor(
+          title: '身高变化趋势',
+          points: data.heightTrendPoints,
+          metric: GrowthTrendMetric.height,
+          range: data.heightRange,
+        );
   }
 
   static String buildTempSectionHtml(MedicalReportData data) {
@@ -716,6 +793,7 @@ body{font-family:"PingFang SC","Noto Sans SC",sans-serif;background:#FFFDF9;colo
 <p>报告范围：{{RANGE_LABEL}}（{{DATE_SPAN}}） · 生成于 {{GENERATED_AT}}</p>
 <section class="rd-patient">{{PATIENT_GRID_HTML}}</section>
 <section class="rd-section"><h2>每日奶量趋势</h2>{{MILK_CHART_SVG}}<div class="report-legend">{{MILK_LEGEND_HTML}}</div></section>
+{{GROWTH_TRENDS_HTML}}
 <section class="rd-section"><h2>排便异常色卡统计</h2><div class="stool-grid">{{STOOL_GRID_HTML}}</div>{{STOOL_ALERT_HTML}}</section>
 <section class="rd-section"><h2>每日睡眠时长</h2>{{SLEEP_BARS_HTML}}</section>
 <section class="rd-section"><h2>体温记录与变化</h2>{{TEMP_SECTION_HTML}}</section>

@@ -11,10 +11,10 @@
 | 文档 / 资产 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | Agent 协作总则 | [AGENTS.md](AGENTS.md) | 跨机研发（服务端 / 客户端）、契约优先、质量门禁与联调规范 |
-| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 85 paths / 102 operations / 102 unique operationIds / 56 schemas |
-| 数据库 DDL 与后端设计 | [docs/API-SPEC.md](docs/API-SPEC.md) | 25 张表、JSONB 契约、原子操作、Redis Key、RBAC 矩阵 |
-| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000005`） |
-| 产品需求文档 | [docs/PRD.md](docs/PRD.md) | V1.0 移动端 + v3.0 管理后台需求基线 |
+| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 117 paths / 145 operations / 145 unique operationIds / 91 schemas |
+| 数据库 DDL 与后端设计 | [docs/API-SPEC.md](docs/API-SPEC.md) | 33 张表、JSONB 契约、原子操作、Redis Key、RBAC 矩阵 |
+| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000008`） |
+| 产品需求文档 | [docs/PRD.md](docs/PRD.md) | V1.0 移动端 + v3.1 管理后台与协同变更基线 |
 | 技术架构定稿 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Go 单体服务（REST API + SSR）+ Flutter 架构图 |
 | 高保真交互原型 | [design/prototypes/index.html](design/prototypes/index.html) | 移动端（412×915）与管理后台（1440）可点击原型与截图 |
 
@@ -54,7 +54,7 @@ dear-baby/
 ```bash
 cp .env.example .env   # 如仅在本地配合 docker-compose 测试，默认配置即可直接运行
 make infra-up          # 启动 PostgreSQL(5433) + Redis(6379) + MinIO(9000/9001)
-make migrate-up        # 初始化 25 张业务表、序列与标准疫苗/默认配置种子数据
+make migrate-up        # 初始化 33 张业务表（含 V1.1 预留扩展表）、序列与标准疫苗/默认配置种子数据
 make server-run        # 加载 .env 并启动 Go 服务，默认监听 0.0.0.0:8080
 ```
 
@@ -179,7 +179,7 @@ make server-build      # 编译 Go 单体二进制到 bin/dearbaby-server
   - **对象存储**：配置 Bucket / Endpoint / `max_file_mb`（动态限制头像与截图上传大小）/ 签名 TTL、测试读写、查看与清理孤儿对象（`orphan`）。
   - **邮件与短信**：查看脱敏配置、24h 发送统计与日志，触发测试发送（未配置 `SMTP_PASSWORD` 时将真实报错并记录 `failed`）。
 - **用户与家庭**
-  - **家庭管理**：按 6 位家庭 ID / 家庭名 / 邮箱 / 宝宝小名搜索家庭，查看详情抽屉（宝宝档案、成员列表、近 7 天统计）、停用/恢复家庭、为忘记密码的家庭超管生成临时密码与 24h 一次性重置链接。
+  - **家庭管理**：按自定义家庭 ID / 家庭名 / 邮箱 / 宝宝小名搜索家庭，查看详情抽屉（宝宝档案、成员列表、近 7 天统计）、停用/恢复家庭、为忘记密码的家庭超管生成临时密码与 24h 一次性重置链接。
   - **注册与准入 / 注册邀请**：控制是否开放自助注册、自定义关闭注册提示文案、管理邮箱/短信验证开关（需已配置真实发信通道才允许开启），以及生成/延期/撤销 8 位注册邀请口令（最多 20 次）。
   - **管理员账号**（仅 `platform_super` 可写）：新增管理员并复制一次性 `/admin/setup` 链接、调整角色、强制下线或停用。
 - **内容与运营 & 系统**

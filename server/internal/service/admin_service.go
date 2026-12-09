@@ -497,6 +497,10 @@ func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
 		}
 		sk = dec
 	}
+	endpoint := strings.TrimSpace(rec.Endpoint)
+	if endpoint == "" {
+		endpoint = s.cfg.S3Endpoint
+	}
 	pubEP := s.cfg.S3PublicEndpoint
 	if rec.PublicEndpoint != "" {
 		pubEP = rec.PublicEndpoint
@@ -506,7 +510,7 @@ func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
 		ttl = time.Duration(rec.SignedURLTTLMinutes) * time.Minute
 	}
 	return s.storage.UpdateConfig(repo.StorageConfigParams{
-		Endpoint:       rec.Endpoint,
+		Endpoint:       endpoint,
 		PublicEndpoint: pubEP,
 		Region:         rec.Region,
 		Bucket:         rec.Bucket,

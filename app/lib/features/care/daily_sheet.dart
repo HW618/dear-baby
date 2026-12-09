@@ -187,7 +187,14 @@ class _DailySheetState extends State<DailySheet> {
     );
     if (!ok || !mounted) return;
     Navigator.of(context).pop();
-    showToast(context, existing == null ? '已记录日常状况' : '已更新记录');
+    showToast(
+      context,
+      saveSuccessMessage(
+        _store,
+        record.id,
+        existing == null ? '已记录日常状况' : '已更新记录',
+      ),
+    );
   }
 
   @override

@@ -10,7 +10,7 @@
 | 层级 | 选型方案 | 职责范围 |
 | :--- | :--- | :--- |
 | **移动端 App（V1.0）** | **Flutter（Dart）** | 覆盖 iOS 与 Android，负责「宝宝养成」「我的家」、奶瓶滑动控件、就医长图导出、本地离线队列与大字/夜间主题（微信小程序延后至后期接入同一 Go API） |
-| **后端 API 服务** | **Go（RESTful API + OpenAPI 3.0）** | 提供认证鉴权、6 位家庭 ID、一次性邀请 Token、RBAC 权限守卫、5 分钟防重校验、增量数据同步、疫苗目录等接口 |
+| **后端 API 服务** | **Go（RESTful API + OpenAPI 3.0）** | 提供认证鉴权、6–20 位自定义家庭 ID、一次性邀请 Token、RBAC 权限守卫、5 分钟防重校验、增量数据同步、疫苗目录等接口 |
 | **网页端（H5 + 后台）** | **Go 原生服务端渲染（`templ` / `html/template` + HTMX + Tailwind）** | 1. **邀请链接 H5 落地页**：微信/浏览器秒开引导唤醒 App 与口令复制<br>2. **运营管理后台**：家庭概览、0~6 岁标准疫苗库维护、反馈处理 |
 | **数据与缓存** | **PostgreSQL + Redis** | PostgreSQL（含 `JSONB`）承载业务持久化与强事务；Redis 负责登录防爆破限流、验证码 TTL 与成员停用即时踢下线 |
 
@@ -66,7 +66,7 @@ dear-baby/
 │   │   ├── domain/                # 领域模型 & 内置标准疫苗库
 │   │   ├── api/                   # RESTful Handlers & 中间件(JWT/RBAC/限流)
 │   │   ├── web/                   # Go SSR 模板 (邀请H5落地页 / 运营管理后台)
-│   │   ├── service/               # 业务逻辑 (6位ID混淆/一次性Token/防重/同步)
+│   │   ├── service/               # 业务逻辑 (家庭ID校验/一次性Token/防重/同步)
 │   │   └── repo/                  # PostgreSQL (pgx/sqlc) & Redis 访问层
 │   └── migrations/                # PostgreSQL DDL 迁移脚本
 ├── app/                           # Flutter 客户端 (iOS + Android)

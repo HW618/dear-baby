@@ -702,7 +702,7 @@ class _QuickActionsEditor extends StatelessWidget {
               TextButton(
                 onPressed: () => store.setQuickActions(
                   main: const ['diaper', 'feed', 'sleep'],
-                  extras: const ['temp', 'medicine', 'vaccine', 'skin'],
+                  extras: const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
                 ),
                 style: TextButton.styleFrom(
                   minimumSize: const Size(0, 32),

@@ -19,6 +19,10 @@ enum TemperatureUnit { celsius, fahrenheit }
 
 enum FeedPreference { choose, last }
 
+enum GrowthWeightUnit { kg, jin }
+
+enum GrowthTrendRange { all, days90, days30 }
+
 /// One care record. Feeding, diaper, sleep and daily-condition records share
 /// this container so the local store can persist a single JSON list.
 class CareRecord {
@@ -628,12 +632,14 @@ class AppSettings {
     this.elderMode = false,
     this.volumeUnit = VolumeUnit.ml,
     this.temperatureUnit = TemperatureUnit.celsius,
+    this.weightUnit = GrowthWeightUnit.kg,
     this.quickMain = const ['diaper', 'feed', 'sleep'],
-    this.quickExtras = const ['temp', 'medicine', 'vaccine', 'skin'],
+    this.quickExtras = const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
     this.feedPreference = FeedPreference.choose,
     this.lastFeedingMethod,
     this.bannerMutedUntil,
     this.bannerDismissedOn,
+    this.bannerDismissedIds = const [],
     this.quickStripHintSeen = false,
     this.foodHintSeen = false,
     this.customTags = const [],
@@ -645,12 +651,14 @@ class AppSettings {
   final bool elderMode;
   final VolumeUnit volumeUnit;
   final TemperatureUnit temperatureUnit;
+  final GrowthWeightUnit weightUnit;
   final List<String> quickMain;
   final List<String> quickExtras;
   final FeedPreference feedPreference;
   final FeedingMethod? lastFeedingMethod;
   final DateTime? bannerMutedUntil;
   final String? bannerDismissedOn;
+  final List<String> bannerDismissedIds;
   final bool quickStripHintSeen;
   final bool foodHintSeen;
   final List<String> customTags;
@@ -662,6 +670,7 @@ class AppSettings {
     bool? elderMode,
     VolumeUnit? volumeUnit,
     TemperatureUnit? temperatureUnit,
+    GrowthWeightUnit? weightUnit,
     List<String>? quickMain,
     List<String>? quickExtras,
     FeedPreference? feedPreference,
@@ -669,6 +678,7 @@ class AppSettings {
     DateTime? bannerMutedUntil,
     bool clearBannerMute = false,
     String? bannerDismissedOn,
+    List<String>? bannerDismissedIds,
     bool? quickStripHintSeen,
     bool? foodHintSeen,
     List<String>? customTags,
@@ -680,6 +690,7 @@ class AppSettings {
       elderMode: elderMode ?? this.elderMode,
       volumeUnit: volumeUnit ?? this.volumeUnit,
       temperatureUnit: temperatureUnit ?? this.temperatureUnit,
+      weightUnit: weightUnit ?? this.weightUnit,
       quickMain: quickMain ?? this.quickMain,
       quickExtras: quickExtras ?? this.quickExtras,
       feedPreference: feedPreference ?? this.feedPreference,
@@ -687,6 +698,7 @@ class AppSettings {
       bannerMutedUntil:
           clearBannerMute ? null : (bannerMutedUntil ?? this.bannerMutedUntil),
       bannerDismissedOn: bannerDismissedOn ?? this.bannerDismissedOn,
+      bannerDismissedIds: bannerDismissedIds ?? this.bannerDismissedIds,
       quickStripHintSeen: quickStripHintSeen ?? this.quickStripHintSeen,
       foodHintSeen: foodHintSeen ?? this.foodHintSeen,
       customTags: customTags ?? this.customTags,
@@ -700,12 +712,14 @@ class AppSettings {
         'elderMode': elderMode,
         'volumeUnit': volumeUnit.name,
         'temperatureUnit': temperatureUnit.name,
+        'weightUnit': weightUnit.name,
         'quickMain': quickMain,
         'quickExtras': quickExtras,
         'feedPreference': feedPreference.name,
         'lastFeedingMethod': lastFeedingMethod?.name,
         'bannerMutedUntil': bannerMutedUntil?.toIso8601String(),
         'bannerDismissedOn': bannerDismissedOn,
+        'bannerDismissedIds': bannerDismissedIds,
         'quickStripHintSeen': quickStripHintSeen,
         'foodHintSeen': foodHintSeen,
         'customTags': customTags,
@@ -723,11 +737,13 @@ class AppSettings {
         temperatureUnit:
             _enumByName(TemperatureUnit.values, json['temperatureUnit']) ??
                 TemperatureUnit.celsius,
+        weightUnit: _enumByName(GrowthWeightUnit.values, json['weightUnit']) ??
+            GrowthWeightUnit.kg,
         quickMain: (json['quickMain'] as List?)?.whereType<String>().toList() ??
             const ['diaper', 'feed', 'sleep'],
         quickExtras:
             (json['quickExtras'] as List?)?.whereType<String>().toList() ??
-                const ['temp', 'medicine', 'vaccine', 'skin'],
+                const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
         feedPreference:
             _enumByName(FeedPreference.values, json['feedPreference']) ??
                 FeedPreference.choose,
@@ -735,6 +751,10 @@ class AppSettings {
             _enumByName(FeedingMethod.values, json['lastFeedingMethod']),
         bannerMutedUntil: _dateOrNull(json['bannerMutedUntil']),
         bannerDismissedOn: json['bannerDismissedOn'] as String?,
+        bannerDismissedIds: (json['bannerDismissedIds'] as List?)
+                ?.whereType<String>()
+                .toList() ??
+            const [],
         quickStripHintSeen: json['quickStripHintSeen'] as bool? ?? false,
         foodHintSeen: json['foodHintSeen'] as bool? ?? false,
         customTags:
@@ -742,6 +762,100 @@ class AppSettings {
                 const [],
         nightStartHour: (json['nightStartHour'] as num?)?.toInt() ?? 19,
         nightEndHour: (json['nightEndHour'] as num?)?.toInt() ?? 7,
+      );
+}
+
+class GrowthMeasurement {
+  GrowthMeasurement({
+    required this.id,
+    this.babyId = '',
+    this.creatorId = '',
+    required this.recorder,
+    required this.measuredAt,
+    this.weightKg,
+    this.heightCm,
+    this.headCm,
+    this.note,
+    this.version = 1,
+    this.isDeleted = false,
+    DateTime? updatedAt,
+  }) : updatedAt = updatedAt ?? measuredAt;
+
+  final String id;
+  final String babyId;
+  final String creatorId;
+  final String recorder;
+  final DateTime measuredAt;
+  final double? weightKg;
+  final double? heightCm;
+  final double? headCm;
+  final String? note;
+  final int version;
+  final bool isDeleted;
+  final DateTime updatedAt;
+
+  GrowthMeasurement copyWith({
+    String? babyId,
+    String? creatorId,
+    String? recorder,
+    DateTime? measuredAt,
+    double? weightKg,
+    bool clearWeight = false,
+    double? heightCm,
+    bool clearHeight = false,
+    double? headCm,
+    bool clearHead = false,
+    String? note,
+    bool clearNote = false,
+    int? version,
+    bool? isDeleted,
+    DateTime? updatedAt,
+  }) {
+    return GrowthMeasurement(
+      id: id,
+      babyId: babyId ?? this.babyId,
+      creatorId: creatorId ?? this.creatorId,
+      recorder: recorder ?? this.recorder,
+      measuredAt: measuredAt ?? this.measuredAt,
+      weightKg: clearWeight ? null : (weightKg ?? this.weightKg),
+      heightCm: clearHeight ? null : (heightCm ?? this.heightCm),
+      headCm: clearHead ? null : (headCm ?? this.headCm),
+      note: clearNote ? null : (note ?? this.note),
+      version: version ?? this.version,
+      isDeleted: isDeleted ?? this.isDeleted,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'babyId': babyId,
+        'creatorId': creatorId,
+        'recorder': recorder,
+        'measuredAt': measuredAt.toIso8601String(),
+        'weightKg': weightKg,
+        'heightCm': heightCm,
+        'headCm': headCm,
+        'note': note,
+        'version': version,
+        'isDeleted': isDeleted,
+        'updatedAt': updatedAt.toIso8601String(),
+      };
+
+  static GrowthMeasurement fromJson(Map<String, dynamic> json) =>
+      GrowthMeasurement(
+        id: json['id'] as String,
+        babyId: json['babyId'] as String? ?? '',
+        creatorId: json['creatorId'] as String? ?? '',
+        recorder: json['recorder'] as String? ?? '妈妈',
+        measuredAt: DateTime.parse(json['measuredAt'] as String),
+        weightKg: (json['weightKg'] as num?)?.toDouble(),
+        heightCm: (json['heightCm'] as num?)?.toDouble(),
+        headCm: (json['headCm'] as num?)?.toDouble(),
+        note: json['note'] as String?,
+        version: (json['version'] as num?)?.toInt() ?? 1,
+        isDeleted: json['isDeleted'] as bool? ?? false,
+        updatedAt: _dateOrNull(json['updatedAt']),
       );
 }
 
@@ -754,6 +868,7 @@ class AppSnapshot {
     required this.baby,
     required this.members,
     required this.records,
+    this.growthMeasurements = const [],
     required this.vaccines,
     required this.lastWakeAt,
   });
@@ -765,6 +880,7 @@ class AppSnapshot {
   final BabyProfile baby;
   final List<FamilyMember> members;
   final List<CareRecord> records;
+  final List<GrowthMeasurement> growthMeasurements;
   final List<VaccineRecord> vaccines;
   final DateTime? lastWakeAt;
 
@@ -776,6 +892,8 @@ class AppSnapshot {
         'baby': baby.toJson(),
         'members': members.map((m) => m.toJson()).toList(),
         'records': records.map((r) => r.toJson()).toList(),
+        'growthMeasurements':
+            growthMeasurements.map((g) => g.toJson()).toList(),
         'vaccines': vaccines.map((v) => v.toJson()).toList(),
         'lastWakeAt': lastWakeAt?.toIso8601String(),
       };
@@ -797,6 +915,11 @@ class AppSnapshot {
             .whereType<Map>()
             .map((r) => CareRecord.fromJson(r.cast<String, dynamic>()))
             .where((r) => !r.isDeleted)
+            .toList(),
+        growthMeasurements: ((json['growthMeasurements'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((g) => GrowthMeasurement.fromJson(g.cast<String, dynamic>()))
+            .where((g) => !g.isDeleted)
             .toList(),
         vaccines: ((json['vaccines'] as List?) ?? const [])
             .whereType<Map>()
@@ -874,5 +997,32 @@ class PublicInvitePreview {
         babyNickname: json['baby_nickname'] as String? ?? '',
         babyAgeLabel: json['baby_age_label'] as String? ?? '',
         expiresAt: _dateOrNull(json['expires_at']),
+      );
+}
+
+class FamilyCodeCheckResult {
+  const FamilyCodeCheckResult({
+    required this.available,
+    required this.normalizedCode,
+    this.reason,
+    this.message = '',
+    this.suggestions = const [],
+  });
+
+  final bool available;
+  final String normalizedCode;
+  final String? reason;
+  final String message;
+  final List<String> suggestions;
+
+  factory FamilyCodeCheckResult.fromJson(Map<String, dynamic> json) =>
+      FamilyCodeCheckResult(
+        available: json['available'] as bool? ?? false,
+        normalizedCode: json['normalized_code'] as String? ?? '',
+        reason: json['reason'] as String?,
+        message: json['message'] as String? ?? '',
+        suggestions: ((json['suggestions'] as List?) ?? const [])
+            .whereType<String>()
+            .toList(),
       );
 }

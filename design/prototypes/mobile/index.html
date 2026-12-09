@@ -577,6 +577,7 @@ html[data-theme="dark"] .phone-screen::after { mix-blend-mode: screen; opacity: 
 .record-icon.temp { background: var(--amber-soft); color: var(--amber-ink); }
 .record-icon.sleep { background: var(--sage-soft); color: var(--sage-ink); }
 .record-icon.note { background: var(--bg-deep); color: var(--muted-ink); }
+.record-icon.growth { background: var(--sage-soft); color: var(--sage-ink); }
 .record-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .record-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .record-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 750; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -969,6 +970,24 @@ html[data-theme="dark"] .proto-fab { background: #2a211b; border-color: #3d3027;
 .banner-menu button:active { background: var(--bg-deep); }
 .banner-menu button + button { border-top: 1px solid var(--line); }
 .banner-menu .od-icon { --od-icon-size: 16px; color: var(--muted-ink); }
+.vaccine-banner { isolation: isolate; z-index: 0; transition: opacity 160ms var(--ease), transform 160ms var(--ease); }
+.vaccine-banner[data-stack="1"], .vaccine-banner[data-stack="2"] { margin-bottom: 20px; }
+.banner-stack-layer { position: absolute; z-index: -1; display: none; left: 8px; right: 8px; bottom: -5px; height: calc(100% + 5px); border-radius: 18px; background: var(--amber-soft); border: 1px solid rgba(246, 198, 103, .28); box-shadow: 0 5px 12px rgba(92, 62, 40, .05); pointer-events: none; }
+.banner-stack-layer.back-2 { left: 16px; right: 16px; bottom: -10px; height: calc(100% + 10px); opacity: .62; }
+.banner-stack-layer.back-1 { opacity: .82; }
+.vaccine-banner[data-stack="1"] .banner-stack-layer.back-1,
+.vaccine-banner[data-stack="2"] .banner-stack-layer.back-1,
+.vaccine-banner[data-stack="2"] .banner-stack-layer.back-2 { display: block; }
+.vaccine-banner.is-dismissing { opacity: 0; transform: translateY(-6px) scale(.985); }
+.vaccine-banner.is-entering { animation: banner-stack-enter 220ms var(--ease) both; }
+@keyframes banner-stack-enter {
+  from { opacity: .35; transform: translateY(7px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vaccine-banner { transition: none; }
+  .vaccine-banner.is-entering { animation: none; }
+}
 .summary-card { padding: 12px 12px 12px; }
 .stat { border: 0; border-right: 1px solid var(--line); border-radius: 12px; min-height: 44px; background: none; transition: background 140ms var(--ease), transform 140ms var(--ease); }
 .stat:last-child { border-right: 0; }
@@ -1380,6 +1399,73 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
 .avatar-preview { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 4px 0 8px; }
 .avatar-preview-ring { width: 180px; height: 180px; border-radius: 50%; overflow: hidden; border: 5px solid var(--card); background: var(--coral-soft); box-shadow: var(--shadow); }
 .avatar-preview-ring img { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+/* ================= v3.1 growth entry / measurement / trend ================= */
+.q-growth { background: var(--sage-soft); color: var(--sage-ink); }
+.growth-hint { display: flex; align-items: center; gap: 7px; padding: 9px 11px; margin-bottom: 11px; border-radius: 13px; background: var(--sage-soft); color: var(--sage-ink); font-size: 10.5px; line-height: 1.55; font-weight: 650; }
+.growth-hint .od-icon { --od-icon-size: 15px; flex: none; }
+.field-label em { font-style: normal; font-weight: 600; color: var(--muted-2); }
+.code-check { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; font-size: 10px; line-height: 1.5; color: var(--muted-ink); }
+.code-check.is-ok { color: var(--sage-ink); }
+.code-check.is-bad { color: var(--danger); }
+.code-suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.code-suggestions button { min-height: 30px; padding: 0 9px; border-radius: 9px; background: var(--coral-soft); color: var(--coral-ink); font-size: 10px; font-weight: 750; }
+.growth-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.growth-field { position: relative; padding: 10px 11px 9px; border-radius: 15px; background: var(--bg-deep); border: 1px solid transparent; }
+.growth-field:focus-within { border-color: rgba(233, 137, 91, .45); background: var(--card); box-shadow: 0 0 0 3px var(--coral-soft); }
+.growth-field .gf-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; font-weight: 700; color: var(--muted-ink); }
+.growth-field .gf-label em { font-style: normal; font-weight: 600; color: var(--muted-2); }
+.growth-field .gf-input-row { display: flex; align-items: baseline; gap: 3px; margin-top: 3px; }
+.growth-field input { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ink); font-family: var(--font-num); font-size: 25px; font-weight: 800; letter-spacing: -.03em; line-height: 1.2; }
+.growth-field input:focus { outline: none; }
+.growth-field .gf-unit { flex: none; font-size: 11px; font-weight: 700; color: var(--muted-ink); }
+.growth-field .gf-toggle { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: inline-flex; }
+.growth-field .gf-toggle button { min-height: 22px; padding: 0 7px; background: transparent; font-size: 9.5px; font-weight: 750; color: var(--muted-ink); }
+.growth-field .gf-toggle button.is-active { background: var(--card); color: var(--coral-ink); box-shadow: var(--shadow-soft); }
+.growth-baseline { margin-top: 8px; padding: 8px 10px; border-radius: 12px; background: var(--card); border: 1px dashed var(--line-strong); font-size: 10px; line-height: 1.55; color: var(--muted-ink); }
+.growth-baseline strong { color: var(--ink); }
+.growth-more { margin-top: 11px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); overflow: hidden; }
+.growth-more summary { min-height: 42px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; font-size: 11.5px; font-weight: 750; color: var(--ink); }
+.growth-more summary::-webkit-details-marker { display: none; }
+.growth-more summary span { font-weight: 600; color: var(--muted-2); }
+.growth-more .growth-more-body { padding: 0 11px 11px; }
+.growth-more .growth-field { background: var(--bg-deep); }
+.growth-actions { display: flex; flex-direction: column; gap: 7px; }
+.growth-link { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 12px; background: var(--sage-soft); color: var(--sage-ink); font-size: 11.5px; font-weight: 750; }
+.growth-link .od-icon { --od-icon-size: 17px; }
+.growth-screen-hero { padding: 4px 2px 12px; }
+.growth-screen-hero .gsh-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.growth-screen-hero h2 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+.growth-screen-hero p { margin-top: 3px; font-size: 10.5px; color: var(--muted-ink); }
+.growth-latest { display: flex; gap: 7px; margin-top: 10px; }
+.growth-latest span { flex: 1; padding: 8px 9px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 10px; color: var(--muted-ink); }
+.growth-latest strong { display: block; margin-top: 1px; font-family: var(--font-num); font-size: 16px; color: var(--ink); }
+.growth-curve-card { margin-top: 12px; padding: 13px 12px 10px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-soft); }
+.growth-curve-card h3 { font-size: 12.5px; font-weight: 800; }
+.growth-curve-card .gcc-sub { margin-top: 2px; font-size: 9.5px; color: var(--muted-2); }
+.growth-curve-card svg { width: 100%; height: auto; display: block; margin-top: 7px; }
+.growth-points { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.growth-points span { padding: 4px 7px; border-radius: 999px; background: var(--bg-deep); font-size: 9px; color: var(--muted-ink); }
+.growth-points strong { color: var(--ink); }
+.growth-note { margin-top: 11px; padding: 10px 11px; border-radius: 13px; background: var(--bg-deep); font-size: 10px; line-height: 1.65; color: var(--muted-ink); }
+.range-inline { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.range-inline button { min-height: 28px; padding: 0 9px; border-radius: 9px; background: var(--bg-deep); color: var(--muted-ink); font-size: 9.5px; font-weight: 700; }
+.range-inline button.is-active { background: var(--coral-soft); color: var(--coral-ink); }
+.report-trend { margin-top: 5px; padding: 8px 9px; border-radius: 12px; background: #FBF5EE; border: 1px solid #EFE2D6; }
+.report-trend .rt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 9px; font-weight: 800; color: #3E2C23; }
+.report-trend .rt-head span { font-size: 7.5px; font-weight: 650; color: #8A7566; }
+.report-trend svg { width: 100%; height: auto; display: block; margin-top: 2px; }
+.mini-trends { display: grid; gap: 4px; margin-top: 2px; }
+.mini-trend-row { display: flex; align-items: center; gap: 4px; }
+.mini-trend-row .mtr-label { flex: none; width: 20px; font-size: 4.5px; color: #8A7566; }
+.mini-trend-row svg { flex: 1; height: 15px; }
+.export-trend-card { margin-top: 10px; padding: 11px 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+.export-trend-card .etc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.export-trend-card strong { font-size: 11.5px; }
+.export-trend-card span { font-size: 9.5px; color: var(--muted-2); }
+.export-trend-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 8px; }
+.export-trend-grid .etg { min-width: 0; }
+.export-trend-grid .etg > span { display: block; font-size: 9.5px; font-weight: 750; color: var(--ink); margin-bottom: 3px; }
 </style>
 </head>
 <body>
@@ -1438,6 +1524,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5h3v13H8zM13 5.5h3v13h-3z"/></symbol>
   <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.2-7-9.5A4 4 0 0 1 12 7a4 4 0 0 1 7 3.5C19 15.8 12 20 12 20Z"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4M4 20h16"/><path d="M7.5 16v-5M11.5 16V8M15.5 16v-3M19.5 16V6"/></symbol>
+  <symbol id="i-ruler" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 15.8 15.8 3.5a1.4 1.4 0 0 1 2 0l2.7 2.7a1.4 1.4 0 0 1 0 2L8.2 20.5a1.4 1.4 0 0 1-2 0l-2.7-2.7a1.4 1.4 0 0 1 0-2Z"/><path d="m7 12.3 2.1 2.1M9.8 9.5l1.7 1.7M12.6 6.7l2.1 2.1M15.4 3.9l1.7 1.7"/></symbol>
   <symbol id="i-compass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.5V17M12 7.5v.1"/></symbol>
   <symbol id="i-wake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 17h8M5 20h14"/><path d="M12 3v6M9 6l3 3 3-3"/></symbol>
@@ -1530,7 +1617,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           <button type="button" data-login-mode="family" role="tab">家庭成员</button>
           <button type="button" data-login-mode="link" role="tab">链接 / 口令</button>
         </div>
-        <div class="reg-closed is-compact" role="note">
+        <div class="reg-closed is-compact" id="regClosedNote" role="note">
           <span class="rc-icon"><svg class="od-icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
           <span class="rc-text">当前仅限邀请注册，请联系客服获取链接</span>
           <button type="button" id="regJoinBtn">去登录</button>
@@ -1568,10 +1655,12 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       </div>
     </header>
     <div class="home-scroll" id="homeScroll">
-      <div class="vaccine-banner" id="vaccineBanner">
+      <div class="vaccine-banner" id="vaccineBanner" data-stack="0">
+        <span class="banner-stack-layer back-1" aria-hidden="true"></span>
+        <span class="banner-stack-layer back-2" aria-hidden="true"></span>
         <button type="button" class="banner-main" id="bannerMain">
           <span class="banner-icon" id="bannerIcon"><svg class="od-icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
-          <span class="banner-copy"><strong><span id="bannerTitle">疫苗倒计时</span> <span class="banner-more" id="bannerMore" role="button" tabindex="0" hidden>还有 1 条</span></strong><span id="bannerCopy">百白破第 1 针还有 3 天 · 12月10日</span></span>
+          <span class="banner-copy"><strong><span id="bannerTitle">疫苗倒计时</span> <span class="banner-more" id="bannerMore" hidden>还有 1 条</span></strong><span id="bannerCopy">百白破第 1 针还有 3 天 · 12月10日</span></span>
         </button>
         <button type="button" class="banner-dismiss" id="bannerDismiss" aria-label="关闭提醒选项">
           <svg class="od-icon" aria-hidden="true"><use href="#i-close"></use></svg>
@@ -1682,6 +1771,16 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     </header>
     <div class="screen-scroll status-scroll"><div data-status-body></div></div>
     <div class="status-foot"><button type="button" class="btn btn-primary btn-lg" data-status-action="sleep">再记一次</button></div>
+  </section>
+
+  <!-- GROWTH -->
+  <section class="screen" data-screen="growth" hidden>
+    <header class="subhead">
+      <button type="button" class="icon-btn icon-btn--plain" data-back="home" aria-label="返回首页"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+      <div class="subhead-title"><h1>生长曲线</h1><p>身高与体重变化 · 不含百分位参考带</p></div>
+    </header>
+    <div class="screen-scroll" id="growthScroll"></div>
+    <div class="status-foot"><button type="button" class="btn btn-primary btn-lg" id="growthRecordBtn">记录这次测量</button></div>
   </section>
 
   <!-- DAILY STATUS -->
@@ -1809,6 +1908,13 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
             <button type="button" class="btn btn-soft" id="viewReportBtn">查看完整报告<svg class="od-icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></button>
           </div>
           <div class="report-thumb" id="reportThumb" aria-label="就医报告缩略图"></div>
+        </div>
+      </div>
+      <div class="export-trend-card">
+        <div class="etc-head"><strong>生长趋势范围</strong><span>体重与身高独立调整 · 默认全部</span></div>
+        <div class="export-trend-grid">
+          <div class="etg"><span>体重变化趋势</span><div class="range-inline" data-trend-range="weight"></div></div>
+          <div class="etg"><span>身高变化趋势</span><div class="range-inline" data-trend-range="height"></div></div>
         </div>
       </div>
       <div class="export-note">
@@ -1999,13 +2105,15 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     medicine: { label: '吃药', icon: 'medicine', cls: 'q-other' },
     mood: { label: '情绪', icon: 'smile', cls: 'q-other' },
     skin: { label: '皮肤', icon: 'skin', cls: 'q-other' },
-    vaccine: { label: '疫苗', icon: 'shield', cls: 'q-other' }
+    vaccine: { label: '疫苗', icon: 'shield', cls: 'q-other' },
+    growth: { label: '成长', icon: 'ruler', cls: 'q-growth' }
   };
-  const QUICK_IDS = ['diaper', 'feed', 'sleep', 'temp', 'spit', 'medicine', 'mood', 'skin', 'vaccine'];
+  const QUICK_IDS = ['diaper', 'feed', 'sleep', 'growth', 'temp', 'spit', 'medicine', 'mood', 'skin', 'vaccine'];
   const DEFAULT_QUICK_MAIN = ['diaper', 'feed', 'sleep'];
-  const DEFAULT_QUICK_EXTRAS = ['temp', 'medicine', 'vaccine', 'skin'];
+  const DEFAULT_QUICK_EXTRAS = ['growth', 'temp', 'medicine', 'vaccine', 'skin'];
 
   const seedRecords = [
+    { id: 'gr1', type: 'growth', height: 60.8, weight: 5.92, head: 39.4, at: at(9, 5), recorder: '妈妈' },
     { id: 'r14', type: 'diaper', diaperType: 'poop', amount: '中量', color: '金黄', consistency: ['软便'], at: at(20, 5), recorder: '奶奶' },
     { id: 'r13', type: 'feed', method: 'formula', amount: 120, at: at(19, 37), recorder: '妈妈' },
     { id: 'r12', type: 'diaper', diaperType: 'pee', amount: '中量', color: '淡黄', at: at(18, 55), recorder: '妈妈' },
@@ -2021,6 +2129,9 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     { id: 'r2', type: 'sleep', start: at(9, 30), end: at(10, 20), durationMin: 50, recorder: '奶奶', endedBy: '奶奶', sleepKind: '小睡' },
     { id: 'r1', type: 'feed', method: 'formula', amount: 80, at: at(9, 12), recorder: '妈妈' },
     { id: 'r0', type: 'diaper', diaperType: 'poop', amount: '中量', color: '黄绿', consistency: ['糊状'], at: at(8, 40), recorder: '奶奶' },
+    { id: 'gh3', type: 'growth', height: 58.1, weight: 5.34, at: at(10, 0, -31), recorder: '妈妈' },
+    { id: 'gh2', type: 'growth', height: 54.6, weight: 4.46, at: at(10, 0, -61), recorder: '爸爸' },
+    { id: 'gh1', type: 'growth', height: 52.0, weight: 3.96, at: at(10, 0, -92), recorder: '妈妈' },
     { id: 'r-1', type: 'diaper', diaperType: 'pee', amount: '中', color: '淡黄', at: at(8, 30), recorder: '妈妈' },
     { id: 'r-2', type: 'sleep', start: at(22, 20, -1), end: at(6, 40), durationMin: 500, recorder: '妈妈', endedBy: '爸爸', sleepKind: '夜间睡眠' },
     { id: 'p6', type: 'feed', method: 'formula', amount: 150, at: at(20, 10, -1), recorder: '妈妈', tags: ['吐奶'] },
@@ -2045,6 +2156,10 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   const initialQuickExtras = (() => {
     const picked = readArrayKey('dearbaby_quick_extras', DEFAULT_QUICK_EXTRAS)
       .filter((id) => QUICK_META[id] && !initialQuickMain.includes(id)).slice(0, 6);
+    if (!picked.includes('growth') && !initialQuickMain.includes('growth')) {
+      picked.unshift('growth');
+      if (picked.length > 6) picked.pop();
+    }
     return picked;
   })();
 
@@ -2052,6 +2167,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     screen: 'home',
     loginMode: 'admin',
     loggedIn: true,
+    registrationOpen: false,
     themeMode: 'always-off',
     elder: false,
     volumeUnit: 'ml',
@@ -2066,12 +2182,12 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     quickBubble: null,
     quickKind: null,
     quickHintSeen: (() => { try { return localStorage.getItem('dearbaby_food_hint_seen') === '1'; } catch (e) { return false; } })(),
-    bannerDismissed: false,
     bannerMutedUntil: (() => { try { return Number(localStorage.getItem('dearbaby_banner_muted_until')) || 0; } catch (e) { return 0; } })(),
-    reminderIndex: 0,
+    dismissedReminders: [],
+    bannerAnimating: false,
     reminders: [
-      { kind: 'vaccine', icon: 'shield', title: '疫苗倒计时', copy: '百白破第 1 针还有 3 天 · 12月10日' },
-      { kind: 'food', icon: 'food', title: '辅食观察', copy: '今天第一次尝试米糊，记得观察 3 天' }
+      { id: 'vaccine-3day', kind: 'vaccine', icon: 'shield', title: '疫苗倒计时', copy: '百白破第 1 针还有 3 天 · 12月10日' },
+      { id: 'food-72h', kind: 'food', icon: 'food', title: '辅食观察', copy: '今天第一次尝试米糊，记得观察 3 天' }
     ],
     selectedDate: nowDate().getFullYear() + '-' + pad(nowDate().getMonth() + 1) + '-' + pad(nowDate().getDate()),
     babyMonths: 3,
@@ -2119,6 +2235,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     exportRange: '3',
     exportStart: '',
     exportEnd: '',
+    growthWeightRange: 'all',
+    growthHeightRange: 'all',
     calendarCursor: new Date(DEMO.getFullYear(), DEMO.getMonth(), 1),
     calendarPicked: DEMO.toDateString()
   };
@@ -2341,6 +2459,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     if (name === 'vaccine') renderVaccines();
     if (name === 'members') renderMembers();
     if (name === 'export') renderExport();
+    if (name === 'growth') renderGrowth();
     if (name === 'settings') renderSettings();
     if (name === 'profile') renderProfile();
     if (name === 'daily') renderDaily();
@@ -2484,6 +2603,13 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     if (r.type === 'sleep') {
       return { title: r.sleepKind + ' ' + durationLabel(r.durationMin), meta: sleepRangeLabel(r) + ' · ' + r.recorder + '记录', icon: 'sleep', tone: 'sleep', time: fmtHM(r.start) };
     }
+    if (r.type === 'growth') {
+      return {
+        title: '成长 · ' + Number(r.height).toFixed(1) + 'cm / ' + Number(r.weight).toFixed(2) + 'kg',
+        meta: r.recorder + '记录 · 测量' + (Number.isFinite(r.head) ? ' · 头围 ' + Number(r.head).toFixed(1) + 'cm' : ''),
+        icon: 'ruler', tone: 'growth', time: fmtHM(r.at)
+      };
+    }
     const tag = r.tag || '随手记';
     if (tag === '皮肤') {
       const skinText = r.text || '正常';
@@ -2543,7 +2669,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     });
     el.addEventListener('pointerup', finish);
     el.addEventListener('pointercancel', finish);
-    inner.addEventListener('click', () => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.record-action')) return;
       if (el.dataset.moved === '1') { el.dataset.moved = '0'; return; }
       if (el.classList.contains('swiped')) { el.classList.remove('swiped'); return; }
       openRecordDetail(el.dataset.id);
@@ -2686,21 +2813,35 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     commit();
   }
 
+  function activeReminders() {
+    if (state.bannerMutedUntil > nowMs()) return [];
+    return state.reminders.filter((reminder) => !state.dismissedReminders.includes(reminder.id));
+  }
+
+  function currentReminder() {
+    return activeReminders()[0] || null;
+  }
+
   function renderBanner() {
     const banner = $('#vaccineBanner');
     if (!banner) return;
-    const muted = state.bannerMutedUntil > nowMs();
-    const show = isTodaySelected() && !state.bannerDismissed && !muted && state.reminders.length > 0;
+    const items = isTodaySelected() ? activeReminders() : [];
+    const show = items.length > 0;
     banner.hidden = !show;
+    banner.dataset.stack = '0';
     if (!show) return;
-    const idx = clamp(state.reminderIndex, 0, state.reminders.length - 1);
-    const reminder = state.reminders[idx];
+    const reminder = items[0];
+    const remaining = items.length - 1;
+    banner.dataset.stack = String(Math.min(remaining, 2));
     const title = $('#bannerTitle');
     const copy = $('#bannerCopy');
     const more = $('#bannerMore');
     if (title) title.textContent = reminder.title;
     if (copy) copy.textContent = reminder.copy;
-    if (more) more.hidden = state.reminders.length < 2;
+    if (more) {
+      more.hidden = remaining < 1;
+      more.textContent = '还有 ' + remaining + ' 条';
+    }
     const iconEl = $('#bannerIcon');
     if (iconEl) iconEl.innerHTML = icon(reminder.icon);
     const dismiss = $('#bannerDismiss');
@@ -2865,6 +3006,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   function refreshDataScreens() {
     if (state.screen && state.screen.indexOf('status-') === 0) renderStatus(state.screen.slice(7));
     if (state.screen === 'daily') renderDaily();
+    if (state.screen === 'growth') renderGrowth();
     if (state.screen === 'home') updateLive();
   }
 
@@ -3060,6 +3202,10 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       rows.push(['睡眠区间', sleepRangeLabel(r)]);
       rows.push(['时长', durationLabel(r.durationMin)]);
       rows.push(['类型', r.sleepKind]);
+    } else if (r.type === 'growth') {
+      rows.push(['身高', Number(r.height).toFixed(1) + ' cm']);
+      rows.push(['体重', Number(r.weight).toFixed(2) + ' kg']);
+      if (Number.isFinite(r.head)) rows.push(['头围', Number(r.head).toFixed(1) + ' cm']);
     } else {
       rows.push(['标签', r.tag || '随手记']);
       if ((r.tag || '') === '皮肤' && r.text) rows.push(['皮肤状况', r.text]);
@@ -3151,6 +3297,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     else if (r.type === 'diaper') openDiaperSheet(r.diaperType, r.id);
     else if (r.type === 'sleep') openSleepSheet('backfill', r.id);
     else if (r.type === 'temp') openGenericSheet('temp', r.id);
+    else if (r.type === 'growth') openGrowthSheet(r.id);
     else {
       const kind = r.tag === '吃药' ? 'medicine' : r.tag === '吐奶' ? 'spit' : r.tag === '情绪' ? 'mood' : r.tag === '皮肤' ? 'skin' : 'note';
       openGenericSheet(kind, r.id);
@@ -4493,6 +4640,170 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     });
   }
 
+  // ===== growth =====
+  function growthRecords() {
+    return state.records.filter((r) => r.type === 'growth' && Number.isFinite(r.at)).sort((a, b) => a.at - b.at);
+  }
+
+  function latestGrowth(metric) {
+    const list = growthRecords().filter((r) => Number.isFinite(r[metric]));
+    return list.length ? list[list.length - 1] : null;
+  }
+
+  function growthBirthPoint() {
+    const match = /(\d{4})年(\d{1,2})月(\d{1,2})日/.exec(state.baby.birthday || '');
+    if (!match) return null;
+    const ms = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 10, 0, 0).getTime();
+    const weight = parseFloat(String(state.baby.birthWeight || '').replace(/[^\d.]/g, ''));
+    const height = parseFloat(String(state.baby.birthLength || '').replace(/[^\d.]/g, ''));
+    return { at: ms, weight: Number.isFinite(weight) ? weight : null, height: Number.isFinite(height) ? height : null };
+  }
+
+  function growthPoints(metric, range) {
+    const points = [];
+    const birth = growthBirthPoint();
+    if (birth && Number.isFinite(birth[metric])) points.push({ at: birth.at, value: birth[metric], birth: true });
+    growthRecords().forEach((r) => { if (Number.isFinite(r[metric])) points.push({ at: r.at, value: r[metric] }); });
+    points.sort((a, b) => a.at - b.at);
+    if (range === 'all') return points;
+    const end = nowMs();
+    const days = range === '90' ? 90 : range === '30' ? 30 : 99999;
+    return points.filter((p) => p.at >= end - days * 86400000);
+  }
+
+  function growthValueLabel(metric, value) {
+    return metric === 'weight' ? value.toFixed(2) + 'kg' : value.toFixed(1) + 'cm';
+  }
+
+  function growthChartSVG(metric, range) {
+    const points = growthPoints(metric, range);
+    const width = 320;
+    const height = 136;
+    const left = 34;
+    const right = 10;
+    const top = 18;
+    const bottom = 112;
+    const color = metric === 'weight' ? '#E9895B' : '#9CB380';
+    if (!points.length) {
+      return '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="暂无生长数据"><text x="' + (width / 2) + '" y="70" text-anchor="middle" font-size="11" fill="#8A7566">还没有测量记录</text></svg>';
+    }
+    const values = points.map((p) => p.value);
+    let min = Math.min(...values);
+    let max = Math.max(...values);
+    if (max - min < (metric === 'weight' ? .4 : 2)) {
+      const pad = metric === 'weight' ? .4 : 2;
+      min -= pad / 2;
+      max += pad / 2;
+    } else {
+      min -= (max - min) * .12;
+      max += (max - min) * .12;
+    }
+    const start = points[0].at;
+    const end = points[points.length - 1].at;
+    const span = Math.max(1, end - start);
+    const x = (at) => left + (at - start) / span * (width - left - right);
+    const y = (value) => bottom - (value - min) / Math.max(.0001, max - min) * (bottom - top);
+    const path = points.map((p, i) => (i ? 'L' : 'M') + x(p.at).toFixed(1) + ' ' + y(p.value).toFixed(1)).join(' ');
+    const dots = points.map((p) => '<circle cx="' + x(p.at).toFixed(1) + '" cy="' + y(p.value).toFixed(1) + '" r="3.4" fill="' + color + '" stroke="#FFFDF9" stroke-width="1.6"></circle>').join('');
+    const valuesText = points.map((p) => '<text x="' + x(p.at).toFixed(1) + '" y="' + (y(p.value) - 7).toFixed(1) + '" text-anchor="middle" font-size="7.5" font-weight="700" fill="#776354">' + (metric === 'weight' ? p.value.toFixed(2) : p.value.toFixed(1)) + '</text>').join('');
+    const month = (ms) => { const d = new Date(ms); return (d.getMonth() + 1) + '/' + d.getDate(); };
+    const labels = '<text x="' + x(points[0].at).toFixed(1) + '" y="126" text-anchor="middle" font-size="7" fill="#8A7566">' + (points[0].birth ? '出生' : month(points[0].at)) + '</text>' +
+      (points.length > 2 ? '<text x="' + x(points[Math.floor(points.length / 2)].at).toFixed(1) + '" y="126" text-anchor="middle" font-size="7" fill="#8A7566">' + month(points[Math.floor(points.length / 2)].at) + '</text>' : '') +
+      '<text x="' + x(end).toFixed(1) + '" y="126" text-anchor="middle" font-size="7" fill="#8A7566">' + month(end) + '</text>';
+    return '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + (metric === 'weight' ? '体重变化趋势' : '身高变化趋势') + '">' +
+      '<line x1="' + left + '" y1="' + bottom + '" x2="' + (width - right) + '" y2="' + bottom + '" stroke="#EFE2D6" stroke-width="1"></line>' +
+      '<line x1="' + left + '" y1="' + top + '" x2="' + (width - right) + '" y2="' + top + '" stroke="#F5EBE2" stroke-width="1" stroke-dasharray="3 4"></line>' +
+      '<line x1="' + left + '" y1="' + ((top + bottom) / 2) + '" x2="' + (width - right) + '" y2="' + ((top + bottom) / 2) + '" stroke="#F5EBE2" stroke-width="1" stroke-dasharray="3 4"></line>' +
+      '<text x="4" y="' + (top + 3) + '" font-size="7" fill="#8A7566">' + growthValueLabel(metric, max).replace('kg', '').replace('cm', '') + '</text>' +
+      '<text x="4" y="' + bottom + '" font-size="7" fill="#8A7566">' + growthValueLabel(metric, min).replace('kg', '').replace('cm', '') + '</text>' +
+      '<path d="' + path + '" fill="none" stroke="' + color + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>' + dots + valuesText + labels + '</svg>';
+  }
+
+  function renderGrowth() {
+    const wrap = $('#growthScroll');
+    if (!wrap) return;
+    const latestW = latestGrowth('weight');
+    const latestH = latestGrowth('height');
+    const latestHead = latestGrowth('head');
+    wrap.innerHTML = '<div class="growth-screen-hero"><div class="gsh-row"><div><h2>' + esc(state.baby.name) + '的成长</h2><p>默认取出生至今天的全部测量 · 双折线独立范围</p></div><span class="badge badge-sage">' + esc(state.babyAgeLabel) + '</span></div>' +
+      '<div class="growth-latest"><span>最新体重<strong>' + (latestW ? latestW.weight.toFixed(2) + 'kg' : '—') + '</strong></span><span>最新身高<strong>' + (latestH ? latestH.height.toFixed(1) + 'cm' : '—') + '</strong></span><span>头围<strong>' + (latestHead ? latestHead.head.toFixed(1) + 'cm' : '—') + '</strong></span></div></div>' +
+      '<div class="growth-curve-card"><h3>体重变化趋势</h3><div class="gcc-sub">不叠加 WHO 百分位色带</div>' + growthChartSVG('weight', state.growthWeightRange) +
+      '<div class="range-inline" role="group" aria-label="体重趋势范围">' + [['all','全部'],['90','近 3 月'],['30','近 1 月']].map((r) => '<button type="button" data-growth-range="weight" data-range="' + r[0] + '" class="' + (state.growthWeightRange === r[0] ? 'is-active' : '') + '">' + r[1] + '</button>').join('') + '</div></div>' +
+      '<div class="growth-curve-card"><h3>身高变化趋势</h3><div class="gcc-sub">不叠加 WHO 百分位色带</div>' + growthChartSVG('height', state.growthHeightRange) +
+      '<div class="range-inline" role="group" aria-label="身高趋势范围">' + [['all','全部'],['90','近 3 月'],['30','近 1 月']].map((r) => '<button type="button" data-growth-range="height" data-range="' + r[0] + '" class="' + (state.growthHeightRange === r[0] ? 'is-active' : '') + '">' + r[1] + '</button>').join('') + '</div></div>' +
+      '<div class="growth-note">测量记录会进入首页统一时间轴。出生数据来自宝宝档案，之后每次测量各记一笔；所有数值服务端统一使用 kg 与 cm。</div>' +
+      '<div class="growth-points">' + growthRecords().slice(-4).reverse().map((r) => '<span>' + cnDate(isoDate(r.at)) + ' · <strong>' + r.height.toFixed(1) + 'cm / ' + r.weight.toFixed(2) + 'kg</strong></span>').join('') + '</div>';
+  }
+
+  function openGrowthSheet(editId) {
+    const editing = editId ? state.records.find((r) => r.id === editId && r.type === 'growth') : null;
+    const latestW = latestGrowth('weight');
+    const latestH = latestGrowth('height');
+    const latestHead = latestGrowth('head');
+    let weightUnit = 'kg';
+    let weightValue = editing ? editing.weight : latestW ? latestW.weight : 0;
+    let canonicalKg = weightValue;
+    let heightValue = editing ? editing.height : latestH ? latestH.height : 0;
+    let headValue = editing && Number.isFinite(editing.head) ? editing.head : latestHead ? latestHead.head : '';
+    openSheet({
+      title: editing ? '编辑成长测量' : '记录成长',
+      subtitle: editing ? '修改后仍保留在原来的记录日期' : isTodaySelected() ? '身高、体重与可选的更多测量' : '补录 ' + selectedDateLabel() + ' 的测量',
+      body: '<div class="growth-hint">' + icon('info') + '<span>默认带出上次测量值，确认或微调后保存。测量记录会进入首页时间轴。</span></div>' +
+        '<div class="growth-metrics">' +
+        '<label class="growth-field"><span class="gf-label">身高 <em>cm</em></span><span class="gf-input-row"><input id="growthHeight" type="number" inputmode="decimal" step="0.1" min="20" max="160" value="' + (heightValue || '') + '" /><span class="gf-unit">cm</span></span></label>' +
+        '<div class="growth-field"><span class="gf-label">体重 <span class="gf-toggle" role="group" aria-label="体重单位"><button type="button" data-growth-unit="kg" class="is-active">kg</button><button type="button" data-growth-unit="jin">斤</button></span></span><span class="gf-input-row"><input id="growthWeight" type="number" inputmode="decimal" step="0.01" min="0.5" max="40" value="' + (weightValue ? weightValue.toFixed(2) : '') + '" /><span class="gf-unit" id="growthWeightUnit">kg</span></span></div>' +
+        '</div>' +
+        '<div class="growth-baseline">上次测量：<strong>' + (latestW ? latestW.weight.toFixed(2) + 'kg' : '—') + ' / ' + (latestH ? latestH.height.toFixed(1) + 'cm' : '—') + '</strong>' + (latestW ? ' · ' + cnDate(isoDate(latestW.at)) : '') + '。kg / 斤 只在本机切换，服务端统一存 kg。</div>' +
+        '<details class="growth-more"><summary>更多测量（可选头围）<span>' + (headValue ? '上次 ' + Number(headValue).toFixed(1) + 'cm' : '未记录') + '</span></summary><div class="growth-more-body"><label class="growth-field"><span class="gf-label">头围 <em>cm</em></span><span class="gf-input-row"><input id="growthHead" type="number" inputmode="decimal" step="0.1" min="20" max="70" value="' + (headValue || '') + '" /><span class="gf-unit">cm</span></span></label></div></details>' +
+        '<div class="inline-error" id="growthError" style="margin-top:10px" hidden></div>',
+      footer: '<div class="growth-actions"><button type="button" class="growth-link" id="growthCurveLink">' + icon('chart') + '查看完整生长曲线</button><button type="button" class="btn btn-primary btn-lg" id="growthSave">保存测量</button></div>',
+      onMount() {
+        const heightInput = $('#growthHeight');
+        const weightInput = $('#growthWeight');
+        const headInput = $('#growthHead');
+        const error = $('#growthError');
+        const fail = (msg) => { error.hidden = false; error.innerHTML = icon('alert') + '<span>' + esc(msg) + '</span>'; };
+        const readWeightKg = () => {
+          const raw = parseFloat(weightInput.value);
+          if (!Number.isFinite(raw)) return NaN;
+          return weightUnit === 'jin' ? raw / 2 : raw;
+        };
+        $$('[data-growth-unit]').forEach((btn) => btn.addEventListener('click', () => {
+          const next = btn.dataset.growthUnit;
+          if (next === weightUnit) return;
+          const kg = readWeightKg();
+          if (Number.isFinite(kg)) canonicalKg = kg;
+          weightUnit = next;
+          $$('[data-growth-unit]').forEach((b) => b.classList.toggle('is-active', b === btn));
+          $('#growthWeightUnit').textContent = next === 'jin' ? '斤' : 'kg';
+          weightInput.value = next === 'jin' ? (canonicalKg * 2).toFixed(2) : canonicalKg.toFixed(2);
+        }));
+        const save = () => {
+          error.hidden = true;
+          const height = parseFloat(heightInput.value);
+          const kg = readWeightKg();
+          const headRaw = parseFloat(headInput.value);
+          if (!Number.isFinite(height) || height < 20 || height > 160) return fail('请填写 20–160cm 之间的身高');
+          if (!Number.isFinite(kg) || kg < 0.5 || kg > 40) return fail('请填写有效的体重');
+          if (headInput.value && (!Number.isFinite(headRaw) || headRaw < 20 || headRaw > 70)) return fail('头围需在 20–70cm 之间');
+          const record = { type: 'growth', height: Math.round(height * 10) / 10, weight: Math.round(kg * 100) / 100, at: editing ? editing.at : selectedTimeNow(), recorder: editing ? editing.recorder : '妈妈' };
+          if (Number.isFinite(headRaw)) record.head = Math.round(headRaw * 10) / 10;
+          if (editing) {
+            Object.assign(editing, record);
+            renderHome();
+            refreshDataScreens();
+          } else {
+            addRecord(record);
+          }
+          closeSheet();
+          showToast(editing ? '成长测量已更新' : isTodaySelected() ? '已记录成长测量' : '已补录 ' + selectedDateLabel() + ' 的成长测量');
+        };
+        $('#growthSave').addEventListener('click', save);
+        $('#growthCurveLink').addEventListener('click', () => { closeSheet(); setTimeout(() => navigate('growth'), 240); });
+      }
+    });
+  }
+
   // ===== export =====
   function rangeLabel() {
     if (state.exportRange === 'custom') {
@@ -4545,7 +4856,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     return '<div class="mini-report"><div class="mr-title">小橙子 · 就医报告</div><div class="mr-sub">' + rangeLabel() + ' · ' + state.babyAgeLabel + '</div><div class="mr-rule"></div>' +
       '<div class="mr-label">每日奶量</div><div class="mini-bars">' + data.milk.map((m) => '<span style="height:' + Math.round(m / max * 24) + 'px"></span>').join('') + '</div>' +
       '<div class="mr-label" style="margin-top:4px">排便色卡</div><div class="mini-swatches">' + swatches.map((s) => '<span style="background:' + s + '"></span>').join('') + '</div>' +
-      '<div class="mr-label" style="margin-top:4px">睡眠</div><div class="mini-lines"><span style="width:86%"></span><span style="width:70%"></span><span style="width:78%"></span></div></div>';
+      '<div class="mr-label" style="margin-top:4px">睡眠</div><div class="mini-lines"><span style="width:86%"></span><span style="width:70%"></span><span style="width:78%"></span></div>' +
+      '<div class="mini-trends"><div class="mini-trend-row"><span class="mtr-label">体重</span>' + sparklineSVG('weight', state.growthWeightRange) + '</div><div class="mini-trend-row"><span class="mtr-label">身高</span>' + sparklineSVG('height', state.growthHeightRange) + '</div></div></div>';
   }
 
   function reportChartSVG(data) {
@@ -4574,6 +4886,32 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       bars + '</svg>';
   }
 
+  function trendRangeLabel(range) {
+    return range === '90' ? '近 3 个月' : range === '30' ? '近 1 个月' : '出生至报告截止日';
+  }
+
+  function sparklineSVG(metric, range) {
+    const points = growthPoints(metric, range);
+    if (points.length < 2) return '<span class="hint" style="font-size:4.5px;color:#8A7566">数据不足</span>';
+    const values = points.map((p) => p.value);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const span = Math.max(1, max - min);
+    const d = points.map((p, i) => (i ? 'L' : 'M') + (i / (points.length - 1) * 100).toFixed(1) + ' ' + (16 - (p.value - min) / span * 13).toFixed(1)).join(' ');
+    return '<svg viewBox="0 0 100 18" preserveAspectRatio="none" role="img" aria-label="' + (metric === 'weight' ? '体重' : '身高') + '趋势缩略图"><path d="' + d + '" fill="none" stroke="' + (metric === 'weight' ? '#E9895B' : '#9CB380') + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+  }
+
+  function reportTrendHTML(metric) {
+    const range = metric === 'weight' ? state.growthWeightRange : state.growthHeightRange;
+    const points = growthPoints(metric, range);
+    const first = points[0];
+    const last = points[points.length - 1];
+    const delta = first && last ? last.value - first.value : 0;
+    const deltaText = metric === 'weight' ? (delta >= 0 ? '+' : '') + delta.toFixed(2) + 'kg' : (delta >= 0 ? '+' : '') + delta.toFixed(1) + 'cm';
+    return '<div class="report-trend"><div class="rt-head"><strong>' + (metric === 'weight' ? '体重变化趋势' : '身高变化趋势') + '</strong><span>' + trendRangeLabel(range) + (points.length ? ' · ' + deltaText : '') + '</span></div>' +
+      growthChartSVG(metric, range) + '</div>';
+  }
+
   function reportDocHTML() {
     const data = reportData();
     const skinRecords = reportSkinRecords();
@@ -4584,6 +4922,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       '<h2>小橙子 · 生长发育记录</h2><p>报告范围：' + rangeLabel() + ' · 生成于 ' + todayISO() + ' 21:52</p>' +
       '<div class="rd-patient"><div><span>宝宝小名</span><strong>小橙子</strong></div><div><span>月龄</span><strong>' + state.babyAgeLabel + '</strong></div><div><span>性别</span><strong>女宝宝</strong></div><div><span>过敏原</span><strong>' + esc(state.baby.allergy) + '</strong></div><div><span>喂养方式</span><strong>' + esc(state.baby.feeding) + '</strong></div><div><span>家庭记录人</span><strong>妈妈 / 爸爸 / 奶奶</strong></div></div>' +
       '<h3>每日奶量</h3>' + reportChartSVG(data) + '<div class="report-legend"><span><i style="background:#E9895B"></i>奶量 ml</span><span>共 ' + data.milk.reduce((a, b) => a + b, 0) + ' ml</span></div>' +
+      '<h3>体重变化趋势</h3>' + reportTrendHTML('weight') +
+      '<h3>身高变化趋势</h3>' + reportTrendHTML('height') +
       '<h3>排便异常色卡</h3><p>对照大便颜色卡记录，异常颜色会用浅红底标出。</p><div class="stool-grid" style="margin-top:6px">' + stool.map((s) => '<div class="stool-cell ' + (s.alert ? 'alert' : '') + '"><span class="stool-swatch" style="background:' + s.hex + '"></span><div><strong>' + s.name + '</strong><span>' + s.count + ' 次</span></div></div>').join('') + '</div>' +
       (stool.some((s) => s.alert && s.count > 0) ? '<p style="margin-top:6px;color:#B94A3B">提示：记录中出现了灰白陶土色便便，建议就诊时主动告知医生。</p>' : '<p style="margin-top:6px">本周期未记录到灰白、带血丝或黑色便便。</p>') +
       '<h3>睡眠时长</h3>' + data.sleep.map((h, i) => '<div class="rd-sleep-row"><span class="rd-day">' + data.labels[i] + '</span><span class="rd-sleep-bar"><i style="width:' + Math.round(h / 14 * 100) + '%"></i></span><strong>' + h.toFixed(1) + 'h</strong></div>').join('') +
@@ -4603,9 +4943,16 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const title = $('#reportTitle');
     if (title) title.textContent = '小橙子 · ' + rangeLabel() + '记录';
     const meta = $('#reportMeta');
-    if (meta) meta.textContent = '包含每日奶量、排便色卡、睡眠时长与体温记录。' + (state.exportRange === 'custom' ? '选择起止日期后生成。' : '');
+    if (meta) meta.textContent = '包含每日奶量、体重与身高趋势、排便色卡、睡眠时长与体温记录。' + (state.exportRange === 'custom' ? '选择起止日期后生成。' : '');
     const thumb = $('#reportThumb');
     if (thumb) thumb.innerHTML = miniReportHTML();
+    $$('[data-trend-range]').forEach((wrap) => {
+      const metric = wrap.dataset.trendRange;
+      const active = metric === 'weight' ? state.growthWeightRange : state.growthHeightRange;
+      wrap.innerHTML = '<button type="button" data-trend-range-set="' + metric + '" data-range="all" class="' + (active === 'all' ? 'is-active' : '') + '">全部</button>' +
+        '<button type="button" data-trend-range-set="' + metric + '" data-range="90" class="' + (active === '90' ? 'is-active' : '') + '">近 3 月</button>' +
+        '<button type="button" data-trend-range-set="' + metric + '" data-range="30" class="' + (active === '30' ? 'is-active' : '') + '">近 1 月</button>';
+    });
     if (state.exportStart) $('#rangeStart').value = state.exportStart;
     if (state.exportEnd) $('#rangeEnd').value = state.exportEnd;
   }
@@ -5007,22 +5354,24 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
 
   function renderLogin() {
     $$('.login-tabs [data-login-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.loginMode === state.loginMode));
+    const regNote = $('#regClosedNote');
+    if (regNote) regNote.hidden = state.registrationOpen;
     const form = $('#loginForm');
     if (!form) return;
     if (state.loginMode === 'admin') {
       form.innerHTML = '<label class="field"><span class="field-label">管理员邮箱</span><input class="input" id="loginEmail" type="email" autocomplete="username" value="parent@example.com" /></label>' +
         '<label class="field"><span class="field-label">登录密码</span><input class="input" id="loginPassword" type="password" autocomplete="current-password" value="dearbaby" /></label>' +
         '<button type="button" class="btn btn-primary btn-lg" id="loginSubmit">登录</button>' +
-        '<div class="login-helper"><button type="button" class="text-btn" id="forgotBtn">忘记密码？</button><button type="button" class="text-btn" id="demoFillBtn">填入演示账号</button></div>';
+        '<div class="login-helper">' + (state.registrationOpen ? '<button type="button" class="text-btn" id="openCreateFamilyBtn">创建新家庭</button>' : '') + '<button type="button" class="text-btn" id="forgotBtn">忘记密码？</button><button type="button" class="text-btn" id="demoFillBtn">填入演示账号</button></div>';
     } else if (state.loginMode === 'family') {
-      form.innerHTML = '<label class="field"><span class="field-label">6 位家庭 ID</span><input class="input" id="loginFamilyId" type="text" inputmode="numeric" maxlength="6" autocomplete="off" value="628413" /></label>' +
+      form.innerHTML = '<label class="field"><span class="field-label">家庭 ID</span><input class="input" id="loginFamilyId" type="text" inputmode="text" maxlength="20" autocomplete="off" value="' + esc(state.family.id) + '" placeholder="6–20 位字母、数字或下划线" /></label>' +
         '<label class="field"><span class="field-label">你的身份</span><input class="input" id="loginIdentity" type="text" maxlength="12" autocomplete="off" placeholder="输入你的身份，如：妈妈" /></label>' +
         '<div class="identity-chips" role="group" aria-label="常用身份">' + ['爸爸', '妈妈', '爷爷', '奶奶', '姥姥', '姥爷', '月嫂'].map((n) => '<button type="button" class="identity-chip" data-identity="' + n + '">' + n + '</button>').join('') + '</div>' +
         '<label class="field"><span class="field-label">登录密码</span><input class="input" id="loginPassword" type="password" autocomplete="current-password" value="dearbaby" /></label>' +
         '<button type="button" class="btn btn-primary btn-lg" id="loginSubmit">进入家庭</button>' +
         '<div class="login-helper"><span class="hint">不知道密码？请让家庭管理员重置。</span><button type="button" class="text-btn" id="demoFillBtn">填入演示</button></div>';
     } else {
-      form.innerHTML = '<label class="field"><span class="field-label">邀请链接或 6 位口令</span><input class="input" id="loginLink" type="text" autocomplete="off" placeholder="粘贴家庭邀请链接，或输入 6 位口令" /></label>' +
+      form.innerHTML = '<label class="field"><span class="field-label">邀请链接或口令</span><input class="input" id="loginLink" type="text" autocomplete="off" placeholder="粘贴家庭邀请链接，或输入邀请码" /></label>' +
         '<button type="button" class="btn btn-primary btn-lg" id="loginSubmit">一键登录</button>' +
         '<div class="login-helper"><button type="button" class="text-btn" id="sampleExpiredBtn">试试失效链接</button><span class="hint">链接仅可使用一次</span></div>';
     }
@@ -5049,7 +5398,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       const id = $('#loginFamilyId').value.trim();
       const password = $('#loginPassword').value;
       const identity = $('#loginIdentity').value.trim();
-      if (!/^\d{6}$/.test(id)) return showLoginError({ title: '家庭 ID 格式不正确', body: '家庭 ID 是 6 位数字，可以在家庭名片上找到。' });
+      if (!/^[A-Za-z0-9_]{6,20}$/.test(id) || !/[A-Za-z0-9]/.test(id)) return showLoginError({ title: '家庭 ID 格式不正确', body: '家庭 ID 为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字，可在家庭名片上复制。' });
       if (password.length < 6) return showLoginError({ title: '密码太短', body: '请输入至少 6 位密码，或让管理员重置。' });
       if (!identity) return showLoginError({ title: '请输入你的身份', body: '填写你在家庭里的称呼，例如：妈妈。' });
       if (Array.from(identity).length > 12) return showLoginError({ title: '身份称呼太长', body: '身份称呼最多 12 个字。' });
@@ -5077,29 +5426,76 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     showToast('已通过邀请链接加入家庭');
   }
 
+  const RESERVED_FAMILY_IDS = ['admin', 'root', 'api', 'www', 'support', 'qinqin', 'dearbaby', 'test', 'family', 'login', 'register', 'help'];
+  const familyCodeIssue = (raw) => {
+    const code = String(raw || '').trim();
+    if (!code) return '请填写家庭 ID';
+    if (!/^[A-Za-z0-9_]{6,20}$/.test(code)) return '需为 6–20 位字母、数字或下划线';
+    if (!/[A-Za-z0-9]/.test(code)) return '至少包含 1 个字母或数字';
+    if (RESERVED_FAMILY_IDS.includes(code.toLowerCase())) return '这个 ID 是系统保留词，请换一个';
+    if (code.toLowerCase() === String(state.family.id).toLowerCase()) return '这个家庭 ID 已被占用';
+    return '';
+  };
+  const familyCodeSuggestions = (raw) => {
+    const seed = String(raw || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 12) || 'family';
+    return [seed + '2026', seed + '_home', 'qq' + seed].map((x) => x.slice(0, 20));
+  };
+
   function openCreateFamilyModal() {
     openModal({
       title: '创建家庭',
-      body: '<p class="modal-message">创建后，你就是这个家庭的管理员，可以邀请家人一起记录。</p><div class="form-stack">' +
+      body: '<p class="modal-message">创建后，你就是这个家庭的管理员。家庭 ID 由你自定义，创建后不可更改。</p><div class="form-stack">' +
         '<label class="field"><span class="field-label">家庭名称</span><input class="input" id="newFamilyName" type="text" maxlength="20" value="橙子之家" /></label>' +
         '<label class="field"><span class="field-label">管理员邮箱</span><input class="input" id="newFamilyEmail" type="email" value="parent@example.com" /></label>' +
-        '<div class="form-grid-2"><label class="field"><span class="field-label">宝宝小名</span><input class="input" id="newBabyName" type="text" maxlength="12" value="小橙子" /></label><label class="field"><span class="field-label">登录密码</span><input class="input" id="newFamilyPassword" type="password" placeholder="至少 6 位" /></label></div></div>',
+        '<label class="field"><span class="field-label">家庭 ID <em>6–20 位，创建后不可更改</em></span><input class="input" id="newFamilyCode" type="text" maxlength="20" autocomplete="off" spellcheck="false" value="chengzi2026" placeholder="例如：chengzi_home" /></label>' +
+        '<div class="code-check" id="familyCodeCheck"></div><div class="code-suggestions" id="familyCodeSuggestions"></div>' +
+        '<div class="form-grid-2"><label class="field"><span class="field-label">宝宝小名</span><input class="input" id="newBabyName" type="text" maxlength="12" value="小橙子" /></label><label class="field"><span class="field-label">登录密码</span><input class="input" id="newFamilyPassword" type="password" placeholder="至少 6 位" /></label></div>' +
+        '<div class="inline-error" id="createFamilyError" hidden></div></div>',
       footer: '<button type="button" class="btn btn-ghost" id="createCancel">取消</button><button type="button" class="btn btn-primary" id="createSave">创建家庭</button>',
       onMount() {
+        const codeInput = $('#newFamilyCode');
+        const check = $('#familyCodeCheck');
+        const error = $('#createFamilyError');
+        const fail = (msg) => { error.hidden = false; error.innerHTML = icon('alert') + '<span>' + esc(msg) + '</span>'; };
+        const renderCode = () => {
+          const issue = familyCodeIssue(codeInput.value);
+          check.className = 'code-check ' + (issue ? 'is-bad' : 'is-ok');
+          check.innerHTML = issue ? icon('alert') + '<span>' + esc(issue) + '</span>' : icon('check') + '<span>这个 ID 可用，家人可用它登录</span>';
+          const suggestions = $('#familyCodeSuggestions');
+          suggestions.innerHTML = issue && /占用|保留/.test(issue)
+            ? familyCodeSuggestions(codeInput.value).map((x) => '<button type="button" data-code-suggestion="' + esc(x) + '">' + esc(x) + '</button>').join('')
+            : '';
+        };
+        codeInput.addEventListener('input', () => { error.hidden = true; renderCode(); });
+        $('#familyCodeSuggestions').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-code-suggestion]');
+          if (!btn) return;
+          codeInput.value = btn.dataset.codeSuggestion;
+          renderCode();
+        });
+        renderCode();
         $('#createCancel').addEventListener('click', closeModal);
         $('#createSave').addEventListener('click', () => {
           const name = $('#newFamilyName').value.trim();
           const baby = $('#newBabyName').value.trim();
+          const code = codeInput.value.trim();
+          const email = $('#newFamilyEmail').value.trim();
           const pass = $('#newFamilyPassword').value;
-          if (!name || !baby) { showToast('请填写家庭名称和宝宝小名'); return; }
-          if (pass.length < 6) { showToast('密码至少 6 位'); return; }
+          error.hidden = true;
+          if (!name || !baby) return fail('请填写家庭名称和宝宝小名');
+          if (!/^\S+@\S+\.\S+$/.test(email)) return fail('请填写有效的管理员邮箱');
+          const issue = familyCodeIssue(code);
+          if (issue) { renderCode(); return fail(issue + '。可以点下面的推荐 ID。'); }
+          if (pass.length < 6) return fail('密码至少 6 位');
           state.family.name = name;
+          state.family.id = code;
           state.baby.name = baby;
           renderFamily();
           renderHome();
+          renderLogin();
           closeModal();
           navigate('home');
-          showToast('家庭已创建，欢迎回来');
+          showToast('家庭已创建 · ID ' + code);
         });
       }
     });
@@ -5181,6 +5577,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       ['status-pee', 'droplet', '今日嘘嘘', '尿量与尿色明细'],
       ['status-poop', 'droplet', '今日便便', '颜色、性状与异常提醒'],
       ['status-sleep', 'sleep', '今日睡眠', '睡眠分段、总时长与实时计时'],
+      ['growth', 'ruler', '生长曲线', '身高、体重与头围趋势'],
       ['vaccine', 'shield', '疫苗接种', '逾期、待接种、预约与登记'],
       ['family', 'family', '我的家', '家庭名片与功能入口'],
       ['members', 'users', '成员与权限', '邀请、重置密码、停用与移除'],
@@ -5195,6 +5592,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       body: '<div class="proto-nav-list">' + items.map((it) => '<button type="button" class="proto-nav-item" data-proto="' + it[0] + '"><span class="pi-icon">' + icon(it[1]) + '</span><span class="pi-copy"><strong>' + it[2] + '</strong><span>' + it[3] + '</span></span>' + icon('chevron-right') + '</button>').join('') + '</div>' +
         '<div class="demo-block"><h3>演示开关</h3><div class="demo-row"><span>宝宝月龄</span><div class="segmented" data-demo-age><button type="button" data-demo-month="3" class="' + (state.babyMonths === 3 ? 'is-active' : '') + '">3个月</button><button type="button" data-demo-month="7" class="' + (state.babyMonths === 7 ? 'is-active' : '') + '">7个月</button></div></div>' +
         '<div class="demo-row"><span>睡眠状态</span><div class="segmented" data-demo-sleep><button type="button" data-demo-sleeping="1" class="' + (state.sleeping ? 'is-active' : '') + '">正在睡觉</button><button type="button" data-demo-sleeping="0" class="' + (!state.sleeping ? 'is-active' : '') + '">已清醒</button></div></div></div>' +
+        '<div class="demo-block"><h3>注册入口</h3><div class="demo-row"><span>开放注册</span><div class="segmented" data-demo-reg><button type="button" data-demo-reg-open="0" class="' + (!state.registrationOpen ? 'is-active' : '') + '">仅邀请</button><button type="button" data-demo-reg-open="1" class="' + (state.registrationOpen ? 'is-active' : '') + '">开放自助</button></div></div><p class="hint" style="margin-top:5px">开放后登录页会出现「创建新家庭」，可体验自定义家庭 ID 与冲突推荐。</p></div>' +
         '<p class="hint" style="padding:12px 4px 0">这是原型专用导航，不属于产品界面。真实产品中不会出现。月龄开关用于演示 6 个月前后的辅食入口。</p>',
       onMount() {
         $$('[data-proto]').forEach((b) => b.addEventListener('click', () => { const name = b.dataset.proto; closeSheet(); setTimeout(() => navigate(name), 30); }));
@@ -5225,6 +5623,12 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           renderHome();
           refreshDataScreens();
           showToast(sleeping ? '演示状态：正在睡觉' : '演示状态：已清醒');
+        }));
+        $$('[data-demo-reg-open]').forEach((b) => b.addEventListener('click', () => {
+          state.registrationOpen = b.dataset.demoRegOpen === '1';
+          $$('[data-demo-reg-open]').forEach((x) => x.classList.toggle('is-active', x === b));
+          renderLogin();
+          showToast(state.registrationOpen ? '演示：开放注册，登录页可创建家庭' : '演示：仅限邀请注册');
         }));
       }
     });
@@ -5291,20 +5695,9 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     renderDateUI();
   });
   $('#bannerMain').addEventListener('click', () => {
-    const reminder = state.reminders[state.reminderIndex] || state.reminders[0];
+    const reminder = currentReminder();
     if (reminder && reminder.kind === 'food') openDailyStatusPanel();
     else navigate('vaccine');
-  });
-  $('#bannerMore').addEventListener('click', (e) => {
-    e.stopPropagation();
-    state.reminderIndex = (state.reminderIndex + 1) % state.reminders.length;
-    renderBanner();
-  });
-  $('#bannerMore').addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    e.preventDefault(); e.stopPropagation();
-    state.reminderIndex = (state.reminderIndex + 1) % state.reminders.length;
-    renderBanner();
   });
   $('#bannerDismiss').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -5315,16 +5708,35 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   });
   $$('#bannerMenu [data-banner-close]').forEach((btn) => btn.addEventListener('click', () => {
     const mode = btn.dataset.bannerClose;
+    const menu = $('#bannerMenu');
+    if (menu) menu.hidden = true;
+    const dismiss = $('#bannerDismiss');
+    if (dismiss) dismiss.setAttribute('aria-expanded', 'false');
     if (mode === 'week') {
       state.bannerMutedUntil = nowMs() + 7 * 24 * 60 * 60 * 1000;
       try { localStorage.setItem('dearbaby_banner_muted_until', String(state.bannerMutedUntil)); } catch (e) {}
-      state.bannerDismissed = true;
       showToast('7 天内不再提醒');
-    } else {
-      state.bannerDismissed = true;
-      showToast('已关闭本次提醒');
+      renderBanner();
+      return;
     }
-    renderBanner();
+    const reminder = currentReminder();
+    if (!reminder || state.bannerAnimating) return;
+    state.bannerAnimating = true;
+    const banner = $('#vaccineBanner');
+    if (banner) banner.classList.add('is-dismissing');
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => {
+      state.dismissedReminders = state.dismissedReminders.concat(reminder.id);
+      if (banner) banner.classList.remove('is-dismissing');
+      renderBanner();
+      const hasNext = activeReminders().length > 0;
+      showToast(hasNext ? '已关闭本条，自动显示下一条' : '本次提醒已全部关闭');
+      if (hasNext && banner) {
+        banner.classList.add('is-entering');
+        requestAnimationFrame(() => requestAnimationFrame(() => banner.classList.remove('is-entering')));
+      }
+      state.bannerAnimating = false;
+    }, reduceMotion ? 0 : 160);
   }));
   $('#themeBtn').addEventListener('click', () => {
     const dark = document.documentElement.dataset.theme === 'dark';
@@ -5370,8 +5782,17 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     if (id === 'food') { openFeedingSheet('food'); return; }
     if (id === 'spit') { openGenericSheet('spit'); return; }
     if (id === 'vaccine') { navigate('vaccine'); return; }
+    if (id === 'growth') { openGrowthSheet(); return; }
     openGenericSheet(id);
   });
+  $('#growthScroll').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-growth-range]');
+    if (!btn) return;
+    if (btn.dataset.growthRange === 'weight') state.growthWeightRange = btn.dataset.range;
+    else state.growthHeightRange = btn.dataset.range;
+    renderGrowth();
+  });
+  $('#growthRecordBtn').addEventListener('click', () => openGrowthSheet());
   $('#composerTagBtn').addEventListener('click', () => setComposerOpen(!state.composerOpen));
   $('#noteInput').addEventListener('focus', () => setComposerOpen(true));
   $('#noteInput').addEventListener('keydown', (e) => {
@@ -5484,6 +5905,13 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   });
   $('#viewReportBtn').addEventListener('click', openReportSheet);
   $('#saveReportBtn').addEventListener('click', () => showToast('报告已保存到相册（原型模拟）'));
+  document.querySelector('.export-trend-card').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-trend-range-set]');
+    if (!btn) return;
+    if (btn.dataset.trendRangeSet === 'weight') state.growthWeightRange = btn.dataset.range;
+    else state.growthHeightRange = btn.dataset.range;
+    renderExport();
+  });
 
   $$('[data-status-action]').forEach((btn) => btn.addEventListener('click', () => {
     const kind = btn.dataset.statusAction;
@@ -5591,6 +6019,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       return;
     }
     if (e.target.closest('#loginSubmit')) { loginSubmit(); return; }
+    if (e.target.closest('#openCreateFamilyBtn')) { openCreateFamilyModal(); return; }
     if (e.target.closest('#demoFillBtn')) { renderLogin(); showToast('已填入演示账号'); return; }
     if (e.target.closest('#forgotBtn')) { showToast('请联系家庭管理员重置密码（原型模拟）'); return; }
     if (e.target.closest('#sampleExpiredBtn')) {

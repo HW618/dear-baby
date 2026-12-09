@@ -236,6 +236,38 @@ AppSnapshot buildDemoSnapshot() {
       .subtract(const Duration(days: 12));
   final birthday = DateTime(anchor.year, anchor.month - 3, anchor.day);
 
+  final growthMeasurements = <GrowthMeasurement>[
+    GrowthMeasurement(
+      id: 'gm-today',
+      recorder: '妈妈',
+      measuredAt: DateTime(now.year, now.month, now.day, 9, 5),
+      heightCm: 60.8,
+      weightKg: 5.92,
+      headCm: 39.4,
+    ),
+    GrowthMeasurement(
+      id: 'gm-m2',
+      recorder: '妈妈',
+      measuredAt: today.subtract(const Duration(days: 31)).add(const Duration(hours: 10)),
+      heightCm: 58.1,
+      weightKg: 5.34,
+    ),
+    GrowthMeasurement(
+      id: 'gm-m1',
+      recorder: '爸爸',
+      measuredAt: today.subtract(const Duration(days: 61)).add(const Duration(hours: 10)),
+      heightCm: 54.6,
+      weightKg: 4.46,
+    ),
+    GrowthMeasurement(
+      id: 'gm-m0',
+      recorder: '妈妈',
+      measuredAt: today.subtract(const Duration(days: 92)).add(const Duration(hours: 10)),
+      heightCm: 52.0,
+      weightKg: 3.96,
+    ),
+  ];
+
   return AppSnapshot(
     loggedIn: false,
     currentMemberId: 'm1',
@@ -304,6 +336,7 @@ AppSnapshot buildDemoSnapshot() {
       ),
     ],
     records: records,
+    growthMeasurements: growthMeasurements,
     vaccines: _demoVaccines(today),
     lastWakeAt: now.subtract(const Duration(hours: 2)),
   );

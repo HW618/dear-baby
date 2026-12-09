@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -53,6 +54,7 @@ func verifyUploadedMediaObject(ctx context.Context, storage *repo.Storage, bucke
 	}
 	info, err := storage.StatObject(ctx, bucket, objectKey)
 	if err != nil {
+		slog.Warn("storage stat media object failed", "bucket", bucket, "object_key", objectKey, "err", err)
 		return 0, "", domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
 	}
 	if info.Size < 1 || info.Size > maxBytes {

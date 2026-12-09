@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 
@@ -290,8 +291,10 @@ Future<void> _showCircularPreview(
         await store.setAvatar(croppedPath);
       }
       if (context.mounted) showToast(context, '头像已更新');
-    } catch (e) {
-      if (context.mounted) showToast(context, '头像上传失败：$e');
+    } on ApiException catch (e) {
+      if (context.mounted) showToast(context, '头像上传失败：${e.message}');
+    } catch (_) {
+      if (context.mounted) showToast(context, '头像上传失败，请稍后重试');
     }
   } else if (confirmed == false) {
     await openBabyAvatarSheet(context, store);

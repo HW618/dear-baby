@@ -321,8 +321,10 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
     _name = TextEditingController(text: baby.name);
     _fullName = TextEditingController(text: baby.fullName);
     _allergy = TextEditingController(text: baby.allergy);
-    _weight = TextEditingController(text: baby.birthWeight);
-    _length = TextEditingController(text: baby.birthLength);
+    _weight = TextEditingController(
+        text: baby.birthWeight.replaceFirst(RegExp(r'\s*kg$', caseSensitive: false), ''));
+    _length = TextEditingController(
+        text: baby.birthLength.replaceFirst(RegExp(r'\s*cm$', caseSensitive: false), ''));
     _feeding = TextEditingController(text: baby.feeding);
     _note = TextEditingController(text: baby.note);
     _birthday = baby.birthday;
@@ -352,6 +354,7 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
       return;
     }
     final weightText = _weight.text.trim();
+    String normalizedWeight = '';
     if (weightText.isNotEmpty) {
       final wMatch = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(weightText);
       final wVal = wMatch == null ? null : double.tryParse(wMatch.group(0)!);
@@ -359,8 +362,10 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
         setState(() => _error = '出生体重需在 0.3–30.0 kg 之间');
         return;
       }
+      normalizedWeight = '${wMatch!.group(0)!}kg';
     }
     final lengthText = _length.text.trim();
+    String normalizedLength = '';
     if (lengthText.isNotEmpty) {
       final lMatch = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(lengthText);
       final lVal = lMatch == null ? null : double.tryParse(lMatch.group(0)!);
@@ -368,6 +373,7 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
         setState(() => _error = '出生身长需在 25–120 cm 之间');
         return;
       }
+      normalizedLength = '${lMatch!.group(0)!}cm';
     }
     try {
       await _store.updateBaby(
@@ -379,8 +385,8 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
           birthday: _birthday,
           sex: _sex,
           allergy: _allergy.text.trim(),
-          birthWeight: weightText,
-          birthLength: lengthText,
+          birthWeight: normalizedWeight,
+          birthLength: normalizedLength,
           feeding:
               _feeding.text.trim().isEmpty ? '混合喂养' : _feeding.text.trim(),
           note: _note.text.trim(),
@@ -501,9 +507,17 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _label('出生体重', palette),
+                    _label('出生体重 (kg)', palette),
                     const SizedBox(height: 6),
-                    TextField(controller: _weight),
+                    TextField(
+                      controller: _weight,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        hintText: '例如 3.35',
+                        suffixText: 'kg',
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -512,9 +526,17 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _label('出生身长', palette),
+                    _label('出生身长 (cm)', palette),
                     const SizedBox(height: 6),
-                    TextField(controller: _length),
+                    TextField(
+                      controller: _length,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        hintText: '例如 50',
+                        suffixText: 'cm',
+                      ),
+                    ),
                   ],
                 ),
               ),

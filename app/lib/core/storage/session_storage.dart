@@ -7,6 +7,7 @@ import 'package:dear_baby/core/network/api_client.dart';
 const _authTokensKey = 'dear_baby_auth_tokens_v1';
 const _authMetaKey = 'dear_baby_auth_meta_v1';
 const _syncCursorKey = 'dear_baby_sync_cursor_v1';
+const _growthSyncCursorKey = 'dear_baby_growth_sync_cursor_v1';
 const _offlineQueueKey = 'dear_baby_offline_queue_v1';
 const _customTagIdsKey = 'dear_baby_custom_tag_ids_v1';
 const _hydratedDatesKey = 'dear_baby_hydrated_dates_v1';
@@ -61,7 +62,16 @@ class SyncCursor {
       );
 }
 
-enum OfflineOpType { createCare, updateCare, deleteCare, startSleep, stopSleep }
+enum OfflineOpType {
+  createCare,
+  updateCare,
+  deleteCare,
+  startSleep,
+  stopSleep,
+  createGrowth,
+  updateGrowth,
+  deleteGrowth,
+}
 
 class OfflineMutation {
   OfflineMutation({
@@ -190,6 +200,26 @@ class SessionStorage {
     await _prefs.setString(_syncCursorKey, jsonEncode(cursor.toJson()));
   }
 
+  SyncCursor? readGrowthSyncCursor() {
+    final raw = _prefs.getString(_growthSyncCursorKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final c =
+          SyncCursor.fromJson((jsonDecode(raw) as Map).cast<String, dynamic>());
+      return c.since.isEmpty ? null : c;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeGrowthSyncCursor(SyncCursor? cursor) async {
+    if (cursor == null) {
+      await _prefs.remove(_growthSyncCursorKey);
+      return;
+    }
+    await _prefs.setString(_growthSyncCursorKey, jsonEncode(cursor.toJson()));
+  }
+
   Map<String, String> readCustomTagIds() {
     final raw = _prefs.getString(_customTagIdsKey);
     if (raw == null || raw.isEmpty) return {};
@@ -291,6 +321,7 @@ class SessionStorage {
     await _prefs.remove(_authTokensKey);
     await _prefs.remove(_authMetaKey);
     await _prefs.remove(_syncCursorKey);
+    await _prefs.remove(_growthSyncCursorKey);
     await _prefs.remove(_offlineQueueKey);
     await _prefs.remove(_customTagIdsKey);
     await _prefs.remove(_hydratedDatesKey);

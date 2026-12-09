@@ -858,6 +858,25 @@ class _SingleSummaryDrawer extends StatelessWidget {
 /// - `409 DUPLICATE_WITHIN_5_MINUTES`: prompts user with creator & minutes_ago, retries with `force: true`.
 /// - `412 PRECONDITION_FAILED`: notifies user that family member updated the record.
 /// Returns `true` if persisted (or queued offline), `false` if cancelled/failed.
+String formatDuplicateLead(int? minutes) {
+  if (minutes == null || minutes < 1) return '刚刚';
+  return '$minutes 分钟前';
+}
+
+String formatShortSleepMessage(int minutes) {
+  if (minutes < 1) {
+    return '本次睡眠不足 1 分钟，时间过短，是否仍然记录？';
+  }
+  return '本次睡眠仅 $minutes 分钟，时间过短，是否仍然记录？';
+}
+
+String saveSuccessMessage(AppStore store, String recordId, String baseText) {
+  if (store.isRecordPendingSync(recordId)) {
+    return '$baseText（离线暂存，联网后自动同步）';
+  }
+  return baseText;
+}
+
 Future<bool> saveCareRecordWithGuards(
   BuildContext context,
   AppStore store,
@@ -880,13 +899,13 @@ Future<bool> saveCareRecordWithGuards(
   } on ApiException catch (e) {
     if (!context.mounted) return false;
     if (e.isDuplicateWithin5Min && !isEdit) {
-      final mins = e.minutesAgo ?? 1;
+      final lead = formatDuplicateLead(e.minutesAgo);
       final creator = e.previousRecord?['creator_name'] as String? ?? '家人';
       final typeName = careTypeLabel(record.type);
       final confirmed = await showConfirmDialog(
         context,
         title: '5 分钟内已有同类记录',
-        message: '$mins 分钟前【$creator】刚记录过一次$typeName，是否仍要保存？',
+        message: '$lead【$creator】刚记录过一次$typeName，是否仍要保存？',
         confirmText: '仍然保存',
         cancelText: '取消',
       );

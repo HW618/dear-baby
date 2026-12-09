@@ -35,8 +35,8 @@
 | 服务端核心职责 | Go 落地方案 | 评估说明 |
 | :--- | :--- | :--- |
 | **HTTP API 与路由鉴权** | `Gin` / `Fiber` / `Echo` + JWT Middleware（Access/Refresh Token） | 性能极高、内存占用极低（单机几十 MB 即可支撑大量家庭），单二进制 Docker 部署简单。 |
-| **结构化 + 灵活扩展存储** | **PostgreSQL**（`pgx` + `sqlc` 或 `GORM`），利用 `JSONB` 存 `detail_payload` | 兼具强事务（保证 6 位家庭 ID 唯一性、一次性 Token 原子核销 `UPDATE ... WHERE used_at IS NULL`）与字段灵活扩展。 |
-| **实时踢下线 & 防爆破** | **Redis** 存储黑名单/活跃 Session 版本号 + 滑动窗口限流 | 停用成员（如月嫂离开）后毫秒级吊销全端登录态；防止 6 位数字家庭 ID 被恶意撞库。 |
+| **结构化 + 灵活扩展存储** | **PostgreSQL**（`pgx` + `sqlc` 或 `GORM`），利用 `JSONB` 存 `detail_payload` | 兼具强事务（保证家庭 ID 唯一性、一次性 Token 原子核销 `UPDATE ... WHERE used_at IS NULL`）与字段灵活扩展。 |
+| **实时踢下线 & 防爆破** | **Redis** 存储黑名单/活跃 Session 版本号 + 滑动窗口限流 | 停用成员（如月嫂离开）后毫秒级吊销全端登录态；防止家庭 ID 被恶意撞库。 |
 | **多端增量同步** | 基于 `updated_at` 游标 + `is_deleted` 墓碑 + 客户端 `UUID` 幂等主键 | 逻辑简单清晰，天然兼容后续微信小程序端无缝接入。 |
 | **前后端契约对齐** | Go 端维护 OpenAPI 3.0 规范（如 `huma` / `swaggo`），自动生成 Flutter Dart Client | 消除 Go 与 Dart 跨语言手写字段不一致的低级 Bug。 |
 
@@ -75,7 +75,7 @@ dear-baby/
 │   │   ├── config/             # 配置管理
 │   │   ├── domain/             # 领域模型 & 0~6岁标准疫苗目录
 │   │   ├── handler/            # HTTP Handlers (Auth/Family/Baby/Care/Vaccine)
-│   │   ├── service/            # 业务逻辑 (6位ID混淆生成/5分钟防重/一次性Token/睡眠同步)
+│   │   ├── service/            # 业务逻辑 (家庭ID校验/5分钟防重/一次性Token/睡眠同步)
 │   │   ├── repository/         # PostgreSQL (sqlc/pgx) & Redis (限流/会话吊销)
 │   │   └── middleware/         # JWT 鉴权、RBAC 权限校验、限流
 │   └── migrations/             # 数据库 SQL 迁移文件
