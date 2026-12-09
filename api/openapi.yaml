@@ -110,6 +110,57 @@ paths:
         "410":
           $ref: "#/components/responses/Gone"
 
+  /api/v1/public/auth/captcha:
+    get:
+      operationId: getPublicAuthCaptcha
+      tags: [Public]
+      summary: 获取成员登录防爆破图形验证码 (PNG Data URL)
+      description: 当登录连续失败 5 次触发 `CAPTCHA_REQUIRED` 时由客户端拉取；有效期 5 分钟，验证一次即失效。
+      security: []
+      responses:
+        "200":
+          description: 图形验证码 (PNG Data URL)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [captcha_id, image_data_url, expires_in_seconds]
+                properties:
+                  captcha_id: { type: string }
+                  image_data_url: { type: string }
+                  expires_in_seconds: { type: integer }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/public/auth/family-code-check:
+    get:
+      operationId: getPublicAuthFamilyCodeCheck
+      tags: [Public]
+      summary: 校验自定义家庭 ID 是否可用（冲突时返回 3 个可用推荐）
+      description: |
+        用户注册建家前预检自定义家庭 ID（6~20 位字母、数字、下划线，至少包含 1 个字母或数字，大小写不敏感）。
+        受 IP 限流保护；当格式非法、命中保留词或已被占用时，返回原因及最多 3 个可用替代建议。
+      security: []
+      parameters:
+        - name: family_code
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 40
+      responses:
+        "200":
+          description: 校验结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FamilyCodeCheckResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/v1/public/password-reset/{token}:
     get:
       operationId: getPublicPasswordResetToken
@@ -271,7 +322,9 @@ paths:
       summary: 管理员邮箱注册建家（含宝宝初始化）
       description: |
         开放注册开启时可直接创建；关闭注册时必须携带有效 `registration_invite_code`。
-        成功后生成 6 位数字 `family_code`、创建超级管理员账号与单宝宝档案，并按宝宝出生日期生成 0~6 岁初始疫苗计划。
+        由用户自定义 6~20 位全局唯一 `family_code`（字母、数字、下划线，至少含 1 个字母或数字，不区分大小写）；
+        若与已有家庭冲突，返回 `409 FAMILY_CODE_CONFLICT` 并在 `details.suggestions` 中给出 3 个可用推荐。
+        成功后创建超级管理员账号与单宝宝档案，并按宝宝出生日期生成 0~6 岁初始疫苗计划。
       security: []
       requestBody:
         required: true
@@ -299,7 +352,7 @@ paths:
     post:
       operationId: postAuthLoginFamily
       tags: [Auth]
-      summary: 6位家庭ID + 身份称呼 + 密码登录
+      summary: 家庭ID + 身份称呼 + 密码登录
       description: 连续失败 5 次触发图形验证码或临时锁定（429）。
       security: []
       requestBody:
@@ -308,15 +361,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [family_code, username, password]
+              required: [username, password]
               properties:
                 family_code:
                   type: string
-                  pattern: "^[1-9][0-9]{5}$"
+                  minLength: 6
+                  maxLength: 20
+                  pattern: "^[A-Za-z0-9_]{6,20}$"
+                  description: 6~20 位自定义家庭 ID（兼容存量 6 位数字，不区分大小写）；家庭超级管理员邮箱双轨登录时可不传
                 username:
                   type: string
                   minLength: 2
-                  maxLength: 12
+                  maxLength: 254
+                  description: 家庭内身份称呼（2-12字），或超级管理员邮箱
                 password:
                   type: string
                   minLength: 6
@@ -624,7 +681,7 @@ paths:
               required: [code]
               properties:
                 code: { type: string, minLength: 1, maxLength: 128 }
-                family_code: { type: string, pattern: "^[1-9][0-9]{5}$" }
+                family_code: { type: string, minLength: 6, maxLength: 20, pattern: "^[A-Za-z0-9_]{6,20}$" }
                 member_id: { type: string, format: uuid }
                 device_name: { type: string, maxLength: 80 }
       responses:
@@ -770,7 +827,7 @@ paths:
         同步执行 `DELETE FROM families`，数据库通过 `ON DELETE CASCADE` 立即硬删除成员、宝宝、
         护理记录、疫苗、自定义标签、会话、反馈等全部家庭业务数据；对象存储文件由异步任务在
         数据库提交后清理；操作审计日志（不含家庭业务数据）按 180 天保留。
-        需重新输入密码、二次确认 6 位家庭 ID 并显式 `ack`。该操作不可恢复。
+        需重新输入密码、二次确认家庭 ID 并显式 `ack`。该操作不可恢复。
       requestBody:
         required: true
         content:
@@ -783,7 +840,9 @@ paths:
                   type: string
                 confirm_family_code:
                   type: string
-                  pattern: "^[1-9][0-9]{5}$"
+                  minLength: 6
+                  maxLength: 20
+                  pattern: "^[A-Za-z0-9_]{6,20}$"
                 ack:
                   type: boolean
                   enum: [true]
@@ -2435,6 +2494,11 @@ paths:
                 scheduled_date:
                   type: string
                   format: date
+                special_reminder:
+                  type: string
+                  maxLength: 200
+                  nullable: true
+                  description: 可选专属提醒（如：接种后注意观察 48 小时）
       responses:
         "201":
           description: 已添加自定义疫苗
@@ -3642,7 +3706,7 @@ paths:
       tags: [AdminFamilies]
       summary: 重置家庭超级管理员密码（账号救援）
       description: |
-        核对 6 位家庭 ID + 重验当前管理员密码 + 必填原因。
+        核对家庭 ID + 重验当前管理员密码 + 必填原因。
         生成 16 位随机临时密码（仅本次返回，库中只存哈希）与 24h 一次性链接，并立即吊销该家庭超管全部设备 Session。
       security:
         - AdminBearerAuth: []
@@ -3658,7 +3722,9 @@ paths:
               properties:
                 confirm_family_code:
                   type: string
-                  pattern: "^[1-9][0-9]{5}$"
+                  minLength: 6
+                  maxLength: 20
+                  pattern: "^[A-Za-z0-9_]{6,20}$"
                 admin_password:
                   type: string
                   minLength: 6
@@ -4679,6 +4745,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdminSystemSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -4865,7 +4933,9 @@ components:
       required: true
       schema:
         type: string
-        pattern: "^[1-9][0-9]{5}$"
+        minLength: 6
+        maxLength: 20
+        pattern: "^[A-Za-z0-9_]{6,20}$"
     PageParam:
       name: page
       in: query
@@ -5021,11 +5091,26 @@ components:
           maximum: 3
           description: 当前剩余查看次数（GET 只读返回；真正扣减需调用 `/views`）
 
+    FamilyCodeCheckResponse:
+      type: object
+      required: [available, normalized_code, suggestions]
+      properties:
+        available: { type: boolean }
+        normalized_code: { type: string }
+        reason: { type: string, nullable: true, enum: [INVALID_FORMAT, RESERVED, CONFLICT, null] }
+        message: { type: string }
+        suggestions:
+          type: array
+          items: { type: string }
+          maxItems: 3
+          description: 不可用时提供最多 3 个当前可用的替换家庭 ID
+
     RegisterFamilyRequest:
       type: object
       required:
         - email
         - password
+        - family_code
         - family_name
         - admin_username
         - baby
@@ -5039,6 +5124,12 @@ components:
         registration_invite_code:
           type: string
           description: 关闭开放注册时必填，来自后台「注册邀请」
+        family_code:
+          type: string
+          minLength: 6
+          maxLength: 20
+          pattern: "^[A-Za-z0-9_]{6,20}$"
+          description: 用户自定义全局唯一家庭 ID（6~20 位字母、数字、下划线，至少含 1 个字母或数字，不区分大小写）
         family_name: { type: string, minLength: 1, maxLength: 40 }
         admin_username:
           type: string
@@ -5094,7 +5185,7 @@ components:
       required: [id, family_code, name, status, allow_mutual_edit]
       properties:
         id: { type: string, format: uuid }
-        family_code: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        family_code: { type: string, minLength: 6, maxLength: 20, pattern: "^[A-Za-z0-9_]{6,20}$" }
         name: { type: string }
         status: { type: string, enum: [active, attention, disabled] }
         allow_mutual_edit: { type: boolean }
@@ -6197,12 +6288,23 @@ components:
 
     AdminSystemSettings:
       type: object
-      required: [notify_feedback, notify_invite, notify_family, disabled_family_retention_days]
+      required: [notify_feedback, notify_invite, notify_family, disabled_family_retention_days, admin_path]
       properties:
         notify_feedback: { type: boolean }
         notify_invite: { type: boolean }
         notify_family: { type: boolean }
         disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
+        admin_path: { type: string, minLength: 2, maxLength: 32, description: 自定义管理端入口路径，默认 /admin }
+        site_brand_title: { type: string, maxLength: 40 }
+        site_hero_subtitle: { type: string, maxLength: 200 }
+        site_ios_download_url: { type: string, maxLength: 500 }
+        site_android_download_url: { type: string, maxLength: 500 }
+        site_app_version: { type: string, maxLength: 40 }
+        site_release_notes: { type: string, maxLength: 500 }
+        site_wechat_miniapp_tip: { type: string, maxLength: 200 }
+        site_icp_record: { type: string, maxLength: 80 }
+        site_police_record: { type: string, maxLength: 80 }
+        site_contact_email: { type: string, maxLength: 120 }
 
     UpdateAdminSystemSettingsRequest:
       type: object
@@ -6212,6 +6314,17 @@ components:
         notify_invite: { type: boolean }
         notify_family: { type: boolean }
         disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
+        admin_path: { type: string, minLength: 2, maxLength: 32 }
+        site_brand_title: { type: string, maxLength: 40 }
+        site_hero_subtitle: { type: string, maxLength: 200 }
+        site_ios_download_url: { type: string, maxLength: 500 }
+        site_android_download_url: { type: string, maxLength: 500 }
+        site_app_version: { type: string, maxLength: 40 }
+        site_release_notes: { type: string, maxLength: 500 }
+        site_wechat_miniapp_tip: { type: string, maxLength: 200 }
+        site_icp_record: { type: string, maxLength: 80 }
+        site_police_record: { type: string, maxLength: 80 }
+        site_contact_email: { type: string, maxLength: 120 }
 
     MediaAttachment:
       type: object

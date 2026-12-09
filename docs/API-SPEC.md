@@ -186,9 +186,14 @@ LIMIT 1;
 
 ### 4.7 家庭注销与数据清理
 
-- 注销接口为 `POST /api/v1/family/purge`（不再使用带请求体的 `DELETE`），需密码 + 6 位家庭 ID + `ack=true`。
+- 注销接口为 `POST /api/v1/family/purge`（不再使用带请求体的 `DELETE`），需密码 + 家庭 ID + `ack=true`。
 - 数据库同步硬删除，事务提交后由异步任务删除对象存储中的头像、反馈截图与导出文件。
 - 审计日志保留注销动作本身（`target_id` 为家庭 ID 字符串，不依赖外键），但不保留家庭业务数据。
+
+### 4.8 自定义家庭 ID 规范（`000008`）
+
+- `families.family_code` 升级为 `VARCHAR(20)`，数据库校验 `family_code ~ '^[a-z0-9_]{6,20}$' AND family_code ~ '[a-z0-9]'`（统一小写存储，唯一约束覆盖大小写不敏感判重，兼容存量 6 位纯数字）。
+- 注册接口 `POST /api/v1/auth/register-family` 必填 `family_code`；预检接口 `GET /api/v1/public/auth/family-code-check`（IP 限流）与提交冲突均校验格式、保留词黑名单与唯一性，冲突时在 `suggestions` / `details.suggestions` 中返回最多 3 个可用替换 ID。
 
 ---
 
@@ -229,14 +234,15 @@ LIMIT 1;
 
 | 路由 | 职责 |
 | :--- | :--- |
+| `GET /{$}` | 公网产品推广官网首页（功能特性、App 下载地址、使用步骤、隐私承诺与开放注册状态/邀请码直达；**不含管理端入口**） |
 | `GET /invite/{token}` | 家庭成员一次性邀请 H5 落地页（微信内防拦截口令复制 + 唤起 App） |
 | `GET /join/{code}` | 新家庭注册邀请 H5 落地页（展示 8 位口令与引导下载/唤醒 App） |
 | `GET /reset/{token}` | 家庭超管 24 小时一次性密码重置 H5 页（只读预览不扣次数，用户点击继续后调用 `POST /api/v1/public/password-reset/{token}/views`） |
-| `GET /admin/*` | 管理后台服务端渲染（HTMX + 静态资源 `embed.FS`） |
+| `GET {admin_path}/*` | 管理后台服务端渲染（默认 `/admin/*`，支持 `ADMIN_PATH` 环境变量与后台 `site.admin_path` 动态热切换；静态资源 `embed.FS`） |
 | `GET /.well-known/apple-app-site-association` | iOS Universal Links 配置 |
 | `GET /.well-known/assetlinks.json` | Android App Links 配置 |
 
-**管理后台前后端边界**：`/admin/*` 只负责页面骨架与静态资源；所有数据读写、审批、2FA、管理员邀请登录都通过 `/api/v1/admin/*` JSON 接口完成，不在 SSR 表单中隐式执行。这样审批流（`ops_requests`）、2FA（`/admin/auth/2fa/*`）与管理员邀请设置密码（`/admin/auth/setup`）都有明确的契约、审计与测试入口。
+**管理后台前后端边界**：`{admin_path}/*`（默认 `/admin/*`）只负责页面骨架与静态资源；所有数据读写、审批、2FA、管理员邀请登录都通过 `/api/v1/admin/*` JSON 接口完成，不在 SSR 表单中隐式执行。若 `site.admin_path` 修改为自定义路径，旧路径立即返回 `404` 不作跳转。这样审批流（`ops_requests`）、2FA（`/admin/auth/2fa/*`）与管理员邀请设置密码（`/admin/auth/setup`）都有明确的契约、审计与测试入口。
 
 ---
 
