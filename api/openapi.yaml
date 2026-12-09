@@ -2848,8 +2848,18 @@ paths:
       operationId: postAdminAuth2fa
       tags: [AdminAuth]
       summary: 初始化 2FA（返回 TOTP 密钥与 otpauth URL）
+      description: 已启用 2FA 后重新绑定密钥时，须在请求体提供当前密码或当前 TOTP 验证码以获得授权。
       security:
         - AdminBearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                admin_password: { type: string, minLength: 6 }
+                totp_code: { type: string, minLength: 6, maxLength: 6 }
       responses:
         "201":
           description: 2FA 初始化信息；需再调用 enable 确认
@@ -2862,6 +2872,8 @@ paths:
                   secret: { type: string }
                   otpauth_url: { type: string, format: uri }
                   qr_data_url: { type: string, description: Base64 PNG Data URL 形式的 TOTP 二维码 }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
