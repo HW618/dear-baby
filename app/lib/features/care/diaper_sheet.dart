@@ -8,6 +8,7 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
+import 'package:dear_baby/features/care/record_utils.dart';
 
 class DiaperSheet extends StatefulWidget {
   const DiaperSheet({super.key, this.existing, this.initialKind});
@@ -111,12 +112,17 @@ class _DiaperSheetState extends State<DiaperSheet> {
       showToast(context, '备注最多 500 字');
       return;
     }
+    var forcedByLocalCheck = false;
     final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
     if (isBackfill) {
       final confirmed = await confirmBackfillSave(context, _store.selectedDate);
       if (!confirmed || !mounted) return;
     } else {
-      if (!await _confirmDuplicate() || !mounted) return;
+      final duplicate = _store.findRecentDuplicate(CareType.diaper, _at);
+      if (duplicate != null && widget.existing == null) {
+        if (!await _confirmDuplicate() || !mounted) return;
+        forcedByLocalCheck = true;
+      }
     }
     final existing = widget.existing;
     final record = CareRecord(
@@ -138,12 +144,14 @@ class _DiaperSheetState extends State<DiaperSheet> {
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
       tags: existing?.tags ?? const [],
     );
-    if (existing == null) {
-      await _store.addRecord(record);
-    } else {
-      await _store.updateRecord(record);
-    }
-    if (!mounted) return;
+    final ok = await saveCareRecordWithGuards(
+      context,
+      _store,
+      record,
+      isEdit: existing != null,
+      force: forcedByLocalCheck,
+    );
+    if (!ok || !mounted) return;
     Navigator.of(context).pop();
     showToast(context, existing == null ? '已保存尿布记录' : '已更新尿布记录');
   }

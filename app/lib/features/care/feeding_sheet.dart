@@ -10,6 +10,7 @@ import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
+import 'package:dear_baby/features/care/record_utils.dart';
 
 class FeedingSheet extends StatefulWidget {
   const FeedingSheet({super.key, this.existing, this.initialMethod});
@@ -238,12 +239,17 @@ class _FeedingSheetState extends State<FeedingSheet> {
       setState(() => _error = error);
       return;
     }
+    var forcedByLocalCheck = false;
     final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
     if (isBackfill) {
       final confirmed = await confirmBackfillSave(context, _store.selectedDate);
       if (!confirmed || !mounted) return;
     } else {
-      if (!await _confirmDuplicate() || !mounted) return;
+      final duplicate = _store.findRecentDuplicate(CareType.feeding, _at);
+      if (duplicate != null && widget.existing == null) {
+        if (!await _confirmDuplicate() || !mounted) return;
+        forcedByLocalCheck = true;
+      }
     }
 
     final existing = widget.existing;
@@ -286,15 +292,15 @@ class _FeedingSheetState extends State<FeedingSheet> {
       tags: existing?.tags ?? const [],
     );
 
-    if (existing == null) {
-      await _store.addRecord(
-        record,
-        endedBreastSide: _method == FeedingMethod.breast ? _lastActiveSide : null,
-      );
-    } else {
-      await _store.updateRecord(record);
-    }
-    if (!mounted) return;
+    final ok = await saveCareRecordWithGuards(
+      context,
+      _store,
+      record,
+      isEdit: existing != null,
+      endedBreastSide: _method == FeedingMethod.breast ? _lastActiveSide : null,
+      force: forcedByLocalCheck,
+    );
+    if (!ok || !mounted) return;
     Navigator.of(context).pop();
     showToast(
       context,
@@ -719,35 +725,15 @@ class _FeedingSheetState extends State<FeedingSheet> {
 
   Future<void> _editAmount() async {
     final unit = _store.settings.volumeUnit;
-    final controller = TextEditingController(text: _amount.text);
-    final value = await showDialog<double>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppPalette.of(context).card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: Text(unit == VolumeUnit.oz ? '输入奶量 (0–8.0oz)' : '输入奶量 (0–240ml)'),
-        content: TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          autofocus: true,
-          decoration: InputDecoration(
-            suffixText: unit == VolumeUnit.oz ? 'oz' : 'ml',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext)
-                .pop(double.tryParse(controller.text)),
-            child: const Text('确定'),
-          ),
-        ],
-      ),
+    final raw = await showTextInputDialog(
+      context,
+      title: unit == VolumeUnit.oz ? '输入奶量 (0–8.0oz)' : '输入奶量 (0–240ml)',
+      initialText: _amount.text,
+      suffixText: unit == VolumeUnit.oz ? 'oz' : 'ml',
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      confirmText: '确定',
     );
-    controller.dispose();
+    final value = raw == null ? null : double.tryParse(raw);
     if (value == null) return;
     final max = bottleMax(unit);
     final clamped = value.clamp(0, max).toDouble();

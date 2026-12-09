@@ -10,6 +10,7 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
+import 'package:dear_baby/features/care/record_utils.dart';
 
 class SleepSheet extends StatefulWidget {
   const SleepSheet({super.key, this.existing});
@@ -193,12 +194,13 @@ class _SleepSheetState extends State<SleepSheet> {
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
       tags: existing?.tags ?? const [],
     );
-    if (existing == null) {
-      await _store.addCompletedSleep(record);
-    } else {
-      await _store.updateRecord(record);
-    }
-    if (!mounted) return;
+    final ok = await saveCareRecordWithGuards(
+      context,
+      _store,
+      record,
+      isEdit: existing != null,
+    );
+    if (!ok || !mounted) return;
     Navigator.of(context).pop();
     showToast(context, existing == null ? '已补录睡眠' : '已更新睡眠记录');
   }

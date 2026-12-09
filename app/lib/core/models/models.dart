@@ -283,6 +283,7 @@ class CareRecord {
 
 class BabyProfile {
   BabyProfile({
+    this.id = '',
     required this.name,
     required this.fullName,
     required this.birthday,
@@ -293,8 +294,12 @@ class BabyProfile {
     this.feeding = '混合喂养',
     this.note = '',
     this.avatarPath,
+    this.expectedBirthday,
+    this.bloodType = '',
+    this.version = 1,
   });
 
+  final String id;
   final String name;
   final String fullName;
   final DateTime birthday;
@@ -305,8 +310,12 @@ class BabyProfile {
   final String feeding;
   final String note;
   final String? avatarPath;
+  final DateTime? expectedBirthday;
+  final String bloodType;
+  final int version;
 
   BabyProfile copyWith({
+    String? id,
     String? name,
     String? fullName,
     DateTime? birthday,
@@ -318,8 +327,12 @@ class BabyProfile {
     String? note,
     String? avatarPath,
     bool clearAvatar = false,
+    DateTime? expectedBirthday,
+    String? bloodType,
+    int? version,
   }) {
     return BabyProfile(
+      id: id ?? this.id,
       name: name ?? this.name,
       fullName: fullName ?? this.fullName,
       birthday: birthday ?? this.birthday,
@@ -330,10 +343,14 @@ class BabyProfile {
       feeding: feeding ?? this.feeding,
       note: note ?? this.note,
       avatarPath: clearAvatar ? null : (avatarPath ?? this.avatarPath),
+      expectedBirthday: expectedBirthday ?? this.expectedBirthday,
+      bloodType: bloodType ?? this.bloodType,
+      version: version ?? this.version,
     );
   }
 
   Map<String, dynamic> toJson() => {
+        'id': id,
         'name': name,
         'fullName': fullName,
         'birthday': birthday.toIso8601String(),
@@ -344,9 +361,13 @@ class BabyProfile {
         'feeding': feeding,
         'note': note,
         'avatarPath': avatarPath,
+        'expectedBirthday': expectedBirthday?.toIso8601String(),
+        'bloodType': bloodType,
+        'version': version,
       };
 
   static BabyProfile fromJson(Map<String, dynamic> json) => BabyProfile(
+        id: json['id'] as String? ?? '',
         name: json['name'] as String? ?? '小橙子',
         fullName: json['fullName'] as String? ?? '橙小满',
         birthday: DateTime.parse(json['birthday'] as String),
@@ -357,43 +378,63 @@ class BabyProfile {
         feeding: json['feeding'] as String? ?? '混合喂养',
         note: json['note'] as String? ?? '',
         avatarPath: json['avatarPath'] as String?,
+        expectedBirthday: _dateOrNull(json['expectedBirthday']),
+        bloodType: json['bloodType'] as String? ?? '',
+        version: (json['version'] as num?)?.toInt() ?? 1,
       );
 }
 
 class FamilyInfo {
   FamilyInfo({
+    this.uuid = '',
     required this.name,
     required this.id,
     required this.role,
     required this.createdAt,
+    this.allowMutualEdit = false,
   });
 
+  final String uuid;
   final String name;
   final String id;
   final String role;
   final DateTime createdAt;
+  final bool allowMutualEdit;
 
-  FamilyInfo copyWith({String? name, String? id, String? role, DateTime? createdAt}) {
+  FamilyInfo copyWith({
+    String? uuid,
+    String? name,
+    String? id,
+    String? role,
+    DateTime? createdAt,
+    bool? allowMutualEdit,
+  }) {
     return FamilyInfo(
+      uuid: uuid ?? this.uuid,
       name: name ?? this.name,
       id: id ?? this.id,
       role: role ?? this.role,
       createdAt: createdAt ?? this.createdAt,
+      allowMutualEdit: allowMutualEdit ?? this.allowMutualEdit,
     );
   }
 
   Map<String, dynamic> toJson() => {
+        'uuid': uuid,
         'name': name,
         'id': id,
         'role': role,
         'createdAt': createdAt.toIso8601String(),
+        'allowMutualEdit': allowMutualEdit,
       };
 
   static FamilyInfo fromJson(Map<String, dynamic> json) => FamilyInfo(
+        uuid: json['uuid'] as String? ?? '',
         name: json['name'] as String? ?? '橙子之家',
         id: json['id'] as String? ?? '628413',
         role: json['role'] as String? ?? '妈妈 · 管理员',
         createdAt: _dateOrNull(json['createdAt']) ?? DateTime.now(),
+        allowMutualEdit: json['allowMutualEdit'] as bool? ?? false,
       );
 }
 
@@ -407,6 +448,10 @@ class FamilyMember {
     this.isSelf = false,
     this.initialPassword,
     this.customRole = false,
+    this.version = 1,
+    this.rawRole,
+    this.inviteUrl,
+    this.inviteCode,
   });
 
   final String id;
@@ -421,6 +466,10 @@ class FamilyMember {
   final bool isSelf;
   final String? initialPassword;
   final bool customRole;
+  final int version;
+  final String? rawRole;
+  final String? inviteUrl;
+  final String? inviteCode;
 
   FamilyMember copyWith({
     String? name,
@@ -430,6 +479,10 @@ class FamilyMember {
     bool? isSelf,
     String? initialPassword,
     bool? customRole,
+    int? version,
+    String? rawRole,
+    String? inviteUrl,
+    String? inviteCode,
   }) {
     return FamilyMember(
       id: id,
@@ -440,6 +493,10 @@ class FamilyMember {
       isSelf: isSelf ?? this.isSelf,
       initialPassword: initialPassword ?? this.initialPassword,
       customRole: customRole ?? this.customRole,
+      version: version ?? this.version,
+      rawRole: rawRole ?? this.rawRole,
+      inviteUrl: inviteUrl ?? this.inviteUrl,
+      inviteCode: inviteCode ?? this.inviteCode,
     );
   }
 
@@ -452,6 +509,10 @@ class FamilyMember {
         'isSelf': isSelf,
         'initialPassword': initialPassword,
         'customRole': customRole,
+        'version': version,
+        'rawRole': rawRole,
+        'inviteUrl': inviteUrl,
+        'inviteCode': inviteCode,
       };
 
   static FamilyMember fromJson(Map<String, dynamic> json) => FamilyMember(
@@ -463,6 +524,10 @@ class FamilyMember {
         isSelf: json['isSelf'] as bool? ?? false,
         initialPassword: json['initialPassword'] as String?,
         customRole: json['customRole'] as bool? ?? false,
+        version: (json['version'] as num?)?.toInt() ?? 1,
+        rawRole: json['rawRole'] as String?,
+        inviteUrl: json['inviteUrl'] as String?,
+        inviteCode: json['inviteCode'] as String?,
       );
 }
 
@@ -479,6 +544,9 @@ class VaccineRecord {
     this.doneAt,
     this.bookedAt,
     this.reminder,
+    this.clinicName,
+    this.batchNumber,
+    this.reactionNote,
   });
 
   final String id;
@@ -492,6 +560,9 @@ class VaccineRecord {
   final DateTime? doneAt;
   final DateTime? bookedAt;
   final String? reminder;
+  final String? clinicName;
+  final String? batchNumber;
+  final String? reactionNote;
 
   VaccineRecord copyWith({
     VaccineStatus? status,
@@ -499,6 +570,9 @@ class VaccineRecord {
     String? note,
     DateTime? doneAt,
     DateTime? bookedAt,
+    String? clinicName,
+    String? batchNumber,
+    String? reactionNote,
   }) {
     return VaccineRecord(
       id: id,
@@ -512,6 +586,9 @@ class VaccineRecord {
       doneAt: doneAt ?? this.doneAt,
       bookedAt: bookedAt ?? this.bookedAt,
       reminder: reminder,
+      clinicName: clinicName ?? this.clinicName,
+      batchNumber: batchNumber ?? this.batchNumber,
+      reactionNote: reactionNote ?? this.reactionNote,
     );
   }
 
@@ -743,3 +820,59 @@ DateTime? _dateOrNull(Object? value) {
 }
 
 String encodeSnapshot(AppSnapshot snapshot) => jsonEncode(snapshot.toJson());
+
+class PublicRegistrationPolicy {
+  const PublicRegistrationPolicy({
+    required this.openRegistration,
+    required this.closedTip,
+    required this.keepIssuedInvites,
+    required this.keepJoinEntry,
+    required this.emailVerifyEnabled,
+    required this.smsVerifyEnabled,
+  });
+
+  final bool openRegistration;
+  final String closedTip;
+  final bool keepIssuedInvites;
+  final bool keepJoinEntry;
+  final bool emailVerifyEnabled;
+  final bool smsVerifyEnabled;
+
+  factory PublicRegistrationPolicy.fromJson(Map<String, dynamic> json) =>
+      PublicRegistrationPolicy(
+        openRegistration: json['open_registration'] as bool? ?? true,
+        closedTip: json['closed_tip'] as String? ?? '当前仅限邀请注册，请联系客服获取链接',
+        keepIssuedInvites: json['keep_issued_invites'] as bool? ?? true,
+        keepJoinEntry: json['keep_join_entry'] as bool? ?? true,
+        emailVerifyEnabled: json['email_verify_enabled'] as bool? ?? false,
+        smsVerifyEnabled: json['sms_verify_enabled'] as bool? ?? false,
+      );
+}
+
+class PublicInvitePreview {
+  const PublicInvitePreview({
+    required this.familyName,
+    required this.inviterLabel,
+    required this.memberUsername,
+    required this.babyNickname,
+    required this.babyAgeLabel,
+    required this.expiresAt,
+  });
+
+  final String familyName;
+  final String inviterLabel;
+  final String memberUsername;
+  final String babyNickname;
+  final String babyAgeLabel;
+  final DateTime? expiresAt;
+
+  factory PublicInvitePreview.fromJson(Map<String, dynamic> json) =>
+      PublicInvitePreview(
+        familyName: json['family_name'] as String? ?? '',
+        inviterLabel: json['inviter_label'] as String? ?? '',
+        memberUsername: json['member_username'] as String? ?? '',
+        babyNickname: json['baby_nickname'] as String? ?? '',
+        babyAgeLabel: json['baby_age_label'] as String? ?? '',
+        expiresAt: _dateOrNull(json['expires_at']),
+      );
+}

@@ -1,28 +1,46 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
-import 'package:dear_baby/core/models/models.dart';
-import 'package:dear_baby/core/utils/date_helpers.dart';
+import 'package:dear_baby/core/data/api_repository.dart';
 import 'package:dear_baby/core/data/demo_data.dart';
+import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/storage/session_storage.dart';
+import 'package:dear_baby/core/utils/date_helpers.dart';
 
 const _storageKey = 'dear_baby_state_v1';
 const _uuid = Uuid();
 
-/// In-memory application state with local-first persistence. The Go service is
-/// still contract-only, so this store owns the demo family and all records;
-/// swapping in a repository backed by `/api/v1` later keeps the widget layer
-/// untouched.
+/// Application state backed by [ApiRepository] + [SessionStorage] when running
+/// connected to the Go server, or by local demo data in unit/widget tests.
 class AppStore extends ChangeNotifier {
+  AppStore({
+    ApiRepository? api,
+    bool enableRemote = false,
+  })  : _injectedApi = api,
+        _enableRemote = enableRemote || api != null;
+
+  final ApiRepository? _injectedApi;
+  final bool _enableRemote;
+
+  ApiRepository? _api;
+  SessionStorage? _session;
   SharedPreferences? _prefs;
   Timer? _ticker;
   bool _loading = true;
+  bool _syncing = false;
+  Map<String, String> _customTagIds = {};
+  final Set<String> _hydratedDates = {};
 
   bool loggedIn = false;
+  bool mustChangePassword = false;
+  PublicRegistrationPolicy? registrationPolicy;
   String currentMemberId = 'm1';
   late AppSettings settings;
   late FamilyInfo family;
@@ -34,29 +52,101 @@ class AppStore extends ChangeNotifier {
   DateTime selectedDate = dateOnly(DateTime.now());
 
   bool get loading => _loading;
+  bool get syncing => _syncing;
+  bool get isOnlineMode => _api != null;
+  bool get isDemoMode => _api == null;
+  int get pendingOfflineCount => _session?.readOfflineQueue().length ?? 0;
 
   Future<void> load() async {
     _prefs = await SharedPreferences.getInstance();
+    if (_enableRemote) {
+      _session = SessionStorage(_prefs!);
+      _api = _injectedApi ??
+          ApiRepository.fromConfig(
+            readTokens: () async => _session?.readTokens(),
+            writeTokens: (tokens) async => _session?.writeTokens(tokens),
+            onSessionExpired: _handleSessionExpired,
+          );
+      _customTagIds = _session?.readCustomTagIds() ?? {};
+    }
+
     final raw = _prefs?.getString(_storageKey);
     if (raw != null) {
       try {
         _apply(AppSnapshot.fromJson(
             (jsonDecode(raw) as Map).cast<String, dynamic>()));
       } catch (_) {
-        _apply(buildDemoSnapshot());
+        _apply(_emptyOrDemoSnapshot());
         await _persist();
       }
     } else {
-      _apply(buildDemoSnapshot());
+      _apply(_emptyOrDemoSnapshot());
       await _persist();
     }
+
+    if (isOnlineMode) {
+      final hasTokens = _session?.readTokens() != null;
+      final meta = _session?.readAuthMeta();
+      if (!hasTokens || meta == null || meta.babyId.isEmpty) {
+        loggedIn = false;
+      } else {
+        loggedIn = true;
+        mustChangePassword = meta.mustChangePassword;
+        if (baby.id.isEmpty) {
+          baby = baby.copyWith(id: meta.babyId);
+        }
+      }
+    }
+
     _loading = false;
     _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (activeSleepRecord != null || settings.themePreference == ThemePreference.scheduled) {
+      if (activeSleepRecord != null ||
+          settings.themePreference == ThemePreference.scheduled) {
         notifyListeners();
       }
     });
     notifyListeners();
+
+    if (isOnlineMode) {
+      unawaited(fetchRegistrationPolicy());
+      if (loggedIn) {
+        unawaited(refreshFromServer());
+      }
+    }
+  }
+
+  AppSnapshot _emptyOrDemoSnapshot() {
+    if (!_enableRemote) {
+      return buildDemoSnapshot();
+    }
+    return AppSnapshot(
+      loggedIn: false,
+      currentMemberId: '',
+      settings: AppSettings(),
+      family: FamilyInfo(
+        name: '我的家庭',
+        id: '',
+        role: '',
+        createdAt: DateTime.now(),
+      ),
+      baby: BabyProfile(
+        name: '宝宝',
+        fullName: '宝宝',
+        birthday: DateTime.now(),
+        sex: '未知',
+      ),
+      members: const [],
+      records: const [],
+      vaccines: const [],
+      lastWakeAt: null,
+    );
+  }
+
+  Future<void> _handleSessionExpired() async {
+    await _session?.clearSession();
+    loggedIn = false;
+    mustChangePassword = false;
+    await save();
   }
 
   void _apply(AppSnapshot snapshot) {
@@ -65,7 +155,7 @@ class AppStore extends ChangeNotifier {
     settings = snapshot.settings;
     family = snapshot.family;
     baby = snapshot.baby;
-    members = snapshot.members.isEmpty
+    members = snapshot.members.isEmpty && !_enableRemote
         ? [
             FamilyMember(
               id: 'm1',
@@ -81,7 +171,8 @@ class AppStore extends ChangeNotifier {
     vaccines = snapshot.vaccines;
     lastWakeAt = snapshot.lastWakeAt;
     selectedDate = dateOnly(DateTime.now());
-    if (!members.any((member) => member.id == currentMemberId)) {
+    if (members.isNotEmpty &&
+        !members.any((member) => member.id == currentMemberId)) {
       currentMemberId = members.first.id;
     }
   }
@@ -109,10 +200,22 @@ class AppStore extends ChangeNotifier {
 
   // ---------------------------------------------------------------- identity
 
-  FamilyMember get currentMember => members.firstWhere(
-        (member) => member.id == currentMemberId,
-        orElse: () => members.first,
+  FamilyMember get currentMember {
+    if (members.isEmpty) {
+      return FamilyMember(
+        id: currentMemberId,
+        name: '我',
+        role: '记录者',
+        status: 'online',
+        lastActive: '在线',
+        isSelf: true,
       );
+    }
+    return members.firstWhere(
+      (member) => member.id == currentMemberId,
+      orElse: () => members.first,
+    );
+  }
 
   String get currentMemberName => currentMember.name;
 
@@ -123,7 +226,8 @@ class AppStore extends ChangeNotifier {
   bool get canRecord => currentMember.role != '只读';
 
   bool canModifyRecord(CareRecord record) =>
-      canRecord && (isAdmin || record.recorder == currentMemberName);
+      canRecord &&
+      (isAdmin || family.allowMutualEdit || record.recorder == currentMemberName);
 
   /// Preferred side (1 = left, 2 = right) to highlight as "推荐先喂" on the
   /// next breastfeeding session, alternating from the last recorded side.
@@ -133,7 +237,135 @@ class AppStore extends ChangeNotifier {
 
   bool get solidsVisible => babyAgeMonths >= 6;
 
-  int get daysWithFamily => calendarDaysBetween(family.createdAt, DateTime.now()) + 1;
+  int get daysWithFamily =>
+      calendarDaysBetween(family.createdAt, DateTime.now()) + 1;
+
+  // ---------------------------------------------------------------- auth
+
+  Future<void> fetchRegistrationPolicy() async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      registrationPolicy = await api.getRegistrationPolicy();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<int> sendVerificationCode({
+    required String channel,
+    required String target,
+  }) async {
+    final api = _api;
+    if (api == null) return 60;
+    return api.sendVerificationCode(channel: channel, target: target);
+  }
+
+  Future<PublicInvitePreview?> previewInvite(String tokenOrLink) async {
+    final api = _api;
+    if (api == null) return null;
+    return api.getPublicInvite(tokenOrLink);
+  }
+
+  Future<void> registerFamily({
+    required String email,
+    required String password,
+    required String familyName,
+    required String adminUsername,
+    required String babyNickname,
+    required DateTime babyBirthday,
+    String babyGender = 'unknown',
+    String? emailCode,
+    String? phone,
+    String? smsCode,
+    String? registrationInviteCode,
+  }) async {
+    final api = _api;
+    if (api == null) {
+      throw StateError('Not in online mode');
+    }
+    final sess = await api.registerFamily(
+      email: email,
+      password: password,
+      familyName: familyName,
+      adminUsername: adminUsername,
+      babyNickname: babyNickname,
+      babyBirthday: babyBirthday,
+      babyGender: babyGender,
+      emailCode: emailCode,
+      phone: phone,
+      smsCode: smsCode,
+      registrationInviteCode: registrationInviteCode,
+    );
+    await _applyAuthSession(sess);
+  }
+
+  Future<void> loginWithFamily({
+    String familyCode = '',
+    required String username,
+    required String password,
+    String? captchaId,
+    String? captchaCode,
+  }) async {
+    final api = _api;
+    if (api == null) {
+      await loginAs(memberName: username, role: '管理员');
+      return;
+    }
+    final sess = await api.loginFamily(
+      familyCode: familyCode,
+      username: username,
+      password: password,
+      captchaId: captchaId,
+      captchaCode: captchaCode,
+    );
+    await _applyAuthSession(sess);
+  }
+
+  Future<void> loginWithInvite(String tokenOrLink) async {
+    final api = _api;
+    if (api == null) {
+      await loginAs(memberName: '奶奶', role: '记录者');
+      return;
+    }
+    final sess = await api.loginInvite(tokenOrLink);
+    await _applyAuthSession(sess);
+  }
+
+  Future<void> _applyAuthSession(AuthSessionResult sess) async {
+    await _session?.clearSession();
+    await _session?.writeTokens(sess.tokens);
+    final selectedBaby = sess.babies.isNotEmpty
+        ? sess.babies.first
+        : BabyProfile(
+            name: '宝宝',
+            fullName: '宝宝',
+            birthday: DateTime.now(),
+            sex: '未知',
+          );
+    await _session?.writeAuthMeta(
+      AuthMeta(
+        familyId: sess.family.uuid,
+        familyCode: sess.family.id,
+        memberId: sess.member.id,
+        babyId: selectedBaby.id,
+        mustChangePassword: sess.mustChangePassword,
+      ),
+    );
+    currentMemberId = sess.member.id;
+    family = sess.family;
+    baby = selectedBaby;
+    members = [sess.member];
+    records = [];
+    vaccines = [];
+    lastWakeAt = null;
+    _customTagIds = {};
+    _hydratedDates.clear();
+    mustChangePassword = sess.mustChangePassword;
+    loggedIn = true;
+    selectedDate = dateOnly(DateTime.now());
+    await save();
+    await refreshFromServer();
+  }
 
   Future<void> loginAs({
     required String memberName,
@@ -156,7 +388,8 @@ class AppStore extends ChangeNotifier {
       ];
       currentMemberId = members.last.id;
     }
-    currentMemberId = members.firstWhere((member) => member.name == memberName).id;
+    currentMemberId =
+        members.firstWhere((member) => member.name == memberName).id;
     for (final member in members) {
       final isCurrent = member.id == currentMemberId;
       final update = member.copyWith(
@@ -171,9 +404,225 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final api = _api;
+    if (api == null) return;
+    await api.changePassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    );
+    mustChangePassword = false;
+    final meta = _session?.readAuthMeta();
+    if (meta != null) {
+      await _session?.writeAuthMeta(
+        AuthMeta(
+          familyId: meta.familyId,
+          familyCode: meta.familyCode,
+          memberId: meta.memberId,
+          babyId: meta.babyId,
+          mustChangePassword: false,
+        ),
+      );
+    }
+    notifyListeners();
+  }
+
   Future<void> logout() async {
+    final api = _api;
+    if (api != null) {
+      final tokens = _session?.readTokens();
+      try {
+        await api.logout(tokens?.refreshToken);
+      } catch (_) {
+        // Proceed with local cleanup even if token was already revoked.
+      }
+      await _session?.clearSession();
+      records = [];
+      vaccines = [];
+      members = [];
+      _customTagIds = {};
+      _hydratedDates.clear();
+    }
     loggedIn = false;
+    mustChangePassword = false;
     await save();
+  }
+
+  // ---------------------------------------------------------------- sync
+
+  Future<void> refreshFromServer() async {
+    final api = _api;
+    if (api == null || !loggedIn || _syncing) return;
+    _syncing = true;
+    notifyListeners();
+    try {
+      await flushOfflineQueue();
+
+      final famDetail = await api.getFamilyDetail();
+      currentMemberId = famDetail.currentMember.id;
+      family = famDetail.family;
+      if (famDetail.babies.isNotEmpty) {
+        final match = famDetail.babies.where((b) => b.id == baby.id).toList();
+        baby = match.isNotEmpty ? match.first : famDetail.babies.first;
+      }
+
+      try {
+        members = await api.listMembers(currentMemberId);
+      } catch (_) {
+        members = [famDetail.currentMember];
+      }
+
+      if (baby.id.isNotEmpty) {
+        try {
+          vaccines = await api.listVaccines(baby.id);
+        } catch (_) {}
+        await _syncRecordsLoop(api, baby.id);
+      }
+
+      await save();
+    } finally {
+      _syncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> syncNow() async {
+    await refreshFromServer();
+  }
+
+  Future<void> _syncRecordsLoop(ApiRepository api, String babyId) async {
+    var cursor = _session?.readSyncCursor();
+    var pages = 0;
+    while (pages < 10) {
+      pages++;
+      final res = await api.syncCareRecords(
+        babyId,
+        since: cursor?.since,
+        sinceId: cursor?.sinceId,
+      );
+      _mergeSyncResult(res);
+      if (res.nextSince.isNotEmpty) {
+        cursor = SyncCursor(since: res.nextSince, sinceId: res.nextSinceId);
+        await _session?.writeSyncCursor(cursor);
+      }
+      if (!res.hasMore) break;
+    }
+  }
+
+  void _mergeSyncResult(SyncResult res) {
+    final byId = <String, CareRecord>{
+      for (final r in records) r.id: r,
+    };
+    for (final delId in res.deletedRecordIds) {
+      byId.remove(delId);
+    }
+    for (final r in res.upsertedRecords) {
+      if (r.isDeleted) {
+        byId.remove(r.id);
+      } else {
+        byId[r.id] = r;
+      }
+    }
+    if (res.activeSleep != null && !res.activeSleep!.isDeleted) {
+      byId[res.activeSleep!.id] = res.activeSleep!;
+    }
+    records = byId.values.toList();
+    lastWakeAt = lastCompletedSleepOverall()?.endAt ?? lastWakeAt;
+
+    _customTagIds = res.customTagIds;
+    unawaited(_session?.writeCustomTagIds(_customTagIds));
+    settings = settings.copyWith(customTags: res.customTags);
+  }
+
+  Future<void> flushOfflineQueue() async {
+    final api = _api;
+    final session = _session;
+    if (api == null || session == null) return;
+    final queue = session.readOfflineQueue();
+    if (queue.isEmpty) return;
+
+    final remaining = <OfflineMutation>[];
+    for (var i = 0; i < queue.length; i++) {
+      final item = queue[i];
+      try {
+        switch (item.type) {
+          case OfflineOpType.createCare:
+            final rec = CareRecord.fromJson(item.payload);
+            final saved = await api.createCareRecord(item.babyId, rec);
+            _upsertLocalRecord(saved);
+            break;
+          case OfflineOpType.updateCare:
+            final rec = CareRecord.fromJson(item.payload);
+            final saved = await api.updateCareRecord(item.babyId, rec);
+            _upsertLocalRecord(saved);
+            break;
+          case OfflineOpType.deleteCare:
+            await api.deleteCareRecord(item.babyId, item.recordId);
+            records = records.where((r) => r.id != item.recordId).toList();
+            break;
+          case OfflineOpType.startSleep:
+            final rec = CareRecord.fromJson(item.payload);
+            final saved = await api.startSleep(
+              item.babyId,
+              recordId: rec.id,
+              startTime: rec.at,
+              note: rec.note,
+            );
+            _upsertLocalRecord(saved);
+            break;
+          case OfflineOpType.stopSleep:
+            final endAt = DateTime.tryParse(
+                    item.payload['endAt'] as String? ?? '') ??
+                DateTime.now();
+            final keep = item.payload['keep'] as bool? ?? true;
+            final res = await api.stopSleep(
+              item.babyId,
+              recordId: item.recordId,
+              endTime: endAt,
+              discard: !keep,
+            );
+            if (res.record != null) {
+              _upsertLocalRecord(res.record!);
+            } else if (res.discarded) {
+              records = records.where((r) => r.id != item.recordId).toList();
+            }
+            break;
+        }
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          remaining.addAll(queue.sublist(i));
+          break;
+        }
+        // Non-network conflict/validation: drop stale queued mutation to avoid blocking queue.
+      }
+    }
+    await session.writeOfflineQueue(remaining);
+  }
+
+  Future<void> _enqueueMutation(OfflineMutation mutation) async {
+    final session = _session;
+    if (session == null) return;
+    final queue = session.readOfflineQueue();
+    queue.add(mutation);
+    await session.writeOfflineQueue(queue);
+  }
+
+  void _upsertLocalRecord(CareRecord record) {
+    final idx = records.indexWhere((r) => r.id == record.id);
+    if (idx >= 0) {
+      records = [
+        for (var i = 0; i < records.length; i++)
+          if (i == idx) record else records[i],
+      ];
+    } else {
+      records = [...records, record];
+    }
+    if (record.type == CareType.sleep) {
+      lastWakeAt = lastCompletedSleepOverall()?.endAt ?? lastWakeAt;
+    }
   }
 
   // ------------------------------------------------------------------- dates
@@ -186,6 +635,26 @@ class AppStore extends ChangeNotifier {
     if (next.isAfter(last)) next = last;
     selectedDate = next;
     notifyListeners();
+
+    if (isOnlineMode && baby.id.isNotEmpty) {
+      final key = dateKey(next);
+      if (!_hydratedDates.contains(key)) {
+        _hydratedDates.add(key);
+        unawaited(_hydrateDate(next));
+      }
+    }
+  }
+
+  Future<void> _hydrateDate(DateTime date) async {
+    final api = _api;
+    if (api == null || baby.id.isEmpty) return;
+    try {
+      final items = await api.listCareRecordsForDate(baby.id, date);
+      for (final item in items) {
+        _upsertLocalRecord(item);
+      }
+      await save();
+    } catch (_) {}
   }
 
   void goToToday() {
@@ -329,39 +798,112 @@ class AppStore extends ChangeNotifier {
     return candidate;
   }
 
-  Future<CareRecord> addRecord(CareRecord record, {int? endedBreastSide}) async {
-    records = [...records, record];
-    if (record.type == CareType.feeding && record.feedingMethod != null) {
-      settings = settings.copyWith(lastFeedingMethod: record.feedingMethod);
-      if (record.feedingMethod == FeedingMethod.breast) {
+  Future<CareRecord> addRecord(
+    CareRecord record, {
+    int? endedBreastSide,
+    bool force = false,
+  }) async {
+    var saved = record;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        saved = await api.createCareRecord(baby.id, record, force: force);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.createCare,
+              babyId: baby.id,
+              recordId: record.id,
+              payload: record.toJson(),
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
+    _upsertLocalRecord(saved);
+    if (saved.type == CareType.feeding && saved.feedingMethod != null) {
+      settings = settings.copyWith(lastFeedingMethod: saved.feedingMethod);
+      if (saved.feedingMethod == FeedingMethod.breast) {
         if (endedBreastSide != null) {
           recommendedBreastSide = endedBreastSide == 1 ? 2 : 1;
-        } else if ((record.rightSeconds ?? 0) > 0) {
+        } else if ((saved.rightSeconds ?? 0) > 0) {
           recommendedBreastSide = 1;
-        } else if ((record.leftSeconds ?? 0) > 0) {
+        } else if ((saved.leftSeconds ?? 0) > 0) {
           recommendedBreastSide = 2;
         }
       }
     }
     await save();
-    return record;
+    return saved;
   }
 
   Future<void> updateRecord(CareRecord record) async {
-    records = [
-      for (final existing in records)
-        if (existing.id == record.id)
-          record.copyWith(version: existing.version + 1)
-        else
-          existing,
-    ];
-    if (record.type == CareType.sleep) {
-      lastWakeAt = lastCompletedSleepOverall()?.endAt ?? lastWakeAt;
+    var updated = record;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        updated = await api.updateCareRecord(baby.id, record);
+      } on ApiException catch (e) {
+        if (e.isPreconditionFailed) {
+          await syncNow();
+          rethrow;
+        }
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.updateCare,
+              babyId: baby.id,
+              recordId: record.id,
+              payload: record.toJson(),
+              createdAt: DateTime.now(),
+            ),
+          );
+          updated = record.copyWith(version: record.version + 1);
+        } else {
+          rethrow;
+        }
+      }
+    } else {
+      final existing = records.where((r) => r.id == record.id).toList();
+      final nextVer =
+          existing.isNotEmpty ? existing.first.version + 1 : record.version + 1;
+      updated = record.copyWith(version: nextVer);
     }
+
+    _upsertLocalRecord(updated);
     await save();
   }
 
   Future<void> deleteRecord(String id) async {
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        await api.deleteCareRecord(baby.id, id);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.deleteCare,
+              babyId: baby.id,
+              recordId: id,
+              payload: const {},
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
     final target = records.where((r) => r.id == id).toList();
     records = records.where((record) => record.id != id).toList();
     if (target.isNotEmpty && target.first.type == CareType.sleep) {
@@ -374,7 +916,7 @@ class AppStore extends ChangeNotifier {
     if (isSleeping) return;
     final start = at ?? DateTime.now();
     final night = start.hour >= 20 || start.hour < 6;
-    final record = CareRecord(
+    var record = CareRecord(
       id: _uuid.v4(),
       type: CareType.sleep,
       at: start,
@@ -382,7 +924,38 @@ class AppStore extends ChangeNotifier {
       isBackfill: at != null,
       sleepKind: night ? '夜间睡眠' : '小睡',
     );
-    records = [...records, record];
+
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        record = await api.startSleep(
+          baby.id,
+          recordId: record.id,
+          startTime: start,
+        );
+      } on ApiException catch (e) {
+        if (e.isActiveSleepExists) {
+          await syncNow();
+          rethrow;
+        }
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.startSleep,
+              babyId: baby.id,
+              recordId: record.id,
+              payload: record.toJson(),
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
+    _upsertLocalRecord(record);
     await save();
   }
 
@@ -390,6 +963,45 @@ class AppStore extends ChangeNotifier {
     final active = activeSleepRecord;
     if (active == null) return;
     final end = endAt ?? DateTime.now();
+
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        final res = await api.stopSleep(
+          baby.id,
+          recordId: active.id,
+          endTime: end,
+          discard: !keep,
+        );
+        if (res.discarded || !keep) {
+          records = records.where((r) => r.id != active.id).toList();
+        } else if (res.record != null) {
+          _upsertLocalRecord(res.record!);
+        }
+        lastWakeAt = lastCompletedSleepOverall()?.endAt ?? (keep ? end : lastWakeAt);
+        await save();
+        return;
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.stopSleep,
+              babyId: baby.id,
+              recordId: active.id,
+              payload: {
+                'endAt': end.toUtc().toIso8601String(),
+                'keep': keep,
+              },
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
     if (!keep) {
       records = records.where((record) => record.id != active.id).toList();
     } else {
@@ -405,10 +1017,8 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
-  Future<void> addCompletedSleep(CareRecord record) async {
-    records = [...records, record];
-    lastWakeAt = record.endAt ?? record.at;
-    await save();
+  Future<void> addCompletedSleep(CareRecord record, {bool force = false}) async {
+    await addRecord(record, force: force);
   }
 
   // ------------------------------------------------------------------ members
@@ -426,6 +1036,14 @@ class AppStore extends ChangeNotifier {
     required String role,
     bool customRole = false,
   }) async {
+    final api = _api;
+    if (api != null) {
+      final created = await api.createMember(username: name, uiRole: role);
+      members = [...members, created];
+      await save();
+      return created;
+    }
+
     final password = (100000 + Random().nextInt(900000)).toString();
     final member = FamilyMember(
       id: _uuid.v4(),
@@ -442,17 +1060,52 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> updateMember(FamilyMember member) async {
+    final api = _api;
+    if (api != null) {
+      final prev = members.where((m) => m.id == member.id).toList();
+      final version = prev.isNotEmpty ? prev.first.version : member.version;
+      final updated = await api.updateMember(
+        memberId: member.id,
+        currentMemberId: currentMemberId,
+        uiRole: member.role,
+        isActive: member.status != 'disabled',
+        version: version,
+      );
+      replaceMember(updated, notify: false);
+      await save();
+      return;
+    }
     replaceMember(member, notify: false);
     await save();
   }
 
   Future<void> removeMember(String id) async {
     if (id == currentMemberId) return;
+    final api = _api;
+    if (api != null) {
+      await api.deleteMember(id);
+      members = await api.listMembers(currentMemberId);
+      await save();
+      return;
+    }
     members = members.where((member) => member.id != id).toList();
     await save();
   }
 
   Future<String> resetMemberPassword(String id) async {
+    final api = _api;
+    if (api != null) {
+      final tempPwd = await api.resetMemberPassword(id);
+      members = [
+        for (final member in members)
+          if (member.id == id)
+            member.copyWith(initialPassword: tempPwd, status: 'pending')
+          else
+            member,
+      ];
+      await save();
+      return tempPwd;
+    }
     final password = (100000 + Random().nextInt(900000)).toString();
     members = [
       for (final member in members)
@@ -465,18 +1118,46 @@ class AppStore extends ChangeNotifier {
     return password;
   }
 
+  Future<({String inviteUrl, String inviteCode})?> issueMemberInviteLink(
+      String memberId) async {
+    final api = _api;
+    if (api == null) return null;
+    final res = await api.issueInviteToken(memberId);
+    members = [
+      for (final m in members)
+        if (m.id == memberId)
+          m.copyWith(inviteUrl: res.inviteUrl, inviteCode: res.inviteCode)
+        else
+          m,
+    ];
+    await save();
+    return res;
+  }
+
   // ------------------------------------------------------------------ vaccines
 
   Future<VaccineRecord> addVaccine(VaccineRecord vaccine) async {
-    vaccines = [...vaccines, vaccine];
+    final api = _api;
+    var created = vaccine;
+    if (api != null && baby.id.isNotEmpty) {
+      created = await api.createCustomVaccine(baby.id, vaccine);
+    }
+    vaccines = [...vaccines, created];
     await save();
-    return vaccine;
+    return created;
   }
 
   Future<void> updateVaccine(VaccineRecord vaccine) async {
+    final api = _api;
+    var updated = vaccine;
+    if (api != null && baby.id.isNotEmpty) {
+      final prevList = vaccines.where((v) => v.id == vaccine.id).toList();
+      final prev = prevList.isNotEmpty ? prevList.first : null;
+      updated = await api.patchVaccine(baby.id, vaccine, prev);
+    }
     vaccines = [
       for (final existing in vaccines)
-        if (existing.id == vaccine.id) vaccine else existing,
+        if (existing.id == updated.id) updated else existing,
     ];
     await save();
   }
@@ -512,9 +1193,8 @@ class AppStore extends ChangeNotifier {
   Future<void> dismissBanner({required bool forOneWeek}) async {
     settings = settings.copyWith(
       bannerDismissedOn: dateKey(DateTime.now()),
-      bannerMutedUntil: forOneWeek
-          ? DateTime.now().add(const Duration(days: 7))
-          : null,
+      bannerMutedUntil:
+          forOneWeek ? DateTime.now().add(const Duration(days: 7)) : null,
     );
     await save();
   }
@@ -522,13 +1202,66 @@ class AppStore extends ChangeNotifier {
   // -------------------------------------------------------------------- baby
 
   Future<void> updateBaby(BabyProfile profile) async {
-    baby = profile;
+    final api = _api;
+    var updated = profile;
+    if (api != null && profile.id.isNotEmpty) {
+      updated = await api.updateBaby(profile);
+    }
+    baby = updated;
     await save();
   }
 
   Future<void> setAvatar(String? path) async {
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty && path == null) {
+      baby = await api.clearBabyAvatar(baby.id);
+      await save();
+      return;
+    }
     baby = baby.copyWith(avatarPath: path, clearAvatar: path == null);
     await save();
+  }
+
+  Future<void> uploadBabyAvatarBytes(
+    Uint8List bytes, {
+    String contentType = 'image/png',
+  }) async {
+    final api = _api;
+    if (api == null || baby.id.isEmpty) return;
+    baby = await api.uploadBabyAvatar(
+      babyId: baby.id,
+      bytes: bytes,
+      contentType: contentType,
+    );
+    await save();
+  }
+
+  Future<void> updateFamilySettings({
+    String? name,
+    bool? allowMutualEdit,
+  }) async {
+    final api = _api;
+    if (api != null) {
+      await api.updateFamily(name: name, allowMutualEdit: allowMutualEdit);
+    }
+    family = family.copyWith(
+      name: name ?? family.name,
+      allowMutualEdit: allowMutualEdit ?? family.allowMutualEdit,
+    );
+    await save();
+  }
+
+  Future<void> submitFeedback({
+    String category = 'other',
+    required String content,
+  }) async {
+    final api = _api;
+    if (api == null) return;
+    await api.submitFeedback(
+      category: category,
+      content: content,
+      contactName: currentMemberName,
+    );
   }
 
   // ---------------------------------------------------------------- settings
@@ -623,12 +1356,17 @@ class AppStore extends ChangeNotifier {
     if (tag.isEmpty || tag.length > 8) {
       throw ArgumentError('标签需为 1–8 个字');
     }
-    if (settings.customTags.contains(tag) ||
-        defaultCareTags.contains(tag)) {
+    if (settings.customTags.contains(tag) || defaultCareTags.contains(tag)) {
       throw ArgumentError('该标签已存在');
     }
     if (settings.customTags.length >= 20) {
       throw ArgumentError('自定义标签最多 20 个');
+    }
+    final api = _api;
+    if (api != null) {
+      final created = await api.createCustomTag(tag);
+      _customTagIds[created.name] = created.id;
+      await _session?.writeCustomTagIds(_customTagIds);
     }
     settings = settings.copyWith(
       customTags: [...settings.customTags, tag],
@@ -637,6 +1375,15 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> removeCustomTag(String tag) async {
+    final api = _api;
+    if (api != null) {
+      final id = _customTagIds[tag];
+      if (id != null && id.isNotEmpty) {
+        await api.deleteCustomTag(id);
+        _customTagIds.remove(tag);
+        await _session?.writeCustomTagIds(_customTagIds);
+      }
+    }
     settings = settings.copyWith(
       customTags: settings.customTags.where((item) => item != tag).toList(),
     );

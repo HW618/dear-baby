@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -203,7 +204,7 @@ class SettingsPage extends StatelessWidget {
                           palette,
                           Icons.feedback_outlined,
                           '意见反馈',
-                          () => _feedback(context),
+                          () => _feedback(context, store),
                         ),
                         Divider(color: palette.line, height: 1),
                         _menuRow(
@@ -244,7 +245,9 @@ class SettingsPage extends StatelessWidget {
                   const SizedBox(height: 4),
                   Center(
                     child: Text(
-                      '亲亲宝贝 V1.0 · 本地演示版',
+                      store.isOnlineMode
+                          ? '亲亲宝贝 V1.0 · 多端协同版'
+                          : '亲亲宝贝 V1.0 · 本地演示版',
                       style: TextStyle(fontSize: 10.5, color: palette.muted2),
                     ),
                   ),
@@ -461,120 +464,28 @@ class SettingsPage extends StatelessWidget {
   }
 
   Future<void> _changePassword(BuildContext context, AppStore store) async {
-    final palette = AppPalette.of(context);
-    final oldPassword = TextEditingController();
-    final newPassword = TextEditingController();
-    final confirmPassword = TextEditingController();
-    String? error;
     final result = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setState) => AlertDialog(
-          backgroundColor: palette.card,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: const Text('修改密码'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: oldPassword,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: '当前密码'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: newPassword,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: '新密码（至少 6 位）'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: confirmPassword,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: '确认新密码'),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  error!,
-                  style: TextStyle(fontSize: 12, color: palette.danger),
-                ),
-              ],
-              const SizedBox(height: 8),
-              Text(
-                '演示版仅在本机校验，不连接服务端。',
-                style: TextStyle(fontSize: 10.5, color: palette.muted2),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (oldPassword.text.isEmpty) {
-                  setState(() => error = '请输入当前密码');
-                  return;
-                }
-                if (newPassword.text.length < 6) {
-                  setState(() => error = '新密码至少需要 6 位');
-                  return;
-                }
-                if (newPassword.text != confirmPassword.text) {
-                  setState(() => error = '两次输入的新密码不一致');
-                  return;
-                }
-                Navigator.of(dialogContext).pop(true);
-              },
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ChangePasswordDialog(store: store),
     );
-    oldPassword.dispose();
-    newPassword.dispose();
-    confirmPassword.dispose();
     if (result == true && context.mounted) {
-      showToast(context, '密码已修改（演示版仅本机生效）');
+      showToast(
+        context,
+        store.isOnlineMode ? '密码已更新' : '密码已修改（演示版仅本机生效）',
+      );
     }
   }
 
-  Future<void> _feedback(BuildContext context) async {
-    final palette = AppPalette.of(context);
-    final controller = TextEditingController();
+  Future<void> _feedback(BuildContext context, AppStore store) async {
     final result = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: palette.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('意见反馈'),
-        content: TextField(
-          controller: controller,
-          minLines: 4,
-          maxLines: 6,
-          maxLength: 300,
-          decoration: const InputDecoration(hintText: '告诉我们哪里可以做得更好…'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext)
-                .pop(controller.text.trim().isNotEmpty),
-            child: const Text('提交'),
-          ),
-        ],
-      ),
+      builder: (_) => _FeedbackDialog(store: store),
     );
-    controller.dispose();
     if (result == true && context.mounted) {
-      showToast(context, '感谢反馈，已记录到本机');
+      showToast(
+        context,
+        store.isOnlineMode ? '感谢反馈，我们已收到' : '感谢反馈，已记录到本机',
+      );
     }
   }
 
@@ -616,10 +527,8 @@ class SettingsPage extends StatelessWidget {
       danger: true,
     );
     if (!confirmed || !context.mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
     await store.logout();
-    if (context.mounted) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
-    }
   }
 
   static const _privacyText = '''
@@ -1089,42 +998,19 @@ class _TagsEditor extends StatelessWidget {
   }
 
   Future<void> _add(BuildContext context) async {
-    final palette = AppPalette.of(context);
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: palette.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text('新增全家共用标签'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 8,
-          decoration: const InputDecoration(
-            hintText: '标签名，最多 8 字',
-            counterText: '',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+    final name = await showTextInputDialog(
+      context,
+      title: '新增全家共用标签',
+      hintText: '标签名，最多 8 字',
+      maxLength: 8,
     );
-    controller.dispose();
     if (name == null || name.isEmpty) return;
     try {
       await store.addCustomTag(name);
     } on ArgumentError catch (error) {
       if (context.mounted) showToast(context, error.message.toString());
+    } on ApiException catch (error) {
+      if (context.mounted) showToast(context, error.message);
     }
   }
 
@@ -1136,6 +1022,228 @@ class _TagsEditor extends StatelessWidget {
       confirmText: '删除',
       danger: true,
     );
-    if (confirmed) await store.removeCustomTag(tag);
+    if (!confirmed) return;
+    try {
+      await store.removeCustomTag(tag);
+    } on ApiException catch (error) {
+      if (context.mounted) showToast(context, error.message);
+    }
+  }
+}
+
+class _ChangePasswordDialog extends StatefulWidget {
+  const _ChangePasswordDialog({required this.store});
+
+  final AppStore store;
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _oldPassword = TextEditingController();
+  final _newPassword = TextEditingController();
+  final _confirmPassword = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _oldPassword.dispose();
+    _newPassword.dispose();
+    _confirmPassword.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_oldPassword.text.isEmpty && !widget.store.mustChangePassword) {
+      setState(() => _error = '请输入当前密码');
+      return;
+    }
+    if (_newPassword.text.length < 6) {
+      setState(() => _error = '新密码至少需要 6 位');
+      return;
+    }
+    if (_newPassword.text != _confirmPassword.text) {
+      setState(() => _error = '两次输入的新密码不一致');
+      return;
+    }
+    if (widget.store.isOnlineMode) {
+      setState(() {
+        _error = null;
+        _busy = true;
+      });
+      try {
+        await widget.store.changePassword(
+          currentPassword: _oldPassword.text,
+          newPassword: _newPassword.text,
+        );
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _error = e.message;
+          _busy = false;
+        });
+        return;
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _error = '修改密码失败，请稍后再试';
+          _busy = false;
+        });
+        return;
+      }
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return AlertDialog(
+      backgroundColor: palette.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('修改密码'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _oldPassword,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: '当前密码'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _newPassword,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: '新密码（至少 6 位）'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _confirmPassword,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: '确认新密码'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: TextStyle(fontSize: 12, color: palette.danger),
+            ),
+          ],
+          if (widget.store.isDemoMode) ...[
+            const SizedBox(height: 8),
+            Text(
+              '演示版仅在本机校验，不连接服务端。',
+              style: TextStyle(fontSize: 10.5, color: palette.muted2),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+class _FeedbackDialog extends StatefulWidget {
+  const _FeedbackDialog({required this.store});
+
+  final AppStore store;
+
+  @override
+  State<_FeedbackDialog> createState() => _FeedbackDialogState();
+}
+
+class _FeedbackDialogState extends State<_FeedbackDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final content = _controller.text.trim();
+    if (content.length < 2) {
+      setState(() => _error = '请至少输入 2 个字');
+      return;
+    }
+    if (widget.store.isOnlineMode) {
+      setState(() {
+        _error = null;
+        _busy = true;
+      });
+      try {
+        await widget.store.submitFeedback(content: content);
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _error = e.message;
+          _busy = false;
+        });
+        return;
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _error = '提交失败，请稍后重试';
+          _busy = false;
+        });
+        return;
+      }
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return AlertDialog(
+      backgroundColor: palette.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('意见反馈'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            minLines: 4,
+            maxLines: 6,
+            maxLength: 300,
+            decoration: const InputDecoration(hintText: '告诉我们哪里可以做得更好…'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _error!,
+              style: TextStyle(fontSize: 12, color: palette.danger),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: const Text('提交'),
+        ),
+      ],
+    );
   }
 }

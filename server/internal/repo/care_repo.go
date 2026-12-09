@@ -64,6 +64,18 @@ func (r *CareRepo) VerifyBabyInFamily(ctx context.Context, familyID, babyID stri
 	return nil
 }
 
+func (r *CareRepo) GetBabyBirthday(ctx context.Context, familyID, babyID string) (time.Time, error) {
+	var birthday time.Time
+	err := r.pg.Pool.QueryRow(ctx, `SELECT birthday FROM babies WHERE id = $1 AND family_id = $2`, babyID, familyID).Scan(&birthday)
+	if IsNoRows(err) || IsInvalidTextRep(err) {
+		return time.Time{}, domain.ErrNotFound("宝宝档案不存在")
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return birthday, nil
+}
+
 func (r *CareRepo) GetCareRecordByID(ctx context.Context, familyID, babyID, recordID string) (domain.CareRecord, error) {
 	rec, err := scanCareRecord(r.pg.Pool.QueryRow(ctx, `
 		SELECT `+careSelectCols+careFromJoins+`

@@ -1,0 +1,229 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:dear_baby/core/network/api_client.dart';
+
+const _authTokensKey = 'dear_baby_auth_tokens_v1';
+const _authMetaKey = 'dear_baby_auth_meta_v1';
+const _syncCursorKey = 'dear_baby_sync_cursor_v1';
+const _offlineQueueKey = 'dear_baby_offline_queue_v1';
+const _customTagIdsKey = 'dear_baby_custom_tag_ids_v1';
+
+class AuthMeta {
+  AuthMeta({
+    required this.familyId,
+    required this.familyCode,
+    required this.memberId,
+    required this.babyId,
+    this.mustChangePassword = false,
+  });
+
+  final String familyId;
+  final String familyCode;
+  final String memberId;
+  final String babyId;
+  final bool mustChangePassword;
+
+  Map<String, dynamic> toJson() => {
+        'familyId': familyId,
+        'familyCode': familyCode,
+        'memberId': memberId,
+        'babyId': babyId,
+        'mustChangePassword': mustChangePassword,
+      };
+
+  factory AuthMeta.fromJson(Map<String, dynamic> json) => AuthMeta(
+        familyId: json['familyId'] as String? ?? '',
+        familyCode: json['familyCode'] as String? ?? '',
+        memberId: json['memberId'] as String? ?? '',
+        babyId: json['babyId'] as String? ?? '',
+        mustChangePassword: json['mustChangePassword'] as bool? ?? false,
+      );
+}
+
+class SyncCursor {
+  SyncCursor({required this.since, required this.sinceId});
+
+  final String since;
+  final String sinceId;
+
+  Map<String, dynamic> toJson() => {
+        'since': since,
+        'sinceId': sinceId,
+      };
+
+  factory SyncCursor.fromJson(Map<String, dynamic> json) => SyncCursor(
+        since: json['since'] as String? ?? '',
+        sinceId: json['sinceId'] as String? ?? '',
+      );
+}
+
+enum OfflineOpType { createCare, updateCare, deleteCare, startSleep, stopSleep }
+
+class OfflineMutation {
+  OfflineMutation({
+    required this.opId,
+    required this.type,
+    required this.babyId,
+    required this.recordId,
+    required this.payload,
+    required this.createdAt,
+  });
+
+  final String opId;
+  final OfflineOpType type;
+  final String babyId;
+  final String recordId;
+  final Map<String, dynamic> payload;
+  final DateTime createdAt;
+
+  Map<String, dynamic> toJson() => {
+        'opId': opId,
+        'type': type.name,
+        'babyId': babyId,
+        'recordId': recordId,
+        'payload': payload,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory OfflineMutation.fromJson(Map<String, dynamic> json) {
+    final typeName = json['type'] as String? ?? 'createCare';
+    final type = OfflineOpType.values.firstWhere(
+      (e) => e.name == typeName,
+      orElse: () => OfflineOpType.createCare,
+    );
+    return OfflineMutation(
+      opId: json['opId'] as String? ?? '',
+      type: type,
+      babyId: json['babyId'] as String? ?? '',
+      recordId: json['recordId'] as String? ?? '',
+      payload: (json['payload'] as Map?)?.cast<String, dynamic>() ?? const {},
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+    );
+  }
+}
+
+/// Manages persisted auth session tokens, sync cursors, tag IDs, and offline
+/// mutation queue independently from local-only UI preferences.
+class SessionStorage {
+  SessionStorage(this._prefs);
+
+  final SharedPreferences _prefs;
+
+  AuthTokenPair? readTokens() {
+    final raw = _prefs.getString(_authTokensKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final access = map['access_token'] as String? ?? '';
+      final refresh = map['refresh_token'] as String? ?? '';
+      if (access.isEmpty || refresh.isEmpty) return null;
+      return AuthTokenPair(
+        accessToken: access,
+        refreshToken: refresh,
+        expiresInSeconds: (map['expires_in_seconds'] as num?)?.toInt() ?? 7200,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeTokens(AuthTokenPair? tokens) async {
+    if (tokens == null) {
+      await _prefs.remove(_authTokensKey);
+      return;
+    }
+    await _prefs.setString(
+      _authTokensKey,
+      jsonEncode({
+        'access_token': tokens.accessToken,
+        'refresh_token': tokens.refreshToken,
+        'expires_in_seconds': tokens.expiresInSeconds,
+      }),
+    );
+  }
+
+  AuthMeta? readAuthMeta() {
+    final raw = _prefs.getString(_authMetaKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return AuthMeta.fromJson(
+          (jsonDecode(raw) as Map).cast<String, dynamic>());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeAuthMeta(AuthMeta? meta) async {
+    if (meta == null) {
+      await _prefs.remove(_authMetaKey);
+      return;
+    }
+    await _prefs.setString(_authMetaKey, jsonEncode(meta.toJson()));
+  }
+
+  SyncCursor? readSyncCursor() {
+    final raw = _prefs.getString(_syncCursorKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final c =
+          SyncCursor.fromJson((jsonDecode(raw) as Map).cast<String, dynamic>());
+      return c.since.isEmpty ? null : c;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeSyncCursor(SyncCursor? cursor) async {
+    if (cursor == null) {
+      await _prefs.remove(_syncCursorKey);
+      return;
+    }
+    await _prefs.setString(_syncCursorKey, jsonEncode(cursor.toJson()));
+  }
+
+  Map<String, String> readCustomTagIds() {
+    final raw = _prefs.getString(_customTagIdsKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      return map.map((k, v) => MapEntry(k, v.toString()));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> writeCustomTagIds(Map<String, String> map) async {
+    await _prefs.setString(_customTagIdsKey, jsonEncode(map));
+  }
+
+  List<OfflineMutation> readOfflineQueue() {
+    final raw = _prefs.getString(_offlineQueueKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = (jsonDecode(raw) as List).whereType<Map>();
+      return list
+          .map((m) => OfflineMutation.fromJson(m.cast<String, dynamic>()))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> writeOfflineQueue(List<OfflineMutation> queue) async {
+    await _prefs.setString(
+      _offlineQueueKey,
+      jsonEncode(queue.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  Future<void> clearSession() async {
+    await _prefs.remove(_authTokensKey);
+    await _prefs.remove(_authMetaKey);
+    await _prefs.remove(_syncCursorKey);
+    await _prefs.remove(_offlineQueueKey);
+    await _prefs.remove(_customTagIdsKey);
+  }
+}

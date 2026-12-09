@@ -71,9 +71,12 @@ func (h *careVaccineFeedbackHandler) listCareRecords(w http.ResponseWriter, r *h
 	q := r.URL.Query()
 	limit := 50
 	if l := strings.TrimSpace(q.Get("limit")); l != "" {
-		if n, err := strconv.Atoi(l); err == nil {
-			limit = n
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > 200 {
+			writeError(w, domain.ErrUnprocessable("limit 须为 1–200 之间的整数"))
+			return
 		}
+		limit = n
 	}
 	items, nextCursor, summary, err := h.careSvc.ListCareRecords(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), q.Get("date"), q.Get("tz"), q.Get("view"), limit, q.Get("cursor"))
 	if err != nil {
@@ -141,9 +144,12 @@ func (h *careVaccineFeedbackHandler) syncCareRecords(w http.ResponseWriter, r *h
 	q := r.URL.Query()
 	limit := 200
 	if l := strings.TrimSpace(q.Get("limit")); l != "" {
-		if n, err := strconv.Atoi(l); err == nil {
-			limit = n
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > 500 {
+			writeError(w, domain.ErrUnprocessable("limit 须为 1–500 之间的整数"))
+			return
 		}
+		limit = n
 	}
 	res, err := h.careSvc.SyncRecords(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), q.Get("since"), q.Get("since_id"), limit)
 	if err != nil {

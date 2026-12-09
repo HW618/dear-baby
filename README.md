@@ -58,8 +58,17 @@ make migrate-up        # 初始化 25 张业务表、序列与标准疫苗/默�
 make server-run        # 加载 .env 并启动 Go 服务，默认监听 0.0.0.0:8080
 ```
 
+如需使用 `docker-compose` 一键部署服务端容器（含自动建库迁移）：
+
+```bash
+cp .env.example .env
+make docker-up         # 或 docker compose up -d --build
+```
+
 > **提示**：
 > - 宿主机 `127.0.0.1:5432` 在部分环境下已被占用，因此 [docker-compose.yml](docker-compose.yml) 默认将 PostgreSQL 映射至 **`5433`**；
+> - 若宿主机 `6379` 已被其他 Redis 实例占用（导致 `NOAUTH` 等异常），请在 `.env` 中设置 `REDIS_PORT=6380` 与 `REDIS_ADDR=127.0.0.1:6380`；
+> - Android 模拟器联调上传头像/截图或打开邀请页时，需将 `.env` 中 `S3_PUBLIC_ENDPOINT` 设为 `http://10.0.2.2:9000`、`PUBLIC_BASE_URL` 设为 `http://10.0.2.2:8080`（真机则使用宿主机局域网 IP）；
 > - 如需运行编译后的二进制文件（`make server-build` 输出至 `bin/dearbaby-server`），注意 Go 二进制**不会自动读取 `.env`**，需先加载环境变量：
 >   ```bash
 >   set -a && source .env && set +a

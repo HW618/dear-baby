@@ -23,7 +23,7 @@
 | **增量同步游标** | `updated_at` 由 `clock_timestamp()` 生成（非事务开始时间），同步索引为 `(family_id, updated_at, id)`；客户端以 `(since, since_id)` 元组游标分页拉取，保留重叠窗口并对记录 upsert |
 | **审计日志** | `audit_logs` 为 append-only：数据库触发器拒绝 `UPDATE/DELETE`；180 天保留通过受控 `purge_audit_logs_before()` 执行，避免业务代码误删 |
 | **6 位家庭 ID** | `families.family_code` 为 `CHAR(6)`，范围 `100000`–`999999`；服务端基于自增序列经 20-bit Feistel 置换生成唯一 6 位数字，不可枚举相邻家庭 |
-| **时间与跨夜口径** | 服务端全部存储 UTC `TIMESTAMPTZ`；按日查询需带 `tz`（默认 `Asia/Shanghai`）。**跨夜睡眠整段归属到醒来时间（`end_time`）所在的日历日**；进行中睡眠（`status='in_progress'`）不计入已完成汇总 |
+| **时间与跨夜口径** | 服务端全部存储 UTC `TIMESTAMPTZ`；按日查询需带 `tz`（默认 `Asia/Shanghai`，非法 IANA 时区返回 `422`）。护理记录 `start_time`/`end_time` 不得早于宝宝出生日期，并允许最多 **5 分钟客户端时钟偏差容差**。**跨夜睡眠整段归属到醒来时间（`end_time`）所在的日历日**；进行中睡眠（`status='in_progress'`）不计入已完成汇总 |
 | **单位归一化** | 奶量/液量统一以整数或数值 **毫升（`ml`）** 存储；体温统一以 **摄氏度（`℃`）** 存储；前端按本机设置（`ml`/`oz`、`℃`/`℉`）实时换算展示 |
 | **敏感情报边界** | 密码使用 Argon2id 哈希；一次性邀请 Token、重置链接 Token、Refresh Token 仅存 SHA-256 哈希；数据库密码与对象存储密钥仅通过 `secret_ref` 引用环境变量/KMS，永不回显 |
 | **套餐字段说明** | 依 PRD v3.0 §12.2 约定，V1.0 所有家庭按免费用户处理，**`families` 主表暂不添加套餐字段**，待后续订阅计费上线时独立建表关联 |

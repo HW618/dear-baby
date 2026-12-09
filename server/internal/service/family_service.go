@@ -289,7 +289,7 @@ func (s *FamilyService) CreateTag(ctx context.Context, p domain.MemberPrincipal,
 		return domain.CustomTag{}, domain.ErrValidation("自定义标签长度需在 1–8 字之间")
 	}
 	if domain.IsPresetTag(trimmed) {
-		return domain.CustomTag{}, domain.ErrValidation("不能与预设标签重名")
+		return domain.CustomTag{}, domain.ErrConflict(domain.ErrCodeConflict, "不能与预设标签重名")
 	}
 	return s.familyRepo.CreateCustomTag(ctx, p.FamilyID, p.MemberID, trimmed)
 }

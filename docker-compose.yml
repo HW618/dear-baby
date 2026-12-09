@@ -75,6 +75,118 @@ services:
         echo 'MinIO bucket ready:' $$S3_BUCKET
     restart: "no"
 
+  migrate:
+    image: postgres:16.2-alpine
+    container_name: dearbaby-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-dearbaby}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dearbaby_dev_change_me}
+      PGDATABASE: ${POSTGRES_DB:-dear_baby}
+    volumes:
+      - ./server/migrations:/migrations:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        check_and_apply() {
+          tbl=$$1
+          sql=$$2
+          exists=$$(psql -tAc "SELECT to_regclass('$$tbl') IS NOT NULL;")
+          if [ "$$exists" != "t" ]; then
+            echo "Applying $$sql ..."
+            psql -v ON_ERROR_STOP=1 -f "/migrations/$$sql"
+          fi
+        }
+        check_and_apply "public.families" "000001_init_schema.up.sql"
+        has_settings=$$(psql -tAc "SELECT count(*) > 0 FROM platform_settings;" 2>/dev/null || echo "f")
+        if [ "$$has_settings" != "t" ]; then
+          echo "Applying 000002_seed_defaults.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000002_seed_defaults.up.sql"
+        fi
+        has_m3=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_families_disabled_at');")
+        if [ "$$has_m3" != "t" ]; then
+          echo "Applying 000003_tenant_integrity_and_sync.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000003_tenant_integrity_and_sync.up.sql"
+        fi
+        check_and_apply "public.feedback_screenshots" "000004_storage_audit_hardening.up.sql"
+        has_seq=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relkind = 'S' AND relname = 'family_code_seq');")
+        if [ "$$has_seq" != "t" ]; then
+          echo "Applying 000005_runtime_sequences.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000005_runtime_sequences.up.sql"
+        fi
+        check_and_apply "public.baby_album_items" "000006_v11_growth_voice_m2_m3.up.sql"
+        echo "Migrations up to date."
+    restart: "no"
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: dearbaby-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      SERVER_ADDR: 0.0.0.0:8080
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      TZ: ${TZ:-Asia/Shanghai}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+      DATABASE_URL: postgres://${POSTGRES_USER:-dearbaby}:${POSTGRES_PASSWORD:-dearbaby_dev_change_me}@postgres:5432/${POSTGRES_DB:-dear_baby}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: ${REDIS_DB:-0}
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-dear-baby-dev}
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-dearbaby_minio}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-dearbaby_minio_dev_change_me}
+      S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
+      JWT_MEMBER_SECRET: ${JWT_MEMBER_SECRET:-dev-member-jwt-secret-change-in-prod-min-32-bytes}
+      JWT_ADMIN_SECRET: ${JWT_ADMIN_SECRET:-dev-admin-jwt-secret-change-in-prod-min-32-bytes}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-2h}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-720h}
+      ADMIN_REFRESH_TTL: ${ADMIN_REFRESH_TTL:-168h}
+      FAMILY_CODE_FEISTEL_KEY: ${FAMILY_CODE_FEISTEL_KEY:-dev-feistel-secret-change-in-prod}
+      TOTP_ENC_KEY: ${TOTP_ENC_KEY:-dev-32byte-aes-gcm-key-change-me}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMS_ACCESS_KEY: ${SMS_ACCESS_KEY:-}
+      IOS_APP_ID: ${IOS_APP_ID:-TEAMID.com.dearbaby.app}
+      ANDROID_PACKAGE_NAME: ${ANDROID_PACKAGE_NAME:-com.dearbaby.app}
+      ANDROID_SHA256_CERT_FINGERPRINTS: ${ANDROID_SHA256_CERT_FINGERPRINTS:-}
+      VOICE_ASR_ENDPOINT: ${VOICE_ASR_ENDPOINT:-}
+      VOICE_ASR_API_KEY: ${VOICE_ASR_API_KEY:-}
+      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-whisper-1}
+      VOICE_LLM_ENDPOINT: ${VOICE_LLM_ENDPOINT:-}
+      VOICE_LLM_API_KEY: ${VOICE_LLM_API_KEY:-}
+      VOICE_LLM_MODEL: ${VOICE_LLM_MODEL:-gpt-4o-mini}
+      WECHAT_MINIAPP_APPID: ${WECHAT_MINIAPP_APPID:-}
+      WECHAT_MINIAPP_SECRET: ${WECHAT_MINIAPP_SECRET:-}
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
 volumes:
   dearbaby_pgdata:
   dearbaby_redisdata:

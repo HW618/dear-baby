@@ -109,8 +109,8 @@ AppSnapshot buildDemoSnapshot() {
     CareRecord(
       id: id('sleep'),
       type: CareType.sleep,
-      at: minutesAgo(515),
-      endAt: minutesAgo(420),
+      at: minutesAgo(420).isBefore(today) ? yesterdayAt(22, 0) : minutesAgo(515),
+      endAt: minutesAgo(420).isBefore(today) ? today : minutesAgo(420),
       recorder: '爸爸',
       endedBy: '妈妈',
       sleepKind: '午睡',

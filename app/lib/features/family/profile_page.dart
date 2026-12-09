@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -341,29 +342,42 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
   }
 
   Future<void> _save() async {
-    if (_name.text.trim().isEmpty) {
+    final nick = _name.text.trim();
+    if (nick.isEmpty) {
       setState(() => _error = '请填写宝宝小名');
       return;
     }
-    await _store.updateBaby(
-      BabyProfile(
-        name: _name.text.trim(),
-        fullName: _fullName.text.trim().isEmpty
-            ? _name.text.trim()
-            : _fullName.text.trim(),
-        birthday: _birthday,
-        sex: _sex,
-        allergy: _allergy.text.trim(),
-        birthWeight: _weight.text.trim(),
-        birthLength: _length.text.trim(),
-        feeding: _feeding.text.trim().isEmpty ? '混合喂养' : _feeding.text.trim(),
-        note: _note.text.trim(),
-        avatarPath: widget.baby.avatarPath,
-      ),
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    showToast(context, '宝宝档案已更新');
+    if (nick.runes.length > 12) {
+      setState(() => _error = '宝宝小名最多 12 个字');
+      return;
+    }
+    try {
+      await _store.updateBaby(
+        widget.baby.copyWith(
+          name: nick,
+          fullName: _fullName.text.trim().isEmpty
+              ? nick
+              : _fullName.text.trim(),
+          birthday: _birthday,
+          sex: _sex,
+          allergy: _allergy.text.trim(),
+          birthWeight: _weight.text.trim(),
+          birthLength: _length.text.trim(),
+          feeding:
+              _feeding.text.trim().isEmpty ? '混合喂养' : _feeding.text.trim(),
+          note: _note.text.trim(),
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showToast(context, '宝宝档案已更新');
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isPreconditionFailed) {
+        await _store.refreshFromServer();
+      }
+      setState(() => _error = e.message);
+    }
   }
 
   Future<void> _pickBirthday() async {
@@ -394,11 +408,19 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
         children: [
           _label('小名', palette),
           const SizedBox(height: 6),
-          TextField(controller: _name),
+          TextField(
+            controller: _name,
+            maxLength: 12,
+            decoration: const InputDecoration(counterText: ''),
+          ),
           const SizedBox(height: 12),
           _label('姓名', palette),
           const SizedBox(height: 6),
-          TextField(controller: _fullName),
+          TextField(
+            controller: _fullName,
+            maxLength: 40,
+            decoration: const InputDecoration(counterText: ''),
+          ),
           const SizedBox(height: 12),
           _label('出生日期', palette),
           const SizedBox(height: 6),

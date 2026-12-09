@@ -49,6 +49,9 @@ func (s *CareService) GetHomeSummary(ctx context.Context, p domain.MemberPrincip
 }
 
 func (s *CareService) ListCareRecords(ctx context.Context, p domain.MemberPrincipal, babyID, dateStr, tz, view string, limit int, cursor string) ([]domain.CareRecord, *string, domain.DayCareStats, error) {
+	if limit < 1 || limit > 200 {
+		return nil, nil, domain.DayCareStats{}, domain.ErrUnprocessable("limit 须为 1–200 之间的整数")
+	}
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return nil, nil, domain.DayCareStats{}, err
 	}
@@ -127,7 +130,8 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 	if _, err := uuid.Parse(req.ID); err != nil {
 		return domain.CareRecord{}, false, domain.ErrValidation("记录 id 须为合法 UUID")
 	}
-	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+	birthDate, err := s.careRepo.GetBabyBirthday(ctx, p.FamilyID, babyID)
+	if err != nil {
 		return domain.CareRecord{}, false, err
 	}
 
@@ -154,6 +158,10 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 	if req.StartTime.After(now.Add(5 * time.Minute)) {
 		return domain.CareRecord{}, false, domain.ErrValidation("记录时间不能晚于当前时间")
 	}
+	loc := domain.LoadLocation(domain.DefaultTimeZone)
+	if req.StartTime.In(loc).Format("2006-01-02") < birthDate.Format("2006-01-02") {
+		return domain.CareRecord{}, false, domain.ErrUnprocessable("记录时间不能早于宝宝出生日期")
+	}
 
 	status := domain.CareStatusCompleted
 	if req.Category == domain.CareCategorySleep {
@@ -173,8 +181,9 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 		return domain.CareRecord{}, false, domain.ErrValidation("非睡眠记录不能传 end_time")
 	}
 
-	if len(req.Tags) > domain.MaxTagsPerRecord {
-		return domain.CareRecord{}, false, domain.ErrValidation("每条记录最多选择 3 个标签")
+	validatedTags, err := s.validateCareRecordTags(ctx, p.FamilyID, req.Tags)
+	if err != nil {
+		return domain.CareRecord{}, false, err
 	}
 	if req.Note != nil && utf8.RuneCountInString(*req.Note) > 500 {
 		return domain.CareRecord{}, false, domain.ErrValidation("备注长度最多 500 字")
@@ -244,7 +253,7 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 		DetailPayload:       payload,
 		DetailSchemaVersion: schemaVer,
 		Note:                req.Note,
-		Tags:                req.Tags,
+		Tags:                validatedTags,
 		IsBackfill:          req.IsBackfill,
 		Source:              source,
 		PhotoObjectIDs:      req.PhotoObjectIDs,
@@ -284,6 +293,14 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 	if req.StartTime != nil {
 		if req.StartTime.After(now.Add(5 * time.Minute)) {
 			return domain.CareRecord{}, domain.ErrValidation("记录时间不能晚于当前时间")
+		}
+		birthDate, err := s.careRepo.GetBabyBirthday(ctx, p.FamilyID, babyID)
+		if err != nil {
+			return domain.CareRecord{}, err
+		}
+		loc := domain.LoadLocation(domain.DefaultTimeZone)
+		if req.StartTime.In(loc).Format("2006-01-02") < birthDate.Format("2006-01-02") {
+			return domain.CareRecord{}, domain.ErrUnprocessable("记录时间不能早于宝宝出生日期")
 		}
 		startTime = req.StartTime.UTC()
 	}
@@ -331,10 +348,14 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 	}
 	tags := cur.Tags
 	if req.Tags != nil {
-		if len(*req.Tags) > domain.MaxTagsPerRecord {
-			return domain.CareRecord{}, domain.ErrValidation("每条记录最多选择 3 个标签")
+		validatedTags, err := s.validateCareRecordTags(ctx, p.FamilyID, *req.Tags)
+		if err != nil {
+			return domain.CareRecord{}, err
 		}
-		tags = *req.Tags
+		if validatedTags == nil {
+			validatedTags = []string{}
+		}
+		tags = validatedTags
 	}
 	schemaVer := cur.DetailSchemaVersion
 	if req.DetailSchemaVersion != nil && *req.DetailSchemaVersion >= 1 {
@@ -397,6 +418,9 @@ func (s *CareService) checkEditPermission(ctx context.Context, p domain.MemberPr
 }
 
 func (s *CareService) SyncRecords(ctx context.Context, p domain.MemberPrincipal, babyID string, sinceStr, sinceID string, limit int) (domain.SyncResponse, error) {
+	if limit < 1 || limit > 500 {
+		return domain.SyncResponse{}, domain.ErrUnprocessable("limit 须为 1–500 之间的整数")
+	}
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return domain.SyncResponse{}, err
 	}
@@ -440,18 +464,22 @@ func (s *CareService) startSleepWithSource(ctx context.Context, p domain.MemberP
 	if _, err := uuid.Parse(recordID); err != nil {
 		return domain.CareRecord{}, false, domain.ErrValidation("睡眠记录 id 须为合法 UUID")
 	}
-	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+	birthDate, err := s.careRepo.GetBabyBirthday(ctx, p.FamilyID, babyID)
+	if err != nil {
 		return domain.CareRecord{}, false, err
 	}
 	now := time.Now().UTC()
+	loc := domain.LoadLocation(domain.DefaultTimeZone)
 	st := now
 	if startTime != nil && !startTime.IsZero() {
 		if startTime.After(now.Add(5 * time.Minute)) {
 			return domain.CareRecord{}, false, domain.ErrValidation("入睡时间不能晚于当前时间")
 		}
+		if startTime.In(loc).Format("2006-01-02") < birthDate.Format("2006-01-02") {
+			return domain.CareRecord{}, false, domain.ErrUnprocessable("入睡时间不能早于宝宝出生日期")
+		}
 		st = startTime.UTC()
 	}
-	loc := domain.LoadLocation(domain.DefaultTimeZone)
 	hour := st.In(loc).Hour()
 	subType := domain.SubTypeNap
 	if hour >= 20 || hour < 6 {
@@ -503,7 +531,14 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 		return domain.MedicalReportResponse{}, err
 	}
 	resolveBabyAvatarURL(ctx, s.storage, &baby)
-	loc := domain.LoadLocation(tz)
+	loc, err := domain.LoadLocationStrict(tz)
+	if err != nil {
+		return domain.MedicalReportResponse{}, err
+	}
+	normTZ := strings.TrimSpace(tz)
+	if normTZ == "" {
+		normTZ = domain.DefaultTimeZone
+	}
 	sDate, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(startDateStr), loc)
 	if err != nil {
 		return domain.MedicalReportResponse{}, domain.ErrValidation("start_date 须为 YYYY-MM-DD")
@@ -515,12 +550,15 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 	if eDate.Before(sDate) {
 		return domain.MedicalReportResponse{}, domain.ErrValidation("end_date 不能早于 start_date")
 	}
-	if eDate.Sub(sDate) > 14*24*time.Hour {
+	if eDate.Format("2006-01-02") > now.In(loc).Format("2006-01-02") {
+		return domain.MedicalReportResponse{}, domain.ErrValidation("end_date 不能晚于今天")
+	}
+	if !eDate.Before(sDate.AddDate(0, 0, 14)) {
 		return domain.MedicalReportResponse{}, domain.ErrValidation("就医报告时间范围最长 14 天")
 	}
 	rangeStartUTC := time.Date(sDate.Year(), sDate.Month(), sDate.Day(), 0, 0, 0, 0, loc).UTC()
 	rangeEndUTC := time.Date(eDate.Year(), eDate.Month(), eDate.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1).UTC()
-	report, err := s.careRepo.GetMedicalReport(ctx, p.FamilyID, baby, startDateStr, endDateStr, tz, rangeStartUTC, rangeEndUTC, now)
+	report, err := s.careRepo.GetMedicalReport(ctx, p.FamilyID, baby, startDateStr, endDateStr, normTZ, rangeStartUTC, rangeEndUTC, now)
 	if err != nil {
 		return report, err
 	}
@@ -539,4 +577,40 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 		}
 	}
 	return report, nil
+}
+
+func (s *CareService) validateCareRecordTags(ctx context.Context, familyID string, rawTags []string) ([]string, error) {
+	if len(rawTags) == 0 {
+		return nil, nil
+	}
+	if len(rawTags) > domain.MaxTagsPerRecord {
+		return nil, domain.ErrValidation("每条记录最多选择 3 个标签")
+	}
+	customTags, err := s.familyRepo.ListCustomTags(ctx, familyID)
+	if err != nil {
+		return nil, err
+	}
+	allowedCustom := make(map[string]struct{}, len(customTags))
+	for _, ct := range customTags {
+		allowedCustom[ct.Name] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(rawTags))
+	out := make([]string, 0, len(rawTags))
+	for _, raw := range rawTags {
+		tag := strings.TrimSpace(raw)
+		if tag == "" {
+			return nil, domain.ErrValidation("标签内容不能为空")
+		}
+		if _, dup := seen[tag]; dup {
+			return nil, domain.ErrValidation("记录标签不能重复")
+		}
+		if !domain.IsPresetTag(tag) {
+			if _, ok := allowedCustom[tag]; !ok {
+				return nil, domain.ErrValidation("包含未在家庭标签库中注册的标签: " + tag)
+			}
+		}
+		seen[tag] = struct{}{}
+		out = append(out, tag)
+	}
+	return out, nil
 }

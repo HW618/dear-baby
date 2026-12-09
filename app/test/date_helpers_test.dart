@@ -107,6 +107,25 @@ void main() {
       final result = recordsOnDate(records, DateTime(2026, 12, 8));
       expect(result.map((record) => record.id), ['b', 'a']);
     });
+
+    test('overnight sleep appears on waking day timeline only', () {
+      final overnight = sleepRecord(
+        id: 'sleep-overnight',
+        start: DateTime(2026, 12, 7, 22, 30),
+        end: DateTime(2026, 12, 8, 6, 30),
+      );
+      final inProgress = CareRecord(
+        id: 'sleep-live',
+        type: CareType.sleep,
+        at: DateTime(2026, 12, 8, 21, 0),
+        recorder: '妈妈',
+      );
+      expect(recordsOnDate([overnight, inProgress], DateTime(2026, 12, 7)), isEmpty);
+      expect(
+        recordsOnDate([overnight, inProgress], DateTime(2026, 12, 8)).map((r) => r.id),
+        ['sleep-overnight'],
+      );
+    });
   });
 
   group('formatting', () {
