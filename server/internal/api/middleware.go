@@ -79,6 +79,23 @@ func decodeJSON(r *http.Request, dst any) error {
 	return nil
 }
 
+// decodeOptionalJSON behaves like decodeJSON but treats an empty body as an
+// empty object, for endpoints whose request body is optional.
+func decodeOptionalJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return nil
+	}
+	limited := io.LimitReader(r.Body, 2<<20)
+	dec := json.NewDecoder(limited)
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return domain.ErrBadRequest("JSON 请求体格式错误")
+	}
+	return nil
+}
+
 func decodeJSONWithRawFields(r *http.Request, dst any) (map[string]json.RawMessage, error) {
 	if r.Body == nil {
 		return nil, domain.ErrBadRequest("请求体不能为空")

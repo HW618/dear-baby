@@ -165,7 +165,6 @@ func (r *CareRepo) FindRecentDuplicate(ctx context.Context, familyID, category s
 		  AND cr.category = $2
 		  AND cr.is_deleted = FALSE
 		  AND cr.start_time >= ($3::timestamptz - INTERVAL '5 minutes')
-		  AND cr.start_time <= ($3::timestamptz + INTERVAL '5 minutes')
 		ORDER BY cr.start_time DESC
 		LIMIT 1
 	`, familyID, category, startTime).Scan(&res.RecordID, &res.CreatorID, &res.CreatorName, &res.SubType, &res.StartTime)
@@ -254,6 +253,21 @@ func (r *CareRepo) CreateCareRecord(ctx context.Context, p CreateCareParams) (do
 		string(payloadBytes), p.DetailSchemaVersion, p.Note, tags,
 		p.IsBackfill, p.Source)
 	if err != nil {
+		// Concurrent retries of the same client UUID can lose the INSERT race; map the
+		// unique violation to the documented idempotent replay / cross-family conflict.
+		if _, ok := IsUniqueViolation(err); ok {
+			_ = tx.Rollback(ctx)
+			existing, conflict, cErr := r.CheckRecordIDConflictOrReplay(ctx, p.FamilyID, p.BabyID, p.ID)
+			if cErr != nil {
+				return rec, cErr
+			}
+			if conflict {
+				return rec, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
+			}
+			if existing != nil {
+				return *existing, nil
+			}
+		}
 		if IsCheckViolation(err) {
 			return rec, domain.ErrValidation("护理记录时间或状态不符合约束")
 		}
@@ -848,9 +862,22 @@ func (r *CareRepo) StartSleepWithSource(ctx context.Context, familyID, babyID, m
 		)
 	`, recordID, familyID, babyID, memberID, subType, startTime, note, source)
 	if err != nil {
-		if constraint, ok := IsUniqueViolation(err); ok && strings.Contains(constraint, "one_active_sleep") {
-			active, _ := r.GetActiveSleep(ctx, familyID, babyID)
-			return rec, false, active, nil
+		if constraint, ok := IsUniqueViolation(err); ok {
+			if strings.Contains(constraint, "one_active_sleep") {
+				active, _ := r.GetActiveSleep(ctx, familyID, babyID)
+				return rec, false, active, nil
+			}
+			// Same-UUID race: another request inserted this record first.
+			existing, conflict, cErr := r.CheckRecordIDConflictOrReplay(ctx, familyID, babyID, recordID)
+			if cErr != nil {
+				return rec, false, nil, cErr
+			}
+			if conflict {
+				return rec, false, nil, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
+			}
+			if existing != nil {
+				return *existing, true, nil, nil
+			}
 		}
 		return rec, false, nil, err
 	}
@@ -981,8 +1008,17 @@ func (r *CareRepo) GetMedicalReport(ctx context.Context, familyID string, baby d
 	stoolCount := map[string]int{}
 
 	// Pre-populate each calendar date in [startDate, endDate]
-	sDay, _ := time.ParseInLocation("2006-01-02", startDateStr, loc)
-	eDay, _ := time.ParseInLocation("2006-01-02", endDateStr, loc)
+	sDay, err := time.ParseInLocation("2006-01-02", startDateStr, loc)
+	if err != nil {
+		return out, domain.ErrValidation("start_date 须为 YYYY-MM-DD")
+	}
+	eDay, err := time.ParseInLocation("2006-01-02", endDateStr, loc)
+	if err != nil {
+		return out, domain.ErrValidation("end_date 须为 YYYY-MM-DD")
+	}
+	if eDay.Before(sDay) || !eDay.Before(sDay.AddDate(0, 0, 14)) {
+		return out, domain.ErrValidation("就医报告日期范围须为 1–14 天")
+	}
 	var dayKeys []string
 	for d := sDay; !d.After(eDay); d = d.AddDate(0, 0, 1) {
 		dk := d.Format("2006-01-02")

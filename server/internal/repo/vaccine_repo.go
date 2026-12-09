@@ -112,22 +112,26 @@ func (r *VaccineRepo) CreateCustomVaccine(
 	specialReminder *string,
 	now time.Time,
 ) (domain.VaccineRecord, error) {
-	if clientRef != nil && strings.TrimSpace(*clientRef) != "" {
+	if clientRef != nil {
 		ref := strings.TrimSpace(*clientRef)
-		existing, err := scanVaccineRecord(r.pg.Pool.QueryRow(ctx, `
-			SELECT
-				vr.id, vr.baby_id, vr.catalog_id, vr.vaccine_name, vr.is_free,
-				vr.dose_number, vr.total_doses, vr.is_custom, vr.status,
-				vr.scheduled_date, vr.actual_date, vr.clinic_name, vr.batch_number,
-				vr.reaction_note, `+vaccineSpecialReminderExpr+`, vr.client_ref, vr.updated_at
-			FROM vaccine_records vr
-			LEFT JOIN vaccine_catalog vc ON vc.id = vr.catalog_id
-			WHERE vr.family_id = $1 AND vr.baby_id = $2 AND vr.client_ref = $3 AND vr.is_deleted = FALSE
-		`, familyID, babyID, ref), now)
-		if err == nil {
-			return existing, nil
+		if ref == "" {
+			clientRef = nil
+		} else {
+			existing, err := scanVaccineRecord(r.pg.Pool.QueryRow(ctx, `
+				SELECT
+					vr.id, vr.baby_id, vr.catalog_id, vr.vaccine_name, vr.is_free,
+					vr.dose_number, vr.total_doses, vr.is_custom, vr.status,
+					vr.scheduled_date, vr.actual_date, vr.clinic_name, vr.batch_number,
+					vr.reaction_note, `+vaccineSpecialReminderExpr+`, vr.client_ref, vr.updated_at
+				FROM vaccine_records vr
+				LEFT JOIN vaccine_catalog vc ON vc.id = vr.catalog_id
+				WHERE vr.family_id = $1 AND vr.baby_id = $2 AND vr.client_ref = $3 AND vr.is_deleted = FALSE
+			`, familyID, babyID, ref), now)
+			if err == nil {
+				return existing, nil
+			}
+			clientRef = &ref
 		}
-		clientRef = &ref
 	}
 
 	payload := "{}"
@@ -145,6 +149,26 @@ func (r *VaccineRepo) CreateCustomVaccine(
 		RETURNING id
 	`, familyID, babyID, name, isFree, doseNumber, totalDoses, scheduledDate, payload, memberID, clientRef).Scan(&id)
 	if err != nil {
+		if _, ok := IsUniqueViolation(err); ok && clientRef != nil {
+			// Concurrent retries with the same client_ref can lose the INSERT race.
+			existing, qErr := scanVaccineRecord(r.pg.Pool.QueryRow(ctx, `
+				SELECT
+					vr.id, vr.baby_id, vr.catalog_id, vr.vaccine_name, vr.is_free,
+					vr.dose_number, vr.total_doses, vr.is_custom, vr.status,
+					vr.scheduled_date, vr.actual_date, vr.clinic_name, vr.batch_number,
+					vr.reaction_note, `+vaccineSpecialReminderExpr+`, vr.client_ref, vr.updated_at
+				FROM vaccine_records vr
+				LEFT JOIN vaccine_catalog vc ON vc.id = vr.catalog_id
+				WHERE vr.family_id = $1 AND vr.baby_id = $2 AND vr.client_ref = $3 AND vr.is_deleted = FALSE
+			`, familyID, babyID, *clientRef), now)
+			if qErr == nil {
+				return existing, nil
+			}
+			if IsNoRows(qErr) {
+				return domain.VaccineRecord{}, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
+			}
+			return domain.VaccineRecord{}, qErr
+		}
 		if IsCheckViolation(err) {
 			return domain.VaccineRecord{}, domain.ErrValidation("剂次或总针数超出允许范围")
 		}

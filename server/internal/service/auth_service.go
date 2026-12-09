@@ -307,11 +307,11 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 	if n := utf8.RuneCountInString(req.Baby.Nickname); n < 1 || n > 12 {
 		return out, domain.ErrValidation("宝宝小名长度需在 1–12 字之间")
 	}
-	if req.Baby.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Baby.FullName)) > 40 {
-		return out, domain.ErrValidation("宝宝姓名最多 40 字")
+	if req.Baby.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Baby.FullName)) > 20 {
+		return out, domain.ErrValidation("宝宝姓名最多 20 字")
 	}
-	if req.Baby.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Baby.Allergies)) > 200 {
-		return out, domain.ErrValidation("过敏原描述最多 200 字")
+	if req.Baby.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Baby.Allergies)) > 120 {
+		return out, domain.ErrValidation("过敏原描述最多 120 字")
 	}
 	if req.Baby.Gender == "" {
 		req.Baby.Gender = "unknown"

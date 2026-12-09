@@ -119,6 +119,18 @@ func (r *GrowthRepo) CreateMeasurement(ctx context.Context, familyID, babyID, me
 		) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, clock_timestamp(), clock_timestamp())
 	`, req.ID, familyID, babyID, memberID, req.MeasuredAt.UTC(), req.WeightKg, req.HeightCm, req.HeadCm, req.Note)
 	if err != nil {
+		if _, ok := IsUniqueViolation(err); ok {
+			existing, conflict, cErr := r.CheckMeasurementConflictOrReplay(ctx, familyID, babyID, req.ID)
+			if cErr != nil {
+				return domain.GrowthMeasurement{}, cErr
+			}
+			if conflict {
+				return domain.GrowthMeasurement{}, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
+			}
+			if existing != nil {
+				return *existing, nil
+			}
+		}
 		if IsCheckViolation(err) {
 			return domain.GrowthMeasurement{}, domain.ErrValidation("测量数据超出有效范围或时间无效")
 		}
@@ -414,8 +426,22 @@ func (r *GrowthRepo) CreateDiaryEntry(ctx context.Context, familyID, babyID, mem
 		) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, clock_timestamp(), clock_timestamp())
 	`, req.ID, familyID, babyID, memberID, req.EntryType, req.CatalogCode, entryDate, req.Title, req.Content)
 	if err != nil {
-		if c, ok := IsUniqueViolation(err); ok && strings.Contains(c, "milestone_catalog") {
-			return domain.GrowthDiaryEntry{}, domain.ErrConflict(domain.ErrCodeConflict, "该里程碑已记录过，请直接编辑现有记录")
+		if c, ok := IsUniqueViolation(err); ok {
+			if strings.Contains(c, "milestone_catalog") {
+				return domain.GrowthDiaryEntry{}, domain.ErrConflict(domain.ErrCodeConflict, "该里程碑已记录过，请直接编辑现有记录")
+			}
+			// Same-UUID race: another request inserted this entry first.
+			_ = tx.Rollback(ctx)
+			existing, conflict, cErr := r.CheckDiaryConflictOrReplay(ctx, familyID, babyID, req.ID)
+			if cErr != nil {
+				return domain.GrowthDiaryEntry{}, cErr
+			}
+			if conflict {
+				return domain.GrowthDiaryEntry{}, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
+			}
+			if existing != nil {
+				return *existing, nil
+			}
 		}
 		if IsCheckViolation(err) {
 			return domain.GrowthDiaryEntry{}, domain.ErrValidation("日记内容不符合约束")

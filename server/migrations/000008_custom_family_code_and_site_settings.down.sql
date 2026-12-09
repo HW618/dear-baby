@@ -4,6 +4,15 @@
 
 BEGIN;
 
+-- Refuse a destructive rollback while custom (non 6-digit numeric) family codes
+-- exist: narrowing to CHAR(6) would truncate them and then fail the old check.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM families WHERE family_code !~ '^[1-9][0-9]{5}$') THEN
+        RAISE EXCEPTION 'cannot rollback 000008: custom family codes exist; convert them to 6-digit numeric codes first';
+    END IF;
+END $$;
+
 DELETE FROM platform_settings
 WHERE key IN (
     'site.admin_path',

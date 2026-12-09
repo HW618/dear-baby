@@ -225,7 +225,25 @@ func (s *AdminAuthService) Get2FAStatus(ctx context.Context, p domain.AdminPrinc
 	return rec.Item.TwoFAEnabled, rec.ForceTwoFASetup, nil
 }
 
-func (s *AdminAuthService) Init2FA(ctx context.Context, p domain.AdminPrincipal) (secret, otpauthURL, qrDataURL string, err error) {
+func (s *AdminAuthService) Init2FA(ctx context.Context, p domain.AdminPrincipal, adminPassword, totpCode string) (secret, otpauthURL, qrDataURL string, err error) {
+	rec, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
+	if err != nil {
+		return "", "", "", err
+	}
+	if rec.Item.TwoFAEnabled {
+		// Re-binding an enabled 2FA secret must be authorized by the current
+		// password or the current authenticator, otherwise a stolen access
+		// token alone would be enough to take over the second factor.
+		verified := adminPassword != "" && domain.VerifyPassword(rec.PasswordHash, adminPassword)
+		if !verified && totpCode != "" && rec.TwoFASecretEnc != nil {
+			if currentSecret, derr := domain.DecryptString(s.cfg.TOTPEncKey, *rec.TwoFASecretEnc); derr == nil {
+				verified = domain.VerifyTOTP(currentSecret, totpCode, time.Now().UTC())
+			}
+		}
+		if !verified {
+			return "", "", "", domain.ErrForbidden("已启用两步验证，重新绑定须先校验当前密码或两步验证码")
+		}
+	}
 	secret, otpauthURL, err = domain.GenerateTOTPSecret("亲亲宝贝管理后台", p.Email)
 	if err != nil {
 		return "", "", "", err

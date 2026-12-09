@@ -47,15 +47,23 @@ func (r *Redis) Ping(ctx context.Context) (int, error) {
 	return int(time.Since(start).Milliseconds()), err
 }
 
-// IncrWithTTL increments a counter key and ensures an expiration window.
+// incrWithTTLScript implements a fixed window: the TTL is set only when the
+// counter is created (or found without an expiry), so retries cannot keep
+// extending the window forever.
+var incrWithTTLScript = redis.NewScript(`
+local c = redis.call('INCR', KEYS[1])
+if c == 1 then
+    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+elseif redis.call('PTTL', KEYS[1]) < 0 then
+    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return c
+`)
+
+// IncrWithTTL increments a counter key and starts the fixed expiration window
+// on first increment without refreshing it on later increments.
 func (r *Redis) IncrWithTTL(ctx context.Context, key string, ttl time.Duration) (int64, error) {
-	pipe := r.Client.TxPipeline()
-	incr := pipe.Incr(ctx, key)
-	pipe.Expire(ctx, key, ttl)
-	if _, err := pipe.Exec(ctx); err != nil {
-		return 0, err
-	}
-	return incr.Val(), nil
+	return incrWithTTLScript.Run(ctx, r.Client, []string{key}, ttl.Milliseconds()).Int64()
 }
 
 // GetInt returns the integer stored at key (0 if missing).

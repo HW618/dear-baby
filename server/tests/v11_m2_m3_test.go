@@ -250,6 +250,49 @@ func TestV11_GrowthDiary_WHO_Milestones_Sync_MedicalReport(t *testing.T) {
 		t.Fatalf("expected latest_growth=6.6 in medical report, got %+v", mrOut.LatestGrowth)
 	}
 
+	// Review fix: surrounding whitespace in date query params must not be parsed as
+	// a zero time (which would generate hundreds of thousands of daily buckets).
+	mrSpace := h.doReq("GET", "/api/v1/babies/"+babyA+"/medical-report?start_date=%202026-12-01&end_date=2026-12-08%20", nil, map[string]string{"Authorization": "Bearer " + tokA})
+	if mrSpace.Code != 200 {
+		t.Fatalf("medical report with whitespace dates failed: %d %s", mrSpace.Code, mrSpace.Body.String())
+	}
+	var mrSpaceOut struct {
+		DailyMilk []any `json:"daily_milk"`
+	}
+	_ = json.Unmarshal(mrSpace.Body.Bytes(), &mrSpaceOut)
+	if len(mrSpaceOut.DailyMilk) != 8 {
+		t.Fatalf("expected 8 daily_milk buckets for 8-day report, got %d", len(mrSpaceOut.DailyMilk))
+	}
+
+	// Review fix: PATCH with explicit null clears nullable baby string fields.
+	h.mustJSON(h.doReq("PATCH", "/api/v1/babies/"+babyA, map[string]any{
+		"allergies": "花生",
+		"note":      "观察中",
+	}, map[string]string{"Authorization": "Bearer " + tokA}), 200, nil)
+	var cleared struct {
+		Allergies *string `json:"allergies"`
+		Note      *string `json:"note"`
+	}
+	h.mustJSON(h.doReq("PATCH", "/api/v1/babies/"+babyA, map[string]any{
+		"allergies": nil,
+		"note":      nil,
+	}, map[string]string{"Authorization": "Bearer " + tokA}), 200, &cleared)
+	if cleared.Allergies != nil || cleared.Note != nil {
+		t.Fatalf("expected allergies/note cleared, got %+v", cleared)
+	}
+
+	// Review fix: profile limits must match the DB columns / OpenAPI schema.
+	if r := h.doReq("PATCH", "/api/v1/babies/"+babyA, map[string]any{
+		"full_name": strings.Repeat("测", 21),
+	}, map[string]string{"Authorization": "Bearer " + tokA}); r.Code != 400 {
+		t.Fatalf("expected 400 for 21-char full_name, got %d %s", r.Code, r.Body.String())
+	}
+	if r := h.doReq("PATCH", "/api/v1/babies/"+babyA, map[string]any{
+		"allergies": strings.Repeat("a", 121),
+	}, map[string]string{"Authorization": "Bearer " + tokA}); r.Code != 400 {
+		t.Fatalf("expected 400 for 121-char allergies, got %d %s", r.Code, r.Body.String())
+	}
+
 	// Diary photo upload + Milestone + Wish + Sync
 	upRec := h.doReq("POST", "/api/v1/babies/"+babyA+"/diary/photo-upload-url", map[string]any{
 		"content_type": "image/png",
@@ -1011,6 +1054,9 @@ func TestV11_VoiceMultipart_And_WeChatMultiAccount_And_DiaryPatch(t *testing.T) 
 	}
 	if r := h.doReq("PATCH", "/api/v1/admin/voice/settings", map[string]any{"enabled": false}, map[string]string{"Authorization": "Bearer " + supTok}); r.Code != 403 {
 		t.Fatalf("expected 403 for support patching voice settings, got %d", r.Code)
+	}
+	if r := h.doReq("PATCH", "/api/v1/admin/settings", map[string]any{"admin_path": "/support-must-not-move"}, map[string]string{"Authorization": "Bearer " + supTok}); r.Code != 403 {
+		t.Fatalf("expected 403 for support patching system settings, got %d", r.Code)
 	}
 }
 

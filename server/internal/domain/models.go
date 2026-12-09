@@ -128,19 +128,25 @@ type BabyProfile struct {
 
 // UpdateBabyRequest matches components.schemas.UpdateBabyRequest.
 type UpdateBabyRequest struct {
-	Nickname         *string  `json:"nickname"`
-	FullName         *string  `json:"full_name"`
-	Gender           *string  `json:"gender"`
-	Birthday         *string  `json:"birthday"`
-	ExpectedBirthday *string  `json:"expected_birthday"`
-	BloodType        *string  `json:"blood_type"`
-	Allergies        *string  `json:"allergies"`
-	BirthWeightKg    *float64 `json:"birth_weight_kg"`
-	BirthLengthCm    *float64 `json:"birth_length_cm"`
-	FeedingMode      *string  `json:"feeding_mode"`
-	Note             *string  `json:"note"`
-	ClearBirthWeight bool     `json:"-"`
-	ClearBirthLength bool     `json:"-"`
+	Nickname              *string  `json:"nickname"`
+	FullName              *string  `json:"full_name"`
+	Gender                *string  `json:"gender"`
+	Birthday              *string  `json:"birthday"`
+	ExpectedBirthday      *string  `json:"expected_birthday"`
+	BloodType             *string  `json:"blood_type"`
+	Allergies             *string  `json:"allergies"`
+	BirthWeightKg         *float64 `json:"birth_weight_kg"`
+	BirthLengthCm         *float64 `json:"birth_length_cm"`
+	FeedingMode           *string  `json:"feeding_mode"`
+	Note                  *string  `json:"note"`
+	ClearBirthWeight      bool     `json:"-"`
+	ClearBirthLength      bool     `json:"-"`
+	ClearFullName         bool     `json:"-"`
+	ClearExpectedBirthday bool     `json:"-"`
+	ClearBloodType        bool     `json:"-"`
+	ClearAllergies        bool     `json:"-"`
+	ClearFeedingMode      bool     `json:"-"`
+	ClearNote             bool     `json:"-"`
 }
 
 // AuthSessionResponse matches components.schemas.AuthSessionResponse.

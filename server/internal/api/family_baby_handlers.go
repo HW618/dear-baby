@@ -228,11 +228,19 @@ func (h *familyBabyHandler) patchBaby(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	if rawVal, ok := rawFields["birth_weight_kg"]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
-		req.ClearBirthWeight = true
-	}
-	if rawVal, ok := rawFields["birth_length_cm"]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
-		req.ClearBirthLength = true
+	for field, clear := range map[string]*bool{
+		"full_name":         &req.ClearFullName,
+		"expected_birthday": &req.ClearExpectedBirthday,
+		"blood_type":        &req.ClearBloodType,
+		"allergies":         &req.ClearAllergies,
+		"birth_weight_kg":   &req.ClearBirthWeight,
+		"birth_length_cm":   &req.ClearBirthLength,
+		"feeding_mode":      &req.ClearFeedingMode,
+		"note":              &req.ClearNote,
+	} {
+		if rawVal, ok := rawFields[field]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+			*clear = true
+		}
 	}
 	res, err := h.babySvc.UpdateBaby(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req, ver)
 	if err != nil {

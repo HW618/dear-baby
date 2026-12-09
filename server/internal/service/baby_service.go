@@ -92,14 +92,14 @@ func (s *BabyService) UpdateBaby(ctx context.Context, p domain.MemberPrincipal, 
 	if req.BirthLengthCm != nil && (*req.BirthLengthCm < 25.0 || *req.BirthLengthCm > 120.0) {
 		return domain.BabyProfile{}, domain.ErrValidation("出生身长须在 25.0–120.0 cm 之间")
 	}
-	if req.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.FullName)) > 40 {
-		return domain.BabyProfile{}, domain.ErrValidation("宝宝姓名最多 40 字")
+	if req.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.FullName)) > 20 {
+		return domain.BabyProfile{}, domain.ErrValidation("宝宝姓名最多 20 字")
 	}
-	if req.BloodType != nil && utf8.RuneCountInString(strings.TrimSpace(*req.BloodType)) > 10 {
-		return domain.BabyProfile{}, domain.ErrValidation("血型字段最多 10 字")
+	if req.BloodType != nil && utf8.RuneCountInString(strings.TrimSpace(*req.BloodType)) > 16 {
+		return domain.BabyProfile{}, domain.ErrValidation("血型字段最多 16 字")
 	}
-	if req.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Allergies)) > 200 {
-		return domain.BabyProfile{}, domain.ErrValidation("过敏原描述最多 200 字")
+	if req.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Allergies)) > 120 {
+		return domain.BabyProfile{}, domain.ErrValidation("过敏原描述最多 120 字")
 	}
 	if req.Note != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Note)) > 200 {
 		return domain.BabyProfile{}, domain.ErrValidation("照护备注最多 200 字")
@@ -214,13 +214,19 @@ func (s *BabyService) BindAvatar(ctx context.Context, p domain.MemberPrincipal, 
 }
 
 func mimeExt(ct string) string {
-	switch ct {
+	switch strings.TrimSpace(strings.Split(ct, ";")[0]) {
 	case "image/png":
 		return "png"
 	case "image/webp":
 		return "webp"
-	default:
+	case "image/jpeg", "image/jpg":
 		return "jpg"
+	case "video/mp4":
+		return "mp4"
+	case "video/quicktime":
+		return "mov"
+	default:
+		return "bin"
 	}
 }
 
@@ -261,14 +267,14 @@ func (s *BabyService) CreateBaby(ctx context.Context, p domain.MemberPrincipal, 
 	if req.BirthLengthCm != nil && (*req.BirthLengthCm < 25.0 || *req.BirthLengthCm > 120.0) {
 		return domain.BabyProfile{}, domain.ErrValidation("出生身长须在 25.0–120.0 cm 之间")
 	}
-	if req.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.FullName)) > 40 {
-		return domain.BabyProfile{}, domain.ErrValidation("宝宝姓名最多 40 字")
+	if req.FullName != nil && utf8.RuneCountInString(strings.TrimSpace(*req.FullName)) > 20 {
+		return domain.BabyProfile{}, domain.ErrValidation("宝宝姓名最多 20 字")
 	}
-	if req.BloodType != nil && utf8.RuneCountInString(strings.TrimSpace(*req.BloodType)) > 10 {
-		return domain.BabyProfile{}, domain.ErrValidation("血型字段最多 10 字")
+	if req.BloodType != nil && utf8.RuneCountInString(strings.TrimSpace(*req.BloodType)) > 16 {
+		return domain.BabyProfile{}, domain.ErrValidation("血型字段最多 16 字")
 	}
-	if req.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Allergies)) > 200 {
-		return domain.BabyProfile{}, domain.ErrValidation("过敏原描述最多 200 字")
+	if req.Allergies != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Allergies)) > 120 {
+		return domain.BabyProfile{}, domain.ErrValidation("过敏原描述最多 120 字")
 	}
 	if req.Note != nil && utf8.RuneCountInString(strings.TrimSpace(*req.Note)) > 200 {
 		return domain.BabyProfile{}, domain.ErrValidation("照护备注最多 200 字")

@@ -132,7 +132,15 @@ func (h *adminAuthInfraHandler) get2FA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *adminAuthInfraHandler) post2FAInit(w http.ResponseWriter, r *http.Request) {
-	secret, otpauthURL, qrDataURL, err := h.authSvc.Init2FA(r.Context(), adminFromCtx(r.Context()))
+	var req struct {
+		AdminPassword string `json:"admin_password"`
+		TOTPCode      string `json:"totp_code"`
+	}
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	secret, otpauthURL, qrDataURL, err := h.authSvc.Init2FA(r.Context(), adminFromCtx(r.Context()), req.AdminPassword, req.TOTPCode)
 	if err != nil {
 		writeError(w, err)
 		return

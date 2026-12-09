@@ -127,6 +127,20 @@ func (r *AlbumRepo) CreateAlbumItem(ctx context.Context, familyID, babyID, membe
 		req.StorageObjectID, req.MediaType, req.TakenAt.UTC(), req.Caption, tags,
 		req.Width, req.Height, req.DurationSec, req.IsFavorite)
 	if err != nil {
+		if _, ok := IsUniqueViolation(err); ok {
+			// Same-UUID race: another request inserted this item first.
+			_ = tx.Rollback(ctx)
+			existing, conflict, cErr := r.CheckAlbumConflictOrReplay(ctx, familyID, babyID, req.ID)
+			if cErr != nil {
+				return domain.BabyAlbumItem{}, cErr
+			}
+			if conflict {
+				return domain.BabyAlbumItem{}, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
+			}
+			if existing != nil {
+				return *existing, nil
+			}
+		}
 		if IsCheckViolation(err) {
 			return domain.BabyAlbumItem{}, domain.ErrValidation("相册条目字段或标签数量不符合约束")
 		}

@@ -65,16 +65,16 @@ func (r *BabyRepo) UpdateBaby(
 		WITH upd AS (
 			UPDATE babies
 			SET nickname = COALESCE($3, nickname),
-			    full_name = COALESCE($4, full_name),
+			    full_name = CASE WHEN $16 THEN NULL ELSE COALESCE($4, full_name) END,
 			    gender = COALESCE($5, gender),
 			    birthday = COALESCE($6, birthday),
-			    expected_birthday = COALESCE($7, expected_birthday),
-			    blood_type = COALESCE($8, blood_type),
-			    allergies = COALESCE($9, allergies),
+			    expected_birthday = CASE WHEN $17 THEN NULL ELSE COALESCE($7, expected_birthday) END,
+			    blood_type = CASE WHEN $18 THEN NULL ELSE COALESCE($8, blood_type) END,
+			    allergies = CASE WHEN $19 THEN NULL ELSE COALESCE($9, allergies) END,
 			    birth_weight_kg = CASE WHEN $14 THEN NULL ELSE COALESCE($10, birth_weight_kg) END,
 			    birth_length_cm = CASE WHEN $15 THEN NULL ELSE COALESCE($11, birth_length_cm) END,
-			    feeding_mode = COALESCE($12, feeding_mode),
-			    note = COALESCE($13, note)
+			    feeding_mode = CASE WHEN $20 THEN NULL ELSE COALESCE($12, feeding_mode) END,
+			    note = CASE WHEN $21 THEN NULL ELSE COALESCE($13, note) END
 			WHERE id = $1 AND family_id = $2
 			RETURNING *
 		)
@@ -83,7 +83,9 @@ func (r *BabyRepo) UpdateBaby(
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
 	`, babyID, familyID, req.Nickname, req.FullName, req.Gender, birthday, expectedBirthday,
 		req.BloodType, req.Allergies, req.BirthWeightKg, req.BirthLengthCm, req.FeedingMode, req.Note,
-		req.ClearBirthWeight, req.ClearBirthLength), now)
+		req.ClearBirthWeight, req.ClearBirthLength,
+		req.ClearFullName, req.ClearExpectedBirthday, req.ClearBloodType, req.ClearAllergies,
+		req.ClearFeedingMode, req.ClearNote), now)
 	if err != nil {
 		if IsCheckViolation(err) {
 			return out, domain.ErrValidation("宝宝档案字段不符合约束（如出生日期不能晚于今天）")

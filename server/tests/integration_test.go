@@ -884,6 +884,8 @@ func TestEndToEndBackend(t *testing.T) {
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/2fa/enable", map[string]any{
 		"totp_code": computeTOTPNow(twofaInit.Secret),
 	}, authAdmin2), 200, nil)
+	// Review fix: re-binding an enabled 2FA secret requires current credentials.
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/2fa", nil, authAdmin2), 403, nil)
 	_ = h.adminLogin("super2@it-test.local", "Admin2Pass!2026", computeTOTPNow(twofaInit.Secret))
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/2fa/disable", map[string]any{
 		"admin_password": "Admin2Pass!2026",

@@ -1906,6 +1906,9 @@ func (s *AdminService) GetSettings(ctx context.Context) (domain.AdminSystemSetti
 }
 
 func (s *AdminService) UpdateSettings(ctx context.Context, p domain.AdminPrincipal, req domain.UpdateAdminSystemSettingsRequest, clientIP string) (domain.AdminSystemSettings, error) {
+	if !isOpsOrSuper(p.Role) {
+		return domain.AdminSystemSettings{}, domain.ErrForbidden("仅平台超管或运维可修改系统设置")
+	}
 	if req.DisabledFamilyRetentionDays != nil {
 		d := *req.DisabledFamilyRetentionDays
 		if d != 90 && d != 180 && d != 365 {

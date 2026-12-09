@@ -563,7 +563,7 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 	}
 	rangeStartUTC := time.Date(sDate.Year(), sDate.Month(), sDate.Day(), 0, 0, 0, 0, loc).UTC()
 	rangeEndUTC := time.Date(eDate.Year(), eDate.Month(), eDate.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1).UTC()
-	report, err := s.careRepo.GetMedicalReport(ctx, p.FamilyID, baby, startDateStr, endDateStr, normTZ, rangeStartUTC, rangeEndUTC, now)
+	report, err := s.careRepo.GetMedicalReport(ctx, p.FamilyID, baby, sDate.Format("2006-01-02"), eDate.Format("2006-01-02"), normTZ, rangeStartUTC, rangeEndUTC, now)
 	if err != nil {
 		return report, err
 	}
