@@ -29,6 +29,27 @@ class _ExportPageState extends State<ExportPage> {
   DateTime? _customStart;
   DateTime? _customEnd;
   _ExportKind? _busyKind;
+  String? _lastHydratedRangeKey;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scheduleRangeHydration();
+  }
+
+  void _scheduleRangeHydration() {
+    final store = StoreProvider.read(context);
+    if (!store.isOnlineMode) return;
+    final (start, end) = _range();
+    final key = '${dateKey(start)}..${dateKey(end)}';
+    if (_lastHydratedRangeKey == key) return;
+    _lastHydratedRangeKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        store.ensureDateRangeLoaded(start, end);
+      }
+    });
+  }
 
   String _rangeLabel(DateTime start, DateTime end) {
     if (_custom) {
@@ -176,9 +197,12 @@ class _ExportPageState extends State<ExportPage> {
                                           palette,
                                           '开始日期',
                                           _customStart ?? start,
-                                          (value) => setState(
-                                            () => _customStart = value,
-                                          ),
+                                          (value) {
+                                            setState(
+                                              () => _customStart = value,
+                                            );
+                                            _scheduleRangeHydration();
+                                          },
                                         ),
                                       ),
                                       const SizedBox(width: 10),
@@ -188,9 +212,12 @@ class _ExportPageState extends State<ExportPage> {
                                           palette,
                                           '结束日期',
                                           _customEnd ?? end,
-                                          (value) => setState(
-                                            () => _customEnd = value,
-                                          ),
+                                          (value) {
+                                            setState(
+                                              () => _customEnd = value,
+                                            );
+                                            _scheduleRangeHydration();
+                                          },
                                         ),
                                       ),
                                     ],
@@ -342,16 +369,19 @@ class _ExportPageState extends State<ExportPage> {
     final active = days == 0 ? _custom : (!_custom && _presetDays == days);
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() {
-          if (days == 0) {
-            _custom = true;
-            _customStart ??= DateTime.now().subtract(const Duration(days: 2));
-            _customEnd ??= DateTime.now();
-          } else {
-            _custom = false;
-            _presetDays = days;
-          }
-        }),
+        onTap: () {
+          setState(() {
+            if (days == 0) {
+              _custom = true;
+              _customStart ??= DateTime.now().subtract(const Duration(days: 2));
+              _customEnd ??= DateTime.now();
+            } else {
+              _custom = false;
+              _presetDays = days;
+            }
+          });
+          _scheduleRangeHydration();
+        },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           height: 38,

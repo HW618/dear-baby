@@ -670,8 +670,12 @@ class MembersPage extends StatelessWidget {
       ),
     );
     if (selectedRole != null && context.mounted) {
-      await store.updateMember(member.copyWith(role: selectedRole));
-      if (context.mounted) showToast(context, '角色已更新为 $selectedRole');
+      try {
+        await store.updateMember(member.copyWith(role: selectedRole));
+        if (context.mounted) showToast(context, '角色已更新为 $selectedRole');
+      } on ApiException catch (e) {
+        if (context.mounted) showToast(context, e.message);
+      }
     }
   }
 

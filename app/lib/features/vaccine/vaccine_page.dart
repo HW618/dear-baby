@@ -672,12 +672,16 @@ class _VaccineDetailSheetState extends State<VaccineDetailSheet> {
               confirmText: '恢复',
             );
             if (!confirmed || !context.mounted) return;
-            await store.updateVaccine(
-              vaccine.copyWith(status: VaccineStatus.due, note: ''),
-            );
-            if (context.mounted) {
-              Navigator.of(context).pop();
-              showToast(context, '已恢复接种计划');
+            try {
+              await store.updateVaccine(
+                vaccine.copyWith(status: VaccineStatus.due, note: ''),
+              );
+              if (context.mounted) {
+                Navigator.of(context).pop();
+                showToast(context, '已恢复接种计划');
+              }
+            } on ApiException catch (e) {
+              if (context.mounted) showToast(context, e.message);
             }
           },
           child: const Text('恢复接种'),
@@ -720,16 +724,20 @@ class _VaccineDetailSheetState extends State<VaccineDetailSheet> {
                 confirmText: '预约',
               );
               if (picked == null || !context.mounted) return;
-              await store.updateVaccine(
-                vaccine.copyWith(
-                  status: VaccineStatus.booked,
-                  bookedAt: picked,
-                  note: '已预约 ${picked.month}月${picked.day}日',
-                ),
-              );
-              if (context.mounted) {
-                Navigator.of(context).pop();
-                showToast(context, '已预约 ${picked.month}月${picked.day}日');
+              try {
+                await store.updateVaccine(
+                  vaccine.copyWith(
+                    status: VaccineStatus.booked,
+                    bookedAt: picked,
+                    note: '已预约 ${picked.month}月${picked.day}日',
+                  ),
+                );
+                if (context.mounted) {
+                  Navigator.of(context).pop();
+                  showToast(context, '已预约 ${picked.month}月${picked.day}日');
+                }
+              } on ApiException catch (e) {
+                if (context.mounted) showToast(context, e.message);
               }
             },
             child: const Text('预约'),
@@ -747,15 +755,19 @@ class _VaccineDetailSheetState extends State<VaccineDetailSheet> {
                 danger: true,
               );
               if (!confirmed || !context.mounted) return;
-              await store.updateVaccine(
-                vaccine.copyWith(
-                  status: VaccineStatus.skipped,
-                  note: '家长选择跳过',
-                ),
-              );
-              if (context.mounted) {
-                Navigator.of(context).pop();
-                showToast(context, '已跳过该疫苗');
+              try {
+                await store.updateVaccine(
+                  vaccine.copyWith(
+                    status: VaccineStatus.skipped,
+                    note: '家长选择跳过',
+                  ),
+                );
+                if (context.mounted) {
+                  Navigator.of(context).pop();
+                  showToast(context, '已跳过该疫苗');
+                }
+              } on ApiException catch (e) {
+                if (context.mounted) showToast(context, e.message);
               }
             },
             style: OutlinedButton.styleFrom(foregroundColor: palette.muted),
@@ -1090,9 +1102,11 @@ class _AddVaccineSheetState extends State<_AddVaccineSheet> {
             controller: _reminder,
             minLines: 2,
             maxLines: 3,
+            maxLength: 200,
             decoration: const InputDecoration(
               labelText: '专属提醒（可选）',
               hintText: '例如：接种后注意观察 48 小时',
+              counterText: '',
             ),
           ),
           if (_error != null) ...[

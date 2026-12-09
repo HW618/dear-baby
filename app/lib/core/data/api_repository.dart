@@ -101,6 +101,17 @@ class ApiRepository {
     return PublicInvitePreview.fromJson(json);
   }
 
+  Future<({String captchaId, String imageDataUrl})> getPublicCaptcha() async {
+    final json = await client.getJson(
+      '/api/v1/public/auth/captcha',
+      skipAuth: true,
+    );
+    return (
+      captchaId: json['captcha_id'] as String? ?? '',
+      imageDataUrl: json['image_data_url'] as String? ?? '',
+    );
+  }
+
   // ------------------------------------------------------------------ Auth
 
   Future<int> sendVerificationCode({
@@ -596,6 +607,7 @@ class ApiRepository {
     String babyId,
     VaccineRecord vaccine,
   ) async {
+    final reminder = vaccine.reminder?.trim() ?? '';
     final json = await client.postJson(
       '/api/v1/babies/$babyId/vaccines',
       body: {
@@ -605,6 +617,7 @@ class ApiRepository {
         'dose_number': vaccine.dose,
         'total_doses': vaccine.total,
         'scheduled_date': dateKey(vaccine.dueDate),
+        if (reminder.isNotEmpty) 'special_reminder': reminder,
       },
     );
     return ApiMapper.vaccineFromApi(json);
@@ -690,9 +703,14 @@ class ApiRepository {
 
   static String _extractToken(String input) {
     final trimmed = input.trim();
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null && uri.pathSegments.isNotEmpty) {
-      return uri.pathSegments.last;
+    final urlMatch = RegExp(r'https?://[^\s]+').firstMatch(trimmed);
+    final candidate = urlMatch?.group(0) ?? trimmed;
+    final uri = Uri.tryParse(candidate);
+    if (uri != null) {
+      final nonEmpty = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (nonEmpty.isNotEmpty) {
+        return nonEmpty.last;
+      }
     }
     return trimmed;
   }

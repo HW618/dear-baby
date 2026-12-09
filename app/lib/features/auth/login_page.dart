@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -25,9 +29,14 @@ class _LoginPageState extends State<LoginPage> {
   final _familyId = TextEditingController();
   final _memberName = TextEditingController();
   final _link = TextEditingController();
+  final _captchaCode = TextEditingController();
   String? _error;
   bool _busy = false;
   bool _initializedDefaults = false;
+  bool _captchaRequired = false;
+  bool _captchaLoading = false;
+  String? _captchaId;
+  String? _captchaImageDataUrl;
 
   @override
   void didChangeDependencies() {
@@ -51,7 +60,38 @@ class _LoginPageState extends State<LoginPage> {
     _familyId.dispose();
     _memberName.dispose();
     _link.dispose();
+    _captchaCode.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshCaptcha(AppStore store) async {
+    if (!store.isOnlineMode) return;
+    setState(() => _captchaLoading = true);
+    try {
+      final res = await store.fetchPublicCaptcha();
+      if (!mounted || res == null) return;
+      setState(() {
+        _captchaRequired = true;
+        _captchaId = res.captchaId;
+        _captchaImageDataUrl = res.imageDataUrl;
+        _captchaCode.clear();
+        _captchaLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _captchaLoading = false);
+    }
+  }
+
+  Uint8List? _decodeCaptchaBytes(String? dataUrl) {
+    if (dataUrl == null || dataUrl.isEmpty) return null;
+    final idx = dataUrl.indexOf('base64,');
+    if (idx < 0) return null;
+    try {
+      return base64Decode(dataUrl.substring(idx + 7));
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _submit() async {
@@ -84,9 +124,20 @@ class _LoginPageState extends State<LoginPage> {
             });
             return;
           }
+          if (_captchaRequired &&
+              (_captchaId == null || _captchaCode.text.trim().length != 4)) {
+            setState(() {
+              _error = '请输入 4 位图形验证码';
+              _busy = false;
+            });
+            if (_captchaId == null) unawaited(_refreshCaptcha(store));
+            return;
+          }
           await store.loginWithFamily(
             username: email,
             password: _password.text,
+            captchaId: _captchaRequired ? _captchaId : null,
+            captchaCode: _captchaRequired ? _captchaCode.text.trim() : null,
           );
           break;
         case _LoginMode.family:
@@ -113,10 +164,21 @@ class _LoginPageState extends State<LoginPage> {
             });
             return;
           }
+          if (_captchaRequired &&
+              (_captchaId == null || _captchaCode.text.trim().length != 4)) {
+            setState(() {
+              _error = '请输入 4 位图形验证码';
+              _busy = false;
+            });
+            if (_captchaId == null) unawaited(_refreshCaptcha(store));
+            return;
+          }
           await store.loginWithFamily(
             familyCode: famId,
             username: trimmedName,
             password: _password.text,
+            captchaId: _captchaRequired ? _captchaId : null,
+            captchaCode: _captchaRequired ? _captchaCode.text.trim() : null,
           );
           break;
         case _LoginMode.link:
@@ -135,10 +197,17 @@ class _LoginPageState extends State<LoginPage> {
       setState(() => _busy = false);
     } on ApiException catch (e) {
       if (!mounted) return;
+      final needCaptcha = e.isCaptchaRequired || _captchaRequired;
       setState(() {
         _error = e.message;
         _busy = false;
+        if (e.isCaptchaRequired) {
+          _captchaRequired = true;
+        }
       });
+      if (needCaptcha && _mode != _LoginMode.link) {
+        unawaited(_refreshCaptcha(store));
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -454,6 +523,70 @@ class _LoginPageState extends State<LoginPage> {
               _LoginMode.link => _linkForm(palette),
             },
           ),
+          if (_captchaRequired && _mode != _LoginMode.link) ...[
+            const SizedBox(height: 13),
+            _label('安全验证码', palette),
+            const SizedBox(height: 7),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _captchaCode,
+                    maxLength: 4,
+                    textCapitalization: TextCapitalization.characters,
+                    onChanged: (_) => _clearError(),
+                    decoration: const InputDecoration(
+                      hintText: '输入右侧 4 位字符',
+                      counterText: '',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                InkWell(
+                  onTap: _captchaLoading ? null : () => _refreshCaptcha(store),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    width: 112,
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: palette.cardSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: palette.line),
+                    ),
+                    child: _captchaLoading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : (() {
+                            final bytes =
+                                _decodeCaptchaBytes(_captchaImageDataUrl);
+                            if (bytes != null) {
+                              return ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.memory(
+                                  bytes,
+                                  width: 108,
+                                  height: 40,
+                                  fit: BoxFit.contain,
+                                ),
+                              );
+                            }
+                            return Text(
+                              '点击刷新',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: palette.muted,
+                              ),
+                            );
+                          })(),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 10),
             Row(

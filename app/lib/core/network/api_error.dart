@@ -20,6 +20,8 @@ class ApiException implements Exception {
   bool get isActiveSleepExists =>
       statusCode == 409 && code == 'ACTIVE_SLEEP_EXISTS';
 
+  bool get isCaptchaRequired => code == 'CAPTCHA_REQUIRED';
+
   bool get isPreconditionFailed => statusCode == 412;
 
   bool get isUnauthorized => statusCode == 401;

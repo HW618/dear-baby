@@ -116,9 +116,9 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
 
     if (isOnlineMode) {
-      unawaited(fetchRegistrationPolicy());
+      unawaited(fetchRegistrationPolicy().catchError((_) {}));
       if (loggedIn) {
-        unawaited(refreshFromServer());
+        unawaited(refreshFromServer().catchError((_) {}));
       }
     }
   }
@@ -291,6 +291,12 @@ class AppStore extends ChangeNotifier {
     return api.getPublicInvite(tokenOrLink);
   }
 
+  Future<({String captchaId, String imageDataUrl})?> fetchPublicCaptcha() async {
+    final api = _api;
+    if (api == null) return null;
+    return api.getPublicCaptcha();
+  }
+
   Future<void> registerFamily({
     required String email,
     required String password,
@@ -434,24 +440,22 @@ class AppStore extends ChangeNotifier {
     required String newPassword,
   }) async {
     final api = _api;
-    if (api == null) return;
+    if (api == null) {
+      mustChangePassword = false;
+      notifyListeners();
+      return;
+    }
+    try {
+      await flushOfflineQueue();
+    } catch (_) {
+      // Best effort flush before session tokens are revoked by password change.
+    }
     await api.changePassword(
       currentPassword: currentPassword,
       newPassword: newPassword,
     );
-    mustChangePassword = false;
-    final meta = _session?.readAuthMeta();
-    if (meta != null) {
-      await _session?.writeAuthMeta(
-        AuthMeta(
-          familyId: meta.familyId,
-          familyCode: meta.familyCode,
-          memberId: meta.memberId,
-          babyId: meta.babyId,
-          mustChangePassword: false,
-        ),
-      );
-    }
+    // Server bumps token_version and revokes all sessions on password change.
+    await _clearAllLocalData();
     notifyListeners();
   }
 
@@ -577,13 +581,18 @@ class AppStore extends ChangeNotifier {
     if (queue.isEmpty) return;
 
     final remaining = <OfflineMutation>[];
+    var rolledBackLocal = false;
     for (var i = 0; i < queue.length; i++) {
       final item = queue[i];
       try {
         switch (item.type) {
           case OfflineOpType.createCare:
             final rec = CareRecord.fromJson(item.payload);
-            final saved = await api.createCareRecord(item.babyId, rec);
+            final saved = await api.createCareRecord(
+              item.babyId,
+              rec,
+              force: item.force,
+            );
             _upsertLocalRecord(saved);
             break;
           case OfflineOpType.updateCare:
@@ -628,10 +637,26 @@ class AppStore extends ChangeNotifier {
           remaining.addAll(queue.sublist(i));
           break;
         }
-        // Non-network conflict/validation: drop stale queued mutation to avoid blocking queue.
+        // Roll back rejected optimistic create/sleep records so local state stays aligned.
+        if (item.type == OfflineOpType.createCare ||
+            item.type == OfflineOpType.startSleep ||
+            item.type == OfflineOpType.stopSleep) {
+          final before = records.length;
+          records = records.where((r) => r.id != item.recordId).toList();
+          if (records.length != before) {
+            rolledBackLocal = true;
+            if (item.type == OfflineOpType.startSleep ||
+                item.type == OfflineOpType.stopSleep) {
+              lastWakeAt = lastCompletedSleepOverall()?.endAt;
+            }
+          }
+        }
       }
     }
     await session.writeOfflineQueue(remaining);
+    if (rolledBackLocal) {
+      await save();
+    }
   }
 
   Future<void> _enqueueMutation(OfflineMutation mutation) async {
@@ -690,6 +715,47 @@ class AppStore extends ChangeNotifier {
       await save();
     } catch (_) {
       _hydratedDates.remove(key);
+    }
+  }
+
+  Future<void> ensureDateRangeLoaded(DateTime start, DateTime end) async {
+    if (!isOnlineMode || baby.id.isEmpty) return;
+    final first = dateOnly(baby.birthday);
+    final today = dateOnly(DateTime.now());
+    var from = dateOnly(start);
+    var to = dateOnly(end);
+    if (from.isBefore(first)) from = first;
+    if (to.isAfter(today)) to = today;
+    if (from.isAfter(to)) return;
+
+    final missing = <DateTime>[];
+    for (var d = from; !d.isAfter(to); d = d.add(const Duration(days: 1))) {
+      final key = dateKey(d);
+      if (!_hydratedDates.contains(key)) {
+        _hydratedDates.add(key);
+        missing.add(d);
+      }
+    }
+    if (missing.isEmpty) return;
+
+    final api = _api;
+    if (api == null) return;
+    var updated = false;
+    for (final day in missing) {
+      final key = dateKey(day);
+      try {
+        final items = await api.listCareRecordsForDate(baby.id, day);
+        for (final item in items) {
+          _upsertLocalRecord(item);
+        }
+        updated = true;
+      } catch (_) {
+        _hydratedDates.remove(key);
+      }
+    }
+    await _session?.writeHydratedDates(baby.id, _hydratedDates);
+    if (updated) {
+      await save();
     }
   }
 
@@ -854,6 +920,7 @@ class AppStore extends ChangeNotifier {
               recordId: record.id,
               payload: record.toJson(),
               createdAt: DateTime.now(),
+              force: force,
             ),
           );
         } else {

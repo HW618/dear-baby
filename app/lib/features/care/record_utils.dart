@@ -445,10 +445,14 @@ class RecordDetailSheet extends StatelessWidget {
       danger: true,
     );
     if (!confirmed || !context.mounted) return;
-    await store.deleteRecord(record.id);
-    if (!context.mounted) return;
-    Navigator.of(context).pop();
-    showToast(context, '记录已删除');
+    try {
+      await store.deleteRecord(record.id);
+      if (!context.mounted) return;
+      Navigator.of(context).pop();
+      showToast(context, '记录已删除');
+    } on ApiException catch (e) {
+      if (context.mounted) showToast(context, e.message);
+    }
   }
 }
 
@@ -469,7 +473,17 @@ class _DetailTagPicker extends StatelessWidget {
       }
       next.add(tag);
     }
-    await store.updateRecord(record.copyWith(tags: next));
+    try {
+      await store.updateRecord(record.copyWith(tags: next));
+    } on ApiException catch (e) {
+      if (!context.mounted) return;
+      if (e.isPreconditionFailed) {
+        Navigator.of(context).maybePop();
+        showToast(context, '数据已被家人更新，已为你刷新最新状态');
+      } else {
+        showToast(context, e.message);
+      }
+    }
   }
 
   Future<void> _addCustomTag(BuildContext context) async {
@@ -890,6 +904,9 @@ Future<bool> saveCareRecordWithGuards(
       }
     }
     if (e.isPreconditionFailed) {
+      if (isEdit) {
+        Navigator.of(context).maybePop();
+      }
       showToast(context, '数据已被家人更新，已为你刷新最新状态');
       return false;
     }

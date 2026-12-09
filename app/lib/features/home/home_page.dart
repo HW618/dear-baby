@@ -1821,28 +1821,53 @@ class _HomePageState extends State<HomePage> {
           showToast(context, '请输入有效体温');
           return;
         }
+        final celsius = inputToCelsius(value, store.settings.temperatureUnit);
+        if (celsius < 34.0 || celsius > 43.0) {
+          showToast(context, '体温范围需在 34.0–43.0℃ 之间');
+          return;
+        }
         record = CareRecord(
           id: _newId(),
           type: CareType.temperature,
           at: at,
           recorder: store.currentMemberName,
-          temperatureC: inputToCelsius(value, store.settings.temperatureUnit),
+          temperatureC: celsius,
           tags: tags,
           isBackfill: isBackfill,
         );
         break;
       case '吐奶':
-        record = CareRecord(
-          id: _newId(),
-          type: CareType.spitUp,
-          at: at,
-          recorder: store.currentMemberName,
-          spitAmount: text,
-          tags: tags,
-          isBackfill: isBackfill,
-        );
+        if (const ['少量', '较多', '喷射性'].contains(text)) {
+          record = CareRecord(
+            id: _newId(),
+            type: CareType.spitUp,
+            at: at,
+            recorder: store.currentMemberName,
+            spitAmount: text,
+            tags: tags,
+            isBackfill: isBackfill,
+          );
+        } else {
+          if (text.runes.length > 100) {
+            showToast(context, '随手记内容最多 100 个字');
+            return;
+          }
+          record = CareRecord(
+            id: _newId(),
+            type: CareType.note,
+            at: at,
+            recorder: store.currentMemberName,
+            note: text,
+            tags: tags,
+            isBackfill: isBackfill,
+          );
+        }
         break;
       case '吃药':
+        if (text.runes.length > 30) {
+          showToast(context, '药名最多 30 个字');
+          return;
+        }
         record = CareRecord(
           id: _newId(),
           type: CareType.medicine,
@@ -1854,28 +1879,52 @@ class _HomePageState extends State<HomePage> {
         );
         break;
       case '情绪':
-        record = CareRecord(
-          id: _newId(),
-          type: CareType.mood,
-          at: at,
-          recorder: store.currentMemberName,
-          mood: text,
-          tags: tags,
-          isBackfill: isBackfill,
-        );
+        if (const ['开心', '烦躁', '哭闹', '困倦'].contains(text)) {
+          record = CareRecord(
+            id: _newId(),
+            type: CareType.mood,
+            at: at,
+            recorder: store.currentMemberName,
+            mood: text,
+            tags: tags,
+            isBackfill: isBackfill,
+          );
+        } else {
+          if (text.runes.length > 100) {
+            showToast(context, '随手记内容最多 100 个字');
+            return;
+          }
+          record = CareRecord(
+            id: _newId(),
+            type: CareType.note,
+            at: at,
+            recorder: store.currentMemberName,
+            note: text,
+            tags: tags,
+            isBackfill: isBackfill,
+          );
+        }
         break;
       case '皮肤':
+        if (text.runes.length > 20) {
+          showToast(context, '皮肤状态最多 20 个字');
+          return;
+        }
         record = CareRecord(
           id: _newId(),
           type: CareType.skin,
           at: at,
           recorder: store.currentMemberName,
-          skinStatus: text.length > 20 ? text.substring(0, 20) : text,
+          skinStatus: text,
           tags: tags,
           isBackfill: isBackfill,
         );
         break;
       default:
+        if (text.runes.length > 100) {
+          showToast(context, '随手记内容最多 100 个字');
+          return;
+        }
         record = CareRecord(
           id: _newId(),
           type: CareType.note,

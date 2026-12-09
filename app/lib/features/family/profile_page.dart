@@ -351,6 +351,24 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
       setState(() => _error = '宝宝小名最多 12 个字');
       return;
     }
+    final weightText = _weight.text.trim();
+    if (weightText.isNotEmpty) {
+      final wMatch = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(weightText);
+      final wVal = wMatch == null ? null : double.tryParse(wMatch.group(0)!);
+      if (wVal == null || wVal < 0.3 || wVal > 30.0) {
+        setState(() => _error = '出生体重需在 0.3–30.0 kg 之间');
+        return;
+      }
+    }
+    final lengthText = _length.text.trim();
+    if (lengthText.isNotEmpty) {
+      final lMatch = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(lengthText);
+      final lVal = lMatch == null ? null : double.tryParse(lMatch.group(0)!);
+      if (lVal == null || lVal < 25.0 || lVal > 120.0) {
+        setState(() => _error = '出生身长需在 25–120 cm 之间');
+        return;
+      }
+    }
     try {
       await _store.updateBaby(
         widget.baby.copyWith(
@@ -361,8 +379,8 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
           birthday: _birthday,
           sex: _sex,
           allergy: _allergy.text.trim(),
-          birthWeight: _weight.text.trim(),
-          birthLength: _length.text.trim(),
+          birthWeight: weightText,
+          birthLength: lengthText,
           feeding:
               _feeding.text.trim().isEmpty ? '混合喂养' : _feeding.text.trim(),
           note: _note.text.trim(),
@@ -375,6 +393,10 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
       if (!mounted) return;
       if (e.isPreconditionFailed) {
         await _store.refreshFromServer();
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        showToast(context, '宝宝档案已被家人更新，已为你刷新最新状态');
+        return;
       }
       setState(() => _error = e.message);
     }
@@ -501,7 +523,21 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
           const SizedBox(height: 12),
           _label('喂养方式', palette),
           const SizedBox(height: 6),
-          TextField(controller: _feeding),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final option in const ['混合喂养', '纯母乳', '配方奶', '辅食+奶'])
+                TagPill(
+                  label: option,
+                  isActive: (_feeding.text.trim().isEmpty
+                          ? '混合喂养'
+                          : _feeding.text.trim()) ==
+                      option,
+                  onTap: () => setState(() => _feeding.text = option),
+                ),
+            ],
+          ),
           const SizedBox(height: 12),
           _label('照护备注', palette),
           const SizedBox(height: 6),

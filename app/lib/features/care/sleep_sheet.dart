@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -115,36 +116,48 @@ class _SleepSheetState extends State<SleepSheet> {
         confirmText: '仍然记录',
         cancelText: '不记录',
       );
-      await _store.stopSleep(keep: keep);
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      showToast(context, keep ? '已记录本次睡眠' : '已丢弃本次短睡眠');
+      try {
+        await _store.stopSleep(keep: keep);
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        showToast(context, keep ? '已记录本次睡眠' : '已丢弃本次短睡眠');
+      } on ApiException catch (e) {
+        if (mounted) showToast(context, e.message);
+      }
       return;
     }
-    await _store.stopSleep(keep: true);
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    showToast(context, '已记录本次睡眠 · ${formatDurationHm(duration.inMinutes)}');
+    try {
+      await _store.stopSleep(keep: true);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showToast(context, '已记录本次睡眠 · ${formatDurationHm(duration.inMinutes)}');
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
   }
 
   Future<void> _startSleepNow() async {
-    if (isToday(_store.selectedDate)) {
-      await _store.startSleep();
-    } else {
-      final now = DateTime.now();
-      await _store.startSleep(
-        at: DateTime(
-          _store.selectedDate.year,
-          _store.selectedDate.month,
-          _store.selectedDate.day,
-          now.hour,
-          now.minute,
-        ),
-      );
+    try {
+      if (isToday(_store.selectedDate)) {
+        await _store.startSleep();
+      } else {
+        final now = DateTime.now();
+        await _store.startSleep(
+          at: DateTime(
+            _store.selectedDate.year,
+            _store.selectedDate.month,
+            _store.selectedDate.day,
+            now.hour,
+            now.minute,
+          ),
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showToast(context, '宝宝开始睡觉啦');
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
     }
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    showToast(context, '宝宝开始睡觉啦');
   }
 
   Future<void> _saveBackfill() async {

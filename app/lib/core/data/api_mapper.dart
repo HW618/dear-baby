@@ -188,10 +188,14 @@ class ApiMapper {
     final weight = _parseLeadingNumber(profile.birthWeight);
     if (weight != null && weight >= 0.3 && weight <= 30.0) {
       map['birth_weight_kg'] = weight;
+    } else if (profile.birthWeight.trim().isEmpty) {
+      map['birth_weight_kg'] = null;
     }
     final length = _parseLeadingNumber(profile.birthLength);
     if (length != null && length >= 25.0 && length <= 120.0) {
       map['birth_length_cm'] = length;
+    } else if (profile.birthLength.trim().isEmpty) {
+      map['birth_length_cm'] = null;
     }
     return map;
   }
@@ -476,9 +480,7 @@ class ApiMapper {
     if (record.type == CareType.sleep && record.endAt != null) {
       body['end_time'] = record.endAt!.toUtc().toIso8601String();
     }
-    if (record.note != null) {
-      body['note'] = record.note!.trim();
-    }
+    body['note'] = (record.note ?? '').trim();
     return body;
   }
 
@@ -635,7 +637,7 @@ class ApiMapper {
         return (
           'status_note',
           'other',
-          {'text': text.length > 100 ? text.substring(0, 100) : text},
+          {'text': String.fromCharCodes(text.runes.take(100))},
         );
     }
   }

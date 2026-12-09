@@ -469,10 +469,12 @@ class SettingsPage extends StatelessWidget {
       builder: (_) => _ChangePasswordDialog(store: store),
     );
     if (result == true && context.mounted) {
-      showToast(
-        context,
-        store.isOnlineMode ? '密码已更新' : '密码已修改（演示版仅本机生效）',
-      );
+      if (store.isOnlineMode) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        showToast(context, '密码已更新，请使用新密码重新登录');
+      } else {
+        showToast(context, '密码已修改（演示版仅本机生效）');
+      }
     }
   }
 

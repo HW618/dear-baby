@@ -359,5 +359,341 @@ void main() {
 
       store.dispose();
     });
+
+    test('alignment fixes: clearing payloads, captcha, vaccine reminder, changePassword, offline rollback, date hydration', () async {
+      // 1. Mapper payloads
+      final noteRec = CareRecord(
+        id: '55555555-5555-4555-8555-555555555555',
+        type: CareType.note,
+        at: DateTime.utc(2026, 12, 9, 8, 0),
+        recorder: '妈妈',
+        note: List.filled(105, '😀').join(),
+      );
+      final noteCreate = ApiMapper.careCreatePayload(noteRec);
+      expect(
+        (noteCreate['detail_payload'] as Map)['text'].toString().runes.length,
+        100,
+      );
+      final clearedNoteUpdate = ApiMapper.careUpdatePayload(
+        CareRecord(
+          id: '55555555-5555-4555-8555-555555555555',
+          type: CareType.note,
+          at: DateTime.utc(2026, 12, 9, 8, 0),
+          recorder: '妈妈',
+          note: null,
+        ),
+      );
+      expect(clearedNoteUpdate.containsKey('note'), isTrue);
+      expect(clearedNoteUpdate['note'], '');
+
+      final clearedBaby = ApiMapper.babyUpdatePayload(
+        BabyProfile(
+          id: 'b-1',
+          name: '小橙子',
+          fullName: '橙小满',
+          birthday: DateTime(2026, 9, 1),
+          sex: '女宝',
+          birthWeight: '',
+          birthLength: '',
+        ),
+      );
+      expect(clearedBaby.containsKey('birth_weight_kg'), isTrue);
+      expect(clearedBaby['birth_weight_kg'], isNull);
+      expect(clearedBaby.containsKey('birth_length_cm'), isTrue);
+      expect(clearedBaby['birth_length_cm'], isNull);
+
+      // 2. End-to-end store behaviors with mock backend
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = SessionStorage(prefs);
+
+      var offline = false;
+      var loginCalls = 0;
+      final requestedPaths = <String>[];
+      final dio = Dio();
+      dio.httpClientAdapter = _MockAdapter((opts) async {
+        requestedPaths.add('${opts.method} ${opts.path}');
+        if (offline) {
+          throw DioException(
+            requestOptions: opts,
+            type: DioExceptionType.connectionError,
+          );
+        }
+        if (opts.path == '/api/v1/public/registration-policy') {
+          return _jsonResp(200, {
+            'registration_enabled': true,
+            'email_verify_enabled': false,
+            'sms_verify_enabled': false,
+            'invite_code_required': false,
+          });
+        }
+        if (opts.path == '/api/v1/public/auth/captcha') {
+          return _jsonResp(200, {
+            'captcha_id': 'cap-1',
+            'image_data_url': 'data:image/png;base64,iVBORw0KGgo=',
+            'expires_in_seconds': 300,
+          });
+        }
+        if (opts.path.startsWith('/api/v1/public/invite/')) {
+          return _jsonResp(200, {
+            'family_name': '联调家',
+            'member_username': '奶奶',
+            'role': 'recorder',
+            'expired': false,
+            'used': false,
+          });
+        }
+        if (opts.path == '/api/v1/auth/login/family') {
+          loginCalls++;
+          final body = (opts.data as Map?)?.cast<String, dynamic>() ?? const {};
+          if (loginCalls == 1) {
+            return _jsonResp(401, {
+              'code': 'CAPTCHA_REQUIRED',
+              'message': '请输入图形验证码',
+            });
+          }
+          expect(body['captcha_id'], 'cap-1');
+          expect(body['captcha_code'], 'ABCD');
+          return _jsonResp(200, {
+            'tokens': {
+              'access_token': 'acc-2',
+              'refresh_token': 'ref-2',
+              'expires_in_seconds': 7200,
+            },
+            'member': {
+              'id': 'm-admin',
+              'username': '妈妈',
+              'role': 'super_admin',
+              'is_active': true,
+              'status_label': 'online',
+              'tone': 'coral',
+              'version': 1,
+              'updated_at': '2026-12-09T00:00:00Z',
+            },
+            'family': {
+              'id': 'f-1',
+              'family_code': '628413',
+              'name': '联调家',
+              'status': 'active',
+              'allow_mutual_edit': false,
+              'created_at': '2026-12-01T00:00:00Z',
+            },
+            'babies': [
+              {
+                'id': 'b-1',
+                'nickname': '小橙子',
+                'full_name': '橙小满',
+                'gender': 'girl',
+                'birthday': '2026-09-01',
+                'feeding_mode': 'mixed',
+                'version': 1,
+              }
+            ],
+            'must_change_password': false,
+          });
+        }
+        if (opts.path == '/api/v1/family') {
+          return _jsonResp(200, {
+            'family': {
+              'id': 'f-1',
+              'family_code': '628413',
+              'name': '联调家',
+              'status': 'active',
+              'allow_mutual_edit': false,
+              'created_at': '2026-12-01T00:00:00Z',
+            },
+            'current_member': {
+              'id': 'm-admin',
+              'username': '妈妈',
+              'role': 'super_admin',
+              'is_active': true,
+              'status_label': 'online',
+              'tone': 'coral',
+              'version': 1,
+              'updated_at': '2026-12-09T00:00:00Z',
+            },
+            'babies': [
+              {
+                'id': 'b-1',
+                'nickname': '小橙子',
+                'full_name': '橙小满',
+                'gender': 'girl',
+                'birthday': '2026-09-01',
+                'feeding_mode': 'mixed',
+                'version': 1,
+              }
+            ],
+            'members_count': 1,
+          });
+        }
+        if (opts.path == '/api/v1/family/members') {
+          return _jsonResp(200, {'items': []});
+        }
+        if (opts.path == '/api/v1/family/tags') {
+          return _jsonResp(200, {'custom_tags': []});
+        }
+        if (opts.path == '/api/v1/babies/b-1/vaccines' && opts.method == 'POST') {
+          final body = (opts.data as Map).cast<String, dynamic>();
+          expect(body['special_reminder'], '留观30分钟');
+          return _jsonResp(201, {
+            'id': 'v-custom-1',
+            'vaccine_name': body['vaccine_name'],
+            'dose_number': body['dose_number'],
+            'total_doses': body['total_doses'],
+            'scheduled_date': body['scheduled_date'],
+            'display_status': 'scheduled',
+            'is_free': false,
+            'is_custom': true,
+            'special_reminder': body['special_reminder'],
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-1/vaccines') {
+          return _jsonResp(200, {'items': []});
+        }
+        if (opts.path == '/api/v1/babies/b-1/sync') {
+          return _jsonResp(200, {
+            'server_time': '2026-12-09T08:00:00Z',
+            'next_cursor': 'c-1',
+            'has_more': false,
+            'care_records': [],
+            'tags': [],
+            'babies': [],
+            'vaccines': [],
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-1/care-records' && opts.method == 'POST') {
+          final body = (opts.data as Map).cast<String, dynamic>();
+          expect(body['force'], true);
+          return _jsonResp(409, {
+            'code': 'DUPLICATE_WITHIN_5_MINUTES',
+            'message': '5 分钟内重复',
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-1/sleep/start' && opts.method == 'POST') {
+          return _jsonResp(409, {
+            'code': 'ACTIVE_SLEEP_EXISTS',
+            'message': '已有进行中的睡眠',
+          });
+        }
+        if (opts.path == '/api/v1/babies/b-1/care-records' && opts.method == 'GET') {
+          final date = opts.queryParameters['date'];
+          return _jsonResp(200, {
+            'items': date == '2026-11-26'
+                ? [
+                    {
+                      'id': '66666666-6666-4666-8666-666666666666',
+                      'category': 'feeding',
+                      'sub_type': 'bottle_formula',
+                      'start_time': '2026-11-26T08:00:00Z',
+                      'status': 'completed',
+                      'detail_payload': {'amount_ml': 130},
+                      'creator_id': 'm-admin',
+                      'creator_name': '妈妈',
+                      'tags': [],
+                      'is_backfill': false,
+                      'is_deleted': false,
+                      'version': 1,
+                      'updated_at': '2026-11-26T08:00:00Z',
+                    }
+                  ]
+                : [],
+          });
+        }
+        if (opts.path == '/api/v1/auth/password' && opts.method == 'PUT') {
+          return _jsonResp(200, {'message': '密码已修改'});
+        }
+        return _jsonResp(200, {});
+      });
+
+      final repo = ApiRepository(
+        ApiClient(
+          baseUrl: 'http://example.test',
+          dio: dio,
+          readTokens: () async => storage.readTokens(),
+          writeTokens: (t) async => storage.writeTokens(t),
+        ),
+      );
+
+      // Invite link with Chinese text + trailing slash extracts token cleanly
+      await repo.getPublicInvite('点击加入家庭：https://db.test/invite/tok_abc123/ 请查收');
+      expect(requestedPaths, contains('GET /api/v1/public/invite/tok_abc123'));
+
+      final store = AppStore(api: repo, enableRemote: true);
+      await store.load();
+
+      // Captcha required (even on 401 status) -> fetchPublicCaptcha -> retry succeeds
+      await expectLater(
+        () => store.loginWithFamily(username: 'm@example.com', password: 'secret123'),
+        throwsA(isA<ApiException>().having((e) => e.isCaptchaRequired, 'captcha', isTrue)),
+      );
+      final cap = await store.fetchPublicCaptcha();
+      expect(cap?.captchaId, 'cap-1');
+      await store.loginWithFamily(
+        username: 'm@example.com',
+        password: 'secret123',
+        captchaId: cap!.captchaId,
+        captchaCode: 'ABCD',
+      );
+      expect(store.loggedIn, isTrue);
+
+      // Custom vaccine special_reminder round-trip
+      final addedVac = await repo.createCustomVaccine(
+        'b-1',
+        VaccineRecord(
+          id: '77777777-7777-4777-8777-777777777777',
+          name: '自费针',
+          type: VaccineType.paid,
+          dose: 1,
+          total: 2,
+          dueDate: DateTime(2026, 12, 15),
+          status: VaccineStatus.due,
+          reminder: '留观30分钟',
+        ),
+      );
+      expect(addedVac.reminder, '留观30分钟');
+
+      // Offline createCare(force: true) & startSleep rollback on server 409 conflict
+      offline = true;
+      await store.addRecord(
+        CareRecord(
+          id: '88888888-8888-4888-8888-888888888888',
+          type: CareType.feeding,
+          at: DateTime.now(),
+          recorder: '妈妈',
+          feedingMethod: FeedingMethod.formula,
+          amountMl: 110,
+        ),
+        force: true,
+      );
+      await store.startSleep();
+      expect(store.records.length, 2);
+      expect(store.pendingOfflineCount, 2);
+
+      offline = false;
+      await store.flushOfflineQueue();
+      expect(store.pendingOfflineCount, 0);
+      expect(store.records, isEmpty);
+      expect(store.isSleeping, isFalse);
+
+      // Date range hydration loads unvisited historical date for medical export
+      await store.ensureDateRangeLoaded(
+        DateTime(2026, 11, 25),
+        DateTime(2026, 11, 27),
+      );
+      expect(
+        store.records.any((r) => r.id == '66666666-6666-4666-8666-666666666666'),
+        isTrue,
+      );
+
+      // Password change clears revoked local session cleanly
+      await store.changePassword(
+        currentPassword: 'secret123',
+        newPassword: 'NewPass456',
+      );
+      expect(store.loggedIn, isFalse);
+      expect(storage.readTokens(), isNull);
+
+      store.dispose();
+    });
   });
 }

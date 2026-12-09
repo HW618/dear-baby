@@ -71,6 +71,7 @@ class OfflineMutation {
     required this.recordId,
     required this.payload,
     required this.createdAt,
+    this.force = false,
   });
 
   final String opId;
@@ -79,6 +80,7 @@ class OfflineMutation {
   final String recordId;
   final Map<String, dynamic> payload;
   final DateTime createdAt;
+  final bool force;
 
   Map<String, dynamic> toJson() => {
         'opId': opId,
@@ -87,6 +89,7 @@ class OfflineMutation {
         'recordId': recordId,
         'payload': payload,
         'createdAt': createdAt.toIso8601String(),
+        if (force) 'force': true,
       };
 
   factory OfflineMutation.fromJson(Map<String, dynamic> json) {
@@ -103,6 +106,7 @@ class OfflineMutation {
       payload: (json['payload'] as Map?)?.cast<String, dynamic>() ?? const {},
       createdAt:
           DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+      force: (json['force'] as bool?) ?? false,
     );
   }
 }
