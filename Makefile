@@ -71,4 +71,7 @@ server-build: ## 编译 Go 服务端二进制到 bin/dearbaby-server
 server-run: ## 启动 Go 服务端 (加载当前环境 / .env)
 	cd server && go run ./cmd/server
 
+admin-reset-super: ## 应急重置超级管理员（EMAIL=...）
+	cd server && go run ./cmd/adminctl reset-super --email "$(EMAIL)"
+
 check-all: validate-openapi server-vet server-test ## 提交前综合检查 (OpenAPI + Go vet + Go test)

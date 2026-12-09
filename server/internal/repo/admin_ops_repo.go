@@ -1401,3 +1401,84 @@ func (r *AdminOpsRepo) UpdateMilestoneCatalog(ctx context.Context, id string, ti
 	}
 	return it, err
 }
+
+// PurgeFamilyByCode hard-deletes a family selected by its public family_code.
+func (r *AdminOpsRepo) PurgeFamilyByCode(ctx context.Context, familyCode, actorID, actorLabel, reason, clientIP string) ([]string, []StorageObjectRef, error) {
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var familyID string
+	err = tx.QueryRow(ctx, `SELECT id FROM families WHERE lower(family_code) = lower($1) FOR UPDATE`, familyCode).Scan(&familyID)
+	if IsNoRows(err) {
+		return nil, nil, domain.ErrNotFound("家庭不存在")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	members, objs, _, _, err := purgeFamilyTx(ctx, tx, familyID, "admin", actorID, actorLabel,
+		"平台超管紧急硬删除家庭", reason, clientIP)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+	return members, objs, nil
+}
+
+// PurgeFamilyByID is used by the retention job with actor_type=system.
+func (r *AdminOpsRepo) PurgeFamilyByID(ctx context.Context, familyID, actorLabel, reason, clientIP string) ([]string, []StorageObjectRef, error) {
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	members, objs, _, _, err := purgeFamilyTx(ctx, tx, familyID, "system", "", actorLabel,
+		"停用家庭保留期到期自动清理", reason, clientIP)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+	return members, objs, nil
+}
+
+// ListExpiredDisabledFamilies returns families whose disabled_at is older than
+// retentionDays. The retention runner purges them one by one.
+func (r *AdminOpsRepo) ListExpiredDisabledFamilies(ctx context.Context, retentionDays int) ([]struct {
+	ID   string
+	Code string
+}, error) {
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT id, family_code
+		FROM families
+		WHERE status = 'disabled' AND disabled_at IS NOT NULL
+		  AND disabled_at < clock_timestamp() - make_interval(days => $1)
+		ORDER BY disabled_at ASC
+		LIMIT 100
+	`, retentionDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]struct {
+		ID   string
+		Code string
+	}, 0)
+	for rows.Next() {
+		var item struct {
+			ID   string
+			Code string
+		}
+		if err := rows.Scan(&item.ID, &item.Code); err == nil {
+			out = append(out, item)
+		}
+	}
+	return out, rows.Err()
+}

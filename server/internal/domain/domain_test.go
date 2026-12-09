@@ -227,3 +227,47 @@ func TestCustomFamilyCodeAndSiteSettingsValidation(t *testing.T) {
 		t.Fatalf("expected valid https URL, got %q err=%v", got, err)
 	}
 }
+
+func TestLoadLocationStrictWithFixedOffsets(t *testing.T) {
+	for _, validTZ := range []string{"", "Asia/Shanghai", "UTC", "Etc/GMT", "Etc/GMT-8", "+05:30", "-03:30", "UTC+05:30"} {
+		loc, err := LoadLocationStrict(validTZ)
+		if err != nil || loc == nil {
+			t.Fatalf("expected valid timezone %q, got loc=%v err=%v", validTZ, loc, err)
+		}
+	}
+	for _, badTZ := range []string{"Mars/Base", "+15:00", "-13:00", "+05:99", "CST"} {
+		if _, err := LoadLocationStrict(badTZ); err == nil {
+			t.Fatalf("expected LoadLocationStrict(%q) to fail", badTZ)
+		}
+	}
+}
+
+func TestHasPermission(t *testing.T) {
+	if !HasPermission(AdminRolePlatformSuper, PermFamilyPurge) {
+		t.Fatal("platform_super should have family.purge")
+	}
+	if HasPermission(AdminRoleOps, PermFamilyPurge) {
+		t.Fatal("ops must not have family.purge")
+	}
+	if !HasPermission(AdminRoleOps, PermOpsApprove) {
+		t.Fatal("ops should have ops.approve")
+	}
+	if HasPermission(AdminRoleSupport, PermOpsApprove) {
+		t.Fatal("support must not have ops.approve")
+	}
+}
+
+func TestValidateAdminPassword(t *testing.T) {
+	if err := ValidateAdminPassword("short", "a@example.com"); err == nil {
+		t.Fatal("expected short password rejection")
+	}
+	if err := ValidateAdminPassword("dearbaby2026", "a@example.com"); err == nil {
+		t.Fatal("expected common password rejection")
+	}
+	if err := ValidateAdminPassword("AliceStrongPass!2026", "alice@example.com"); err == nil {
+		t.Fatal("expected email-derived password rejection")
+	}
+	if err := ValidateAdminPassword("V7!kQ2#pL9@xN4", "a@example.com"); err != nil {
+		t.Fatalf("expected strong password accepted, got %v", err)
+	}
+}

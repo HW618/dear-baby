@@ -80,6 +80,7 @@ func main() {
 
 	jwtSvc := service.NewJWTService(cfg)
 	cronSched := service.NewCronScheduler(pg, storage)
+	cronSched.SetRetentionDeps(rdb, adminOpsRepo, 180)
 	cronSched.Start(bootCtx)
 	defer cronSched.Stop()
 

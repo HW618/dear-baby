@@ -282,11 +282,26 @@ func requireMemberAuth(jwtSvc *service.JWTService, authSvc *service.AuthService,
 
 func isAllowedDuringForced2FA(method, path string) bool {
 	switch {
+	case method == http.MethodGet && path == "/api/v1/admin/me":
+		return true
 	case method == http.MethodGet && path == "/api/v1/admin/auth/2fa":
 		return true
 	case method == http.MethodPost && path == "/api/v1/admin/auth/2fa":
 		return true
 	case method == http.MethodPost && path == "/api/v1/admin/auth/2fa/enable":
+		return true
+	case method == http.MethodPost && path == "/api/v1/admin/auth/logout":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAllowedDuringPasswordChange(method, path string) bool {
+	switch {
+	case method == http.MethodGet && path == "/api/v1/admin/me":
+		return true
+	case method == http.MethodPost && path == "/api/v1/admin/auth/change-password":
 		return true
 	case method == http.MethodPost && path == "/api/v1/admin/auth/logout":
 		return true
@@ -307,13 +322,17 @@ func requireAdminAuth(jwtSvc *service.JWTService, adminAuthSvc *service.AdminAut
 			writeError(w, err)
 			return
 		}
-		twoFASetupRequired, err := adminAuthSvc.VerifyAdminTokenActive(r.Context(), p)
+		scope, err := adminAuthSvc.VerifyAdminTokenActive(r.Context(), p)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		if twoFASetupRequired && !isAllowedDuringForced2FA(r.Method, r.URL.Path) {
-			writeError(w, domain.NewAppError(http.StatusForbidden, domain.ErrCodeTwoFARequired, "请先完成两步验证 (2FA) 绑定后再访问管理后台"))
+		if scope == domain.AdminScopePasswordChange && !isAllowedDuringPasswordChange(r.Method, r.URL.Path) {
+			writeError(w, domain.NewAppError(http.StatusForbidden, domain.ErrCodeMustChangePassword, "请先修改初始密码后再访问管理后台"))
+			return
+		}
+		if scope == domain.AdminScopeTwoFASetup && !isAllowedDuringForced2FA(r.Method, r.URL.Path) {
+			writeError(w, domain.NewAppError(http.StatusForbidden, domain.ErrCodeTwoFASetupRequired, "请先完成两步验证 (2FA) 绑定后再访问管理后台"))
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxKeyAdmin, p)

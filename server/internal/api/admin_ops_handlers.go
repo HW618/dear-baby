@@ -27,6 +27,7 @@ func registerAdminOpsRoutes(mux *http.ServeMux, jwtSvc *service.JWTService, auth
 	mux.HandleFunc("POST /api/v1/admin/families/{familyCode}/status", auth(h.postFamilyStatus))
 	mux.HandleFunc("POST /api/v1/admin/families/{familyCode}/export", auth(h.postFamilyExport))
 	mux.HandleFunc("POST /api/v1/admin/families/{familyCode}/reset-super-admin-password", auth(h.postFamilyResetSuperPassword))
+	mux.HandleFunc("POST /api/v1/admin/families/{familyCode}/purge", auth(h.postFamilyPurge))
 	mux.HandleFunc("POST /api/v1/admin/password-resets/{resetId}/send-email", auth(h.postPasswordResetSendEmail))
 	mux.HandleFunc("GET /api/v1/admin/member-invites", auth(h.listMemberInvites))
 	mux.HandleFunc("GET /api/v1/admin/registration/policy", auth(h.getRegPolicy))
@@ -42,6 +43,9 @@ func registerAdminOpsRoutes(mux *http.ServeMux, jwtSvc *service.JWTService, auth
 	mux.HandleFunc("PATCH /api/v1/admin/admins/{adminId}/role", auth(h.patchAdminRole))
 	mux.HandleFunc("POST /api/v1/admin/admins/{adminId}/kick", auth(h.postAdminKick))
 	mux.HandleFunc("POST /api/v1/admin/admins/{adminId}/status", auth(h.postAdminStatus))
+	mux.HandleFunc("DELETE /api/v1/admin/admins/{adminId}", auth(h.deleteAdmin))
+	mux.HandleFunc("POST /api/v1/admin/admins/{adminId}/password-reset-link", auth(h.postAdminPasswordResetLink))
+	mux.HandleFunc("POST /api/v1/admin/admins/{adminId}/transfer-super", auth(h.postAdminTransferSuper))
 	mux.HandleFunc("GET /api/v1/admin/ops-requests", auth(h.listOpsRequests))
 	mux.HandleFunc("GET /api/v1/admin/ops-requests/{requestId}", auth(h.getOpsRequest))
 	mux.HandleFunc("POST /api/v1/admin/ops-requests/{requestId}/approve", auth(h.postOpsApprove))
@@ -146,6 +150,19 @@ func (h *adminOpsHandler) postFamilyResetSuperPassword(w http.ResponseWriter, r 
 		return
 	}
 	writeJSON(w, http.StatusCreated, res)
+}
+
+func (h *adminOpsHandler) postFamilyPurge(w http.ResponseWriter, r *http.Request) {
+	var req domain.FamilyPurgeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := h.adminSvc.PurgeFamily(r.Context(), adminFromCtx(r.Context()), r.PathValue("familyCode"), req, extractClientIP(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, domain.MessageResponse{Message: "家庭已硬删除"})
 }
 
 func (h *adminOpsHandler) postPasswordResetSendEmail(w http.ResponseWriter, r *http.Request) {
@@ -334,17 +351,53 @@ func (h *adminOpsHandler) postAdminKick(w http.ResponseWriter, r *http.Request) 
 func (h *adminOpsHandler) postAdminStatus(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Status string `json:"status"`
+		Reason string `json:"reason"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	res, err := h.authSvc.UpdateAdminStatus(r.Context(), adminFromCtx(r.Context()), r.PathValue("adminId"), req.Status, extractClientIP(r))
+	res, err := h.authSvc.UpdateAdminStatus(r.Context(), adminFromCtx(r.Context()), r.PathValue("adminId"), req.Status, req.Reason, extractClientIP(r))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminOpsHandler) deleteAdmin(w http.ResponseWriter, r *http.Request) {
+	if err := h.authSvc.DeleteAdmin(r.Context(), adminFromCtx(r.Context()), r.PathValue("adminId"), extractClientIP(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *adminOpsHandler) postAdminPasswordResetLink(w http.ResponseWriter, r *http.Request) {
+	var req domain.AdminReauthRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.authSvc.ReissueSetupLink(r.Context(), adminFromCtx(r.Context()), r.PathValue("adminId"), req, extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *adminOpsHandler) postAdminTransferSuper(w http.ResponseWriter, r *http.Request) {
+	var req domain.AdminReauthRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := h.authSvc.TransferSuper(r.Context(), adminFromCtx(r.Context()), r.PathValue("adminId"), req, extractClientIP(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, domain.MessageResponse{Message: "超管已转让，请双方重新登录"})
 }
 
 func (h *adminOpsHandler) listOpsRequests(w http.ResponseWriter, r *http.Request) {

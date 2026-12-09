@@ -433,7 +433,8 @@ func (s *AuthService) RegisterFamily(ctx context.Context, req domain.RegisterFam
 		BabyAllergies:          req.Baby.Allergies,
 		RefreshTokenHash:       domain.SHA256Hex(refreshRaw),
 		RefreshExpiresAt:       now.Add(s.cfg.JWTRefreshTTL),
-		Platform:               "ios",
+		DeviceName:             strings.TrimSpace(req.DeviceName),
+		Platform:               normalizePlatform(req.Platform),
 		ClientIP:               clientIP,
 	})
 	if err != nil {

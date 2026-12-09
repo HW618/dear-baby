@@ -181,14 +181,29 @@ func (s *GrowthService) UpdateMeasurement(ctx context.Context, p domain.MemberPr
 		return domain.GrowthMeasurement{}, domain.ErrValidation("测量时间不能晚于当前时间")
 	}
 	w, h, hd := cur.WeightKg, cur.HeightCm, cur.HeadCm
-	if req.WeightKg != nil {
+	if req.ClearWeight {
+		w = nil
+	} else if req.WeightKg != nil {
 		w = req.WeightKg
 	}
-	if req.HeightCm != nil {
+	if req.ClearHeight {
+		h = nil
+	} else if req.HeightCm != nil {
 		h = req.HeightCm
 	}
-	if req.HeadCm != nil {
+	if req.ClearHead {
+		hd = nil
+	} else if req.HeadCm != nil {
 		hd = req.HeadCm
+	}
+	if req.Note != nil {
+		trimmed := strings.TrimSpace(*req.Note)
+		if trimmed == "" {
+			req.ClearNote = true
+			req.Note = nil
+		} else {
+			req.Note = &trimmed
+		}
 	}
 	if err := validateMeasurementValues(w, h, hd, req.Note); err != nil {
 		return domain.GrowthMeasurement{}, err
@@ -519,7 +534,7 @@ func (s *GrowthService) DeleteDiaryEntry(ctx context.Context, p domain.MemberPri
 	return s.growthRepo.SoftDeleteDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID)
 }
 
-func (s *GrowthService) SyncGrowth(ctx context.Context, p domain.MemberPrincipal, babyID, sinceStr, sinceIDStr string, limit int) (domain.GrowthSyncResponse, error) {
+func (s *GrowthService) SyncGrowth(ctx context.Context, p domain.MemberPrincipal, babyID, sinceStr, sinceIDStr string, limit int, includeDiary bool) (domain.GrowthSyncResponse, error) {
 	baby, err := s.babyRepo.GetBaby(ctx, p.FamilyID, babyID, time.Now().UTC())
 	if err != nil {
 		return domain.GrowthSyncResponse{}, err
@@ -543,7 +558,7 @@ func (s *GrowthService) SyncGrowth(ctx context.Context, p domain.MemberPrincipal
 		sinceID = sinceIDStr
 	}
 
-	res, err := s.growthRepo.SyncGrowth(ctx, p.FamilyID, babyID, since, sinceID, limit)
+	res, err := s.growthRepo.SyncGrowth(ctx, p.FamilyID, babyID, since, sinceID, limit, includeDiary)
 	if err != nil {
 		return res, err
 	}

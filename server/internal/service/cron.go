@@ -13,12 +13,17 @@ import (
 // CronScheduler executes lightweight background maintenance jobs and tracks runtime telemetry
 // exposed on GET /api/v1/admin/services.
 type CronScheduler struct {
-	pg      *repo.Postgres
-	storage *repo.Storage
-	mu      sync.RWMutex
-	jobs    []domain.CronJobItem
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
+	pg            *repo.Postgres
+	storage       *repo.Storage
+	redis         *repo.Redis
+	adminOpsRepo  *repo.AdminOpsRepo
+	retentionDays int
+	lastRetention time.Time
+	retentionMu   sync.Mutex
+	mu            sync.RWMutex
+	jobs          []domain.CronJobItem
+	stopCh        chan struct{}
+	wg            sync.WaitGroup
 }
 
 func NewCronScheduler(pg *repo.Postgres, storage *repo.Storage) *CronScheduler {
@@ -51,11 +56,76 @@ func (c *CronScheduler) Start(ctx context.Context) {
 			select {
 			case <-ticker.C:
 				c.runMaintenancePass(context.Background())
+				c.runRetentionPass(context.Background())
 			case <-c.stopCh:
 				return
 			}
 		}
 	}()
+}
+
+// SetRetentionDeps wires the disabled-family retention job. Call before Start.
+func (c *CronScheduler) SetRetentionDeps(redis *repo.Redis, ops *repo.AdminOpsRepo, days int) {
+	c.redis = redis
+	c.adminOpsRepo = ops
+	if days <= 0 {
+		days = 180
+	}
+	c.retentionDays = days
+	c.lastRetention = time.Now().UTC()
+}
+
+func (c *CronScheduler) runRetentionPass(ctx context.Context) {
+	if c.adminOpsRepo == nil || c.redis == nil {
+		return
+	}
+	c.retentionMu.Lock()
+	defer c.retentionMu.Unlock()
+	if time.Since(c.lastRetention) < 24*time.Hour {
+		return
+	}
+
+	ran, err := c.pg.WithAdvisoryLock(ctx, 7_260_091_001, func(lockCtx context.Context) error {
+		days := c.retentionDays
+		var configured int
+		if err := c.pg.Pool.QueryRow(lockCtx, `
+			SELECT (value #>> '{}')::int FROM platform_settings
+			WHERE key = 'audit.disabled_family_retention_days'
+		`).Scan(&configured); err == nil && configured > 0 {
+			days = configured
+		}
+		families, err := c.adminOpsRepo.ListExpiredDisabledFamilies(lockCtx, days)
+		if err != nil {
+			return err
+		}
+		for _, fam := range families {
+			members, objs, err := c.adminOpsRepo.PurgeFamilyByID(lockCtx, fam.ID, "system:retention", "停用家庭保留期到期自动清理", "")
+			if err != nil {
+				slog.Warn("retention purge failed", "family_code", fam.Code, "err", err)
+				continue
+			}
+			for _, mid := range members {
+				_ = c.redis.SetMemberTokenVersion(lockCtx, mid, 999999999, 2*time.Hour)
+			}
+			if len(objs) > 0 && c.storage != nil {
+				go func(refs []repo.StorageObjectRef) {
+					bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					for _, ref := range refs {
+						_ = c.storage.RemoveObject(bg, ref.Bucket, ref.ObjectKey)
+					}
+				}(objs)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Warn("retention scan failed", "err", err)
+		return
+	}
+	if ran {
+		c.lastRetention = time.Now().UTC()
+	}
 }
 
 func (c *CronScheduler) Stop() {

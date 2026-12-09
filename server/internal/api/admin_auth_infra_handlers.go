@@ -31,6 +31,9 @@ func registerAdminAuthAndInfraRoutes(mux *http.ServeMux, jwtSvc *service.JWTServ
 	mux.HandleFunc("POST /api/v1/admin/auth/2fa/enable", auth(h.post2FAEnable))
 	mux.HandleFunc("POST /api/v1/admin/auth/2fa/disable", auth(h.post2FADisable))
 	mux.HandleFunc("POST /api/v1/admin/auth/logout", auth(h.postLogout))
+	mux.HandleFunc("POST /api/v1/admin/auth/change-password", auth(h.postChangePassword))
+	mux.HandleFunc("GET /api/v1/admin/me", auth(h.getMe))
+	mux.HandleFunc("PATCH /api/v1/admin/me", auth(h.patchMe))
 
 	// AdminInfra (16 ops)
 	mux.HandleFunc("GET /api/v1/admin/dashboard", auth(h.getDashboard))
@@ -189,6 +192,45 @@ func (h *adminAuthInfraHandler) postLogout(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, domain.MessageResponse{Message: "管理员已安全退出"})
+}
+
+func (h *adminAuthInfraHandler) postChangePassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := h.authSvc.ChangePassword(r.Context(), adminFromCtx(r.Context()), req.CurrentPassword, req.NewPassword, extractClientIP(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, domain.MessageResponse{Message: "密码已修改，请重新登录"})
+}
+
+func (h *adminAuthInfraHandler) getMe(w http.ResponseWriter, r *http.Request) {
+	item, err := h.authSvc.GetMe(r.Context(), adminFromCtx(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h *adminAuthInfraHandler) patchMe(w http.ResponseWriter, r *http.Request) {
+	var req domain.UpdateAdminMeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	item, _, err := h.authSvc.UpdateMe(r.Context(), adminFromCtx(r.Context()), req, extractClientIP(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
 }
 
 func (h *adminAuthInfraHandler) getDashboard(w http.ResponseWriter, r *http.Request) {

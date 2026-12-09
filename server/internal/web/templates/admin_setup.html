@@ -17,16 +17,16 @@
     </div>
     <span class="login-eyebrow">Admin Onboarding</span>
     <h2 style="margin-top:6px;font-size:24px;font-weight:750">设置管理员密码</h2>
-    <p class="login-sub" style="margin-bottom:20px">请为您获邀的管理后台账号设置 8–64 位高强度密码，完成后将自动进入后台。</p>
+    <p class="login-sub" style="margin-bottom:20px">请为您获邀的管理后台账号设置 12–64 位高强度密码，完成后将自动进入后台。</p>
 
     <form id="setupForm">
       <div class="field">
-        <label class="field-label" for="setupPwd">登录密码（8–64 位）</label>
-        <input class="input" id="setupPwd" type="password" minlength="8" maxlength="64" required placeholder="输入新密码" />
+        <label class="field-label" for="setupPwd">登录密码（12–64 位）</label>
+        <input class="input" id="setupPwd" type="password" minlength="12" maxlength="64" required placeholder="输入新密码" />
       </div>
       <div class="field">
         <label class="field-label" for="setupPwd2">确认密码</label>
-        <input class="input" id="setupPwd2" type="password" minlength="8" maxlength="64" required placeholder="再次输入新密码" />
+        <input class="input" id="setupPwd2" type="password" minlength="12" maxlength="64" required placeholder="再次输入新密码" />
       </div>
       <div class="inline-error" id="setupErr" hidden style="margin-top:14px"></div>
       <button class="btn btn-primary btn-lg" type="submit" id="setupBtn" style="width:100%;margin-top:18px">确认设置并登录后台</button>
@@ -50,8 +50,8 @@
     errBox.hidden = true;
     var p1 = document.getElementById('setupPwd').value;
     var p2 = document.getElementById('setupPwd2').value;
-    if (p1.length < 8 || p1.length > 64) {
-      errBox.textContent = '密码长度需在 8–64 个字符之间';
+    if (p1.length < 12 || p1.length > 64) {
+      errBox.textContent = '密码长度需在 12–64 个字符之间';
       errBox.hidden = false;
       return;
     }

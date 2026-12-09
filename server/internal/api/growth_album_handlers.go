@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,9 +89,20 @@ func (h *growthAlbumHandler) patchMeasurement(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req domain.UpdateGrowthMeasurementRequest
-	if err := decodeJSON(r, &req); err != nil {
+	rawFields, err := decodeJSONWithRawFields(r, &req)
+	if err != nil {
 		writeError(w, err)
 		return
+	}
+	for field, clear := range map[string]*bool{
+		"weight_kg": &req.ClearWeight,
+		"height_cm": &req.ClearHeight,
+		"head_cm":   &req.ClearHead,
+		"note":      &req.ClearNote,
+	} {
+		if rawVal, ok := rawFields[field]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+			*clear = true
+		}
 	}
 	res, err := h.growthSvc.UpdateMeasurement(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), r.PathValue("measurementId"), req, ver)
 	if err != nil {
@@ -205,7 +217,16 @@ func (h *growthAlbumHandler) syncGrowth(w http.ResponseWriter, r *http.Request) 
 			limit = n
 		}
 	}
-	res, err := h.growthSvc.SyncGrowth(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), q.Get("since"), q.Get("since_id"), limit)
+	includeDiary := true
+	if raw := strings.TrimSpace(q.Get("include_diary")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeError(w, domain.ErrValidation("include_diary 须为布尔值"))
+			return
+		}
+		includeDiary = parsed
+	}
+	res, err := h.growthSvc.SyncGrowth(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), q.Get("since"), q.Get("since_id"), limit, includeDiary)
 	if err != nil {
 		writeError(w, err)
 		return

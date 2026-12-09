@@ -39,6 +39,28 @@ type testHarness struct {
 	voiceSvc     *service.VoiceService
 }
 
+// normalizeBootstrapAdmin keeps the shared dev database deterministic across runs:
+// earlier super-admin transfer tests may leave another account promoted or the
+// bootstrap account demoted. All integration tests log in as the bootstrap super.
+func normalizeBootstrapAdmin(ctx context.Context, t *testing.T, pg *repo.Postgres, cfg config.Config) {
+	t.Helper()
+	if _, err := pg.Pool.Exec(ctx, `
+		UPDATE admin_users
+		SET role = 'ops'
+		WHERE role = 'platform_super' AND lower(email) <> lower($1)
+	`, cfg.BootstrapAdminEmail); err != nil {
+		t.Fatalf("demote stray super admins: %v", err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `
+		UPDATE admin_users
+		SET role = 'platform_super', status = 'active',
+		    must_change_password = FALSE, force_twofa_setup = FALSE
+		WHERE lower(email) = lower($1)
+	`, cfg.BootstrapAdminEmail); err != nil {
+		t.Fatalf("normalize bootstrap admin: %v", err)
+	}
+}
+
 func setupHarness(t *testing.T) *testHarness {
 	t.Helper()
 	cfg := config.LoadFromEnv()
@@ -86,9 +108,13 @@ func setupHarness(t *testing.T) *testHarness {
 	if err := service.Bootstrap(ctx, cfg, adminAuthRepo, adminInfraRepo); err != nil {
 		t.Fatalf("bootstrap failed: %v", err)
 	}
+	// Existing tests drive the normal console; the forced-password flow has its
+	// own test. Normalize the bootstrap admin so shared helpers can log in.
+	normalizeBootstrapAdmin(ctx, t, pg, cfg)
 
 	jwtSvc := service.NewJWTService(cfg)
 	cronSched := service.NewCronScheduler(pg, storage)
+	cronSched.SetRetentionDeps(rdb, adminOpsRepo, 180)
 	cronSched.Start(ctx)
 
 	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, storage, jwtSvc)
@@ -853,23 +879,23 @@ func TestEndToEndBackend(t *testing.T) {
 
 	var adm2Create domain.AdminCreateResult
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/admins", map[string]any{
-		"name":              "陈超管",
+		"name":              "陈运维",
 		"email":             "super2@it-test.local",
-		"role":              "platform_super",
+		"role":              "ops",
 		"force_twofa_setup": false,
 	}, authAdmin1), 201, &adm2Create)
 	setupTok := strings.Split(adm2Create.SetupURL, "token=")[1]
 	var adm2Auth domain.AdminAuthResponse
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/setup", map[string]any{
 		"token":        setupTok,
-		"new_password": "Admin2Pass!2026",
+		"new_password": "OpsStrongPass!2026",
 	}, nil), 200, &adm2Auth)
 	authAdmin2 := map[string]string{"Authorization": "Bearer " + adm2Auth.Tokens.AccessToken}
 
 	// Admin2 approves and completes ops request
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/ops-requests/"+opsReq.ID+"/approve", domain.SensitiveActionGuard{
 		Reason:        "IT-双人审批通过",
-		AdminPassword: "Admin2Pass!2026",
+		AdminPassword: "OpsStrongPass!2026",
 		Ack:           true,
 	}, authAdmin2), 200, nil)
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/ops-requests/"+opsReq.ID+"/complete", map[string]any{
@@ -886,9 +912,9 @@ func TestEndToEndBackend(t *testing.T) {
 	}, authAdmin2), 200, nil)
 	// Review fix: re-binding an enabled 2FA secret requires current credentials.
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/2fa", nil, authAdmin2), 403, nil)
-	_ = h.adminLogin("super2@it-test.local", "Admin2Pass!2026", computeTOTPNow(twofaInit.Secret))
+	_ = h.adminLogin("super2@it-test.local", "OpsStrongPass!2026", computeTOTPNow(twofaInit.Secret))
 	h.mustJSON(h.doReq("POST", "/api/v1/admin/auth/2fa/disable", map[string]any{
-		"admin_password": "Admin2Pass!2026",
+		"admin_password": "OpsStrongPass!2026",
 		"totp_code":      computeTOTPNow(twofaInit.Secret),
 	}, authAdmin2), 200, nil)
 

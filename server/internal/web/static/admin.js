@@ -414,6 +414,10 @@
         else localStorage.removeItem(REMEMBER_EMAIL_KEY);
       } catch (_) {}
       saveAuth(data);
+      if (data.admin && data.admin.must_change_password) {
+        openForcedPasswordChange();
+        return;
+      }
       enterConsole();
     } catch (err) {
       if (err.code === 'TWOFA_REQUIRED') {
@@ -432,6 +436,11 @@
     $('#loginScreen').hidden = true;
     $('#appShell').hidden = false;
     const admin = state.auth.admin;
+    if (admin.must_change_password) {
+      state.twoFALocked = true;
+      openForcedPasswordChange();
+      return;
+    }
     $('#topUserAvatar').textContent = (admin.name || '管')[0];
     $('#topUserName').textContent = admin.name;
     $('#topUserRole').textContent = ROLE_LABELS[admin.role] || admin.role;
@@ -452,6 +461,42 @@
     state.twoFALocked = false;
     navigate(state.currentView || 'dashboard');
     refreshNavBadges();
+  }
+
+  function openForcedPasswordChange() {
+    openModal(
+      '首次登录必须修改密码',
+      '当前账号仍使用初始密码，修改后需要重新登录。',
+      `<form id="forcedPwdForm" class="guard-form">` +
+        `<div class="field"><label class="field-label">当前密码</label><input class="input" type="password" name="current_password" required /></div>` +
+        `<div class="field"><label class="field-label">新密码（12–64 位）</label><input class="input" type="password" name="new_password" minlength="12" maxlength="64" required /></div>` +
+        `<div class="field"><label class="field-label">确认新密码</label><input class="input" type="password" name="confirm_password" minlength="12" maxlength="64" required /></div>` +
+        `<div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-primary" type="submit" form="forcedPwdForm">修改并重新登录</button>`,
+      { locked: true },
+    );
+    $('#forcedPwdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      if (fd.get('new_password') !== fd.get('confirm_password')) {
+        $('#modalErr').textContent = '两次输入的新密码不一致';
+        $('#modalErr').hidden = false;
+        return;
+      }
+      try {
+        await apiFetch('/api/v1/admin/auth/change-password', {
+          method: 'POST',
+          body: {
+            current_password: fd.get('current_password'),
+            new_password: fd.get('new_password'),
+          },
+        });
+        forceLogout('密码已修改，请重新登录');
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
   }
 
   function applyRoleVisibility() {
@@ -1193,6 +1238,7 @@
           ? `<div class="drawer-foot">` +
             `<button class="btn btn-ghost" type="button" id="drawerExportFamily">${icon('download')}申请导出</button>` +
             `<button class="btn ${s.status === 'disabled' ? 'btn-primary' : 'btn-danger'}" type="button" id="drawerToggleFamilyStatus">${s.status === 'disabled' ? '恢复家庭' : '停用家庭'}</button>` +
+            (hasRole('platform_super') ? `<button class="btn btn-danger" type="button" id="drawerPurgeFamily">紧急删除家庭</button>` : '') +
             `</div>`
           : '');
 
@@ -1200,6 +1246,7 @@
 
       if (canSupport) {
         $('#drawerResetPwdBtn')?.addEventListener('click', () => openResetSuperAdminModal(s.family_code, s.name));
+        $('#drawerPurgeFamily')?.addEventListener('click', () => openPurgeFamilyModal(s.family_code, s.name));
         $('#drawerExportFamily')?.addEventListener('click', () => {
           openSensitiveModal({
             title: '申请导出家庭数据',
@@ -1278,6 +1325,49 @@
       } catch (err) {
         errEl.textContent = err.message;
         errEl.hidden = false;
+      }
+    });
+  }
+
+  function openPurgeFamilyModal(familyCode, familyName) {
+    openModal(
+      '紧急删除家庭',
+      `${familyName} · 家庭 ID ${familyCode}`,
+      `<form id="purgeFamilyForm" class="guard-form">` +
+        `<div class="guard-warn">${icon('alert')}<div>此操作不可恢复：家庭资料、成员账号、宝宝档案、照护记录、成长记录、S3 文件都会被删除；审计日志保留 180 天，备份按 14 天策略自然过期。</div></div>` +
+        `<div class="field"><label class="field-label">确认家庭 ID<span class="req">*</span></label><input class="input mono" name="confirm_family_code" required placeholder="输入 ${esc(familyCode)}" /></div>` +
+        `<div class="field"><label class="field-label">当前管理员密码<span class="req">*</span></label><input class="input" type="password" name="admin_password" required /></div>` +
+        `<div class="field"><label class="field-label">删除原因<span class="req">*</span></label><select class="select" name="reason">` +
+          `<option value="user_request">用户申请注销</option><option value="test_data">测试数据清理</option>` +
+          `<option value="spam">垃圾/滥用家庭</option><option value="security">安全事件</option><option value="other">其他</option>` +
+        `</select></div>` +
+        `<div class="field"><label class="field-label">补充说明</label><input class="input" name="reason_detail" maxlength="200" /></div>` +
+        `<label class="check-line"><input type="checkbox" name="ack" required /><span>我确认已了解删除范围与不可恢复性</span></label>` +
+        `<div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>` +
+        `<button class="btn btn-danger" type="submit" form="purgeFamilyForm">确认硬删除</button>`,
+    );
+    $('#purgeFamilyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await apiFetch(`/api/v1/admin/families/${encodeURIComponent(familyCode)}/purge`, {
+          method: 'POST',
+          body: {
+            confirm_family_code: String(fd.get('confirm_family_code') || '').trim(),
+            admin_password: fd.get('admin_password'),
+            reason: fd.get('reason'),
+            reason_detail: String(fd.get('reason_detail') || '').trim(),
+            ack: true,
+          },
+        });
+        closeModal();
+        closeDrawer();
+        showToast('家庭已硬删除');
+        loadFamilies();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
       }
     });
   }
@@ -1437,9 +1527,15 @@
             `<td>${statusBadge(a.status)}</td>` +
             `<td><div class="cell-actions">` +
             (isSuper && !isSelf
-              ? `<button class="btn btn-ghost btn-sm" type="button" data-adm-role="${esc(a.id)}" data-cur="${esc(a.role)}">改角色</button>` +
-                `<button class="btn btn-ghost btn-sm" type="button" data-adm-kick="${esc(a.id)}">强踢</button>` +
-                `<button class="btn ${a.status === 'active' ? 'btn-danger' : 'btn-soft'} btn-sm" type="button" data-adm-status="${esc(a.id)}" data-next="${a.status === 'active' ? 'disabled' : 'active'}">${a.status === 'active' ? '停用' : '启用'}</button>`
+              ? (a.role === 'platform_super'
+                  ? `<button class="btn btn-ghost btn-sm" type="button" data-adm-kick="${esc(a.id)}">强踢</button>` +
+                    `<button class="btn btn-ghost btn-sm" type="button" data-adm-reset="${esc(a.id)}">重置密码</button>`
+                  : `<button class="btn btn-ghost btn-sm" type="button" data-adm-role="${esc(a.id)}" data-cur="${esc(a.role)}">改角色</button>` +
+                    `<button class="btn btn-ghost btn-sm" type="button" data-adm-kick="${esc(a.id)}">强踢</button>` +
+                    `<button class="btn btn-ghost btn-sm" type="button" data-adm-reset="${esc(a.id)}">重置密码</button>` +
+                    `<button class="btn btn-ghost btn-sm" type="button" data-adm-transfer="${esc(a.id)}">转让超管</button>` +
+                    `<button class="btn ${a.status === 'active' ? 'btn-danger' : 'btn-soft'} btn-sm" type="button" data-adm-status="${esc(a.id)}" data-next="${a.status === 'active' ? 'disabled' : 'active'}">${a.status === 'active' ? '停用' : '启用'}</button>` +
+                    (a.can_delete ? `<button class="btn btn-danger btn-sm" type="button" data-adm-delete="${esc(a.id)}">删除</button>` : ''))
               : '') +
             `</div></td></tr>`;
         })
@@ -1702,7 +1798,10 @@
         `<div><dt>登录邮箱</dt><dd>${esc(admin.email)}</dd></div>` +
         `<div><dt>最近登录</dt><dd class="mono">${fmtDateTime(admin.last_login_at)}</dd></div>` +
         `<div><dt>登录 IP</dt><dd class="mono">${esc(admin.last_login_ip || '—')}</dd></div>` +
-        `<div><dt>两步验证</dt><dd>${twofa.enabled ? '已开启' : '未开启'}</dd></div></dl>`;
+        `<div><dt>两步验证</dt><dd>${twofa.enabled ? '已开启' : '未开启'}</dd></div></dl>` +
+        `<div class="config-actions" style="margin-top:12px">` +
+        `<button class="btn btn-ghost btn-sm" type="button" id="changeNameBtn">修改姓名</button>` +
+        `<button class="btn btn-ghost btn-sm" type="button" id="changePasswordBtn">修改密码</button></div>`;
 
       $('#settings2FACard').innerHTML =
         `<h2>两步验证 (2FA / TOTP)</h2><p class="settings-desc">使用 Google Authenticator / 1Password 等验证器绑定动态 6 位验证码。</p>` +
@@ -1716,6 +1815,62 @@
 
       $('#setup2FABtn')?.addEventListener('click', () => openEnable2FAModal());
       $('#disable2FABtn')?.addEventListener('click', openDisable2FAModal);
+
+      $('#changeNameBtn')?.addEventListener('click', () => {
+        openModal(
+          '修改姓名',
+          '姓名长度 1–20 字。',
+          `<form id="changeNameForm" class="guard-form"><div class="field"><label class="field-label">新姓名</label><input class="input" name="name" maxlength="20" value="${esc(state.auth.admin.name)}" required /></div><div class="inline-error" id="modalErr" hidden></div></form>`,
+          `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="changeNameForm">保存</button>`,
+        );
+        $('#changeNameForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const item = await apiFetch('/api/v1/admin/me', { method: 'PATCH', body: { name: fd.get('name') } });
+            state.auth.admin.name = item.name;
+            saveAuth(state.auth);
+            closeModal();
+            showToast('姓名已更新');
+            loadSettings();
+          } catch (err) {
+            $('#modalErr').textContent = err.message;
+            $('#modalErr').hidden = false;
+          }
+        });
+      });
+
+      $('#changePasswordBtn')?.addEventListener('click', () => {
+        openModal(
+          '修改密码',
+          '密码 12–64 位，修改后需要重新登录。',
+          `<form id="changePwdForm" class="guard-form">` +
+            `<div class="field"><label class="field-label">当前密码</label><input class="input" type="password" name="current_password" required /></div>` +
+            `<div class="field"><label class="field-label">新密码</label><input class="input" type="password" name="new_password" minlength="12" maxlength="64" required /></div>` +
+            `<div class="field"><label class="field-label">确认新密码</label><input class="input" type="password" name="confirm_password" minlength="12" maxlength="64" required /></div>` +
+            `<div class="inline-error" id="modalErr" hidden></div></form>`,
+          `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="changePwdForm">保存并重新登录</button>`,
+        );
+        $('#changePwdForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          if (fd.get('new_password') !== fd.get('confirm_password')) {
+            $('#modalErr').textContent = '两次输入的新密码不一致';
+            $('#modalErr').hidden = false;
+            return;
+          }
+          try {
+            await apiFetch('/api/v1/admin/auth/change-password', {
+              method: 'POST',
+              body: { current_password: fd.get('current_password'), new_password: fd.get('new_password') },
+            });
+            forceLogout('密码已修改，请重新登录');
+          } catch (err) {
+            $('#modalErr').textContent = err.message;
+            $('#modalErr').hidden = false;
+          }
+        });
+      });
 
       $('#notifyFeedback').checked = settings.notify_feedback;
       $('#notifyInvite').checked = settings.notify_invite;
@@ -2243,7 +2398,7 @@
         `<form id="addAdminForm" class="guard-form">` +
           `<div class="field"><label class="field-label">姓名<span class="req">*</span></label><input class="input" name="name" maxlength="20" required /></div>` +
           `<div class="field"><label class="field-label">登录邮箱<span class="req">*</span></label><input class="input" type="email" name="email" required /></div>` +
-          `<div class="field"><label class="field-label">平台角色</label><select class="select" name="role"><option value="support">平台客服</option><option value="ops">平台运维</option><option value="platform_super">平台超级管理员</option></select></div>` +
+          `<div class="field"><label class="field-label">平台角色</label><select class="select" name="role"><option value="support">平台客服</option><option value="ops">平台运维</option></select></div>` +
           `<label class="check-line"><input type="checkbox" name="force_twofa_setup" checked /><span>建议首次登录后开启 2FA 两步验证</span></label>` +
           `<div class="inline-error" id="modalErr" hidden></div></form>`,
         `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="addAdminForm">创建管理员</button>`,
@@ -2500,6 +2655,15 @@
 
       const admStatus = e.target.closest('[data-adm-status]');
       if (admStatus) return handleAdminStatus(admStatus.dataset.admStatus, admStatus.dataset.next);
+
+      const admReset = e.target.closest('[data-adm-reset]');
+      if (admReset) return openAdminResetModal(admReset.dataset.admReset);
+
+      const admDelete = e.target.closest('[data-adm-delete]');
+      if (admDelete) return openAdminDeleteModal(admDelete.dataset.admDelete);
+
+      const admTransfer = e.target.closest('[data-adm-transfer]');
+      if (admTransfer) return openAdminTransferModal(admTransfer.dataset.admTransfer);
 
       const editVax = e.target.closest('[data-edit-vax]');
       if (editVax) {
@@ -2973,7 +3137,7 @@
     openModal(
       '修改管理员角色',
       '修改后将刷新该管理员权限版本并踢下线重登',
-      `<form id="admRoleForm" class="guard-form"><div class="field"><label class="field-label">目标角色</label><select class="select" name="role"><option value="support" ${curRole === 'support' ? 'selected' : ''}>平台客服</option><option value="ops" ${curRole === 'ops' ? 'selected' : ''}>平台运维</option><option value="platform_super" ${curRole === 'platform_super' ? 'selected' : ''}>平台超级管理员</option></select></div></form>`,
+      `<form id="admRoleForm" class="guard-form"><div class="field"><label class="field-label">目标角色</label><select class="select" name="role"><option value="support" ${curRole === 'support' ? 'selected' : ''}>平台客服</option><option value="ops" ${curRole === 'ops' ? 'selected' : ''}>平台运维</option></select></div><p class="field-hint">平台超级管理员唯一，请使用“转让超管”。</p></form>`,
       `<button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" type="submit" form="admRoleForm">确认修改</button>`,
     );
     $('#admRoleForm').addEventListener('submit', async (e) => {
@@ -3006,6 +3170,90 @@
     } catch (err) {
       showToast(err.message, 'warn');
     }
+  }
+
+  function openAdminResetModal(adminId) {
+    openModal(
+      '重置管理员密码',
+      '生成新的一次性初始化链接，旧链接立即失效，目标账号全部会话会被踢下线。',
+      `<form id="admResetForm" class="guard-form">` +
+        `<div class="field"><label class="field-label">当前管理员密码<span class="req">*</span></label><input class="input" type="password" name="admin_password" required /></div>` +
+        `<div class="field"><label class="field-label">操作原因<span class="req">*</span></label><input class="input" name="reason" minlength="4" maxlength="300" required placeholder="例如：管理员遗失初始化链接" /></div>` +
+        `<label class="check-line"><input type="checkbox" name="ack" required /><span>我确认重置该账号密码并踢下线</span></label>` +
+        `<div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>` +
+        `<button class="btn btn-primary" type="submit" form="admResetForm">生成新链接</button>`,
+    );
+    $('#admResetForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await apiFetch(`/api/v1/admin/admins/${encodeURIComponent(adminId)}/password-reset-link`, {
+          method: 'POST',
+          body: { admin_password: fd.get('admin_password'), reason: fd.get('reason'), ack: true },
+        });
+        openModal(
+          '新初始化链接已生成',
+          '仅本次显示，请立即复制并发送给管理员。',
+          `<div class="invite-box"><div class="invite-top"><span class="invite-token truncate">${esc(res.setup_url)}</span><button class="copy-btn" type="button" id="copyResetSetupBtn">${icon('copy')}复制链接</button></div><div class="invite-meta"><span>有效期至 ${fmtDateTime(res.expires_at)}</span></div></div>`,
+          `<button class="btn btn-primary" type="button" data-modal-close>完成</button>`,
+        );
+        $('#copyResetSetupBtn').addEventListener('click', () => copyText(res.setup_url, '已复制新初始化链接'));
+        loadAdmins();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+  }
+
+  function openAdminDeleteModal(adminId) {
+    openModal(
+      '删除管理员账号',
+      '仅从未创建邀请、重置或审批记录的管理员可删除；删除后不可恢复。',
+      `<p class="confirm-copy">确定删除该管理员？该账号的全部会话将立即失效，审计日志会保留。</p>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>` +
+        `<button class="btn btn-danger" type="button" id="confirmAdmDelete">确认删除</button>`,
+    );
+    $('#confirmAdmDelete').addEventListener('click', async () => {
+      try {
+        await apiFetch(`/api/v1/admin/admins/${encodeURIComponent(adminId)}`, { method: 'DELETE' });
+        closeModal();
+        showToast('管理员已删除');
+        loadAdmins();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+  }
+
+  function openAdminTransferModal(adminId) {
+    openModal(
+      '转让平台超级管理员',
+      '当前超管将降为运维，目标管理员成为唯一超管；双方都需要重新登录。',
+      `<form id="admTransferForm" class="guard-form">` +
+        `<div class="field"><label class="field-label">当前管理员密码<span class="req">*</span></label><input class="input" type="password" name="admin_password" required /></div>` +
+        `<div class="field"><label class="field-label">转让原因<span class="req">*</span></label><input class="input" name="reason" minlength="4" maxlength="300" required /></div>` +
+        `<label class="check-line"><input type="checkbox" name="ack" required /><span>我确认转让超管并降级当前账号</span></label>` +
+        `<div class="inline-error" id="modalErr" hidden></div></form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>` +
+        `<button class="btn btn-danger" type="submit" form="admTransferForm">确认转让</button>`,
+    );
+    $('#admTransferForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await apiFetch(`/api/v1/admin/admins/${encodeURIComponent(adminId)}/transfer-super`, {
+          method: 'POST',
+          body: { admin_password: fd.get('admin_password'), reason: fd.get('reason'), ack: true },
+        });
+        closeModal();
+        forceLogout('超管已转让，请使用新超管账号登录');
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
   }
 
   function openRejectOpsModal(requestId) {

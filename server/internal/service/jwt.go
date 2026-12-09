@@ -52,6 +52,7 @@ type adminClaims struct {
 	Role               string `json:"role"`
 	TokenVersion       int64  `json:"ver"`
 	TwoFASetupRequired bool   `json:"twofa_req,omitempty"`
+	Scope              string `json:"scope,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -101,6 +102,10 @@ func (j *JWTService) ParseMemberAccess(tokenStr string) (domain.MemberPrincipal,
 }
 
 func (j *JWTService) SignAdminAccess(p domain.AdminPrincipal, now time.Time) (string, error) {
+	scope := p.Scope
+	if scope == "" {
+		scope = domain.AdminScopeFull
+	}
 	claims := adminClaims{
 		Typ:                "admin_access",
 		AdminID:            p.AdminID,
@@ -109,6 +114,7 @@ func (j *JWTService) SignAdminAccess(p domain.AdminPrincipal, now time.Time) (st
 		Role:               p.Role,
 		TokenVersion:       p.TokenVersion,
 		TwoFASetupRequired: p.TwoFASetupRequired,
+		Scope:              scope,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   p.AdminID,
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -142,5 +148,6 @@ func (j *JWTService) ParseAdminAccess(tokenStr string) (domain.AdminPrincipal, e
 		Role:               c.Role,
 		TokenVersion:       c.TokenVersion,
 		TwoFASetupRequired: c.TwoFASetupRequired,
+		Scope:              c.Scope,
 	}, nil
 }

@@ -166,13 +166,14 @@ func (r *GrowthRepo) UpdateMeasurement(ctx context.Context, familyID, babyID, me
 	_, err = tx.Exec(ctx, `
 		UPDATE growth_measurements
 		SET measured_at = COALESCE($4, measured_at),
-		    weight_kg = COALESCE($5, weight_kg),
-		    height_cm = COALESCE($6, height_cm),
-		    head_cm = COALESCE($7, head_cm),
-		    note = COALESCE($8, note),
+		    weight_kg = CASE WHEN $10 THEN NULL ELSE COALESCE($5, weight_kg) END,
+		    height_cm = CASE WHEN $11 THEN NULL ELSE COALESCE($6, height_cm) END,
+		    head_cm = CASE WHEN $12 THEN NULL ELSE COALESCE($7, head_cm) END,
+		    note = CASE WHEN $13 THEN NULL ELSE COALESCE($8, note) END,
 		    updated_by_id = $9
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
-	`, measurementID, familyID, babyID, req.MeasuredAt, req.WeightKg, req.HeightCm, req.HeadCm, req.Note, editorID)
+	`, measurementID, familyID, babyID, req.MeasuredAt, req.WeightKg, req.HeightCm, req.HeadCm, req.Note, editorID,
+		req.ClearWeight, req.ClearHeight, req.ClearHead, req.ClearNote)
 	if err != nil {
 		if IsCheckViolation(err) {
 			return domain.GrowthMeasurement{}, domain.ErrValidation("测量数据超出有效范围或时间无效")
@@ -583,7 +584,7 @@ func bindDiaryPhotosTx(ctx context.Context, tx pgx.Tx, familyID, entryID string,
 	return nil
 }
 
-func (r *GrowthRepo) SyncGrowth(ctx context.Context, familyID, babyID string, since time.Time, sinceID string, limit int) (domain.GrowthSyncResponse, error) {
+func (r *GrowthRepo) SyncGrowth(ctx context.Context, familyID, babyID string, since time.Time, sinceID string, limit int, includeDiary bool) (domain.GrowthSyncResponse, error) {
 	if limit < 1 || limit > 500 {
 		limit = 200
 	}
@@ -620,45 +621,47 @@ func (r *GrowthRepo) SyncGrowth(ctx context.Context, familyID, babyID string, si
 	}
 	mRows.Close()
 
-	eRows, err := r.pg.Pool.Query(ctx, `
-		SELECT ge.id, ge.baby_id, ge.creator_id, c.username, ge.entry_type, ge.catalog_code,
-		       ge.entry_date, ge.title, ge.content, ge.version, ge.is_deleted, ge.updated_at
-		FROM growth_diary_entries ge
-		JOIN members c ON c.id = ge.creator_id AND c.family_id = ge.family_id
-		WHERE ge.family_id = $1 AND ge.baby_id = $2
-		  AND (ge.updated_at > $3 OR (ge.updated_at = $3 AND ge.id > $4::uuid))
-		ORDER BY ge.updated_at ASC, ge.id ASC
-		LIMIT $5
-	`, familyID, babyID, since, sinceID, limit+1)
-	if err != nil {
-		return domain.GrowthSyncResponse{}, err
-	}
-	var entryIDs []string
-	for eRows.Next() {
-		var e domain.GrowthDiaryEntry
-		var ed time.Time
-		if err := eRows.Scan(
-			&e.ID, &e.BabyID, &e.CreatorID, &e.CreatorName, &e.EntryType, &e.CatalogCode,
-			&ed, &e.Title, &e.Content, &e.Version, &e.IsDeleted, &e.UpdatedAt,
-		); err != nil {
-			eRows.Close()
+	if includeDiary {
+		eRows, err := r.pg.Pool.Query(ctx, `
+			SELECT ge.id, ge.baby_id, ge.creator_id, c.username, ge.entry_type, ge.catalog_code,
+			       ge.entry_date, ge.title, ge.content, ge.version, ge.is_deleted, ge.updated_at
+			FROM growth_diary_entries ge
+			JOIN members c ON c.id = ge.creator_id AND c.family_id = ge.family_id
+			WHERE ge.family_id = $1 AND ge.baby_id = $2
+			  AND (ge.updated_at > $3 OR (ge.updated_at = $3 AND ge.id > $4::uuid))
+			ORDER BY ge.updated_at ASC, ge.id ASC
+			LIMIT $5
+		`, familyID, babyID, since, sinceID, limit+1)
+		if err != nil {
 			return domain.GrowthSyncResponse{}, err
 		}
-		e.EntryDate = ed.Format("2006-01-02")
-		e.Photos = []domain.MediaAttachment{}
-		if !e.IsDeleted {
-			entryIDs = append(entryIDs, e.ID)
+		var entryIDs []string
+		for eRows.Next() {
+			var e domain.GrowthDiaryEntry
+			var ed time.Time
+			if err := eRows.Scan(
+				&e.ID, &e.BabyID, &e.CreatorID, &e.CreatorName, &e.EntryType, &e.CatalogCode,
+				&ed, &e.Title, &e.Content, &e.Version, &e.IsDeleted, &e.UpdatedAt,
+			); err != nil {
+				eRows.Close()
+				return domain.GrowthSyncResponse{}, err
+			}
+			e.EntryDate = ed.Format("2006-01-02")
+			e.Photos = []domain.MediaAttachment{}
+			if !e.IsDeleted {
+				entryIDs = append(entryIDs, e.ID)
+			}
+			ec := e
+			merged = append(merged, taggedRow{kind: "e", uAt: e.UpdatedAt, id: e.ID, e: &ec})
 		}
-		ec := e
-		merged = append(merged, taggedRow{kind: "e", uAt: e.UpdatedAt, id: e.ID, e: &ec})
-	}
-	eRows.Close()
+		eRows.Close()
 
-	photoMap, _ := r.loadDiaryPhotos(ctx, familyID, entryIDs)
-	for i := range merged {
-		if merged[i].e != nil {
-			if list, ok := photoMap[merged[i].e.ID]; ok {
-				merged[i].e.Photos = list
+		photoMap, _ := r.loadDiaryPhotos(ctx, familyID, entryIDs)
+		for i := range merged {
+			if merged[i].e != nil {
+				if list, ok := photoMap[merged[i].e.ID]; ok {
+					merged[i].e.Photos = list
+				}
 			}
 		}
 	}

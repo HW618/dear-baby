@@ -1132,6 +1132,51 @@ func (s *AdminService) UpdateFamilyStatus(ctx context.Context, p domain.AdminPri
 	return nil
 }
 
+func (s *AdminService) PurgeFamily(ctx context.Context, p domain.AdminPrincipal, familyCode string, req domain.FamilyPurgeRequest, clientIP string) error {
+	if !domain.HasPermission(p.Role, domain.PermFamilyPurge) {
+		return domain.ErrForbidden("仅平台超级管理员可硬删除家庭")
+	}
+	if !req.Ack {
+		return domain.NewAppError(http.StatusBadRequest, domain.ErrCodeFamilyPurgeConfirm, "必须勾选二次确认")
+	}
+	if !strings.EqualFold(strings.TrimSpace(req.ConfirmFamilyCode), strings.TrimSpace(familyCode)) {
+		return domain.NewAppError(http.StatusBadRequest, domain.ErrCodeFamilyPurgeConfirm, "家庭 ID 核对不一致")
+	}
+	switch req.Reason {
+	case "user_request", "test_data", "spam", "security", "other":
+	default:
+		return domain.ErrValidation("删除原因枚举无效")
+	}
+	actor, err := s.adminAuthRepo.FindAdminByID(ctx, p.AdminID)
+	if err != nil {
+		return err
+	}
+	if !domain.VerifyPassword(actor.PasswordHash, req.AdminPassword) {
+		return domain.ErrUnauthorized("管理员登录密码验证失败")
+	}
+	reason := req.Reason
+	if d := strings.TrimSpace(req.ReasonDetail); d != "" {
+		reason += ": " + d
+	}
+	members, objs, err := s.adminOpsRepo.PurgeFamilyByCode(ctx, familyCode, p.AdminID, p.Name, reason, clientIP)
+	if err != nil {
+		return err
+	}
+	for _, mid := range members {
+		_ = s.redis.SetMemberTokenVersion(ctx, mid, 999999999, s.cfg.JWTAccessTTL)
+	}
+	if len(objs) > 0 && s.storage != nil {
+		go func(refs []repo.StorageObjectRef) {
+			bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			for _, ref := range refs {
+				_ = s.storage.RemoveObject(bg, ref.Bucket, ref.ObjectKey)
+			}
+		}(objs)
+	}
+	return nil
+}
+
 func (s *AdminService) RequestFamilyExport(ctx context.Context, p domain.AdminPrincipal, familyCode string, guard domain.SensitiveActionGuard, clientIP string) (domain.OpsRequest, error) {
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleSupport {
 		return domain.OpsRequest{}, domain.ErrForbidden("仅平台超管或客服可申请导出家庭数据")
@@ -1472,8 +1517,8 @@ func (s *AdminService) GetOpsRequest(ctx context.Context, p domain.AdminPrincipa
 }
 
 func (s *AdminService) ApproveOpsRequest(ctx context.Context, p domain.AdminPrincipal, requestID string, guard domain.SensitiveActionGuard, clientIP string) (domain.OpsRequest, error) {
-	if p.Role != domain.AdminRolePlatformSuper {
-		return domain.OpsRequest{}, domain.ErrForbidden("仅平台超级管理员可审批运维申请")
+	if !domain.HasPermission(p.Role, domain.PermOpsApprove) {
+		return domain.OpsRequest{}, domain.ErrForbidden("当前角色无权审批运维申请")
 	}
 	if err := s.verifySensitiveGuard(ctx, p, guard); err != nil {
 		return domain.OpsRequest{}, err
@@ -1500,8 +1545,8 @@ func (s *AdminService) ApproveOpsRequest(ctx context.Context, p domain.AdminPrin
 }
 
 func (s *AdminService) RejectOpsRequest(ctx context.Context, p domain.AdminPrincipal, requestID, reason, clientIP string) (domain.OpsRequest, error) {
-	if p.Role != domain.AdminRolePlatformSuper {
-		return domain.OpsRequest{}, domain.ErrForbidden("仅平台超级管理员可驳回运维申请")
+	if !domain.HasPermission(p.Role, domain.PermOpsApprove) {
+		return domain.OpsRequest{}, domain.ErrForbidden("当前角色无权审批运维申请")
 	}
 	reason = strings.TrimSpace(reason)
 	if n := utf8.RuneCountInString(reason); n < 4 || n > 300 {

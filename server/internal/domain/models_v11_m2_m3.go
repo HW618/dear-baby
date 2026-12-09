@@ -148,11 +148,15 @@ type CreateGrowthMeasurementRequest struct {
 
 // UpdateGrowthMeasurementRequest represents PATCH /babies/{babyId}/growth/measurements/{measurementId}.
 type UpdateGrowthMeasurementRequest struct {
-	MeasuredAt *time.Time `json:"measured_at"`
-	WeightKg   *float64   `json:"weight_kg"`
-	HeightCm   *float64   `json:"height_cm"`
-	HeadCm     *float64   `json:"head_cm"`
-	Note       *string    `json:"note"`
+	MeasuredAt  *time.Time `json:"measured_at"`
+	WeightKg    *float64   `json:"weight_kg"`
+	HeightCm    *float64   `json:"height_cm"`
+	HeadCm      *float64   `json:"head_cm"`
+	Note        *string    `json:"note"`
+	ClearWeight bool       `json:"-"`
+	ClearHeight bool       `json:"-"`
+	ClearHead   bool       `json:"-"`
+	ClearNote   bool       `json:"-"`
 }
 
 // WHOCurvePoint is a single age anchor point on WHO reference curves.
