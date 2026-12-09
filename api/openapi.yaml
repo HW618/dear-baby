@@ -1443,6 +1443,9 @@ paths:
       description: |
         - 5 分钟防重为**全家庭同大类**检测：同 `family_id` 下已有 `feeding` 或 `diaper` 记录且 `force=false` 时，
           返回 `409 Conflict`（`code=DUPLICATE_WITHIN_5_MINUTES`），`details.previous_record` 与
+          `details.minutes_ago` 供客户端弹确认框。
+        - `start_time` / `end_time` 不得早于宝宝出生日期，且允许最多 5 分钟客户端时钟偏差容差。
+        - `tags` 仅允许 7 个预设标签或本家庭已创建的自定义标签，且不得重复。
           `details.minutes_ago` 供前端确认弹窗；用户点「仍要保存」后传 `force=true` 重新提交。
         - `family_id` 永远从 JWT 派生，客户端不得传入。若同 `id` 已存在且属于当前家庭，按幂等重放返回 `200`；
           若 `id` 已被其他家庭占用，返回 `409 Conflict`（`code=RECORD_ID_CONFLICT`），不得回显其他家庭数据。
@@ -2495,7 +2498,8 @@ paths:
     get:
       operationId: getBabiesBabyIdMedicalReport
       tags: [Exports]
-      summary: 获取就医报告长图渲染数据（3~14天）
+      summary: 获取就医报告长图渲染数据（1~14个自然日，移动端推荐 3~14 天）
+      description: 按 `tz` 时区计算含首尾日历范围，支持 1~14 个自然日且 `end_date` 不得晚于今天；移动端界面默认推荐导出 3~14 天。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: start_date
