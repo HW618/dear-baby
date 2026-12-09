@@ -475,6 +475,9 @@ a{color:inherit;text-decoration:none;}
 .setting-row span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px;line-height:1.5;}
 .setting-row .select{width:170px;height:36px;min-height:36px;font-size:12px;}
 .retention-note{margin-top:12px;font-size:10.5px;color:var(--muted);line-height:1.6;background:var(--bg-deep);border-radius:10px;padding:10px 12px;}
+.path-preview{margin-top:9px;padding:9px 11px;border-radius:10px;background:#2B211B;color:#F8EADF;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;overflow-wrap:anywhere;}
+.path-actions{display:flex;align-items:center;gap:12px;margin-top:9px;}
+.path-actions .btn{min-height:32px;}
 .settings-actions{display:flex;justify-content:flex-end;margin-top:16px;}
 .logs-card{margin-top:16px;}
 .logs-card .toolbar{padding:14px 18px;}
@@ -1983,6 +1986,26 @@ dialog.modal[open]{animation:modalIn .2s var(--ease);}
           </article>
 
           <article class="card settings-card">
+            <h2>站点与访问路径</h2>
+            <p class="settings-desc">管理后台的公开路径。修改后立即生效，旧路径会马上返回 404。</p>
+            <div class="setting-row" style="border-bottom:0;padding-bottom:0;align-items:flex-start">
+              <label class="field" style="width:100%">
+                <span class="field-label">管理后台路径</span>
+                <div class="input-wrap">
+                  <input class="input" id="adminPathInput" type="text" value="/admin" autocomplete="off" spellcheck="false" placeholder="/admin" />
+                </div>
+              </label>
+            </div>
+            <div class="path-preview" id="adminPathPreview">https://dearbaby.app/admin</div>
+            <div class="path-actions">
+              <button class="btn btn-soft btn-sm" type="button" id="saveAdminPath">更新路径</button>
+              <button class="text-btn" type="button" id="copyAdminPath">复制新地址</button>
+            </div>
+            <div class="retention-note" id="adminPathNote">当前生效：/admin · 环境变量 ADMIN_PATH 只在首次初始化时使用，之后以这里的设置为准。</div>
+            <div class="note-strip is-warn" style="margin-top:10px"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div>路径修改不会让已登录管理员掉线，但收藏夹里的旧地址会立即失效。请同步更新运维手册与监控探针。</div></div>
+          </article>
+
+          <article class="card settings-card">
             <h2>安全与合规</h2>
             <p class="settings-desc">后台的最小必要访问原则。</p>
             <div class="setting-row">
@@ -2498,7 +2521,7 @@ const state = {
   drawer: null,
   captcha: '',
   notifications: NOTIFICATIONS.map((n) => ({ ...n })),
-  settings: { notifyFeedback: true, notifyInvite: true, notifyFamily: false, retention: '180' }
+  settings: { notifyFeedback: true, notifyInvite: true, notifyFamily: false, retention: '180', adminPath: '/admin' }
 };
 
 const TITLES = {
@@ -2756,7 +2779,7 @@ function renderSearch() {
       '</button>'
     ).join('');
   }
-  pop.innerHTML = html || '<div class="search-empty">没有找到匹配的内容，试试家庭名称或 6 位 ID。</div>';
+  pop.innerHTML = html || '<div class="search-empty">没有找到匹配的内容，试试家庭名称或家庭 ID。</div>';
   pop.hidden = false;
 }
 function openSearchResult(kind, id) {
@@ -3314,6 +3337,21 @@ function renderInvites() {
 
 /* ============ 系统设置与日志 ============ */
 const LOG_PAGE = 8;
+const RESERVED_ADMIN_PATHS = ['/', '/api', '/healthz', '/assets', '/static', '/uploads', '/invite', '/join', '/reset', '/site'];
+function normalizeAdminPath(raw) {
+  let path = String(raw || '').trim();
+  if (!path) return '';
+  if (!path.startsWith('/')) path = '/' + path;
+  path = path.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+  return path.toLowerCase();
+}
+function adminPathIssue(path) {
+  if (!path || path === '/') return '路径不能为空，也不能是根路径 /';
+  if (!/^\/[a-z0-9][a-z0-9_-]{1,40}$/.test(path)) return '只允许小写字母、数字、- 和 _，长度 2–41 位';
+  if (RESERVED_ADMIN_PATHS.includes(path)) return '这个路径被系统路由占用，请换一个';
+  if (path.startsWith('/api/') || path.startsWith('/admin/')) return '不能使用 /api 或 /admin 的子路径';
+  return '';
+}
 function renderSettings() {
   const map = { notifyFeedback: '#notifyFeedback', notifyInvite: '#notifyInvite', notifyFamily: '#notifyFamily' };
   Object.keys(map).forEach((key) => {
@@ -3324,6 +3362,12 @@ function renderSettings() {
   if (retention) retention.value = state.settings.retention;
   const note = $('#retentionNote');
   if (note) note.textContent = '当前策略：停用家庭的数据保留 ' + state.settings.retention + ' 天后转入冷备份，可由超级管理员申请恢复。';
+  const pathInput = $('#adminPathInput');
+  if (pathInput) pathInput.value = state.settings.adminPath;
+  const pathPreview = $('#adminPathPreview');
+  if (pathPreview) pathPreview.textContent = 'https://dearbaby.app' + state.settings.adminPath;
+  const pathNote = $('#adminPathNote');
+  if (pathNote) pathNote.textContent = '当前生效：' + state.settings.adminPath + ' · 环境变量 ADMIN_PATH 只在首次初始化时使用，之后以这里的设置为准。';
   const total = $('#settingsLogTotal');
   if (total) total.textContent = state.logs.length;
 }
@@ -3605,7 +3649,7 @@ function openResetSuper(code, member) {
       '<div class="reset-account"><span class="avatar coral lg">' + esc(member[0]) + '</span><div><strong>' + esc(f.name) + ' · ' + esc(member) + '</strong><span>家庭 ID ' + esc(f.code) + ' · 超级管理员</span></div></div>' +
       '<div class="guard-warn">' + icon('alert') + '<div>提交后将立即吊销该账号所有设备的登录态，并生成 16 位随机临时密码与 24 小时一次性链接。对方登录后必须修改密码。</div></div>' +
       '<label class="field"><span class="field-label">重置原因 <em style="color:var(--danger)">*</em></span><select class="input" id="resetReason"><option>用户忘记密码</option><option>换手机号 / 邮箱</option><option>账号疑似被盗</option><option>其他（请在备注说明）</option></select></label>' +
-      '<label class="field"><span class="field-label">核对家庭 ID <em style="color:var(--danger)">*</em></span><input class="input" id="resetConfirmCode" inputmode="numeric" maxlength="6" placeholder="输入 ' + esc(f.code) + ' 以确认" /></label>' +
+      '<label class="field"><span class="field-label">核对家庭 ID <em style="color:var(--danger)">*</em></span><input class="input" id="resetConfirmCode" maxlength="20" autocapitalize="off" spellcheck="false" placeholder="输入 ' + esc(f.code) + ' 以确认" /></label>' +
       '<label class="field"><span class="field-label">你的登录密码 <em style="color:var(--danger)">*</em></span><input class="input" id="resetAdminPwd" type="password" placeholder="重新验证管理员身份" /></label>' +
       '<div class="inline-error" id="resetError" hidden></div>' +
       '<ul class="warn-list"><li>链接 24 小时内有效、仅可打开一次，最多查看 3 次。</li><li>生成、复制、发送、打开与使用都会写入操作日志。</li><li>客服只能复制链接转发，不能查看家庭原密码。</li></ul>' +
@@ -4682,6 +4726,28 @@ function bindEvents() {
   });
 
   /* 设置 */
+  $('#saveAdminPath').addEventListener('click', () => {
+    const input = $('#adminPathInput');
+    const next = normalizeAdminPath(input ? input.value : '');
+    const issue = adminPathIssue(next);
+    if (issue) {
+      showToast(issue, 'alert');
+      if (input) input.value = state.settings.adminPath;
+      return;
+    }
+    const previous = state.settings.adminPath;
+    if (previous === next) {
+      showToast('当前已经是 ' + next + '，无需修改');
+      return;
+    }
+    state.settings.adminPath = next;
+    addLog('修改管理后台路径 ' + previous + ' → ' + next, '系统设置', { module: '配置', risk: '高' });
+    renderSettings();
+    showToast('已更新为 ' + next + '，旧路径 ' + previous + ' 立即返回 404');
+  });
+  $('#copyAdminPath').addEventListener('click', () => {
+    copyText('https://dearbaby.app' + state.settings.adminPath, '新管理地址已复制');
+  });
   $('#saveSettings').addEventListener('click', () => {
     state.settings.notifyFeedback = $('#notifyFeedback').checked;
     state.settings.notifyInvite = $('#notifyInvite').checked;
