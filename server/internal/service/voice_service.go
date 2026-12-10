@@ -729,7 +729,7 @@ func parseSingleVoiceClause(clause string, startTime time.Time, in VoiceParseInp
 		}
 	}
 
-	if strings.Contains(clause, "奶粉") || strings.Contains(clause, "配方奶") || strings.Contains(clause, "母乳") || strings.Contains(clause, "喝奶") || strings.Contains(clause, "喂奶") || strings.Contains(clause, "喝了") {
+	if strings.Contains(clause, "奶粉") || strings.Contains(clause, "配方奶") || strings.Contains(clause, "母乳") || strings.Contains(clause, "喝奶") || strings.Contains(clause, "喂奶") || strings.Contains(clause, "喂养") || strings.Contains(clause, "喝了") {
 		subType := domain.SubTypeFormula
 		if strings.Contains(clause, "母乳") || strings.Contains(clause, "瓶喂") {
 			subType = domain.SubTypeBottle

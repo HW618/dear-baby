@@ -153,7 +153,7 @@ class SettingsPage extends StatelessWidget {
                           child: Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              '点击喂奶按钮后',
+                              '点击喂养按钮后',
                               style: TextStyle(fontSize: 13.5, color: palette.ink),
                             ),
                           ),

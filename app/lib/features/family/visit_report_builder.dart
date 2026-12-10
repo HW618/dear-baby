@@ -733,7 +733,7 @@ class VisitReportHtmlRenderer {
       if (data.rashCount > 0) '红屁屁 ${data.rashCount} 次',
     ];
     final rows = <(String, String)>[
-      ('最近一次喂奶', latestFeedText),
+      ('最近一次喂养', latestFeedText),
       ('周期排泄统计', '嘘嘘 ${data.totalPeeCount} 次 · 便便 ${data.totalPoopCount} 次'),
       ('日均睡眠时长', '${(data.avgSleepMinutes / 60).toStringAsFixed(1)} h / 天'),
       ('需要留意的状况', abnormalText.isEmpty ? '暂未发现明显异常标注' : abnormalText.join('；')),

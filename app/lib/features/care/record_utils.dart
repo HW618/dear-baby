@@ -566,7 +566,7 @@ class _DetailTagPicker extends StatelessWidget {
   }
 }
 
-/// Opens the dedicated "上次喂奶" drawer (view/edit/delete only, never add).
+/// Opens the dedicated "上次喂养" drawer (view/edit/delete only, never add).
 Future<void> showLastFeedDrawer(BuildContext context) async {
   final store = StoreProvider.read(context);
   final last = store.lastFeedOn(store.selectedDate);
@@ -575,12 +575,12 @@ Future<void> showLastFeedDrawer(BuildContext context) async {
     await showAppSheet(
       context,
       SheetFrame(
-        title: '上次喂奶',
-        subtitle: today ? '今天还没有喂奶记录' : '${formatMonthDay(store.selectedDate)} 没有喂奶记录',
+        title: '上次喂养',
+        subtitle: today ? '今天还没有喂养记录' : '${formatMonthDay(store.selectedDate)} 没有喂养记录',
         child: const EmptyState(
           icon: Icons.local_drink_rounded,
-          title: '还没有喂奶记录',
-          message: '用首页下方「喂奶」按钮记录第一笔。',
+          title: '还没有喂养记录',
+          message: '用首页下方「喂养」按钮记录第一笔。',
         ),
       ),
     );
@@ -588,7 +588,7 @@ Future<void> showLastFeedDrawer(BuildContext context) async {
   }
   await _showSingleDrawer(
     context,
-    title: '上次喂奶',
+    title: '上次喂养',
     subtitle: store.selectedDateIsToday
         ? '最近一次喂养的完整信息'
         : '${formatMonthDay(store.selectedDate)} 最后一次喂养',

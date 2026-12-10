@@ -59,7 +59,7 @@ apply test 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000003_tenant_integrity_and_sync.up.sql 000004_storage_audit_hardening.up.sql \
   000005_runtime_sequences.up.sql 000006_v11_growth_voice_m2_m3.up.sql \
   000007_admin_console_enhancements.up.sql 000008_custom_family_code_and_site_settings.up.sql \
-  000009_admin_account_lifecycle.up.sql
+  000009_admin_account_lifecycle.up.sql 000010_feeding_terminology.up.sql
 
 echo "== running constraint probes =="
 OUT="$(docker exec "$CONTAINER" psql -U postgres -d test -f /tests/constraints_test.sql 2>&1)"
@@ -77,8 +77,9 @@ apply rollback 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000003_tenant_integrity_and_sync.up.sql 000004_storage_audit_hardening.up.sql \
   000005_runtime_sequences.up.sql 000006_v11_growth_voice_m2_m3.up.sql \
   000007_admin_console_enhancements.up.sql 000008_custom_family_code_and_site_settings.up.sql \
-  000009_admin_account_lifecycle.up.sql
-apply rollback 000009_admin_account_lifecycle.down.sql \
+  000009_admin_account_lifecycle.up.sql 000010_feeding_terminology.up.sql
+apply rollback 000010_feeding_terminology.down.sql \
+  000009_admin_account_lifecycle.down.sql \
   000008_custom_family_code_and_site_settings.down.sql \
   000007_admin_console_enhancements.down.sql \
   000006_v11_growth_voice_m2_m3.down.sql \
@@ -91,6 +92,7 @@ apply rollback 000003_tenant_integrity_and_sync.up.sql \
   000006_v11_growth_voice_m2_m3.up.sql \
   000007_admin_console_enhancements.up.sql \
   000008_custom_family_code_and_site_settings.up.sql \
-  000009_admin_account_lifecycle.up.sql
+  000009_admin_account_lifecycle.up.sql \
+  000010_feeding_terminology.up.sql
 
 echo "all migration tests passed"

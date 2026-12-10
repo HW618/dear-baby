@@ -239,7 +239,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  '尿色偏深，可适当增加喂奶或补水；若持续深黄请咨询医生。',
+                  '尿色偏深，可适当增加喂养或补水；若持续深黄请咨询医生。',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: palette.amberInk,

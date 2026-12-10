@@ -16,7 +16,7 @@ class QuickAction {
 
 const List<QuickAction> quickActionPool = [
   QuickAction('diaper', '尿布', Icons.baby_changing_station_rounded, 'blue'),
-  QuickAction('feed', '喂奶', Icons.local_drink_rounded, 'coral'),
+  QuickAction('feed', '喂养', Icons.local_drink_rounded, 'coral'),
   QuickAction('sleep', '睡眠', Icons.bedtime_rounded, 'sage'),
   QuickAction('growth', '成长', Icons.straighten_rounded, 'sage'),
   QuickAction('temp', '体温', Icons.thermostat_rounded, 'coral'),

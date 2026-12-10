@@ -1403,7 +1403,7 @@ paths:
       operationId: getBabiesBabyIdHomeSummary
       tags: [CareRecords]
       summary: 聚焦首页聚合数据
-      description: 返回指定日历日（默认今天）的状态 4 卡、状态双卡（上次喂奶/睡眠）、条件横幅（疫苗3天倒计时/逾期、72h新辅食过敏观察）与最近时间轴记录。
+      description: 返回指定日历日（默认今天）的状态 4 卡、状态双卡（上次喂养/睡眠）、条件横幅（疫苗3天倒计时/逾期、72h新辅食过敏观察）与最近时间轴记录。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: date

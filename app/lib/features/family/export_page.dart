@@ -1589,7 +1589,7 @@ class VisitReportDocument extends StatelessWidget {
       if (data.rashCount > 0) '红屁屁 ${data.rashCount} 次',
     ];
     return [
-      _docListRow('最近一次喂奶', latestText),
+      _docListRow('最近一次喂养', latestText),
       _docListRow(
         '周期排泄统计',
         '嘘嘘 ${data.totalPeeCount} 次 · 便便 ${data.totalPoopCount} 次',

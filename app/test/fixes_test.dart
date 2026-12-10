@@ -89,10 +89,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.close_rounded).last);
     await tester.pumpAndSettle();
 
-    // Tap last feed card -> opens "上次喂奶" drawer.
-    await tester.tap(find.text('距上次喂奶'));
+    // Tap last feed card -> opens "上次喂养" drawer.
+    await tester.tap(find.text('距上次喂养'));
     await tester.pumpAndSettle();
-    expect(find.text('上次喂奶'), findsOneWidget);
+    expect(find.text('上次喂养'), findsOneWidget);
     expect(find.text('最近一次喂养的完整信息'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());

@@ -805,7 +805,7 @@ class _HomePageState extends State<HomePage> {
         : past
             ? formatClock(last.at)
             : formatDurationHm(now.difference(last.at).inMinutes);
-    final label = past ? '该日最后一次喂奶' : '距上次喂奶';
+    final label = past ? '该日最后一次喂养' : '距上次喂养';
     final sub = last == null
         ? '还没有喂养记录'
         : past
