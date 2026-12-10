@@ -33,6 +33,16 @@ class AppStore extends ChangeNotifier {
   final bool _enableRemote;
   final AvatarCacheManager _avatarCache;
 
+  /// Exposes the active repository to feature sheets. Throws when the store is
+  /// running in local-only mode (unit tests / demo data).
+  ApiRepository get api {
+    final repo = _api;
+    if (repo == null) {
+      throw StateError('ApiRepository 尚未初始化');
+    }
+    return repo;
+  }
+
   ApiRepository? _api;
   SessionStorage? _session;
   SharedPreferences? _prefs;
