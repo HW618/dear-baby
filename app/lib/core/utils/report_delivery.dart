@@ -37,6 +37,8 @@ class ReportDeliveryService {
     required Uint8List bytes,
     required String babyName,
     bool openShare = true,
+    String fileSuffix = '就医报告',
+    String shareTitle = '分享就医报告',
   }) async {
     final override = overrideForTest;
     if (override != null) {
@@ -48,7 +50,7 @@ class ReportDeliveryService {
       );
     }
 
-    final fileName = _buildFileName(babyName, format);
+    final fileName = _buildFileName(babyName, format, fileSuffix: fileSuffix);
     final dir = await _resolveWorkingDir();
     final file = File('${dir.path}/$fileName');
     await file.writeAsBytes(bytes, flush: true);
@@ -63,6 +65,7 @@ class ReportDeliveryService {
             'mimeType': _mimeType(format),
             'kind': format.name,
             'openShare': openShare,
+            'shareTitle': shareTitle,
           },
         );
         final savedLocation = (raw?['savedLocation'] as String?)?.trim();
@@ -99,12 +102,21 @@ class ReportDeliveryService {
     }
   }
 
-  static String _buildFileName(String babyName, ReportExportFormat format) {
-    final safeName = babyName
+  static String _sanitizeFilePart(String value, {required String fallback}) {
+    final safe = value
         .trim()
         .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
         .replaceAll(RegExp(r'^_+|_+$'), '');
-    final prefix = safeName.isEmpty ? 'baby' : safeName;
+    return safe.isEmpty ? fallback : safe;
+  }
+
+  static String _buildFileName(
+    String babyName,
+    ReportExportFormat format, {
+    String fileSuffix = '就医报告',
+  }) {
+    final prefix = _sanitizeFilePart(babyName, fallback: 'baby');
+    final suffix = _sanitizeFilePart(fileSuffix, fallback: 'export');
     final now = DateTime.now();
     final stamp =
         '${now.year}${_two(now.month)}${_two(now.day)}_${_two(now.hour)}${_two(now.minute)}${_two(now.second)}';
@@ -113,7 +125,7 @@ class ReportDeliveryService {
       ReportExportFormat.pdf => 'pdf',
       ReportExportFormat.html => 'html',
     };
-    return '${prefix}_就医报告_$stamp.$ext';
+    return '${prefix}_${suffix}_$stamp.$ext';
   }
 
   static String _mimeType(ReportExportFormat format) {

@@ -15,14 +15,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test('AppStore helpers: formula brand, breast side, wake time, RBAC',
+  test('AppStore helpers: formula brand, side limit default, wake time, RBAC',
       () async {
     SharedPreferences.setMockInitialValues({});
     final store = AppStore();
     await store.load();
 
     expect(store.lastFormulaBrand, '爱他美 1 段');
-    expect(store.recommendedBreastSide, 1);
+    expect(store.settings.breastSideLimitMin, 15);
+
+    await store.setBreastSideLimitMin(10);
+    expect(store.settings.breastSideLimitMin, 10);
 
     await store.addRecord(
       CareRecord(
@@ -34,9 +37,7 @@ void main() {
         leftSeconds: 300,
         rightSeconds: 0,
       ),
-      endedBreastSide: 1,
     );
-    expect(store.recommendedBreastSide, 2);
 
     await store.loginAs(memberName: '爸爸', role: '记录者');
     final momRecord = store.activeRecords.firstWhere((r) => r.recorder == '妈妈');
@@ -98,7 +99,8 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('FeedingSheet shows aligned bottle ticks, formula brand & 推荐先喂',
+  testWidgets(
+      'FeedingSheet shows aligned bottle ticks, formula brand & breast side limit',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
@@ -131,7 +133,9 @@ void main() {
 
     await tester.tap(find.text('亲喂'));
     await tester.pumpAndSettle();
-    expect(find.text('推荐先喂'), findsOneWidget);
+    expect(find.text('推荐先喂'), findsNothing);
+    expect(find.text('单边最长时长'), findsOneWidget);
+    expect(find.text('15 分钟'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();

@@ -251,7 +251,7 @@ void main() {
 
       await tester.tap(find.text('邀请家人一起记录'));
       await tester.pumpAndSettle();
-      expect(find.text('复制邀请文本'), findsOneWidget);
+      expect(find.text('打开分享面板'), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.close_rounded).last);
       await tester.pumpAndSettle();

@@ -225,6 +225,7 @@ void main() {
       find.widgetWithText(TextField, '6–20 位字母、数字或下划线'),
       'CHENGZI_HOME',
     );
+    await tester.ensureVisible(find.text('妈妈'));
     await tester.tap(find.text('妈妈'));
     await tester.enterText(
       find.widgetWithText(TextField, '初始密码或自行修改后的密码'),

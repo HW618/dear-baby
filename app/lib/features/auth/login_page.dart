@@ -12,6 +12,7 @@ import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/auth/qr_invite_scanner.dart';
 
 enum _LoginMode { admin, family, link }
 
@@ -395,6 +396,110 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
+  Future<void> _openQrJoinFlow(AppStore store) async {
+    await showQrInviteJoinFlow(context, store: store);
+  }
+
+  Widget _scanInviteEntry(AppPalette palette, AppStore store) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => _openQrJoinFlow(store),
+        borderRadius: BorderRadius.circular(17),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: isDark
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [palette.coralSoft, const Color(0xFFFFF4E9)],
+                  ),
+            color: isDark ? palette.coralSoft : null,
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(
+              color: palette.coral.withValues(alpha: .32),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: palette.coral,
+                  borderRadius: BorderRadius.circular(13),
+                  boxShadow: [
+                    BoxShadow(
+                      color: palette.coral.withValues(alpha: .24),
+                      blurRadius: 12,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.qr_code_scanner_rounded,
+                  size: 20,
+                  color: Color(0xFFFFF9F2),
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '扫描家庭邀请，直接加入',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '向家庭管理员获取二维码，无需手动填写家庭 ID',
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.4,
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: palette.coralInk,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _loginDivider(AppPalette palette) {
+    return Row(
+      children: [
+        Expanded(child: Divider(height: 1, color: palette.line)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Text(
+            '或使用其他登录方式',
+            style: TextStyle(fontSize: 10.5, color: palette.muted2),
+          ),
+        ),
+        Expanded(child: Divider(height: 1, color: palette.line)),
+      ],
+    );
+  }
+
   Widget _policyBanner(AppPalette palette, AppStore store) {
     final policy = store.registrationPolicy;
     final openReg = store.isOnlineMode && (policy?.openRegistration ?? true);
@@ -437,9 +542,11 @@ class _LoginPageState extends State<LoginPage> {
       );
     }
 
-    final closedTip = policy?.closedTip.isNotEmpty == true
-        ? policy!.closedTip
-        : '当前仅限邀请注册，请联系客服获取链接';
+    final closedTip = (store.isOnlineMode &&
+            policy != null &&
+            policy.closedTip.isNotEmpty)
+        ? policy.closedTip
+        : '当前仅限邀请注册，扫描家庭二维码即可加入';
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
       decoration: BoxDecoration(
@@ -461,13 +568,7 @@ class _LoginPageState extends State<LoginPage> {
             ),
           ),
           TextButton(
-            onPressed: () {
-              if (store.isOnlineMode && (policy?.keepJoinEntry ?? true)) {
-                _openRegisterSheet(context, store);
-              } else {
-                _switchMode(_LoginMode.link);
-              }
-            },
+            onPressed: () => _openQrJoinFlow(store),
             style: TextButton.styleFrom(
               minimumSize: const Size(46, 32),
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -477,11 +578,7 @@ class _LoginPageState extends State<LoginPage> {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            child: Text(
-              store.isOnlineMode && (policy?.keepJoinEntry ?? true)
-                  ? '邀请码建家'
-                  : '去登录',
-            ),
+            child: const Text('去扫码'),
           ),
         ],
       ),
@@ -505,6 +602,10 @@ class _LoginPageState extends State<LoginPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _scanInviteEntry(palette, store),
+          const SizedBox(height: 10),
+          _loginDivider(palette),
+          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -513,7 +614,7 @@ class _LoginPageState extends State<LoginPage> {
             ),
             child: Row(
               children: [
-                _tab('建家邮箱', _LoginMode.admin, palette),
+                _tab('管理员', _LoginMode.admin, palette),
                 _tab('家庭成员', _LoginMode.family, palette),
                 _tab('链接 / 口令', _LoginMode.link, palette),
               ],
@@ -665,7 +766,9 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                     child: const Text('填入演示账号'),
                   )
-                else if (store.registrationPolicy?.openRegistration ?? true)
+                else if (store.isOnlineMode &&
+                    ((store.registrationPolicy?.openRegistration ?? true) ||
+                        (store.registrationPolicy?.keepJoinEntry ?? false)))
                   TextButton(
                     onPressed: () => _openRegisterSheet(context, store),
                     style: TextButton.styleFrom(
@@ -677,7 +780,11 @@ class _LoginPageState extends State<LoginPage> {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    child: const Text('注册并创建家庭'),
+                    child: Text(
+                      (store.registrationPolicy?.openRegistration ?? true)
+                          ? '注册并创建家庭'
+                          : '邀请码建家',
+                    ),
                   ),
               ],
             ),

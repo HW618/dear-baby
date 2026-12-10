@@ -482,6 +482,7 @@ class FamilyMember {
     String? lastActive,
     bool? isSelf,
     String? initialPassword,
+    bool clearInitialPassword = false,
     bool? customRole,
     int? version,
     String? rawRole,
@@ -495,7 +496,9 @@ class FamilyMember {
       status: status ?? this.status,
       lastActive: lastActive ?? this.lastActive,
       isSelf: isSelf ?? this.isSelf,
-      initialPassword: initialPassword ?? this.initialPassword,
+      initialPassword: clearInitialPassword
+          ? null
+          : (initialPassword ?? this.initialPassword),
       customRole: customRole ?? this.customRole,
       version: version ?? this.version,
       rawRole: rawRole ?? this.rawRole,
@@ -645,6 +648,7 @@ class AppSettings {
     this.customTags = const [],
     this.nightStartHour = 19,
     this.nightEndHour = 7,
+    this.breastSideLimitMin = 15,
   });
 
   final ThemePreference themePreference;
@@ -665,6 +669,10 @@ class AppSettings {
   final int nightStartHour;
   final int nightEndHour;
 
+  /// Per-device local reminder threshold (in minutes) for a single breast
+  /// side during live breastfeeding timing. `0` disables the reminder.
+  final int breastSideLimitMin;
+
   AppSettings copyWith({
     ThemePreference? themePreference,
     bool? elderMode,
@@ -684,6 +692,7 @@ class AppSettings {
     List<String>? customTags,
     int? nightStartHour,
     int? nightEndHour,
+    int? breastSideLimitMin,
   }) {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
@@ -704,6 +713,7 @@ class AppSettings {
       customTags: customTags ?? this.customTags,
       nightStartHour: nightStartHour ?? this.nightStartHour,
       nightEndHour: nightEndHour ?? this.nightEndHour,
+      breastSideLimitMin: breastSideLimitMin ?? this.breastSideLimitMin,
     );
   }
 
@@ -725,9 +735,14 @@ class AppSettings {
         'customTags': customTags,
         'nightStartHour': nightStartHour,
         'nightEndHour': nightEndHour,
+        'breastSideLimitMin': breastSideLimitMin,
       };
 
-  static AppSettings fromJson(Map<String, dynamic> json) => AppSettings(
+  static AppSettings fromJson(Map<String, dynamic> json) {
+    final rawLimit = (json['breastSideLimitMin'] as num?)?.toInt();
+    final sideLimit =
+        rawLimit != null && rawLimit >= 0 && rawLimit <= 60 ? rawLimit : 15;
+    return AppSettings(
         themePreference:
             _enumByName(ThemePreference.values, json['themePreference']) ??
                 ThemePreference.off,
@@ -762,7 +777,9 @@ class AppSettings {
                 const [],
         nightStartHour: (json['nightStartHour'] as num?)?.toInt() ?? 19,
         nightEndHour: (json['nightEndHour'] as num?)?.toInt() ?? 7,
+        breastSideLimitMin: sideLimit,
       );
+  }
 }
 
 class GrowthMeasurement {
@@ -977,6 +994,7 @@ class PublicInvitePreview {
     required this.familyName,
     required this.inviterLabel,
     required this.memberUsername,
+    this.memberRole,
     required this.babyNickname,
     required this.babyAgeLabel,
     required this.expiresAt,
@@ -985,6 +1003,7 @@ class PublicInvitePreview {
   final String familyName;
   final String inviterLabel;
   final String memberUsername;
+  final String? memberRole;
   final String babyNickname;
   final String babyAgeLabel;
   final DateTime? expiresAt;
@@ -994,6 +1013,7 @@ class PublicInvitePreview {
         familyName: json['family_name'] as String? ?? '',
         inviterLabel: json['inviter_label'] as String? ?? '',
         memberUsername: json['member_username'] as String? ?? '',
+        memberRole: json['member_role'] as String?,
         babyNickname: json['baby_nickname'] as String? ?? '',
         babyAgeLabel: json['baby_age_label'] as String? ?? '',
         expiresAt: _dateOrNull(json['expires_at']),

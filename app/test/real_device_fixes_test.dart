@@ -90,7 +90,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('建家邮箱'), findsOneWidget);
+    expect(find.text('管理员'), findsOneWidget);
+    expect(find.text('扫描家庭邀请，直接加入'), findsOneWidget);
     await tester.tap(find.text('创建家庭'));
     await tester.pumpAndSettle();
 

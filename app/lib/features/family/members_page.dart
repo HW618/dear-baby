@@ -8,6 +8,7 @@ import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/family/invite_share_dialog.dart';
 
 class MembersPage extends StatelessWidget {
   const MembersPage({super.key});
@@ -284,15 +285,6 @@ class MembersPage extends StatelessWidget {
                       statusText,
                       style: TextStyle(fontSize: 10.8, color: statusColor),
                     ),
-                    if (member.initialPassword != null &&
-                        member.status != 'disabled') ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        '初始密码 ${member.initialPassword}',
-                        style:
-                            TextStyle(fontSize: 10.5, color: palette.muted2),
-                      ),
-                    ],
                   ],
                 ),
               ],
@@ -369,32 +361,33 @@ class MembersPage extends StatelessWidget {
                   }
                 },
               ),
-              if (store.isOnlineMode && member.status != 'disabled') ...[
+              if (member.status != 'disabled') ...[
                 const SizedBox(height: 8),
                 _action(
                   sheetContext,
                   palette,
-                  Icons.link_rounded,
-                  '生成一次性登录链接',
+                  Icons.qr_code_2_rounded,
+                  '分享家庭邀请',
                   () async {
                     if (ModalRoute.of(sheetContext)?.isCurrent == true) {
                       Navigator.of(sheetContext).pop();
                     }
                     try {
                       final inv = await store.issueMemberInviteLink(member.id);
-                      if (inv == null || !context.mounted) return;
-                      await Clipboard.setData(ClipboardData(
-                        text:
-                            '亲亲宝贝邀请：点击链接或复制口令登录（一次性有效）：${inv.inviteUrl}（口令：${inv.inviteCode}）',
-                      ));
-                      if (context.mounted) {
-                        _showInviteLinkDialog(
+                      if (!context.mounted) return;
+                      await showInviteShareDialog(
+                        context,
+                        store: store,
+                        member: member,
+                        inviteUrl: inv?.inviteUrl ?? member.inviteUrl,
+                        inviteCode: inv?.inviteCode ?? member.inviteCode,
+                        initialPassword: member.initialPassword,
+                        onResetPasswordRequested: () => _confirmAndResetPassword(
                           context,
-                          member.name,
-                          inv.inviteUrl,
-                          inv.inviteCode,
-                        );
-                      }
+                          store,
+                          member,
+                        ),
+                      );
                     } on ApiException catch (e) {
                       if (context.mounted) showToast(context, e.message);
                     }
@@ -412,21 +405,7 @@ class MembersPage extends StatelessWidget {
                     Navigator.of(sheetContext).pop();
                   }
                   if (!context.mounted) return;
-                  final confirmed = await showConfirmDialog(
-                    context,
-                    title: '重置 ${member.name} 的密码？',
-                    message: '将生成新的 6 位初始密码，旧密码立即失效，并需要重新登录。',
-                    confirmText: '重置',
-                  );
-                  if (!confirmed || !context.mounted) return;
-                  try {
-                    final password = await store.resetMemberPassword(member.id);
-                    if (!context.mounted) return;
-                    _showCredentials(context, store, member.name, password,
-                        isReset: true);
-                  } on ApiException catch (e) {
-                    if (context.mounted) showToast(context, e.message);
-                  }
+                  await _confirmAndResetPassword(context, store, member);
                 },
               ),
               const SizedBox(height: 8),
@@ -507,69 +486,31 @@ class MembersPage extends StatelessWidget {
     );
   }
 
-  void _showInviteLinkDialog(
+  Future<void> _confirmAndResetPassword(
     BuildContext context,
-    String name,
-    String inviteUrl,
-    String inviteCode,
-  ) {
-    final palette = AppPalette.of(context);
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: palette.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Text('已生成 $name 的邀请链接'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '以下内容已复制到剪贴板，72 小时内一次性有效：',
-              style: TextStyle(fontSize: 12.5, color: palette.muted),
-            ),
-            const SizedBox(height: 10),
-            if (inviteCode.isNotEmpty) _credentialRow('一次性口令', inviteCode, palette),
-            if (inviteUrl.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: palette.cardSoft,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: SelectableText(
-                  inviteUrl,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: palette.inkSoft,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-          FilledButton.icon(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(
-                text:
-                    '亲亲宝贝邀请：点击链接或复制口令登录（一次性有效）：$inviteUrl（口令：$inviteCode）',
-              ));
-              showToast(dialogContext, '邀请链接与口令已复制');
-            },
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: const Text('再次复制'),
-          ),
-        ],
-      ),
+    AppStore store,
+    FamilyMember member,
+  ) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '重置 ${member.name} 的密码？',
+      message: '将生成新的 6 位初始密码，旧密码立即失效，并需要重新登录。',
+      confirmText: '重置',
     );
+    if (!confirmed || !context.mounted) return;
+    try {
+      final password = await store.resetMemberPassword(member.id);
+      if (!context.mounted) return;
+      await _showCredentials(
+        context,
+        store,
+        member,
+        password,
+        isReset: true,
+      );
+    } on ApiException catch (e) {
+      if (context.mounted) showToast(context, e.message);
+    }
   }
 
   Widget _action(
@@ -686,173 +627,88 @@ class MembersPage extends StatelessWidget {
           occupied: store.members.map((member) => member.name).toSet()),
     );
     if (created == null || !context.mounted) return;
-    _showCreated(
+    await showInviteShareDialog(
       context,
-      store,
-      created.initialPassword ?? '------',
-      created.name,
-      created.inviteUrl,
-      created.inviteCode,
+      store: store,
+      member: created,
+      inviteUrl: created.inviteUrl,
+      inviteCode: created.inviteCode,
+      initialPassword: created.initialPassword,
     );
   }
 
-  void _showCreated(
+  Future<void> _showCredentials(
     BuildContext context,
     AppStore store,
-    String password,
-    String name,
-    String? inviteUrl,
-    String? inviteCode,
-  ) {
+    FamilyMember member,
+    String password, {
+    bool isReset = false,
+  }) async {
     final palette = AppPalette.of(context);
-    showDialog<void>(
+    var copied = false;
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: palette.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('成员已创建'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '把登录信息发给 $name：',
-              style: TextStyle(fontSize: 13, color: palette.muted),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '家庭 ID  ${store.family.id}',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: palette.ink,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '身份  $name',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: palette.ink,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '初始密码  $password',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: palette.ink,
-                letterSpacing: 1,
-              ),
-            ),
-            if (inviteCode != null && inviteCode.isNotEmpty) ...[
-              const SizedBox(height: 10),
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && dialogContext.mounted) {
+            showToast(dialogContext, '请先记录密码后点击「知道了」');
+          }
+        },
+        child: AlertDialog(
+          backgroundColor: palette.card,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Text(isReset ? '密码已重置' : '成员已创建'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                '一次性口令  $inviteCode',
+                '把以下信息发给 ${member.name}：',
+                style: TextStyle(fontSize: 13, color: palette.muted),
+              ),
+              const SizedBox(height: 12),
+              _credentialRow('家庭 ID', store.family.id, palette),
+              const SizedBox(height: 8),
+              _credentialRow('登录称呼', member.name, palette),
+              const SizedBox(height: 8),
+              _credentialRow('初始密码', password, palette),
+              const SizedBox(height: 12),
+              Text(
+                '密码仅本次展示，请私聊发送。成员登录后可自行修改密码。',
                 style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: palette.coralInk,
+                  fontSize: 11.5,
+                  color: palette.muted2,
+                  height: 1.55,
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            Text(
-              inviteUrl != null && inviteUrl.isNotEmpty
-                  ? '长辈也可直接粘贴一次性链接或口令免密登录（72 小时内有效）。'
-                  : '可同时生成一次性登录链接（演示版从「邀请家人一起记录」复制）。',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: palette.muted2,
-                height: 1.5,
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('知道了'),
+            ),
+            FilledButton.icon(
+              onPressed: () {
+                copied = true;
+                Clipboard.setData(ClipboardData(
+                  text:
+                      '亲亲宝贝：家庭 ID ${store.family.id}，称呼 ${member.name}，临时密码 $password',
+                ));
+                showToast(dialogContext, '账号信息已复制');
+              },
+              icon: const Icon(Icons.copy_rounded, size: 16),
+              label: const Text('复制'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-          FilledButton.icon(
-            onPressed: () {
-              final extra = (inviteUrl != null && inviteUrl.isNotEmpty)
-                  ? '\n一次性登录链接：$inviteUrl（口令：$inviteCode）'
-                  : '';
-              Clipboard.setData(ClipboardData(
-                text:
-                    '亲亲宝贝：家庭 ID ${store.family.id}，身份 $name，初始密码 $password$extra',
-              ));
-              showToast(dialogContext, '登录信息已复制');
-            },
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: const Text('复制'),
-          ),
-        ],
       ),
     );
-  }
-
-  void _showCredentials(
-    BuildContext context,
-    AppStore store,
-    String name,
-    String password, {
-    bool isReset = false,
-  }) {
-    final palette = AppPalette.of(context);
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: palette.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Text(isReset ? '密码已重置' : '成员已创建'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '把以下信息发给 $name：',
-              style: TextStyle(fontSize: 13, color: palette.muted),
-            ),
-            const SizedBox(height: 12),
-            _credentialRow('家庭 ID', store.family.id, palette),
-            const SizedBox(height: 8),
-            _credentialRow('身份', name, palette),
-            const SizedBox(height: 8),
-            _credentialRow('初始密码', password, palette),
-            const SizedBox(height: 12),
-            Text(
-              '密码仅本次展示，请提醒成员登录后自行修改。一次性登录链接 72 小时内有效。',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: palette.muted2,
-                height: 1.55,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-          FilledButton.icon(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(
-                text:
-                    '亲亲宝贝：家庭 ID ${store.family.id}，身份 $name，初始密码 $password',
-              ));
-              showToast(dialogContext, '账号信息已复制');
-            },
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: const Text('复制'),
-          ),
-        ],
-      ),
-    );
+    if (confirmed == true || copied) {
+      await store.clearMemberInitialPassword(member.id);
+    }
   }
 
   Widget _credentialRow(String label, String value, AppPalette palette) {

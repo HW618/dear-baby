@@ -13,10 +13,16 @@ import 'package:dear_baby/core/widgets/time_quick_picker.dart';
 import 'package:dear_baby/features/care/record_utils.dart';
 
 class FeedingSheet extends StatefulWidget {
-  const FeedingSheet({super.key, this.existing, this.initialMethod});
+  const FeedingSheet({
+    super.key,
+    this.existing,
+    this.initialMethod,
+    this.nowProvider,
+  });
 
   final CareRecord? existing;
   final FeedingMethod? initialMethod;
+  final DateTime Function()? nowProvider;
 
   @override
   State<FeedingSheet> createState() => _FeedingSheetState();
@@ -36,7 +42,6 @@ class _FeedingSheetState extends State<FeedingSheet> {
   bool _customTime = false;
   bool _breastBackfill = false;
   bool _firstTry = false;
-  bool _alertedOverNinety = false;
   bool _draggingBottle = false;
   String _foodUnit = '勺';
   String? _acceptance;
@@ -44,6 +49,9 @@ class _FeedingSheetState extends State<FeedingSheet> {
   int _rightSeconds = 0;
   int? _runningSide;
   int? _lastActiveSide;
+  late int _sideLimitMin;
+  bool _leftReminded = false;
+  bool _rightReminded = false;
   DateTime? _sideStartedAt;
   Timer? _ticker;
   String? _error;
@@ -78,6 +86,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
     _firstTry = existing?.firstTry ?? false;
     _leftSeconds = existing?.leftSeconds ?? 0;
     _rightSeconds = existing?.rightSeconds ?? 0;
+    _sideLimitMin = _store.settings.breastSideLimitMin;
     _breastBackfill = existing != null;
     _leftMinutes = TextEditingController(
       text: ((existing?.leftSeconds ?? 0) / 60).round().toString(),
@@ -106,10 +115,12 @@ class _FeedingSheetState extends State<FeedingSheet> {
   String _formatInput(double value, VolumeUnit unit) =>
       unit == VolumeUnit.oz ? value.toStringAsFixed(1) : value.round().toString();
 
+  DateTime _now() => (widget.nowProvider ?? DateTime.now)();
+
   void _tick() {
     final started = _sideStartedAt;
     if (_runningSide == null || started == null) return;
-    final elapsed = DateTime.now().difference(started).inSeconds;
+    final elapsed = _now().difference(started).inSeconds;
     setState(() {
       if (_runningSide == 1) {
         _leftSeconds = _leftBase + elapsed;
@@ -117,24 +128,376 @@ class _FeedingSheetState extends State<FeedingSheet> {
         _rightSeconds = _rightBase + elapsed;
       }
     });
-    final total = _leftSeconds + _rightSeconds;
-    if (total > 90 * 60 && !_alertedOverNinety) {
-      _alertedOverNinety = true;
-      _showNinetyMinuteAlert();
+    final limitMin = _sideLimitMin;
+    if (limitMin > 0 && !_breastBackfill) {
+      if (_runningSide == 1 &&
+          _leftSeconds >= limitMin * 60 &&
+          !_leftReminded) {
+        _leftReminded = true;
+        unawaited(_showSideLimitReminder(1, limitMin));
+      } else if (_runningSide == 2 &&
+          _rightSeconds >= limitMin * 60 &&
+          !_rightReminded) {
+        _rightReminded = true;
+        unawaited(_showSideLimitReminder(2, limitMin));
+      }
     }
   }
 
   int _leftBase = 0;
   int _rightBase = 0;
 
-  Future<void> _showNinetyMinuteAlert() async {
+  Future<void> _showSideLimitReminder(
+    int side,
+    int limitMin, {
+    bool isPreview = false,
+  }) async {
     if (!mounted) return;
-    await showConfirmDialog(
+    final palette = AppPalette.of(context);
+    final sideLabel = side == 1 ? '左侧' : '右侧';
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: palette.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          '$sideLabel已到 $limitMin 分钟',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            color: palette.ink,
+          ),
+        ),
+        content: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: palette.cardSoft,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: palette.line),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: palette.amberSoft,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(
+                  Icons.schedule_rounded,
+                  size: 26,
+                  color: palette.amberInk,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '已达到你设置的单边提醒时长',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: palette.ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '可以检查宝宝状态，或结束这一侧。计时仍会继续，不会自动暂停。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: palette.muted,
+                  height: 1.55,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            style: TextButton.styleFrom(foregroundColor: palette.muted),
+            child: const Text('继续计时'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              if (!isPreview && mounted && _runningSide == side) {
+                _pauseTimer();
+              }
+            },
+            child: Text('结束$sideLabel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openBreastLimitSettings() async {
+    final palette = AppPalette.of(context);
+    const presets = [0, 10, 15, 20, 30];
+    var selectedLimit = _sideLimitMin;
+    var isCustom = !presets.contains(selectedLimit);
+    final customController = TextEditingController(
+      text: isCustom ? selectedLimit.toString() : '15',
+    );
+    String? error;
+
+    final savedLimit = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          int? parseCurrentValue() {
+            if (!isCustom) return selectedLimit;
+            final raw = int.tryParse(customController.text.trim());
+            return raw;
+          }
+
+          return AlertDialog(
+            backgroundColor: palette.card,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+            title: Text(
+              '设置单边最长时长',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: palette.ink,
+              ),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '每一侧分别计时。达到时长后会提醒一次，计时不会自动暂停。',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: palette.muted,
+                      height: 1.55,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  GridView.count(
+                    crossAxisCount: 3,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 2.1,
+                    children: [
+                      for (final preset in presets)
+                        _limitChoiceButton(
+                          palette,
+                          label: preset == 0 ? '关闭' : '$preset 分钟',
+                          active: !isCustom && selectedLimit == preset,
+                          onTap: () => setDialogState(() {
+                            isCustom = false;
+                            selectedLimit = preset;
+                            error = null;
+                          }),
+                        ),
+                      _limitChoiceButton(
+                        palette,
+                        label: '自定义',
+                        active: isCustom,
+                        onTap: () => setDialogState(() {
+                          isCustom = true;
+                          error = null;
+                        }),
+                      ),
+                    ],
+                  ),
+                  if (isCustom) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: customController,
+                            keyboardType: TextInputType.number,
+                            autofocus: true,
+                            onChanged: (_) => setDialogState(() => error = null),
+                            decoration: const InputDecoration(
+                              hintText: '1–60',
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '分钟（1–60）',
+                          style: TextStyle(fontSize: 12, color: palette.muted),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: palette.sageSoft,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          size: 16,
+                          color: palette.sageInk,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            '达到设定时长时，会显示「继续计时 / 结束这一侧」。设置只保存在这台设备，不会同步给其他家人。',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: palette.sageInk,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Center(
+                    child: TextButton(
+                      onPressed: () {
+                        final val = parseCurrentValue();
+                        if (val == null || val < 1 || val > 60) {
+                          setDialogState(() {
+                            error = isCustom
+                                ? '自定义时长需为 1–60 分钟'
+                                : '请先选择 1–60 分钟以预览提醒';
+                          });
+                          return;
+                        }
+                        _showSideLimitReminder(1, val, isPreview: true);
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: palette.coralInk,
+                        textStyle: const TextStyle(
+                          fontSize: 12,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                      child: const Text('预览提醒对话框'),
+                    ),
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          size: 15,
+                          color: palette.danger,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            error!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: palette.danger,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                style: TextButton.styleFrom(foregroundColor: palette.muted),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final val = parseCurrentValue();
+                  if (val == null ||
+                      val < 0 ||
+                      val > 60 ||
+                      (isCustom && val < 1)) {
+                    setDialogState(() {
+                      error = isCustom
+                          ? '自定义时长需为 1–60 分钟'
+                          : '请输入 1–60 分钟，或选择关闭';
+                    });
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(val);
+                },
+                child: const Text('保存设置'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    customController.dispose();
+
+    if (savedLimit == null || !mounted) return;
+    await _store.setBreastSideLimitMin(savedLimit);
+    if (!mounted) return;
+    setState(() {
+      _sideLimitMin = _store.settings.breastSideLimitMin;
+      _leftReminded = false;
+      _rightReminded = false;
+    });
+    showToast(
       context,
-      title: '亲喂计时较久',
-      message: '本次亲喂已超过 90 分钟，请核对计时是否仍在继续。计时不会自动暂停。',
-      confirmText: '知道了',
-      cancelText: '继续计时',
+      _sideLimitMin > 0
+          ? '单边最长时长已设为 $_sideLimitMin 分钟'
+          : '单边时长提醒已关闭',
+    );
+  }
+
+  Widget _limitChoiceButton(
+    AppPalette palette, {
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: active ? palette.coralSoft : palette.bgDeep,
+      borderRadius: BorderRadius.circular(13),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(13),
+        onTap: onTap,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: active
+                  ? palette.coral.withValues(alpha: .55)
+                  : Colors.transparent,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: active ? palette.coralInk : palette.muted,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -147,7 +510,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
     setState(() {
       _runningSide = side;
       _lastActiveSide = side;
-      _sideStartedAt = DateTime.now();
+      _sideStartedAt = _now();
       _leftBase = _leftSeconds;
       _rightBase = _rightSeconds;
     });
@@ -298,7 +661,6 @@ class _FeedingSheetState extends State<FeedingSheet> {
       _store,
       record,
       isEdit: existing != null,
-      endedBreastSide: _method == FeedingMethod.breast ? _lastActiveSide : null,
       force: forcedByLocalCheck,
     );
     if (!ok || !mounted) return;
@@ -792,6 +1154,79 @@ class _FeedingSheetState extends State<FeedingSheet> {
           ],
         ),
         if (!_breastBackfill) ...[
+          Material(
+            color: palette.card,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: _openBreastLimitSettings,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: palette.line),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: palette.sageSoft,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.schedule_rounded,
+                        size: 18,
+                        color: palette.sageInk,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '单边最长时长',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: palette.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            '每侧分别计时，到时提醒；仅保存在本机',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: palette.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _sideLimitMin > 0 ? '$_sideLimitMin 分钟' : '已关闭',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: palette.coralInk,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 16,
+                      color: palette.coralInk,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -800,7 +1235,6 @@ class _FeedingSheetState extends State<FeedingSheet> {
                   side: 1,
                   label: '左侧',
                   seconds: left,
-                  recommended: _store.recommendedBreastSide == 1,
                 ),
               ),
               const SizedBox(width: 12),
@@ -810,7 +1244,6 @@ class _FeedingSheetState extends State<FeedingSheet> {
                   side: 2,
                   label: '右侧',
                   seconds: right,
-                  recommended: _store.recommendedBreastSide == 2,
                 ),
               ),
             ],
@@ -820,25 +1253,25 @@ class _FeedingSheetState extends State<FeedingSheet> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: _runningSide != null
-                      ? _pauseTimer
-                      : () => _toggleSide(_lastActiveSide ?? _store.recommendedBreastSide),
+                  onPressed: _runningSide != null ? _pauseTimer : null,
                   icon: Icon(
                     _runningSide != null
                         ? Icons.pause_rounded
                         : Icons.play_arrow_rounded,
                     size: 18,
                   ),
-                  label: Text(_runningSide != null ? '暂停' : '继续'),
+                  label: const Text('暂停'),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.tonalIcon(
-                  onPressed: _switchBreastSide,
+                  onPressed: _runningSide != null ? _switchBreastSide : null,
                   icon: const Icon(Icons.swap_horiz_rounded, size: 18),
                   label: Text(
-                    '切换到${(_runningSide == 1 || (_runningSide == null && _lastActiveSide == 1)) ? '右侧' : '左侧'}',
+                    _runningSide != null
+                        ? '切换到${_runningSide == 1 ? '右侧' : '左侧'}'
+                        : '切换侧别',
                   ),
                   style: FilledButton.styleFrom(
                     backgroundColor: palette.coralSoft,
@@ -854,7 +1287,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
           ),
           const SizedBox(height: 8),
           Text(
-            '点圆圈开始或暂停；切换另一侧会先暂停当前侧。单次超过 90 分钟会提醒核对。',
+            '先喂哪一侧由你决定，点圆圈开始或暂停；亲喂按实际吮吸时长记录。',
             style: TextStyle(fontSize: 11.5, color: palette.muted2, height: 1.5),
           ),
         ] else ...[
@@ -902,7 +1335,6 @@ class _FeedingSheetState extends State<FeedingSheet> {
     required int side,
     required String label,
     required int seconds,
-    bool recommended = false,
   }) {
     final running = _runningSide == side;
     final statusText = running
@@ -914,42 +1346,19 @@ class _FeedingSheetState extends State<FeedingSheet> {
       onTap: () => _toggleSide(side),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        constraints: const BoxConstraints(minHeight: 172),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        constraints: const BoxConstraints(minHeight: 162),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
         decoration: BoxDecoration(
-          color: running
-              ? palette.coral
-              : recommended
-                  ? palette.coralSoft.withValues(alpha: .55)
-                  : palette.cardSoft,
+          color: running ? palette.coral : palette.cardSoft,
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
-            color: running || recommended ? palette.coral : palette.line,
-            width: recommended && !running ? 1.5 : 1,
+            color: running ? palette.coral : palette.line,
+            width: 1,
           ),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (recommended)
-              Container(
-                margin: const EdgeInsets.only(bottom: 4),
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: running ? Colors.white.withValues(alpha: .22) : palette.coralSoft,
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                child: Text(
-                  '推荐先喂',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                    color: running ? Colors.white : palette.coralInk,
-                  ),
-                ),
-              )
-            else
-              const SizedBox(height: 16),
             Icon(
               running
                   ? Icons.pause_circle_filled_rounded

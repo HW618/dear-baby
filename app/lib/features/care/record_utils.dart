@@ -886,7 +886,6 @@ Future<bool> saveCareRecordWithGuards(
   AppStore store,
   CareRecord record, {
   required bool isEdit,
-  int? endedBreastSide,
   bool force = false,
 }) async {
   try {
@@ -895,7 +894,6 @@ Future<bool> saveCareRecordWithGuards(
     } else {
       await store.addRecord(
         record,
-        endedBreastSide: endedBreastSide,
         force: force,
       );
     }
@@ -917,7 +915,6 @@ Future<bool> saveCareRecordWithGuards(
       try {
         await store.addRecord(
           record,
-          endedBreastSide: endedBreastSide,
           force: true,
         );
         return true;

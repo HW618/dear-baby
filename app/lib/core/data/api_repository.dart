@@ -5,6 +5,7 @@ import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_client.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
 class AuthSessionResult {
@@ -109,9 +110,16 @@ class ApiRepository {
   }
 
   Future<PublicInvitePreview> getPublicInvite(String tokenOrLink) async {
-    final token = _extractToken(tokenOrLink);
+    final token = extractInviteToken(tokenOrLink);
+    if (token == null || token.isEmpty) {
+      throw ApiException(
+        statusCode: 404,
+        code: 'INVALID_INVITE_QR',
+        message: '没有识别到可用的家庭邀请',
+      );
+    }
     final json = await client.getJson(
-      '/api/v1/public/invite/$token',
+      '/api/v1/public/invite/${Uri.encodeComponent(token)}',
       skipAuth: true,
     );
     return PublicInvitePreview.fromJson(json);
@@ -809,17 +817,57 @@ class ApiRepository {
     );
   }
 
-  static String _extractToken(String input) {
+  /// Extracts a raw invite token from a URL, deep link, copied invitation text,
+  /// or bare invite code. Returns `null` when the payload is not a family invite.
+  static String? extractInviteToken(String input) {
     final trimmed = input.trim();
-    final urlMatch = RegExp(r'https?://[^\s]+').firstMatch(trimmed);
-    final candidate = urlMatch?.group(0) ?? trimmed;
-    final uri = Uri.tryParse(candidate);
-    if (uri != null) {
-      final nonEmpty = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-      if (nonEmpty.isNotEmpty) {
-        return nonEmpty.last;
+    if (trimmed.isEmpty) return null;
+
+    final tokenPattern = RegExp(r'^[A-Za-z0-9_-]{6,128}$');
+
+    final urlMatch =
+        RegExp(r'(?:https?|dearbaby)://[^\s]+', caseSensitive: false)
+            .firstMatch(trimmed);
+    final candidateUrl = urlMatch?.group(0);
+    if (candidateUrl != null) {
+      final uri = Uri.tryParse(candidateUrl);
+      if (uri != null) {
+        final qToken = (uri.queryParameters['token'] ?? '').trim();
+        if (tokenPattern.hasMatch(qToken)) {
+          return qToken;
+        }
+        final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        final scheme = uri.scheme.toLowerCase();
+        final host = uri.host.toLowerCase();
+        if (scheme == 'dearbaby' && (host == 'invite' || host == 'join')) {
+          if (segs.isNotEmpty && tokenPattern.hasMatch(segs.first.trim())) {
+            return segs.first.trim();
+          }
+        }
+        for (var i = 0; i < segs.length - 1; i++) {
+          final seg = segs[i].toLowerCase();
+          if (seg == 'invite' || seg == 'join') {
+            final tok = segs[i + 1].trim();
+            if (tokenPattern.hasMatch(tok)) {
+              return tok;
+            }
+          }
+        }
       }
+      return null;
     }
-    return trimmed;
+
+    final textMatch = RegExp(
+      r'(?:/invite/|/join/|口令[:：\s]*)([A-Za-z0-9_-]{6,128})',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (textMatch != null) {
+      return textMatch.group(1);
+    }
+
+    if (tokenPattern.hasMatch(trimmed)) {
+      return trimmed;
+    }
+    return null;
   }
 }

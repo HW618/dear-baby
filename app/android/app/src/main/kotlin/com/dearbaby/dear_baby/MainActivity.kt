@@ -27,12 +27,13 @@ class MainActivity : FlutterActivity() {
                     val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
                     val kind = call.argument<String>("kind") ?: "file"
                     val openShare = call.argument<Boolean>("openShare") ?: true
+                    val shareTitle = call.argument<String>("shareTitle") ?: "分享就医报告"
                     if (sourcePath.isNullOrBlank() || fileName.isNullOrBlank()) {
                         result.error("INVALID_ARGS", "Missing path or fileName", null)
                         return@setMethodCallHandler
                     }
                     try {
-                        val payload = deliverReport(File(sourcePath), fileName, mimeType, kind, openShare)
+                        val payload = deliverReport(File(sourcePath), fileName, mimeType, kind, openShare, shareTitle)
                         result.success(payload)
                     } catch (e: Exception) {
                         result.error("EXPORT_FAILED", e.message ?: "Export failed", null)
@@ -48,7 +49,8 @@ class MainActivity : FlutterActivity() {
         fileName: String,
         mimeType: String,
         kind: String,
-        openShare: Boolean
+        openShare: Boolean,
+        shareTitle: String
     ): Map<String, Any?> {
         if (!sourceFile.exists()) {
             throw IllegalStateException("Report file not found")
@@ -70,7 +72,7 @@ class MainActivity : FlutterActivity() {
                 putExtra(Intent.EXTRA_SUBJECT, fileName)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(sendIntent, "分享就医报告").apply {
+            val chooser = Intent.createChooser(sendIntent, shareTitle).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             if (sendIntent.resolveActivity(packageManager) != null) {

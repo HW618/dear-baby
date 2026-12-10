@@ -298,10 +298,6 @@ class AppStore extends ChangeNotifier {
           family.allowMutualEdit ||
           measurement.recorder == currentMemberName);
 
-  /// Preferred side (1 = left, 2 = right) to highlight as "推荐先喂" on the
-  /// next breastfeeding session, alternating from the last recorded side.
-  int recommendedBreastSide = 1;
-
   int get babyAgeMonths => ageInCompletedMonths(baby.birthday);
 
   bool get solidsVisible => babyAgeMonths >= 6;
@@ -331,7 +327,32 @@ class AppStore extends ChangeNotifier {
 
   Future<PublicInvitePreview?> previewInvite(String tokenOrLink) async {
     final api = _api;
-    if (api == null) return null;
+    if (api == null) {
+      final token = ApiRepository.extractInviteToken(tokenOrLink);
+      if (token == null) {
+        throw ApiException(
+          statusCode: 404,
+          code: 'INVALID_INVITE_QR',
+          message: '没有识别到可用的家庭邀请',
+        );
+      }
+      if (token.toUpperCase().contains('EXPIRED')) {
+        throw ApiException(
+          statusCode: 410,
+          code: 'INVITE_EXPIRED',
+          message: '邀请已使用或超过 72 小时有效期',
+        );
+      }
+      return PublicInvitePreview(
+        familyName: family.name,
+        inviterLabel: '妈妈',
+        memberUsername: '小姨',
+        memberRole: 'editor',
+        babyNickname: baby.name,
+        babyAgeLabel: formatAge(baby.birthday),
+        expiresAt: DateTime.now().add(const Duration(hours: 72)),
+      );
+    }
     return api.getPublicInvite(tokenOrLink);
   }
 
@@ -488,10 +509,21 @@ class AppStore extends ChangeNotifier {
     await _applyAuthSession(sess);
   }
 
-  Future<void> loginWithInvite(String tokenOrLink) async {
+  Future<void> loginWithInvite(
+    String tokenOrLink, {
+    String demoMemberName = '奶奶',
+    String demoMemberRole = '记录者',
+  }) async {
     final api = _api;
     if (api == null) {
-      await loginAs(memberName: '奶奶', role: '记录者');
+      await loginAs(memberName: demoMemberName, role: demoMemberRole);
+      final idx = members.indexWhere((m) => m.name == demoMemberName);
+      if (idx >= 0) {
+        replaceMember(
+          members[idx].copyWith(status: 'online', lastActive: '刚刚加入'),
+        );
+        await save();
+      }
       return;
     }
     final sess = await api.loginInvite(tokenOrLink);
@@ -1279,7 +1311,6 @@ class AppStore extends ChangeNotifier {
 
   Future<CareRecord> addRecord(
     CareRecord record, {
-    int? endedBreastSide,
     bool force = false,
   }) async {
     var saved = record;
@@ -1309,15 +1340,6 @@ class AppStore extends ChangeNotifier {
     _upsertLocalRecord(saved);
     if (saved.type == CareType.feeding && saved.feedingMethod != null) {
       settings = settings.copyWith(lastFeedingMethod: saved.feedingMethod);
-      if (saved.feedingMethod == FeedingMethod.breast) {
-        if (endedBreastSide != null) {
-          recommendedBreastSide = endedBreastSide == 1 ? 2 : 1;
-        } else if ((saved.rightSeconds ?? 0) > 0) {
-          recommendedBreastSide = 1;
-        } else if ((saved.leftSeconds ?? 0) > 0) {
-          recommendedBreastSide = 2;
-        }
-      }
     }
     await save();
     return saved;
@@ -1663,6 +1685,8 @@ class AppStore extends ChangeNotifier {
     }
 
     final password = (100000 + Random().nextInt(900000)).toString();
+    final demoCode =
+        'INV-DEMO${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
     final member = FamilyMember(
       id: _uuid.v4(),
       name: name,
@@ -1671,6 +1695,8 @@ class AppStore extends ChangeNotifier {
       lastActive: '未登录过',
       initialPassword: password,
       customRole: customRole,
+      inviteUrl: 'https://dearbaby.app/invite/$demoCode',
+      inviteCode: demoCode,
     );
     members = [...members, member];
     await save();
@@ -1739,7 +1765,23 @@ class AppStore extends ChangeNotifier {
   Future<({String inviteUrl, String inviteCode})?> issueMemberInviteLink(
       String memberId) async {
     final api = _api;
-    if (api == null) return null;
+    if (api == null) {
+      final demoCode =
+          'INV-DEMO${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
+      final res = (
+        inviteUrl: 'https://dearbaby.app/invite/$demoCode',
+        inviteCode: demoCode,
+      );
+      members = [
+        for (final m in members)
+          if (m.id == memberId)
+            m.copyWith(inviteUrl: res.inviteUrl, inviteCode: res.inviteCode)
+          else
+            m,
+      ];
+      await save();
+      return res;
+    }
     final res = await api.issueInviteToken(memberId);
     members = [
       for (final m in members)
@@ -1750,6 +1792,23 @@ class AppStore extends ChangeNotifier {
     ];
     await save();
     return res;
+  }
+
+  Future<void> clearMemberInitialPassword(String memberId) async {
+    var changed = false;
+    final next = <FamilyMember>[];
+    for (final m in members) {
+      if (m.id == memberId && m.initialPassword != null) {
+        changed = true;
+        next.add(m.copyWith(clearInitialPassword: true));
+      } else {
+        next.add(m);
+      }
+    }
+    if (changed) {
+      members = next;
+      await save();
+    }
   }
 
   // ------------------------------------------------------------------ vaccines
@@ -2037,6 +2096,12 @@ class AppStore extends ChangeNotifier {
 
   Future<void> setFeedPreference(FeedPreference preference) async {
     settings = settings.copyWith(feedPreference: preference);
+    await save();
+  }
+
+  Future<void> setBreastSideLimitMin(int minutes) async {
+    final normalized = minutes <= 0 ? 0 : minutes.clamp(1, 60);
+    settings = settings.copyWith(breastSideLimitMin: normalized);
     await save();
   }
 

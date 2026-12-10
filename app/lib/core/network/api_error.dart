@@ -31,6 +31,10 @@ class ApiException implements Exception {
 
   bool get isForbidden => statusCode == 403;
 
+  bool get isNotFound => statusCode == 404;
+
+  bool get isGone => statusCode == 410;
+
   bool get isRateLimited => statusCode == 429;
 
   bool get isNetworkError => statusCode == 0;
