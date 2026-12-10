@@ -481,7 +481,7 @@ BEGIN
     INSERT INTO care_record_photos (record_id,storage_object_id,family_id,sort_order)
     VALUES (f_rec,o1,'22222222-2222-2222-2222-222222222222',0);
     RAISE EXCEPTION 'FAILED: feeding care photo accepted';
-  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS rejected non-diaper care photo';
+  EXCEPTION WHEN foreign_key_violation OR check_violation THEN RAISE NOTICE 'PASS rejected non-diaper care photo';
   END;
 
   BEGIN
@@ -691,4 +691,45 @@ BEGIN
     RAISE EXCEPTION 'FAILED: rotavirus vaccine note not updated';
   END IF;
   RAISE NOTICE 'PASS feeding terminology seed copy updated';
+END $$;
+
+\echo 'T44 status_note record accepts health_photo object'
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes, uploaded_by_member_id)
+    VALUES ('f0000000-0000-0000-0000-000000000001','22222222-2222-2222-2222-222222222222',
+            'test/health-photo-1','test-bucket','health_photo','image/jpeg',10,
+            'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
+
+    INSERT INTO care_records (id, family_id, baby_id, creator_id, category, sub_type, start_time, status, detail_payload)
+    VALUES ('f0000000-0000-0000-0000-000000000002','22222222-2222-2222-2222-222222222222',
+            'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            'status_note','skin', now(), 'completed', '{"skin_status":"红疹","is_custom":false}');
+
+    INSERT INTO care_record_photos (record_id, storage_object_id, family_id, sort_order)
+    VALUES ('f0000000-0000-0000-0000-000000000002','f0000000-0000-0000-0000-000000000001',
+            '22222222-2222-2222-2222-222222222222', 0);
+
+    RAISE NOTICE 'PASS status_note accepted health_photo';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'FAILED: status_note photo rejected: %', SQLERRM;
+  END;
+END $$;
+
+\echo 'T45 diaper record rejects health_photo object'
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO care_records (id, family_id, baby_id, creator_id, category, sub_type, start_time, status, detail_payload)
+    VALUES ('f0000000-0000-0000-0000-000000000003','22222222-2222-2222-2222-222222222222',
+            'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            'diaper','pee', now(), 'completed', '{"pee_amount":"medium"}');
+
+    INSERT INTO care_record_photos (record_id, storage_object_id, family_id, sort_order)
+    VALUES ('f0000000-0000-0000-0000-000000000003','f0000000-0000-0000-0000-000000000001',
+            '22222222-2222-2222-2222-222222222222', 0);
+
+    RAISE EXCEPTION 'FAILED: diaper accepted health_photo';
+  EXCEPTION WHEN foreign_key_violation THEN
+    RAISE NOTICE 'PASS rejected diaper with health_photo';
+  END;
 END $$;
