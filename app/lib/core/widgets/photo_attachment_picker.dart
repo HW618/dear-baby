@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 
 class PhotoAttachmentPicker extends StatelessWidget {
@@ -91,9 +93,12 @@ class _Thumb extends StatelessWidget {
   Widget build(BuildContext context) {
     final bytes = photo.localBytes;
     final url = photo.url;
+    final localPath = photo.localPath;
     Widget image;
     if (bytes != null) {
       image = Image.memory(bytes, fit: BoxFit.cover);
+    } else if (localPath != null && File(localPath).existsSync()) {
+      image = Image.file(File(localPath), fit: BoxFit.cover);
     } else if (url != null && url.isNotEmpty) {
       image = Image.network(url, fit: BoxFit.cover);
     } else {
@@ -125,6 +130,15 @@ class _Thumb extends StatelessWidget {
   }
 }
 
+class CarePhotoException implements Exception {
+  const CarePhotoException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 Future<List<MediaAttachment>> pickAndUploadCarePhotos({
   required BuildContext context,
   required String babyId,
@@ -137,14 +151,54 @@ Future<List<MediaAttachment>> pickAndUploadCarePhotos({
     required String contentType,
   }) upload,
 }) async {
-  final picker = ImagePicker();
-  final images = await picker.pickMultiImage(
-    imageQuality: 82,
-    maxWidth: 1600,
-    limit: remaining,
+  if (remaining <= 0) return const [];
+  final source = await showModalBottomSheet<ImageSource>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: const Text('拍照'),
+            onTap: () => Navigator.pop(ctx, ImageSource.camera),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('从相册选择'),
+            onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+          ),
+        ],
+      ),
+    ),
   );
+  if (source == null) return const [];
+
+  final picker = ImagePicker();
+  List<XFile> images;
+  try {
+    if (source == ImageSource.camera) {
+      final one = await picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 82,
+        maxWidth: 1600,
+      );
+      images = one == null ? const [] : [one];
+    } else {
+      images = await picker.pickMultiImage(
+        imageQuality: 82,
+        maxWidth: 1600,
+        limit: remaining,
+      );
+    }
+  } catch (_) {
+    throw const CarePhotoException('无法打开相机或相册，请检查系统权限');
+  }
+
+  // `limit` is a hint the platform picker may ignore; clamp what it returns.
+  final picked = images.take(remaining).toList();
   final result = <MediaAttachment>[];
-  for (final image in images) {
+  for (final image in picked) {
     final bytes = await image.readAsBytes();
     final lower = image.name.toLowerCase();
     final contentType = image.mimeType ??
@@ -153,12 +207,18 @@ Future<List<MediaAttachment>> pickAndUploadCarePhotos({
             : lower.endsWith('.webp')
                 ? 'image/webp'
                 : 'image/jpeg');
-    result.add(await upload(
-      babyId: babyId,
-      category: category,
-      bytes: bytes,
-      contentType: contentType,
-    ));
+    try {
+      result.add(await upload(
+        babyId: babyId,
+        category: category,
+        bytes: bytes,
+        contentType: contentType,
+      ));
+    } catch (e) {
+      throw CarePhotoException(
+        e is ApiException && e.message.isNotEmpty ? e.message : '照片上传失败，请重试',
+      );
+    }
   }
   return result;
 }

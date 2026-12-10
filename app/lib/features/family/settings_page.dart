@@ -4,6 +4,7 @@ import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/notifications/reminder_service.dart';
+import 'package:dear_baby/core/notifications/reminder_sync.dart';
 import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -137,6 +138,9 @@ class SettingsPage extends StatelessWidget {
                               await ReminderService.instance.cancelAll();
                             }
                             await store.setRemindersEnabled(value);
+                            if (value) {
+                              await syncVaccineReminders(store);
+                            }
                           },
                         ),
                         if (settings.remindersEnabled) ...[
@@ -146,7 +150,14 @@ class SettingsPage extends StatelessWidget {
                             '疫苗提醒',
                             '接种前 3 天与当天 09:00 提醒',
                             settings.vaccineReminders,
-                            store.setVaccineReminders,
+                            (value) async {
+                              await store.setVaccineReminders(value);
+                              if (value) {
+                                await syncVaccineReminders(store);
+                              } else {
+                                await cancelVaccineReminders(store);
+                              }
+                            },
                           ),
                           Divider(color: palette.line, height: 1),
                           _switchRow(
@@ -154,7 +165,13 @@ class SettingsPage extends StatelessWidget {
                             '亲喂单边提醒',
                             '单侧到设定时长后提醒，可继续',
                             settings.breastSideReminders,
-                            store.setBreastSideReminders,
+                            (value) async {
+                              await store.setBreastSideReminders(value);
+                              if (!value) {
+                                await ReminderService.instance
+                                    .cancel(breastSideReminderId);
+                              }
+                            },
                           ),
                           Divider(color: palette.line, height: 1),
                           _switchRow(
@@ -162,9 +179,37 @@ class SettingsPage extends StatelessWidget {
                             '辅食观察提醒',
                             '首次尝试 72 小时后提醒观察过敏',
                             settings.foodObservationReminders,
-                            store.setFoodObservationReminders,
+                            (value) async {
+                              await store.setFoodObservationReminders(value);
+                              if (!value) {
+                                await ReminderService.instance
+                                    .cancel(foodObservationReminderId);
+                              }
+                            },
                           ),
                         ],
+                      ],
+                    ),
+                  ),
+                  _sectionTitle('语音识别', palette),
+                  _card(
+                    palette,
+                    Column(
+                      children: [
+                        for (final option in const [
+                          ('system', '系统语音（默认）', '离线可用，响应更快'),
+                          ('server', '服务器语音', '识别更准，会上传语音片段'),
+                        ])
+                          _choiceRow(
+                            context,
+                            palette,
+                            title: option.$2,
+                            subtitle: option.$3,
+                            isActive:
+                                settings.voiceAsrProvider == option.$1,
+                            onTap: () => _chooseVoiceProvider(
+                                context, store, option.$1),
+                          ),
                       ],
                     ),
                   ),
@@ -602,6 +647,42 @@ class SettingsPage extends StatelessWidget {
 我们仅为家庭照护目的处理宝宝的小名、出生日期、性别、过敏原与成长记录。所有信息仅在家庭成员之间共享，不用于广告画像或对外提供。
 
 监护人有权查看、更正或删除宝宝信息；管理员可在「宝宝档案」中编辑，或移除成员以收回访问权限。若发现信息处理异常，请通过意见反馈联系我们。''';
+}
+
+Future<void> _chooseVoiceProvider(
+  BuildContext context,
+  AppStore store,
+  String provider,
+) async {
+  if (provider == 'server' && !store.settings.voicePrivacyAccepted) {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('服务器语音隐私说明'),
+        content: const Text('切换到服务器语音后，录音会上传用于本次转写，服务端不保存音频正文。'
+            '网络不可用时会回退到系统语音。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('暂不使用'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('同意并切换'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !context.mounted) return;
+    await store.setVoicePrivacyAccepted(true);
+  }
+  await store.setVoiceAsrProvider(provider);
+  if (context.mounted) {
+    showToast(
+      context,
+      provider == 'server' ? '已切换为服务器语音' : '已切换为系统语音',
+    );
+  }
 }
 
 class _QuickActionsEditor extends StatelessWidget {

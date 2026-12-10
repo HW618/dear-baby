@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/data/api_mapper.dart';
+import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_client.dart';
@@ -527,7 +530,7 @@ class ApiRepository {
     );
   }
 
-  /// 下载记录照片字节（用于就医报告内嵌缩略图）。
+  /// 下载记录照片字节（用于健康报告内嵌缩略图）。
   Future<Uint8List> downloadMediaBytes(String url) async {
     final resp = await Dio().get<List<int>>(
       url,
@@ -543,9 +546,11 @@ class ApiRepository {
     required Uint8List audioBytes,
     required String contentType,
     String? transcript,
+    List<String> clientRecordIds = const [],
     bool autoSave = true,
     bool force = false,
     String tz = 'Asia/Shanghai',
+    String asrProvider = 'server',
   }) async {
     final json = await client.postMultipart(
       '/api/v1/babies/$babyId/voice-records',
@@ -555,7 +560,10 @@ class ApiRepository {
       fields: {
         'auto_save': autoSave ? 'true' : 'false',
         'force': force ? 'true' : 'false',
+        'asr_provider': asrProvider,
         'tz': tz,
+        if (clientRecordIds.isNotEmpty)
+          'client_record_ids': jsonEncode(clientRecordIds.take(3).toList()),
         if (transcript != null && transcript.trim().isNotEmpty)
           'transcript': transcript.trim(),
       },
@@ -566,14 +574,19 @@ class ApiRepository {
   Future<VoiceQuickRecordResult> voiceQuickRecordText({
     required String babyId,
     required String transcript,
+    List<String> clientRecordIds = const [],
     bool autoSave = true,
     bool force = false,
     String tz = 'Asia/Shanghai',
+    String asrProvider = 'system',
   }) async {
     final json = await client.postJson(
       '/api/v1/babies/$babyId/voice-records',
       body: {
         'transcript': transcript,
+        'asr_provider': asrProvider,
+        if (clientRecordIds.isNotEmpty)
+          'client_record_ids': clientRecordIds.take(3).toList(),
         'auto_save': autoSave,
         'force': force,
         'tz': tz,
@@ -796,6 +809,369 @@ class ApiRepository {
     );
   }
 
+  // ------------------------------------------------------------------ Growth center
+
+  Future<DiaryList> listDiary(
+    String babyId, {
+    String entryType = 'all',
+    int limit = 100,
+    String? cursor,
+  }) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/diary',
+      query: {
+        'entry_type': entryType,
+        'limit': limit,
+        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+      },
+    );
+    return DiaryList(
+      milestones: ((json['milestones'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => ApiMapper.milestoneFromApi(m.cast<String, dynamic>()))
+          .toList(),
+      entries: ((json['entries'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => ApiMapper.diaryEntryFromApi(m.cast<String, dynamic>()))
+          .toList(),
+      nextCursor: json['next_cursor'] as String?,
+    );
+  }
+
+  Future<DiaryEntry> createDiaryEntry(
+    String babyId, {
+    required String id,
+    required DiaryEntryType entryType,
+    String? catalogCode,
+    required DateTime entryDate,
+    required String title,
+    String? content,
+    List<String> photoObjectIds = const [],
+    List<String> albumRefs = const [],
+  }) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/diary',
+      body: ApiMapper.diaryCreatePayload(
+        id: id,
+        entryType: entryType,
+        catalogCode: catalogCode,
+        entryDate: entryDate,
+        title: title,
+        content: content,
+        photoObjectIds: photoObjectIds,
+        albumRefs: albumRefs,
+      ),
+    );
+    return ApiMapper.diaryEntryFromApi(json);
+  }
+
+  Future<DiaryEntry> updateDiaryEntry(
+    String babyId,
+    DiaryEntry entry, {
+    List<String>? photoObjectIds,
+    List<String>? albumRefs,
+  }) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/diary/${entry.id}',
+      body: ApiMapper.diaryUpdatePayload(
+        entryDate: entry.entryDate,
+        title: entry.title,
+        content: entry.content,
+        photoObjectIds: photoObjectIds,
+        albumRefs: albumRefs,
+      ),
+      ifMatchVersion: entry.version,
+    );
+    return ApiMapper.diaryEntryFromApi(json);
+  }
+
+  Future<void> deleteDiaryEntry(String babyId, String entryId) async {
+    await client.deleteJson('/api/v1/babies/$babyId/diary/$entryId');
+  }
+
+  Future<String> uploadDiaryPhoto({
+    required String babyId,
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    final meta = await client.postJson(
+      '/api/v1/babies/$babyId/diary/photo-upload-url',
+      body: {'content_type': contentType, 'size_bytes': bytes.length},
+    );
+    final uploadUrl = meta['upload_url'] as String? ?? '';
+    final objectId = meta['storage_object_id'] as String? ?? '';
+    if (uploadUrl.isEmpty || objectId.isEmpty) {
+      throw ApiException(
+        statusCode: 0,
+        code: 'UPLOAD_URL_MISSING',
+        message: '照片上传地址获取失败',
+      );
+    }
+    await client.putRawBytes(uploadUrl, bytes, contentType);
+    return objectId;
+  }
+
+  Future<List<AlbumItem>> listAlbum(
+    String babyId, {
+    bool favoriteOnly = false,
+    String? tag,
+    String? month,
+  }) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/album',
+      query: {
+        if (favoriteOnly) 'favorite_only': 'true',
+        if (tag != null && tag.isNotEmpty) 'tag': tag,
+        if (month != null && month.isNotEmpty) 'month': month,
+      },
+    );
+    return ((json['items'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => ApiMapper.albumItemFromApi(m.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<AlbumItem> createAlbumItem(
+    String babyId, {
+    required String id,
+    required String storageObjectId,
+    required String mediaType,
+    required DateTime takenAt,
+    String? title,
+    String? description,
+    String? message,
+    List<String> tags = const [],
+  }) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/album',
+      body: ApiMapper.albumCreatePayload(
+        id: id,
+        storageObjectId: storageObjectId,
+        mediaType: mediaType,
+        takenAt: takenAt,
+        title: title,
+        description: description,
+        message: message,
+        tags: tags,
+      ),
+      headers: {'Idempotency-Key': id},
+    );
+    return ApiMapper.albumItemFromApi(json);
+  }
+
+  Future<AlbumItem> uploadAlbumItem({
+    required String babyId,
+    required Uint8List bytes,
+    required String contentType,
+    required String mediaType,
+    required DateTime takenAt,
+    String? title,
+    String? description,
+    String? message,
+    List<String> tags = const [],
+  }) async {
+    final meta = await client.postJson(
+      '/api/v1/babies/$babyId/album/upload-url',
+      body: {'content_type': contentType, 'size_bytes': bytes.length},
+    );
+    final uploadUrl = meta['upload_url'] as String? ?? '';
+    final objectId = meta['storage_object_id'] as String? ?? '';
+    if (uploadUrl.isEmpty || objectId.isEmpty) {
+      throw ApiException(
+        statusCode: 0,
+        code: 'UPLOAD_URL_MISSING',
+        message: '相册上传地址获取失败',
+      );
+    }
+    await client.putRawBytes(uploadUrl, bytes, contentType);
+    return createAlbumItem(
+      babyId,
+      id: const Uuid().v4(),
+      storageObjectId: objectId,
+      mediaType: mediaType,
+      takenAt: takenAt,
+      title: title,
+      description: description,
+      message: message,
+      tags: tags,
+    );
+  }
+
+  Future<AlbumItem> updateAlbumItem(
+    String babyId,
+    AlbumItem item, {
+    required DateTime takenAt,
+    String? title,
+    String? description,
+    String? message,
+    List<String>? tags,
+    bool? isFavorite,
+  }) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/album/${item.id}',
+      body: ApiMapper.albumUpdatePayload(
+        takenAt: takenAt,
+        title: title,
+        description: description,
+        message: message,
+        tags: tags,
+        isFavorite: isFavorite,
+      ),
+      ifMatchVersion: item.version,
+    );
+    return ApiMapper.albumItemFromApi(json);
+  }
+
+  Future<void> deleteAlbumItem(String babyId, String itemId) async {
+    await client.deleteJson('/api/v1/babies/$babyId/album/$itemId');
+  }
+
+  Future<int> batchDeleteAlbumItems(
+    String babyId,
+    List<String> itemIds,
+  ) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/album/batch-delete',
+      body: {'item_ids': itemIds},
+    );
+    return (json['deleted_count'] as num?)?.toInt() ?? 0;
+  }
+
+  // ------------------------------------------------------------------ Health archive
+
+  Future<String> uploadHealthDocumentFile({
+    required String babyId,
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    final meta = await client.postJson(
+      '/api/v1/babies/$babyId/health-documents/upload-url',
+      body: {'content_type': contentType, 'size_bytes': bytes.length},
+    );
+    final uploadUrl = meta['upload_url'] as String? ?? '';
+    final objectId = meta['storage_object_id'] as String? ?? '';
+    if (uploadUrl.isEmpty || objectId.isEmpty) {
+      throw ApiException(
+        statusCode: 0,
+        code: 'UPLOAD_URL_MISSING',
+        message: '健康档案上传地址获取失败',
+      );
+    }
+    await client.putRawBytes(uploadUrl, bytes, contentType);
+    return objectId;
+  }
+
+  Future<List<HealthDocument>> listHealthDocuments(
+    String babyId, {
+    String docType = 'all',
+    String query = '',
+    int limit = 100,
+    String? cursor,
+  }) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/health-documents',
+      query: {
+        'doc_type': docType,
+        'limit': limit,
+        if (query.trim().isNotEmpty) 'q': query.trim(),
+        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+      },
+    );
+    return ((json['items'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => ApiMapper.healthDocumentFromApi(m.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<HealthDocument> createHealthDocument(
+    String babyId, {
+    required String id,
+    required HealthDocType docType,
+    required String title,
+    String? organization,
+    required DateTime documentDate,
+    String? note,
+    required List<String> fileObjectIds,
+  }) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/health-documents',
+      body: {
+        'id': id,
+        'doc_type': docType.apiValue,
+        'title': title.trim(),
+        if (organization != null && organization.trim().isNotEmpty)
+          'organization': organization.trim(),
+        'document_date': dateKey(documentDate),
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+        'file_object_ids': fileObjectIds,
+      },
+      headers: {'Idempotency-Key': id},
+    );
+    return ApiMapper.healthDocumentFromApi(json);
+  }
+
+  Future<HealthDocument> updateHealthDocument(
+    String babyId,
+    HealthDocument doc, {
+    HealthDocType? docType,
+    String? title,
+    String? organization,
+    DateTime? documentDate,
+    String? note,
+    List<String>? fileObjectIds,
+  }) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/health-documents/${doc.id}',
+      body: {
+        if (docType != null) 'doc_type': docType.apiValue,
+        if (title != null) 'title': title.trim(),
+        'organization':
+            (organization ?? '').trim().isEmpty ? null : organization!.trim(),
+        if (documentDate != null) 'document_date': dateKey(documentDate),
+        'note': (note ?? '').trim().isEmpty ? null : note!.trim(),
+        if (fileObjectIds != null) 'file_object_ids': fileObjectIds,
+      },
+      ifMatchVersion: doc.version,
+    );
+    return ApiMapper.healthDocumentFromApi(json);
+  }
+
+  Future<void> deleteHealthDocument(String babyId, String docId) async {
+    await client.deleteJson(
+      '/api/v1/babies/$babyId/health-documents/$docId',
+    );
+  }
+
+  Future<HealthDocSyncResult> syncHealthDocuments(
+    String babyId, {
+    String? since,
+    String? sinceId,
+    int limit = 200,
+  }) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/health-documents/sync',
+      query: {
+        'limit': limit,
+        if (since != null && since.isNotEmpty) 'since': since,
+        if (sinceId != null && sinceId.isNotEmpty) 'since_id': sinceId,
+      },
+    );
+    return HealthDocSyncResult(
+      nextSince: json['next_since'] as String? ?? '',
+      nextSinceId: json['next_since_id'] as String? ?? '',
+      hasMore: json['has_more'] as bool? ?? false,
+      upserted: ((json['upserted_documents'] as List?) ?? const [])
+          .whereType<Map>()
+          .map(
+            (m) => ApiMapper.healthDocumentFromApi(m.cast<String, dynamic>()),
+          )
+          .toList(),
+      deletedIds: ((json['deleted_document_ids'] as List?) ?? const [])
+          .whereType<String>()
+          .toList(),
+    );
+  }
+
   // ------------------------------------------------------------------ Vaccines
 
   Future<List<VaccineRecord>> listVaccines(String babyId) async {
@@ -874,13 +1250,13 @@ class ApiRepository {
 
   // ------------------------------------------------------------------ Report & Feedback
 
-  Future<Map<String, dynamic>> getMedicalReport(
+  Future<Map<String, dynamic>> getHealthReport(
     String babyId, {
     required DateTime startDate,
     required DateTime endDate,
   }) async {
     return client.getJson(
-      '/api/v1/babies/$babyId/medical-report',
+      '/api/v1/babies/$babyId/health-report',
       query: {
         'start_date': dateKey(startDate),
         'end_date': dateKey(endDate),

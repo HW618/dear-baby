@@ -1,5 +1,6 @@
 import 'package:uuid/uuid.dart';
 
+import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
@@ -379,6 +380,9 @@ class ApiMapper {
           case 'skin':
             type = CareType.skin;
             break;
+          case 'illness':
+            type = CareType.illness;
+            break;
           default:
             type = CareType.note;
         }
@@ -439,6 +443,13 @@ class ApiMapper {
           payload['severity'] as String?,
       mood: _moodApiToUi[payload['mood']] ?? payload['mood'] as String?,
       skinStatus: payload['skin_status'] as String?,
+      illnessSymptoms: (payload['symptoms'] as List?)
+              ?.whereType<String>()
+              .toList() ??
+          const [],
+      illnessTemperatureC: (payload['temperature_c'] as num?)?.toDouble(),
+      illnessVisited: payload['visited'] as bool? ?? false,
+      illnessNote: payload['note'] as String?,
       note: noteText,
       tags: tags,
       sleepKind: sleepKind,
@@ -455,8 +466,10 @@ class ApiMapper {
     final category = draft['category'] as String? ?? 'status_note';
     final subType = draft['sub_type'] as String? ?? 'other';
     final now = DateTime.now().toUtc().toIso8601String();
+    final rawId = draft['client_record_id'] as String?;
+    final id = rawId != null && rawId.isNotEmpty ? rawId : const Uuid().v4();
     final map = <String, dynamic>{
-      'id': const Uuid().v4(),
+      'id': id,
       'category': category,
       'sub_type': subType,
       'start_time': draft['start_time'] ?? now,
@@ -499,7 +512,7 @@ class ApiMapper {
     }
     if (record.photos.isNotEmpty) {
       body['photo_object_ids'] =
-          record.photos.map((p) => p.storageObjectId).toList();
+          record.photos.take(3).map((p) => p.storageObjectId).toList();
     }
     return body;
   }
@@ -518,7 +531,7 @@ class ApiMapper {
     }
     body['note'] = (record.note ?? '').trim();
     body['photo_object_ids'] =
-        record.photos.map((p) => p.storageObjectId).toList();
+        record.photos.take(3).map((p) => p.storageObjectId).toList();
     return body;
   }
 
@@ -657,6 +670,24 @@ class ApiMapper {
           {'mood': _moodUiToApi[record.mood] ?? 'happy'},
         );
 
+      case CareType.illness:
+        final symptoms = record.illnessSymptoms
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .take(10)
+            .toList();
+        final p = <String, dynamic>{};
+        if (symptoms.isNotEmpty) p['symptoms'] = symptoms;
+        if (record.illnessTemperatureC != null) {
+          p['temperature_c'] =
+              record.illnessTemperatureC!.clamp(34.0, 43.0);
+        }
+        p['visited'] = record.illnessVisited;
+        if (record.illnessNote != null && record.illnessNote!.trim().isNotEmpty) {
+          p['note'] = record.illnessNote!.trim();
+        }
+        return ('status_note', 'illness', p);
+
       case CareType.skin:
         return (
           'status_note',
@@ -774,6 +805,213 @@ class ApiMapper {
       'head_cm': m.headCm,
       'note': (m.note ?? '').trim(),
     };
+  }
+
+  // ------------------------------------------------------------------ Album & diary
+
+  static AlbumItem albumItemFromApi(Map<String, dynamic> json) {
+    return AlbumItem(
+      id: json['id'] as String,
+      babyId: json['baby_id'] as String? ?? '',
+      uploaderId: json['uploader_id'] as String? ?? '',
+      uploaderName: json['uploader_name'] as String? ?? '家庭成员',
+      storageObjectId: json['storage_object_id'] as String? ?? '',
+      mediaType: json['media_type'] as String? ?? 'image',
+      contentType: json['content_type'] as String? ?? '',
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      url: json['url'] as String? ?? '',
+      takenAt: _parseDateTime(json['taken_at']) ?? DateTime.now(),
+      ageLabel: json['age_label_at_taken'] as String? ?? '',
+      title: json['title'] as String?,
+      description: json['description'] as String?,
+      message: json['message'] as String?,
+      caption: json['caption'] as String?,
+      tags: ((json['tags'] as List?) ?? const [])
+          .whereType<String>()
+          .toList(),
+      isFavorite: json['is_favorite'] as bool? ?? false,
+      milestoneLinked: json['milestone_linked'] as bool? ?? false,
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      isDeleted: json['is_deleted'] as bool? ?? false,
+      updatedAt: _parseDateTime(json['updated_at']),
+    );
+  }
+
+  static Map<String, dynamic> albumCreatePayload({
+    required String id,
+    required String storageObjectId,
+    required String mediaType,
+    required DateTime takenAt,
+    String? title,
+    String? description,
+    String? message,
+    List<String> tags = const [],
+  }) {
+    return <String, dynamic>{
+      'id': id,
+      'storage_object_id': storageObjectId,
+      'media_type': mediaType,
+      'taken_at': takenAt.toUtc().toIso8601String(),
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (description != null && description.trim().isNotEmpty)
+        'description': description.trim(),
+      if (message != null && message.trim().isNotEmpty)
+        'message': message.trim(),
+      if (tags.isNotEmpty) 'tags': tags,
+    };
+  }
+
+  static Map<String, dynamic> albumUpdatePayload({
+    required DateTime takenAt,
+    String? title,
+    String? description,
+    String? message,
+    List<String>? tags,
+    bool? isFavorite,
+  }) {
+    return <String, dynamic>{
+      'taken_at': takenAt.toUtc().toIso8601String(),
+      'title': (title ?? '').trim().isEmpty ? null : title!.trim(),
+      'description':
+          (description ?? '').trim().isEmpty ? null : description!.trim(),
+      'message': (message ?? '').trim().isEmpty ? null : message!.trim(),
+      if (tags != null) 'tags': tags,
+      if (isFavorite != null) 'is_favorite': isFavorite,
+    };
+  }
+
+  static DiaryEntry diaryEntryFromApi(Map<String, dynamic> json) {
+    final type = (json['entry_type'] as String?) == 'wish'
+        ? DiaryEntryType.wish
+        : DiaryEntryType.milestone;
+    final photos = ((json['photos'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => DiaryPhoto(
+              storageObjectId: m['storage_object_id'] as String? ?? '',
+              contentType: m['content_type'] as String? ?? '',
+              url: m['url'] as String? ?? '',
+              sizeBytes: (m['size_bytes'] as num?)?.toInt(),
+            ))
+        .toList();
+    return DiaryEntry(
+      id: json['id'] as String,
+      babyId: json['baby_id'] as String? ?? '',
+      creatorId: json['creator_id'] as String? ?? '',
+      creatorName: json['creator_name'] as String? ?? '家庭成员',
+      entryType: type,
+      catalogCode: json['catalog_code'] as String?,
+      entryDate: _parseDate(json['entry_date']) ?? DateTime.now(),
+      title: json['title'] as String? ?? '',
+      content: json['content'] as String?,
+      photos: photos,
+      albumRefs: ((json['album_refs'] as List?) ?? const [])
+          .whereType<String>()
+          .toList(),
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      isDeleted: json['is_deleted'] as bool? ?? false,
+      updatedAt: _parseDateTime(json['updated_at']),
+    );
+  }
+
+  static MilestoneItem milestoneFromApi(Map<String, dynamic> json) {
+    return MilestoneItem(
+      id: json['id'] as String,
+      code: json['code'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      stageLabel: json['stage_label'] as String? ?? '',
+      minMonth: (json['min_month'] as num?)?.toInt() ?? 0,
+      maxMonth: (json['max_month'] as num?)?.toInt() ?? 0,
+      description: json['description'] as String?,
+      sortOrder: (json['sort_order'] as num?)?.toInt() ?? 0,
+      isEnabled: json['is_enabled'] as bool? ?? true,
+      achieved: json['achieved'] as bool? ?? false,
+      achievedEntryId: json['achieved_entry_id'] as String?,
+      achievedDate: _parseDate(json['achieved_date']),
+    );
+  }
+
+  static Map<String, dynamic> diaryCreatePayload({
+    required String id,
+    required DiaryEntryType entryType,
+    String? catalogCode,
+    required DateTime entryDate,
+    required String title,
+    String? content,
+    List<String> photoObjectIds = const [],
+    List<String> albumRefs = const [],
+  }) {
+    return <String, dynamic>{
+      'id': id,
+      'entry_type': entryType == DiaryEntryType.wish ? 'wish' : 'milestone',
+      if (catalogCode != null && catalogCode.isNotEmpty)
+        'catalog_code': catalogCode,
+      'entry_date': dateKey(entryDate),
+      'title': title.trim(),
+      if (content != null && content.trim().isNotEmpty)
+        'content': content.trim(),
+      if (photoObjectIds.isNotEmpty) 'photo_object_ids': photoObjectIds,
+      if (albumRefs.isNotEmpty) 'album_refs': albumRefs,
+    };
+  }
+
+  static Map<String, dynamic> diaryUpdatePayload({
+    required DateTime entryDate,
+    required String title,
+    String? content,
+    List<String>? photoObjectIds,
+    List<String>? albumRefs,
+  }) {
+    return <String, dynamic>{
+      'entry_date': dateKey(entryDate),
+      'title': title.trim(),
+      'content': (content ?? '').trim().isEmpty ? null : content!.trim(),
+      if (photoObjectIds != null) 'photo_object_ids': photoObjectIds,
+      if (albumRefs != null) 'album_refs': albumRefs,
+    };
+  }
+
+  // ------------------------------------------------------------------ Health archive
+
+  static HealthDocument healthDocumentFromApi(Map<String, dynamic> json) {
+    return HealthDocument(
+      id: json['id'] as String,
+      babyId: json['baby_id'] as String? ?? '',
+      creatorId: json['creator_id'] as String? ?? '',
+      creatorName: json['creator_name'] as String? ?? '家庭成员',
+      docType: healthDocTypeFromApi(json['doc_type'] as String?),
+      title: json['title'] as String? ?? '',
+      organization: json['organization'] as String?,
+      documentDate: _parseDate(json['document_date']) ?? DateTime.now(),
+      note: json['note'] as String?,
+      files: ((json['files'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => HealthDocFile(
+                storageObjectId: m['storage_object_id'] as String? ?? '',
+                contentType: m['content_type'] as String? ?? '',
+                sizeBytes: (m['size_bytes'] as num?)?.toInt() ?? 0,
+                url: m['url'] as String? ?? '',
+                mediaKind: m['media_kind'] as String? ?? 'image',
+                sortOrder: (m['sort_order'] as num?)?.toInt() ?? 0,
+              ))
+          .toList(),
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      isDeleted: json['is_deleted'] as bool? ?? false,
+      updatedAt: _parseDateTime(json['updated_at']),
+    );
+  }
+
+  static HealthDocType healthDocTypeFromApi(String? raw) {
+    switch (raw) {
+      case 'vaccine_book':
+        return HealthDocType.vaccineBook;
+      case 'visit_record':
+        return HealthDocType.visitRecord;
+      case 'other':
+        return HealthDocType.other;
+      case 'lab_report':
+      default:
+        return HealthDocType.labReport;
+    }
   }
 
   // ------------------------------------------------------------------ Helpers

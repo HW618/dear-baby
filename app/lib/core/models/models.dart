@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 /// Health record categories supported by the V1.0 client.
-enum CareType { feeding, diaper, sleep, temperature, medicine, spitUp, mood, skin, note }
+enum CareType { feeding, diaper, sleep, temperature, medicine, spitUp, mood, skin, illness, note }
 
 enum FeedingMethod { formula, breast, bottle, solids }
 
@@ -33,6 +33,7 @@ class MediaAttachment {
     this.contentType,
     this.sizeBytes,
     this.localBytes,
+    this.localPath,
   });
 
   final String storageObjectId;
@@ -43,19 +44,30 @@ class MediaAttachment {
   /// 仅用于保存前的本地预览，不写入本地快照。
   final Uint8List? localBytes;
 
+  /// 上传完成前的本地落盘路径，用于重启后恢复预览。
+  final String? localPath;
+
   Map<String, dynamic> toJson() => {
         'storage_object_id': storageObjectId,
         if (url != null) 'url': url,
         if (contentType != null) 'content_type': contentType,
         if (sizeBytes != null) 'size_bytes': sizeBytes,
+        if (localPath != null) 'local_path': localPath,
+        if (url == null && localPath == null && localBytes != null)
+          'local_bytes': base64Encode(localBytes!),
       };
 
-  static MediaAttachment fromJson(Map<String, dynamic> json) => MediaAttachment(
-        storageObjectId: json['storage_object_id'] as String? ?? '',
-        url: json['url'] as String?,
-        contentType: json['content_type'] as String?,
-        sizeBytes: (json['size_bytes'] as num?)?.toInt(),
-      );
+  static MediaAttachment fromJson(Map<String, dynamic> json) {
+    final rawBytes = json['local_bytes'] as String?;
+    return MediaAttachment(
+      storageObjectId: json['storage_object_id'] as String? ?? '',
+      url: json['url'] as String?,
+      contentType: json['content_type'] as String?,
+      sizeBytes: (json['size_bytes'] as num?)?.toInt(),
+      localPath: json['local_path'] as String?,
+      localBytes: rawBytes == null ? null : base64Decode(rawBytes),
+    );
+  }
 }
 
 class CareRecord {
@@ -94,6 +106,10 @@ class CareRecord {
     this.spitAmount,
     this.mood,
     this.skinStatus,
+    this.illnessSymptoms = const [],
+    this.illnessTemperatureC,
+    this.illnessVisited = false,
+    this.illnessNote,
     this.note,
     this.tags = const [],
     this.sleepKind,
@@ -143,6 +159,12 @@ class CareRecord {
   final String? mood;
   final String? skinStatus;
 
+  // Illness (status_note/illness)
+  final List<String> illnessSymptoms;
+  final double? illnessTemperatureC;
+  final bool illnessVisited;
+  final String? illnessNote;
+
   // Shared
   final String? note;
   final List<String> tags;
@@ -189,6 +211,10 @@ class CareRecord {
     String? spitAmount,
     String? mood,
     String? skinStatus,
+    List<String>? illnessSymptoms,
+    double? illnessTemperatureC,
+    bool? illnessVisited,
+    String? illnessNote,
     String? note,
     List<String>? tags,
     String? sleepKind,
@@ -229,6 +255,10 @@ class CareRecord {
       spitAmount: spitAmount ?? this.spitAmount,
       mood: mood ?? this.mood,
       skinStatus: skinStatus ?? this.skinStatus,
+      illnessSymptoms: illnessSymptoms ?? this.illnessSymptoms,
+      illnessTemperatureC: illnessTemperatureC ?? this.illnessTemperatureC,
+      illnessVisited: illnessVisited ?? this.illnessVisited,
+      illnessNote: illnessNote ?? this.illnessNote,
       note: note ?? this.note,
       tags: tags ?? this.tags,
       sleepKind: sleepKind ?? this.sleepKind,
@@ -271,6 +301,10 @@ class CareRecord {
         'spitAmount': spitAmount,
         'mood': mood,
         'skinStatus': skinStatus,
+        'illnessSymptoms': illnessSymptoms,
+        'illnessTemperatureC': illnessTemperatureC,
+        'illnessVisited': illnessVisited,
+        'illnessNote': illnessNote,
         'note': note,
         'tags': tags,
         'sleepKind': sleepKind,
@@ -316,6 +350,12 @@ class CareRecord {
       spitAmount: json['spitAmount'] as String?,
       mood: json['mood'] as String?,
       skinStatus: json['skinStatus'] as String?,
+      illnessSymptoms:
+          (json['illnessSymptoms'] as List?)?.whereType<String>().toList() ??
+              const [],
+      illnessTemperatureC: (json['illnessTemperatureC'] as num?)?.toDouble(),
+      illnessVisited: json['illnessVisited'] as bool? ?? false,
+      illnessNote: json['illnessNote'] as String?,
       note: json['note'] as String?,
       tags: (json['tags'] as List?)?.whereType<String>().toList() ?? const [],
       sleepKind: json['sleepKind'] as String?,
@@ -680,7 +720,7 @@ class AppSettings {
     this.temperatureUnit = TemperatureUnit.celsius,
     this.weightUnit = GrowthWeightUnit.kg,
     this.quickMain = const ['diaper', 'feed', 'sleep'],
-    this.quickExtras = const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
+    this.quickExtras = const ['health', 'temp', 'medicine', 'skin', 'mood'],
     this.feedPreference = FeedPreference.choose,
     this.lastFeedingMethod,
     this.bannerMutedUntil,
@@ -696,6 +736,9 @@ class AppSettings {
     this.vaccineReminders = false,
     this.breastSideReminders = false,
     this.foodObservationReminders = false,
+    this.voicePrivacyAccepted = false,
+    this.voiceAsrProvider = 'system',
+    this.healthArchivePrivacySeen = false,
   });
 
   final ThemePreference themePreference;
@@ -726,6 +769,15 @@ class AppSettings {
   final bool breastSideReminders;
   final bool foodObservationReminders;
 
+  /// 本机一次性语音隐私说明确认状态。
+  final bool voicePrivacyAccepted;
+
+  /// 语音识别模式：`system`（默认，本机转写）或 `server`（上传音频转写）。
+  final String voiceAsrProvider;
+
+  /// 健康档案首次进入的隐私提示是否已确认。
+  final bool healthArchivePrivacySeen;
+
   AppSettings copyWith({
     ThemePreference? themePreference,
     bool? elderMode,
@@ -750,6 +802,9 @@ class AppSettings {
     bool? vaccineReminders,
     bool? breastSideReminders,
     bool? foodObservationReminders,
+    bool? voicePrivacyAccepted,
+    String? voiceAsrProvider,
+    bool? healthArchivePrivacySeen,
   }) {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
@@ -776,6 +831,11 @@ class AppSettings {
       breastSideReminders: breastSideReminders ?? this.breastSideReminders,
       foodObservationReminders:
           foodObservationReminders ?? this.foodObservationReminders,
+      voicePrivacyAccepted:
+          voicePrivacyAccepted ?? this.voicePrivacyAccepted,
+      voiceAsrProvider: voiceAsrProvider ?? this.voiceAsrProvider,
+      healthArchivePrivacySeen:
+          healthArchivePrivacySeen ?? this.healthArchivePrivacySeen,
     );
   }
 
@@ -802,6 +862,9 @@ class AppSettings {
         'vaccineReminders': vaccineReminders,
         'breastSideReminders': breastSideReminders,
         'foodObservationReminders': foodObservationReminders,
+        'voicePrivacyAccepted': voicePrivacyAccepted,
+        'voiceAsrProvider': voiceAsrProvider,
+        'healthArchivePrivacySeen': healthArchivePrivacySeen,
       };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
@@ -822,9 +885,7 @@ class AppSettings {
             GrowthWeightUnit.kg,
         quickMain: (json['quickMain'] as List?)?.whereType<String>().toList() ??
             const ['diaper', 'feed', 'sleep'],
-        quickExtras:
-            (json['quickExtras'] as List?)?.whereType<String>().toList() ??
-                const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
+        quickExtras: _migrateQuickExtras(json['quickExtras']),
         feedPreference:
             _enumByName(FeedPreference.values, json['feedPreference']) ??
                 FeedPreference.choose,
@@ -849,8 +910,28 @@ class AppSettings {
         breastSideReminders: json['breastSideReminders'] as bool? ?? false,
         foodObservationReminders:
             json['foodObservationReminders'] as bool? ?? false,
+        voicePrivacyAccepted: json['voicePrivacyAccepted'] as bool? ?? false,
+        voiceAsrProvider: json['voiceAsrProvider'] == 'server' ? 'server' : 'system',
+        healthArchivePrivacySeen:
+            json['healthArchivePrivacySeen'] as bool? ?? false,
       );
   }
+}
+
+List<String> _migrateQuickExtras(Object? raw) {
+  const defaults = ['health', 'temp', 'medicine', 'skin', 'mood'];
+  if (raw is! List) return const ['health', 'temp', 'medicine', 'skin', 'mood'];
+  final seen = <String>{};
+  final result = <String>[];
+  for (final item in raw.whereType<String>()) {
+    if (item == 'growth' || item == 'vaccine') continue;
+    if (item == 'spit') continue;
+    if (seen.add(item)) result.add(item);
+  }
+  if (!seen.contains('health')) {
+    result.insert(0, 'health');
+  }
+  return result.isEmpty ? defaults : result;
 }
 
 class GrowthMeasurement {

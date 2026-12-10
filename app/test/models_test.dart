@@ -73,7 +73,7 @@ void main() {
     expect(settings.temperatureUnit, TemperatureUnit.celsius);
     expect(settings.weightUnit, GrowthWeightUnit.kg);
     expect(settings.quickMain, ['diaper', 'feed', 'sleep']);
-    expect(settings.quickExtras, ['growth', 'temp', 'medicine', 'vaccine', 'skin']);
+    expect(settings.quickExtras, ['health', 'temp', 'medicine', 'skin', 'mood']);
     expect(settings.feedPreference, FeedPreference.choose);
     expect(settings.elderMode, isFalse);
   });

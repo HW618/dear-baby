@@ -40,6 +40,10 @@ class _DailySheetState extends State<DailySheet> {
   bool _customSkinFormOpen = false;
   String? _skinInlineError;
   final Set<String> _tags = {};
+  final Set<String> _symptoms = {};
+  late TextEditingController _illnessTemperature;
+  late TextEditingController _illnessNote;
+  bool _illnessVisited = false;
   String? _error;
   late List<MediaAttachment> _photos;
 
@@ -66,6 +70,19 @@ class _DailySheetState extends State<DailySheet> {
     _skin = existing?.skinStatus ?? '正常';
     _photos = List<MediaAttachment>.from(existing?.photos ?? const []);
     _customSkin = TextEditingController();
+    _illnessTemperature = TextEditingController(
+      text: existing?.illnessTemperatureC == null
+          ? ''
+          : celsiusToInput(
+                  existing!.illnessTemperatureC!,
+                  _store.settings.temperatureUnit,
+                )
+              .toStringAsFixed(1),
+    );
+    _illnessNote =
+        TextEditingController(text: existing?.illnessNote ?? '');
+    _illnessVisited = existing?.illnessVisited ?? false;
+    if (existing != null) _symptoms.addAll(existing.illnessSymptoms);
     if (existing != null &&
         existing.skinStatus != null &&
         !_fixedSkins.contains(existing.skinStatus)) {
@@ -89,6 +106,8 @@ class _DailySheetState extends State<DailySheet> {
     _medicineName.dispose();
     _medicineDose.dispose();
     _customSkin.dispose();
+    _illnessTemperature.dispose();
+    _illnessNote.dispose();
     super.dispose();
   }
 
@@ -104,6 +123,8 @@ class _DailySheetState extends State<DailySheet> {
         return '记录情绪';
       case CareType.skin:
         return '记录皮肤';
+      case CareType.illness:
+        return '记录生病';
       default:
         return '记录日常状况';
     }
@@ -138,6 +159,28 @@ class _DailySheetState extends State<DailySheet> {
         error = '请先填写或取消自定义皮肤状态';
       } else {
         _applyCustomSkin(raw);
+      }
+    }
+    if (_type == CareType.illness) {
+      if (_symptoms.isEmpty && _illnessTemperature.text.trim().isEmpty) {
+        error = '请至少选择一项症状或填写体温';
+      }
+      final rawTemp = _illnessTemperature.text.trim();
+      if (error == null && rawTemp.isNotEmpty) {
+        final value = double.tryParse(rawTemp);
+        if (value == null) {
+          error = '请输入有效体温';
+        } else {
+          final temp =
+              inputToCelsius(value, _store.settings.temperatureUnit);
+          if (temp < 34 || temp > 43) error = '体温超出合理范围（34–43℃）';
+        }
+      }
+      if (_symptoms.any((s) => s.length > 20)) {
+        error = '单个症状最多 20 字';
+      }
+      if (_illnessNote.text.trim().length > 500) {
+        error = '病情备注最多 500 字';
       }
     }
     if (_type == CareType.note) {
@@ -179,6 +222,18 @@ class _DailySheetState extends State<DailySheet> {
       spitAmount: _type == CareType.spitUp ? _spitAmount : null,
       mood: _type == CareType.mood ? _mood : null,
       skinStatus: _type == CareType.skin ? _skin : null,
+      illnessSymptoms:
+          _type == CareType.illness ? _symptoms.toList() : const [],
+      illnessTemperatureC: _type == CareType.illness &&
+              _illnessTemperature.text.trim().isNotEmpty
+          ? inputToCelsius(double.parse(_illnessTemperature.text.trim()),
+              _store.settings.temperatureUnit)
+          : null,
+      illnessVisited: _type == CareType.illness && _illnessVisited,
+      illnessNote: _type == CareType.illness &&
+              _illnessNote.text.trim().isNotEmpty
+          ? _illnessNote.text.trim()
+          : null,
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
       tags: _tags.toList(),
       photos: _photos,
@@ -238,15 +293,21 @@ class _DailySheetState extends State<DailySheet> {
           PhotoAttachmentPicker(
             photos: _photos,
             onAdd: () async {
-              final added = await pickAndUploadCarePhotos(
-                context: context,
-                babyId: _store.baby.id,
-                category: 'status_note',
-                remaining: 3 - _photos.length,
-                upload: _store.api.uploadCarePhoto,
-              );
-              if (!mounted) return;
-              setState(() => _photos = [..._photos, ...added]);
+              try {
+                final added = await pickAndUploadCarePhotos(
+                  context: context,
+                  babyId: _store.baby.id,
+                  category: 'status_note',
+                  remaining: 3 - _photos.length,
+                  upload: _store.api.uploadCarePhoto,
+                );
+                if (!mounted) return;
+                setState(() => _photos = [..._photos, ...added]);
+              } on CarePhotoException catch (e) {
+                if (context.mounted) showToast(context, e.message);
+              } catch (_) {
+                if (context.mounted) showToast(context, '照片上传失败，请重试');
+              }
             },
             onRemove: (photo) async {
               setState(() => _photos = _photos
@@ -274,9 +335,9 @@ class _DailySheetState extends State<DailySheet> {
     final types = [
       CareType.temperature,
       CareType.medicine,
-      CareType.spitUp,
       CareType.mood,
       CareType.skin,
+      CareType.illness,
       CareType.note,
     ];
     return Padding(
@@ -389,6 +450,8 @@ class _DailySheetState extends State<DailySheet> {
           _spitAmount,
           (value) => setState(() => _spitAmount = value),
         );
+      case CareType.illness:
+        return _illnessBody(palette);
       case CareType.mood:
         final moodOptions = [
           '开心',
@@ -543,6 +606,72 @@ class _DailySheetState extends State<DailySheet> {
     final value = double.tryParse(_temperature.text.trim());
     if (value == null) return null;
     return inputToCelsius(value, _store.settings.temperatureUnit);
+  }
+
+  Widget _illnessBody(AppPalette palette) {
+    const symptomOptions = [
+      '发烧',
+      '咳嗽',
+      '流鼻涕',
+      '鼻塞',
+      '腹泻',
+      '呕吐',
+      '皮疹',
+      '精神差',
+      '食欲差',
+    ];
+    final unit =
+        _store.settings.temperatureUnit == TemperatureUnit.fahrenheit ? '℉' : '℃';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('症状（可多选）',
+            style: TextStyle(fontSize: 12.5, color: palette.muted)),
+        const SizedBox(height: 7),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final symptom in symptomOptions)
+              TagPill(
+                label: symptom,
+                dense: true,
+                isActive: _symptoms.contains(symptom),
+                onTap: () => setState(() {
+                  if (!_symptoms.remove(symptom)) _symptoms.add(symptom);
+                  _error = null;
+                }),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _illnessTemperature,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: '体温（可选）',
+            suffixText: unit,
+            hintText: unit == '℉' ? '98.6' : '37.0',
+          ),
+        ),
+        const SizedBox(height: 6),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('已就医'),
+          value: _illnessVisited,
+          onChanged: (value) => setState(() => _illnessVisited = value),
+        ),
+        TextField(
+          controller: _illnessNote,
+          maxLines: 2,
+          maxLength: 500,
+          decoration: const InputDecoration(
+            labelText: '病情备注（可选）',
+            hintText: '例如：夜里开始低烧，精神状态尚可',
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _chipGroup(

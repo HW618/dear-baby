@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -62,6 +64,16 @@ String recordHeadline(CareRecord record, AppStore store) {
       return '情绪${record.mood == null ? '' : ' · ${record.mood}'}';
     case CareType.skin:
       return '皮肤${record.skinStatus == null ? '' : ' · ${record.skinStatus}'}';
+    case CareType.illness:
+      final parts = <String>['生病'];
+      if (record.illnessSymptoms.isNotEmpty) {
+        parts.add(record.illnessSymptoms.take(3).join('、'));
+      }
+      if (record.illnessTemperatureC != null) {
+        parts.add(formatTemperature(
+            record.illnessTemperatureC!, store.settings.temperatureUnit));
+      }
+      return parts.join(' · ');
     case CareType.note:
       return record.note?.isNotEmpty == true ? record.note! : '随手记';
   }
@@ -115,6 +127,8 @@ IconData recordIcon(CareRecord record) {
       return Icons.sentiment_satisfied_alt_rounded;
     case CareType.skin:
       return Icons.healing_rounded;
+    case CareType.illness:
+      return Icons.sick_rounded;
     case CareType.note:
       return Icons.edit_note_rounded;
   }
@@ -405,9 +419,7 @@ class RecordDetailSheet extends StatelessWidget {
                       builder: (_) => Dialog(
                         backgroundColor: Colors.transparent,
                         child: InteractiveViewer(
-                          child: photo.localBytes != null
-                              ? Image.memory(photo.localBytes!)
-                              : Image.network(photo.url ?? ''),
+                          child: _photoImage(photo),
                         ),
                       ),
                     ),
@@ -416,16 +428,7 @@ class RecordDetailSheet extends StatelessWidget {
                       child: SizedBox(
                         width: 72,
                         height: 72,
-                        child: photo.localBytes != null
-                            ? Image.memory(photo.localBytes!, fit: BoxFit.cover)
-                            : Image.network(
-                                photo.url ?? '',
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Icon(
-                                  Icons.broken_image_outlined,
-                                  color: palette.muted,
-                                ),
-                              ),
+                        child: _photoImage(photo, fit: BoxFit.cover),
                       ),
                     ),
                   ),
@@ -618,9 +621,11 @@ class _DetailTagPicker extends StatelessWidget {
 /// Opens the dedicated "上次喂养" drawer (view/edit/delete only, never add).
 Future<void> showLastFeedDrawer(BuildContext context) async {
   final store = StoreProvider.read(context);
-  final last = store.lastFeedOn(store.selectedDate);
+  final today = store.selectedDateIsToday;
+  final last = today
+      ? store.lastFeedOverall
+      : store.lastFeedOn(store.selectedDate);
   if (last == null) {
-    final today = store.selectedDateIsToday;
     await showAppSheet(
       context,
       SheetFrame(
@@ -649,9 +654,11 @@ Future<void> showLastFeedDrawer(BuildContext context) async {
 /// on the selected date (never an active in-progress sleep).
 Future<void> showLastSleepDrawer(BuildContext context) async {
   final store = StoreProvider.read(context);
-  final last = store.lastCompletedSleepEndingOn(store.selectedDate);
+  final today = store.selectedDateIsToday;
+  final last = today
+      ? store.lastCompletedSleepOverall()
+      : store.lastCompletedSleepEndingOn(store.selectedDate);
   if (last == null) {
-    final today = store.selectedDateIsToday;
     await showAppSheet(
       context,
       SheetFrame(
@@ -928,6 +935,24 @@ String saveSuccessMessage(AppStore store, String recordId, String baseText) {
     return '$baseText（离线暂存，联网后自动同步）';
   }
   return baseText;
+}
+
+Widget _photoImage(MediaAttachment photo, {BoxFit? fit}) {
+  final bytes = photo.localBytes;
+  if (bytes != null) return Image.memory(bytes, fit: fit);
+  final path = photo.localPath;
+  if (path != null && File(path).existsSync()) {
+    return Image.file(File(path), fit: fit);
+  }
+  final url = photo.url ?? '';
+  if (url.isEmpty) {
+    return const Icon(Icons.broken_image_outlined);
+  }
+  return Image.network(
+    url,
+    fit: fit,
+    errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+  );
 }
 
 Future<bool> saveCareRecordWithGuards(

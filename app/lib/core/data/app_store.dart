@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -50,11 +52,18 @@ class AppStore extends ChangeNotifier {
       babyId: baby.id,
       audioBytes: bytes,
       contentType: 'audio/mp4',
+      asrProvider: settings.voiceAsrProvider,
+      clientRecordIds: List.generate(3, (_) => _uuid.v4()),
     );
   }
 
   Future<VoiceQuickRecordResult> voiceQuickRecordText(String text) {
-    return api.voiceQuickRecordText(babyId: baby.id, transcript: text);
+    return api.voiceQuickRecordText(
+      babyId: baby.id,
+      transcript: text,
+      asrProvider: 'system',
+      clientRecordIds: List.generate(3, (_) => _uuid.v4()),
+    );
   }
 
   ApiRepository? _api;
@@ -150,9 +159,10 @@ class AppStore extends ChangeNotifier {
         if (baby.id.isEmpty) {
           baby = baby.copyWith(id: meta.babyId);
         }
-        _hydratedDates
-          ..clear()
-          ..addAll(_session?.readHydratedDates(baby.id) ?? const {});
+        // Deliberately start with an empty hydrated set. Presigned photo URLs
+        // expire, so each cold start re-reads viewed dates once on demand
+        // instead of trusting URLs persisted in the local snapshot.
+        _hydratedDates.clear();
       }
     }
 
@@ -709,6 +719,9 @@ class AppStore extends ChangeNotifier {
           vaccines = await api.listVaccines(baby.id);
         } catch (_) {}
         await _syncRecordsLoop(api, baby.id);
+        // Incremental sync only returns changed rows, so presigned photo URLs
+        // for unchanged records would stay expired. Re-read the current day.
+        await _refreshSelectedDate();
         try {
           await _syncGrowthLoop(api, baby.id);
         } catch (_) {}
@@ -847,6 +860,7 @@ class AppStore extends ChangeNotifier {
               force: item.force,
             );
             _upsertLocalRecord(saved);
+            await _deletePendingPhotoFiles(rec);
             break;
           case OfflineOpType.updateCare:
             final rec = CareRecord.fromJson(item.payload);
@@ -1080,6 +1094,60 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  Future<CareRecord> _withPersistedPhotoBytes(CareRecord record) async {
+    final pending = record.photos.where(
+      (p) => p.localBytes != null && p.url == null && p.localPath == null,
+    );
+    if (pending.isEmpty) return record;
+    Directory? dir;
+    try {
+      final root = await getApplicationDocumentsDirectory();
+      dir = Directory('${root.path}/pending_photos');
+      await dir.create(recursive: true);
+    } catch (_) {
+      // No plugin (tests) or no writable directory: the base64 fallback in
+      // MediaAttachment.toJson still keeps the preview after a restart.
+      dir = null;
+    }
+    final photos = <MediaAttachment>[];
+    for (final p in record.photos) {
+      if (p.localBytes == null || p.url != null || p.localPath != null) {
+        photos.add(p);
+        continue;
+      }
+      String? path;
+      if (dir != null) {
+        try {
+          final file = File('${dir.path}/${p.storageObjectId}.bin');
+          await file.writeAsBytes(p.localBytes!, flush: true);
+          path = file.path;
+        } catch (_) {
+          path = null;
+        }
+      }
+      photos.add(MediaAttachment(
+        storageObjectId: p.storageObjectId,
+        url: p.url,
+        contentType: p.contentType,
+        sizeBytes: p.sizeBytes,
+        localBytes: p.localBytes,
+        localPath: path,
+      ));
+    }
+    return record.copyWith(photos: photos);
+  }
+
+  Future<void> _deletePendingPhotoFiles(CareRecord record) async {
+    for (final p in record.photos) {
+      final path = p.localPath;
+      if (path == null) continue;
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+  }
+
   Future<void> _enqueueMutation(OfflineMutation mutation) async {
     final session = _session;
     if (session == null) return;
@@ -1133,6 +1201,20 @@ class AppStore extends ChangeNotifier {
         _hydratedDates.add(key);
         unawaited(_hydrateDate(next));
       }
+    }
+  }
+
+  Future<void> _refreshSelectedDate() async {
+    final api = _api;
+    if (api == null || baby.id.isEmpty) return;
+    try {
+      final items = await api.listCareRecordsForDate(baby.id, selectedDate);
+      for (final item in items) {
+        _upsertLocalRecord(item);
+      }
+      _hydratedDates.add(dateKey(selectedDate));
+    } catch (_) {
+      // Keep the local copy when the extra read fails; the next resume retries.
     }
   }
 
@@ -1215,6 +1297,17 @@ class AppStore extends ChangeNotifier {
   DateTime? get sleepStartedAt => activeSleepRecord?.at;
 
   CareRecord? lastFeedOn(DateTime date) => latestFeedOn(activeRecords, date);
+
+  /// Latest feeding before now, regardless of the selected calendar date.
+  CareRecord? get lastFeedOverall {
+    final now = DateTime.now();
+    final feeds = activeRecords
+        .where((record) =>
+            record.type == CareType.feeding && !record.at.isAfter(now))
+        .toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+    return feeds.isEmpty ? null : feeds.first;
+  }
 
   CareRecord? lastCompletedSleepEndingOn(DateTime date) =>
       latestCompletedSleepEndingOn(activeRecords, date);
@@ -1339,19 +1432,22 @@ class AppStore extends ChangeNotifier {
     bool force = false,
   }) async {
     var saved = record;
+    var createdOnServer = false;
     final api = _api;
     if (api != null && baby.id.isNotEmpty) {
       try {
         saved = await api.createCareRecord(baby.id, record, force: force);
+        createdOnServer = true;
       } on ApiException catch (e) {
         if (e.isNetworkError) {
+          final queued = await _withPersistedPhotoBytes(record);
           await _enqueueMutation(
             OfflineMutation(
               opId: _uuid.v4(),
               type: OfflineOpType.createCare,
               babyId: baby.id,
-              recordId: record.id,
-              payload: record.toJson(),
+              recordId: queued.id,
+              payload: queued.toJson(),
               createdAt: DateTime.now(),
               force: force,
             ),
@@ -1359,6 +1455,9 @@ class AppStore extends ChangeNotifier {
         } else {
           rethrow;
         }
+      }
+      if (createdOnServer) {
+        await _deletePendingPhotoFiles(record);
       }
     }
 
@@ -2150,6 +2249,24 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
+  Future<void> setVoicePrivacyAccepted(bool accepted) async {
+    settings = settings.copyWith(voicePrivacyAccepted: accepted);
+    await save();
+  }
+
+  Future<void> setVoiceAsrProvider(String provider) async {
+    final normalized = provider == 'server' ? 'server' : 'system';
+    if (settings.voiceAsrProvider == normalized) return;
+    settings = settings.copyWith(voiceAsrProvider: normalized);
+    await save();
+  }
+
+  Future<void> setHealthArchivePrivacySeen(bool seen) async {
+    if (settings.healthArchivePrivacySeen == seen) return;
+    settings = settings.copyWith(healthArchivePrivacySeen: seen);
+    await save();
+  }
+
   Future<void> setQuickActions({
     required List<String> main,
     required List<String> extras,
@@ -2218,7 +2335,6 @@ class AppStore extends ChangeNotifier {
 
 const List<String> defaultCareTags = [
   '随手记',
-  '吐奶',
   '体温',
   '吃药',
   '情绪',

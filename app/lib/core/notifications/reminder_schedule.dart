@@ -39,3 +39,15 @@ DateTime breastSideReminderTime({
   required int maxMinutes,
 }) =>
     sideStartedAt.add(Duration(minutes: maxMinutes));
+
+/// Remaining wall-clock time until the accumulated side time reaches the
+/// per-device limit. Uses already-elapsed seconds so pausing and resuming does
+/// not restart the countdown.
+DateTime breastSideReminderTimeFromAccumulated({
+  required DateTime now,
+  required int accumulatedSeconds,
+  required int maxMinutes,
+}) {
+  final remaining = maxMinutes * 60 - accumulatedSeconds;
+  return now.add(Duration(seconds: remaining <= 0 ? 1 : remaining));
+}

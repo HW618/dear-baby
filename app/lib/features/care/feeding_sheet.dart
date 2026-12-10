@@ -6,6 +6,7 @@ import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/notifications/reminder_schedule.dart';
 import 'package:dear_baby/core/notifications/reminder_service.dart';
+import 'package:dear_baby/core/notifications/reminder_sync.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -104,7 +105,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
   @override
   void dispose() {
     _ticker?.cancel();
-    unawaited(ReminderService.instance.cancel(200001));
+    unawaited(ReminderService.instance.cancel(breastSideReminderId));
     _amount.dispose();
     _brand.dispose();
     _note.dispose();
@@ -527,12 +528,14 @@ class _FeedingSheetState extends State<FeedingSheet> {
         _breastBackfill) {
       return;
     }
+    final accumulated = _runningSide == 1 ? _leftSeconds : _rightSeconds;
     unawaited(ReminderService.instance.schedule(
-      id: 200001,
+      id: breastSideReminderId,
       title: '亲喂单边到点',
       body: '本侧已到设定时长，可继续或结束这一侧',
-      at: breastSideReminderTime(
-        sideStartedAt: _now(),
+      at: breastSideReminderTimeFromAccumulated(
+        now: _now(),
+        accumulatedSeconds: accumulated,
         maxMinutes: _sideLimitMin,
       ),
     ));
@@ -540,7 +543,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
 
   void _pauseTimer() {
     if (_runningSide == null) return;
-    unawaited(ReminderService.instance.cancel(200001));
+    unawaited(ReminderService.instance.cancel(breastSideReminderId));
     setState(() {
       _leftBase = _leftSeconds;
       _rightBase = _rightSeconds;
@@ -687,13 +690,13 @@ class _FeedingSheetState extends State<FeedingSheet> {
       force: forcedByLocalCheck,
     );
     if (!ok || !mounted) return;
-    unawaited(ReminderService.instance.cancel(200001));
+    unawaited(ReminderService.instance.cancel(breastSideReminderId));
     if (_store.settings.remindersEnabled &&
         _store.settings.foodObservationReminders &&
         _method == FeedingMethod.solids &&
         _firstTry) {
       unawaited(ReminderService.instance.schedule(
-        id: 300001,
+        id: foodObservationReminderId,
         title: '辅食观察期结束',
         body: '72 小时观察期已结束，请留意宝宝是否有过敏反应',
         at: foodObservationReminderTime(

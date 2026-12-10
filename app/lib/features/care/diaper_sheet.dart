@@ -400,15 +400,21 @@ class _DiaperSheetState extends State<DiaperSheet> {
           PhotoAttachmentPicker(
             photos: _photos,
             onAdd: () async {
-              final added = await pickAndUploadCarePhotos(
-                context: context,
-                babyId: _store.baby.id,
-                category: 'diaper',
-                remaining: 3 - _photos.length,
-                upload: _store.api.uploadCarePhoto,
-              );
-              if (!mounted) return;
-              setState(() => _photos = [..._photos, ...added]);
+              try {
+                final added = await pickAndUploadCarePhotos(
+                  context: context,
+                  babyId: _store.baby.id,
+                  category: 'diaper',
+                  remaining: 3 - _photos.length,
+                  upload: _store.api.uploadCarePhoto,
+                );
+                if (!mounted) return;
+                setState(() => _photos = [..._photos, ...added]);
+              } on CarePhotoException catch (e) {
+                if (context.mounted) showToast(context, e.message);
+              } catch (_) {
+                if (context.mounted) showToast(context, '照片上传失败，请重试');
+              }
             },
             onRemove: (photo) async {
               setState(() => _photos = _photos

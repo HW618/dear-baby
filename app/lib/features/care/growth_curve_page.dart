@@ -10,7 +10,11 @@ import 'package:dear_baby/features/care/growth_chart.dart';
 import 'package:dear_baby/features/care/growth_sheet.dart';
 
 class GrowthCurvePage extends StatefulWidget {
-  const GrowthCurvePage({super.key});
+  const GrowthCurvePage({super.key, this.embedded = false});
+
+  /// When true the page renders without its own back/title bar so it can be
+  /// embedded as the growth-center curve segment.
+  final bool embedded;
 
   @override
   State<GrowthCurvePage> createState() => _GrowthCurvePageState();
@@ -47,40 +51,41 @@ class _GrowthCurvePageState extends State<GrowthCurvePage> {
       body: SafeArea(
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 14, 4),
-              child: Row(
-                children: [
-                  SquareIconButton(
-                    icon: Icons.chevron_left_rounded,
-                    onTap: () => Navigator.of(context).pop(),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '生长曲线',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            color: palette.ink,
-                          ),
-                        ),
-                        Text(
-                          '身高与体重变化 · 不含百分位参考带',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: palette.muted,
-                          ),
-                        ),
-                      ],
+            if (!widget.embedded)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 14, 4),
+                child: Row(
+                  children: [
+                    SquareIconButton(
+                      icon: Icons.chevron_left_rounded,
+                      onTap: () => Navigator.of(context).pop(),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '生长曲线',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              color: palette.ink,
+                            ),
+                          ),
+                          Text(
+                            '身高与体重变化 · 不含百分位参考带',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: palette.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),

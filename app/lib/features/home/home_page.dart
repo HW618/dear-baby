@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -27,6 +28,8 @@ import 'package:dear_baby/features/care/voice_record_sheet.dart';
 import 'package:dear_baby/features/family/export_page.dart';
 import 'package:dear_baby/features/family/settings_page.dart';
 import 'package:dear_baby/features/family/family_page.dart';
+import 'package:dear_baby/features/growth/home_photo_preview.dart';
+import 'package:dear_baby/features/health/health_archive_page.dart';
 import 'package:dear_baby/features/vaccine/vaccine_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -798,8 +801,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _feedLiveCard(BuildContext context, AppStore store, AppPalette palette) {
-    final last = store.lastFeedOn(store.selectedDate);
     final past = !store.selectedDateIsToday;
+    final last = past ? store.lastFeedOn(store.selectedDate) : store.lastFeedOverall;
     final now = DateTime.now();
     final value = last == null
         ? '--'
@@ -868,7 +871,9 @@ class _HomePageState extends State<HomePage> {
       BuildContext context, AppStore store, AppPalette palette) {
     final past = !store.selectedDateIsToday;
     final active = store.activeSleepRecord;
-    final last = store.lastCompletedSleepEndingOn(store.selectedDate);
+    final last = past
+        ? store.lastCompletedSleepEndingOn(store.selectedDate)
+        : store.lastCompletedSleepOverall();
     final now = DateTime.now();
 
     if (past) {
@@ -1176,7 +1181,7 @@ class _HomePageState extends State<HomePage> {
               child: EmptyState(
                 icon: Icons.receipt_long_rounded,
                 title: '这一天还没有记录',
-                message: '从下方快捷区开始记录，或是使用「随手记」写一笔。',
+                message: '从下方快捷区开始记录，也可以拍照或语音快记。',
               ),
             )
           else
@@ -1672,8 +1677,8 @@ class _HomePageState extends State<HomePage> {
     final itemWidth = ((width - 32 - 16) / 3).clamp(96.0, 140.0);
     final isToday = store.selectedDateIsToday;
     final showHistoryControls = !isToday;
-    final showRecorderArea =
-        isToday || (_historyRecorderExpanded && store.canRecord);
+    final showRecorderArea = store.canRecord &&
+        (isToday || _historyRecorderExpanded);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -1913,8 +1918,16 @@ class _HomePageState extends State<HomePage> {
 
   void _onQuickAction(
       BuildContext context, AppStore store, QuickAction action) {
+    if (action.id == 'health') {
+      _openHealthPanel(context, store);
+      return;
+    }
     if (action.id == 'vaccine') {
       _push(context, const VaccinePage());
+      return;
+    }
+    if (action.id == 'growth') {
+      _openGrowthSheet(context);
       return;
     }
     if (!store.canRecord) {
@@ -1927,12 +1940,159 @@ class _HomePageState extends State<HomePage> {
       case 'sleep':
         _showQuickPanel(context, store, action);
         break;
-      case 'growth':
-        _openGrowthSheet(context);
-        break;
       default:
         _openDaily(context, _typeForQuick(action.id));
     }
+  }
+
+  void _openHealthPanel(BuildContext context, AppStore store) {
+    final palette = AppPalette.of(context);
+    final entries = <({String id, String label, IconData icon, Color tone})>[
+      (
+        id: 'temp',
+        label: '体温',
+        icon: Icons.thermostat_rounded,
+        tone: palette.coral
+      ),
+      (
+        id: 'medicine',
+        label: '吃药',
+        icon: Icons.medication_rounded,
+        tone: palette.amber
+      ),
+      (
+        id: 'skin',
+        label: '皮肤',
+        icon: Icons.healing_rounded,
+        tone: palette.blue
+      ),
+      (
+        id: 'illness',
+        label: '生病',
+        icon: Icons.sick_rounded,
+        tone: palette.coralInk
+      ),
+      (
+        id: 'growth',
+        label: '成长',
+        icon: Icons.straighten_rounded,
+        tone: palette.sage
+      ),
+      (
+        id: 'vaccine',
+        label: '疫苗',
+        icon: Icons.vaccines_rounded,
+        tone: palette.sage
+      ),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.muted.withValues(alpha: .35),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '健康',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: palette.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '选择要记录或查看的项目',
+                  style: TextStyle(fontSize: 12, color: palette.muted),
+                ),
+                const SizedBox(height: 14),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.55,
+                  children: [
+                    for (final entry in entries)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          if (entry.id == 'vaccine') {
+                            _push(context, const VaccinePage());
+                            return;
+                          }
+                          if (!store.canRecord) {
+                            showToast(context, '当前身份为只读，无法新增记录');
+                            return;
+                          }
+                          switch (entry.id) {
+                            case 'growth':
+                              _openGrowthSheet(context);
+                              break;
+                            case 'illness':
+                              _openDaily(context, CareType.illness);
+                              break;
+                            case 'temp':
+                              _openDaily(context, CareType.temperature);
+                              break;
+                            case 'medicine':
+                              _openDaily(context, CareType.medicine);
+                              break;
+                            case 'skin':
+                              _openDaily(context, CareType.skin);
+                              break;
+                          }
+                        },
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: entry.tone.withValues(alpha: .10),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(entry.icon, color: entry.tone, size: 23),
+                              const SizedBox(height: 5),
+                              Text(
+                                entry.label,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.ink,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   CareType _typeForQuick(String id) {
@@ -2255,33 +2415,13 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
             child: Row(
               children: [
-                GestureDetector(
-                  onTap: () {
-                    setState(() => _composerExpanded = !_composerExpanded);
-                  },
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: palette.bgDeep,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Row(
-                      children: [
-                        Text(
-                          _composerTag,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: palette.coralInk,
-                          ),
-                        ),
-                        Icon(Icons.keyboard_arrow_down_rounded,
-                            size: 15, color: palette.coralInk),
-                      ],
-                    ),
+                if (store.canRecord)
+                  IconButton(
+                    onPressed: () => _pickHomePhoto(store),
+                    icon: Icon(Icons.photo_camera_outlined,
+                        size: 21, color: palette.coralInk),
+                    tooltip: '拍照记录',
                   ),
-                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
@@ -2291,7 +2431,9 @@ class _HomePageState extends State<HomePage> {
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _sendComposer(context, store),
                     decoration: InputDecoration(
-                      hintText: '说点什么…',
+                      hintText: _composerTag == '随手记'
+                          ? '说点什么…'
+                          : '$_composerTag · 说点什么…',
                       counterText: '',
                       isDense: true,
                       filled: true,
@@ -2588,6 +2730,31 @@ class _HomePageState extends State<HomePage> {
 
   String _newId() => const Uuid().v4();
 
+  Future<void> _pickHomePhoto(AppStore store) async {
+    if (!store.canRecord) {
+      showToast(context, '当前身份为只读，无法拍照记录');
+      return;
+    }
+    try {
+      final picked =
+          await ImagePicker().pickImage(source: ImageSource.camera);
+      if (picked == null || !mounted) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => HomePhotoPreviewSheet(
+          bytes: bytes,
+          contentType: picked.mimeType ?? 'image/jpeg',
+        ),
+      );
+    } catch (_) {
+      if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+    }
+  }
+
   // ------------------------------------------------------------------- menus
 
   Future<void> _openMoreSheet(BuildContext context, AppStore store) async {
@@ -2624,7 +2791,7 @@ class _HomePageState extends State<HomePage> {
               context,
               icon: Icons.edit_note_rounded,
               title: '日常状况',
-              subtitle: '体温、吃药、吐奶、情绪与皮肤',
+              subtitle: '体温、吃药、皮肤与生病',
               onTap: () {
                 Navigator.of(context).pop();
                 _openDaily(context, CareType.temperature);
@@ -2634,11 +2801,22 @@ class _HomePageState extends State<HomePage> {
             _sheetRow(
               context,
               icon: Icons.download_rounded,
-              title: '就医数据导出',
+              title: '健康数据导出',
               subtitle: '生成儿科医生看得懂的长图',
               onTap: () {
                 Navigator.of(context).pop();
                 _push(context, const ExportPage());
+              },
+            ),
+            const SizedBox(height: 8),
+            _sheetRow(
+              context,
+              icon: Icons.folder_shared_outlined,
+              title: '健康档案',
+              subtitle: '疫苗本、化验单与就诊记录',
+              onTap: () {
+                Navigator.of(context).pop();
+                _push(context, const HealthArchivePage());
               },
             ),
             const SizedBox(height: 8),

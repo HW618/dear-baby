@@ -1,11 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
-import 'package:dear_baby/core/notifications/reminder_schedule.dart';
-import 'package:dear_baby/core/notifications/reminder_service.dart';
+import 'package:dear_baby/core/notifications/reminder_sync.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -19,41 +20,38 @@ class VaccinePage extends StatefulWidget {
 }
 
 class _VaccinePageState extends State<VaccinePage> {
+  AppStore? _store;
+  String _lastReminderSignature = '';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _syncVaccineReminders(StoreProvider.read(context).vaccines);
+      _store = StoreProvider.read(context);
+      _lastReminderSignature = _reminderSignature(_store!);
+      _store!.addListener(_onStoreChanged);
+      unawaited(syncVaccineReminders(_store!));
     });
   }
 
-  Future<void> _syncVaccineReminders(List<VaccineRecord> vaccines) async {
-    final store = StoreProvider.read(context);
-    if (!store.settings.remindersEnabled ||
-        !store.settings.vaccineReminders) {
-      return;
-    }
-    for (final v in vaccines) {
-      final id = 100000 + v.id.hashCode.abs() % 100000;
-      await ReminderService.instance.cancel(id);
-      if (v.status == VaccineStatus.done ||
-          v.status == VaccineStatus.skipped) {
-        continue;
-      }
-      final times = vaccineReminderTimes(
-        now: DateTime.now(),
-        scheduledDate: v.dueDate,
-      );
-      for (var i = 0; i < times.length; i++) {
-        await ReminderService.instance.schedule(
-          id: id * 10 + i,
-          title: '疫苗接种提醒',
-          body: '${v.name} · 第${v.dose}剂，请提前安排',
-          at: times[i],
-        );
-      }
-    }
+  @override
+  void dispose() {
+    _store?.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  String _reminderSignature(AppStore store) => store.vaccines
+      .map((v) => '${v.id}:${v.status.name}:${v.dueDate.toIso8601String()}')
+      .join('|');
+
+  void _onStoreChanged() {
+    final store = _store;
+    if (store == null || !mounted) return;
+    final next = _reminderSignature(store);
+    if (next == _lastReminderSignature) return;
+    _lastReminderSignature = next;
+    unawaited(syncVaccineReminders(store));
   }
 
   @override

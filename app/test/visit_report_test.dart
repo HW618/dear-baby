@@ -118,7 +118,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('就医数据导出'), findsOneWidget);
+    expect(find.text('健康数据导出'), findsOneWidget);
     expect(find.text('生长趋势范围'), findsOneWidget);
     expect(find.text('查看完整报告'), findsOneWidget);
     expect(find.text('保存报告长图 (PNG)'), findsOneWidget);
@@ -128,7 +128,7 @@ void main() {
     await tester.tap(find.text('查看完整报告'));
     await tester.pumpAndSettle();
 
-    expect(find.text('就医报告'), findsOneWidget);
+    expect(find.text('健康报告'), findsOneWidget);
     expect(find.text('每日奶量趋势'), findsWidgets);
     expect(find.text('体重变化趋势'), findsWidgets);
     expect(find.text('身高变化趋势'), findsWidgets);

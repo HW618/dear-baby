@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:dear_baby/core/navigation/home_nav.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/features/family/family_page.dart';
+import 'package:dear_baby/features/growth/growth_center_page.dart';
 import 'package:dear_baby/features/home/home_page.dart';
 
 class HomeShell extends StatefulWidget {
@@ -14,7 +16,28 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  int _index = 0;
+  // Default landing tab is 宝宝养成, matching the V1.2.1 design contract.
+  int _index = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    homeShellTabRequest.addListener(_onTabRequest);
+  }
+
+  @override
+  void dispose() {
+    homeShellTabRequest.removeListener(_onTabRequest);
+    super.dispose();
+  }
+
+  void _onTabRequest() {
+    final requested = homeShellTabRequest.value;
+    if (requested < 0) return;
+    homeShellTabRequest.value = -1;
+    if (!mounted) return;
+    setState(() => _index = requested);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,8 +48,8 @@ class _HomeShellState extends State<HomeShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         FocusManager.instance.primaryFocus?.unfocus();
-        if (_index != 0) {
-          setState(() => _index = 0);
+        if (_index != 1) {
+          setState(() => _index = 1);
         } else {
           SystemNavigator.pop();
         }
@@ -37,7 +60,7 @@ class _HomeShellState extends State<HomeShell> {
           Expanded(
             child: IndexedStack(
               index: _index,
-              children: const [HomePage(), FamilyPage()],
+              children: const [GrowthCenterPage(), HomePage(), FamilyPage()],
             ),
           ),
           Container(
@@ -61,12 +84,18 @@ class _HomeShellState extends State<HomeShell> {
                   _tab(
                     palette,
                     index: 0,
+                    icon: Icons.auto_awesome_rounded,
+                    label: '成长中心',
+                  ),
+                  _tab(
+                    palette,
+                    index: 1,
                     icon: Icons.home_rounded,
                     label: '宝宝养成',
                   ),
                   _tab(
                     palette,
-                    index: 1,
+                    index: 2,
                     icon: Icons.family_restroom_rounded,
                     label: '我的家',
                   ),
