@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// Health record categories supported by the V1.0 client.
 enum CareType { feeding, diaper, sleep, temperature, medicine, spitUp, mood, skin, note }
@@ -25,6 +26,38 @@ enum GrowthTrendRange { all, days90, days30 }
 
 /// One care record. Feeding, diaper, sleep and daily-condition records share
 /// this container so the local store can persist a single JSON list.
+class MediaAttachment {
+  const MediaAttachment({
+    required this.storageObjectId,
+    this.url,
+    this.contentType,
+    this.sizeBytes,
+    this.localBytes,
+  });
+
+  final String storageObjectId;
+  final String? url;
+  final String? contentType;
+  final int? sizeBytes;
+
+  /// 仅用于保存前的本地预览，不写入本地快照。
+  final Uint8List? localBytes;
+
+  Map<String, dynamic> toJson() => {
+        'storage_object_id': storageObjectId,
+        if (url != null) 'url': url,
+        if (contentType != null) 'content_type': contentType,
+        if (sizeBytes != null) 'size_bytes': sizeBytes,
+      };
+
+  static MediaAttachment fromJson(Map<String, dynamic> json) => MediaAttachment(
+        storageObjectId: json['storage_object_id'] as String? ?? '',
+        url: json['url'] as String?,
+        contentType: json['content_type'] as String?,
+        sizeBytes: (json['size_bytes'] as num?)?.toInt(),
+      );
+}
+
 class CareRecord {
   CareRecord({
     required this.id,
@@ -64,6 +97,7 @@ class CareRecord {
     this.note,
     this.tags = const [],
     this.sleepKind,
+    this.photos = const [],
   }) : createdAt = createdAt ?? at;
 
   final String id;
@@ -113,6 +147,7 @@ class CareRecord {
   final String? note;
   final List<String> tags;
   final String? sleepKind;
+  final List<MediaAttachment> photos;
 
   bool get isSleepInProgress =>
       type == CareType.sleep && endAt == null && !isDeleted;
@@ -157,6 +192,7 @@ class CareRecord {
     String? note,
     List<String>? tags,
     String? sleepKind,
+    List<MediaAttachment>? photos,
   }) {
     return CareRecord(
       id: id,
@@ -196,6 +232,7 @@ class CareRecord {
       note: note ?? this.note,
       tags: tags ?? this.tags,
       sleepKind: sleepKind ?? this.sleepKind,
+      photos: photos ?? this.photos,
     );
   }
 
@@ -237,6 +274,7 @@ class CareRecord {
         'note': note,
         'tags': tags,
         'sleepKind': sleepKind,
+        'photos': photos.map((p) => p.toJson()).toList(),
       };
 
   static CareRecord fromJson(Map<String, dynamic> json) {
@@ -281,6 +319,11 @@ class CareRecord {
       note: json['note'] as String?,
       tags: (json['tags'] as List?)?.whereType<String>().toList() ?? const [],
       sleepKind: json['sleepKind'] as String?,
+      photos: (json['photos'] as List?)
+              ?.whereType<Map>()
+              .map((p) => MediaAttachment.fromJson(p.cast<String, dynamic>()))
+              .toList() ??
+          const [],
     );
   }
 }

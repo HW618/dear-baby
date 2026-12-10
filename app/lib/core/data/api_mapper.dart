@@ -440,6 +440,11 @@ class ApiMapper {
       note: noteText,
       tags: tags,
       sleepKind: sleepKind,
+      photos: (json['photos'] as List?)
+              ?.whereType<Map>()
+              .map((p) => MediaAttachment.fromJson(p.cast<String, dynamic>()))
+              .toList() ??
+          const [],
     );
   }
 
@@ -465,6 +470,10 @@ class ApiMapper {
     if (record.note != null && record.note!.trim().isNotEmpty) {
       body['note'] = record.note!.trim();
     }
+    if (record.photos.isNotEmpty) {
+      body['photo_object_ids'] =
+          record.photos.map((p) => p.storageObjectId).toList();
+    }
     return body;
   }
 
@@ -481,6 +490,8 @@ class ApiMapper {
       body['end_time'] = record.endAt!.toUtc().toIso8601String();
     }
     body['note'] = (record.note ?? '').trim();
+    body['photo_object_ids'] =
+        record.photos.map((p) => p.storageObjectId).toList();
     return body;
   }
 

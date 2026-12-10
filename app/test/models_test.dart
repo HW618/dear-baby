@@ -90,4 +90,25 @@ void main() {
     expect(restored.birthday, DateTime(2026, 8, 26));
     expect(restored.avatarPath, '/tmp/avatar.png');
   });
+
+  test('CareRecord round-trips photo attachments', () {
+    final record = CareRecord(
+      id: 'r1',
+      type: CareType.diaper,
+      at: DateTime.utc(2026, 12, 10, 9),
+      recorder: '妈妈',
+      photos: const [
+        MediaAttachment(
+          storageObjectId: 'obj-1',
+          url: 'https://example.test/1.jpg',
+          contentType: 'image/jpeg',
+          sizeBytes: 1024,
+        ),
+      ],
+    );
+    final restored = CareRecord.fromJson(record.toJson());
+    expect(restored.photos, hasLength(1));
+    expect(restored.photos.first.storageObjectId, 'obj-1');
+    expect(restored.photos.first.url, 'https://example.test/1.jpg');
+  });
 }
