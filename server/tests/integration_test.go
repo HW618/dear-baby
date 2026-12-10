@@ -394,7 +394,7 @@ func TestEndToEndBackend(t *testing.T) {
 
 	var invPrev domain.PublicInvitePreview
 	h.mustJSON(h.doReq("GET", "/api/v1/public/invite/"+addNannyResp.Invite.InviteCode, nil, nil), 200, &invPrev)
-	if invPrev.BabyNickname != "小橙子" {
+	if invPrev.BabyNickname != "小橙子" || invPrev.MemberRole == nil || *invPrev.MemberRole != "editor" {
 		t.Fatalf("unexpected invite preview: %+v", invPrev)
 	}
 	invSSR := h.doReq("GET", "/invite/"+addNannyResp.Invite.InviteCode, nil, nil)

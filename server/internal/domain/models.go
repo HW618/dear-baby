@@ -22,6 +22,7 @@ type PublicInvitePreview struct {
 	FamilyName     string    `json:"family_name"`
 	InviterLabel   string    `json:"inviter_label"`
 	MemberUsername *string   `json:"member_username,omitempty"`
+	MemberRole     *string   `json:"member_role,omitempty"`
 	BabyNickname   string    `json:"baby_nickname"`
 	BabyAgeLabel   string    `json:"baby_age_label"`
 	ExpiresAt      time.Time `json:"expires_at"`

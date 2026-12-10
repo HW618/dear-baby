@@ -5330,6 +5330,7 @@ components:
         family_name: { type: string }
         inviter_label: { type: string }
         member_username: { type: string }
+        member_role: { type: string, enum: [super_admin, admin, editor, viewer] }
         baby_nickname: { type: string }
         baby_age_label: { type: string }
         expires_at: { type: string, format: date-time }

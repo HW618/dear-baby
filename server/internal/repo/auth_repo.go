@@ -73,6 +73,7 @@ func (r *AuthRepo) GetPublicInvitePreview(ctx context.Context, tokenHash string,
 	var babyNickname *string
 	var inviterName *string
 	var memberUsername string
+	var memberRole string
 
 	err := r.pg.Pool.QueryRow(ctx, `
 		SELECT
@@ -80,6 +81,7 @@ func (r *AuthRepo) GetPublicInvitePreview(ctx context.Context, tokenHash string,
 			f.status,
 			COALESCE(inv.username, '家庭管理员'),
 			m.username,
+			m.role,
 			m.is_active,
 			it.expires_at,
 			it.used_at,
@@ -95,7 +97,7 @@ func (r *AuthRepo) GetPublicInvitePreview(ctx context.Context, tokenHash string,
 		) b ON TRUE
 		WHERE it.token_hash = $1
 	`, tokenHash).Scan(
-		&res.FamilyName, &famStatus, &inviterName, &memberUsername, &memberActive,
+		&res.FamilyName, &famStatus, &inviterName, &memberUsername, &memberRole, &memberActive,
 		&res.ExpiresAt, &usedAt, &isRevoked, &babyNickname, &babyBirthday,
 	)
 	if IsNoRows(err) {
@@ -111,6 +113,7 @@ func (r *AuthRepo) GetPublicInvitePreview(ctx context.Context, tokenHash string,
 		res.InviterLabel = *inviterName
 	}
 	res.MemberUsername = &memberUsername
+	res.MemberRole = &memberRole
 	if babyNickname != nil {
 		res.BabyNickname = *babyNickname
 	}
