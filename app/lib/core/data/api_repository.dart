@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
+
 import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/models/models.dart';
@@ -522,6 +524,15 @@ class ApiRepository {
       sizeBytes: bytes.length,
       localBytes: bytes,
     );
+  }
+
+  /// 下载记录照片字节（用于就医报告内嵌缩略图）。
+  Future<Uint8List> downloadMediaBytes(String url) async {
+    final resp = await Dio().get<List<int>>(
+      url,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(resp.data ?? const []);
   }
 
   Future<CareRecord> createCareRecord(

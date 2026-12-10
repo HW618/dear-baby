@@ -368,6 +368,13 @@ class MedicalReportData {
   }
 }
 
+class ReportPhoto {
+  const ReportPhoto({required this.label, required this.dataUrl});
+
+  final String label;
+  final String dataUrl;
+}
+
 class VisitReportHtmlRenderer {
   static const String templateAssetPath = 'assets/templates/visit_report.html';
 
@@ -383,12 +390,28 @@ class VisitReportHtmlRenderer {
     }
   }
 
-  static Future<String> render(MedicalReportData data) async {
+  static Future<String> render(
+    MedicalReportData data, {
+    List<ReportPhoto> abnormalPhotos = const [],
+  }) async {
     final template = await loadTemplate();
-    return renderWithTemplate(template, data);
+    return renderWithTemplate(template, data, abnormalPhotos: abnormalPhotos);
   }
 
-  static String renderWithTemplate(String template, MedicalReportData data) {
+  static String renderWithTemplate(
+    String template,
+    MedicalReportData data, {
+    List<ReportPhoto> abnormalPhotos = const [],
+  }) {
+    final photoGridHtml = abnormalPhotos.isEmpty
+        ? ''
+        : '<section class="rd-section">'
+            '<h2>异常记录照片</h2>'
+            '<p class="note">仅收录便便颜色异常、皮肤异常或喷射性吐奶时拍摄的照片，供就诊时对照说明。</p>'
+            '<div class="photo-grid">'
+            '${abnormalPhotos.map((p) => '<figure><img src="${p.dataUrl}" alt=""><figcaption>${_htmlEsc(p.label)}</figcaption></figure>').join()}'
+            '</div>'
+            '</section>';
     final initial = data.baby.name.isEmpty
         ? '宝'
         : data.baby.name.substring(0, 1);
@@ -471,6 +494,7 @@ class VisitReportHtmlRenderer {
         .replaceAll('{{SLEEP_BARS_HTML}}', sleepBarsHtml)
         .replaceAll('{{TEMP_SECTION_HTML}}', tempHtml)
         .replaceAll('{{CARE_OBS_HTML}}', careObsHtml)
+        .replaceAll('{{PHOTO_GRID_HTML}}', photoGridHtml)
         .replaceAll('{{SUMMARY_LIST_HTML}}', summaryHtml);
   }
 

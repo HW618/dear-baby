@@ -550,11 +550,90 @@ class _ExportPageState extends State<ExportPage> {
     );
   }
 
+  Future<List<ReportPhoto>> _collectAbnormalPhotos(
+    MedicalReportData data,
+    List<CareRecord> records,
+    Future<Uint8List> Function(String url)? download,
+  ) async {
+    final hits = records.where((record) {
+      final day = dateOnly(record.at);
+      if (day.isBefore(dateOnly(data.start)) ||
+          day.isAfter(dateOnly(data.end))) {
+        return false;
+      }
+      if (record.photos.isEmpty) return false;
+      if (record.type == CareType.diaper &&
+          const {'灰白', '红色', '黑色'}.contains(record.stoolColor)) {
+        return true;
+      }
+      if (record.type == CareType.skin &&
+          (record.skinStatus ?? '正常').trim() != '正常') {
+        return true;
+      }
+      return record.type == CareType.spitUp && record.spitAmount == '喷射性';
+    }).toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+
+    final photos = <ReportPhoto>[];
+    for (final record in hits) {
+      if (photos.length >= 6) break;
+      final photo = record.photos.first;
+      final contentType = photo.contentType ?? 'image/jpeg';
+      final label = _photoLabel(record);
+      final local = photo.localBytes;
+      if (local != null && local.isNotEmpty) {
+        photos.add(ReportPhoto(
+          label: label,
+          dataUrl: 'data:$contentType;base64,${base64Encode(local)}',
+        ));
+        continue;
+      }
+      final url = photo.url;
+      if (download == null || url == null || url.isEmpty) continue;
+      try {
+        final remote = await download(url)
+            .timeout(const Duration(seconds: 3));
+        if (remote.isEmpty) continue;
+        photos.add(ReportPhoto(
+          label: label,
+          dataUrl: 'data:$contentType;base64,${base64Encode(remote)}',
+        ));
+      } catch (_) {
+        // 网络超时或失败时跳过该图，不阻塞报告生成。
+      }
+    }
+    return photos;
+  }
+
+  String _photoLabel(CareRecord record) {
+    final what = switch (record.type) {
+      CareType.skin => (record.skinStatus ?? '皮肤异常').trim(),
+      CareType.spitUp => '喷射性吐奶',
+      _ => '便便${record.stoolColor ?? ''}',
+    };
+    return '$what · ${record.at.month}/${record.at.day}';
+  }
+
   Future<void> _export(_ExportKind kind, MedicalReportData data) async {
     setState(() => _busyKind = kind);
     try {
       if (kind == _ExportKind.html) {
-        final html = await VisitReportHtmlRenderer.render(data);
+        final store = StoreProvider.read(context);
+        Future<Uint8List> Function(String url)? download;
+        try {
+          download = store.api.downloadMediaBytes;
+        } on StateError {
+          download = null;
+        }
+        final photos = await _collectAbnormalPhotos(
+          data,
+          store.activeRecords,
+          download,
+        );
+        final html = await VisitReportHtmlRenderer.render(
+          data,
+          abnormalPhotos: photos,
+        );
         final res = await ReportDeliveryService.deliver(
           format: ReportExportFormat.html,
           bytes: Uint8List.fromList(utf8.encode(html)),
