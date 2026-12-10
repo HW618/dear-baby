@@ -1,3 +1,4 @@
+import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -110,5 +111,18 @@ void main() {
     expect(restored.photos, hasLength(1));
     expect(restored.photos.first.storageObjectId, 'obj-1');
     expect(restored.photos.first.url, 'https://example.test/1.jpg');
+  });
+
+  test('careCreatePayload includes photo_object_ids', () {
+    final record = CareRecord(
+      id: 'r2',
+      type: CareType.skin,
+      at: DateTime.utc(2026, 12, 10, 10),
+      recorder: '妈妈',
+      skinStatus: '红疹',
+      photos: const [MediaAttachment(storageObjectId: 'obj-9')],
+    );
+    final body = ApiMapper.careCreatePayload(record);
+    expect(body['photo_object_ids'], ['obj-9']);
   });
 }

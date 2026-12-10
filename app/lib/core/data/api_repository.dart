@@ -492,6 +492,38 @@ class ApiRepository {
 
   // ------------------------------------------------------------------ Care & Sync
 
+  Future<MediaAttachment> uploadCarePhoto({
+    required String babyId,
+    required String category,
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    final meta = await client.postJson(
+      '/api/v1/babies/$babyId/care-records/photo-upload-url',
+      body: {
+        'content_type': contentType,
+        'size_bytes': bytes.length,
+        'category': category,
+      },
+    );
+    final uploadUrl = meta['upload_url'] as String? ?? '';
+    final objectId = meta['storage_object_id'] as String? ?? '';
+    if (uploadUrl.isEmpty || objectId.isEmpty) {
+      throw ApiException(
+        statusCode: 0,
+        code: 'UPLOAD_URL_MISSING',
+        message: '照片上传地址获取失败',
+      );
+    }
+    await client.putRawBytes(uploadUrl, bytes, contentType);
+    return MediaAttachment(
+      storageObjectId: objectId,
+      contentType: contentType,
+      sizeBytes: bytes.length,
+      localBytes: bytes,
+    );
+  }
+
   Future<CareRecord> createCareRecord(
     String babyId,
     CareRecord record, {
