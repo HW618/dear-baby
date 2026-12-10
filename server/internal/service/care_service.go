@@ -131,6 +131,17 @@ func (s *CareService) RequestCarePhotoUploadURL(ctx context.Context, p domain.Me
 	}, nil
 }
 
+func carePhotoPurpose(category string) (string, bool) {
+	switch category {
+	case domain.CareCategoryDiaper:
+		return domain.StoragePurposeDiaperPhoto, true
+	case domain.CareCategoryStatusNote:
+		return domain.StoragePurposeHealthPhoto, true
+	default:
+		return "", false
+	}
+}
+
 func (s *CareService) CreateCareRecord(ctx context.Context, p domain.MemberPrincipal, babyID string, req domain.CreateCareRecordRequest) (domain.CareRecord, bool, error) {
 	return s.createCareRecordWithSource(ctx, p, babyID, req, domain.CareSourceManual)
 }
@@ -235,14 +246,15 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 	}
 
 	if len(req.PhotoObjectIDs) > 0 {
-		if req.Category != domain.CareCategoryDiaper {
-			return domain.CareRecord{}, false, domain.ErrValidation("仅尿布记录支持上传照片附件")
+		purpose, ok := carePhotoPurpose(req.Category)
+		if !ok {
+			return domain.CareRecord{}, false, domain.ErrValidation("仅尿布或日常状况记录支持上传照片附件")
 		}
 		if len(req.PhotoObjectIDs) > 3 {
-			return domain.CareRecord{}, false, domain.ErrValidation("每条尿布记录最多上传 3 张照片")
+			return domain.CareRecord{}, false, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
 		maxMB, _ := s.careRepo.GetStorageLimits(ctx)
-		if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaperPhoto, int64(maxMB)*1024*1024, true, false, req.ID, req.PhotoObjectIDs); err != nil {
+		if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, int64(maxMB)*1024*1024, true, false, req.ID, req.PhotoObjectIDs); err != nil {
 			return domain.CareRecord{}, false, err
 		}
 	}
@@ -380,15 +392,16 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 	}
 
 	if req.PhotoObjectIDs != nil {
-		if cur.Category != domain.CareCategoryDiaper && len(*req.PhotoObjectIDs) > 0 {
-			return domain.CareRecord{}, domain.ErrValidation("仅尿布记录支持上传照片附件")
+		purpose, ok := carePhotoPurpose(cur.Category)
+		if !ok && len(*req.PhotoObjectIDs) > 0 {
+			return domain.CareRecord{}, domain.ErrValidation("仅尿布或日常状况记录支持照片附件")
 		}
 		if len(*req.PhotoObjectIDs) > 3 {
-			return domain.CareRecord{}, domain.ErrValidation("每条尿布记录最多上传 3 张照片")
+			return domain.CareRecord{}, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
 		if len(*req.PhotoObjectIDs) > 0 {
 			maxMB, _ := s.careRepo.GetStorageLimits(ctx)
-			if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaperPhoto, int64(maxMB)*1024*1024, true, false, recordID, *req.PhotoObjectIDs); err != nil {
+			if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, int64(maxMB)*1024*1024, true, false, recordID, *req.PhotoObjectIDs); err != nil {
 				return domain.CareRecord{}, err
 			}
 		}

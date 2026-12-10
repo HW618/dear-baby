@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"math/rand"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 func registerHealthPhotoFamily(t *testing.T, h *testHarness, prefix string) (map[string]string, string) {
@@ -127,4 +131,47 @@ func uploadCarePhotoBytes(t *testing.T, h *testHarness, auth map[string]string, 
 		t.Fatalf("presigned PUT(%s) status %d", category, resp.StatusCode)
 	}
 	return out.StorageObjectID
+}
+
+func TestCareRecordPhotoPurposeMustMatchCategory(t *testing.T) {
+	h := setupHarness(t)
+	auth, babyID := registerHealthPhotoFamily(t, h, "health-purpose")
+
+	diaperObj := uploadCarePhotoBytes(t, h, auth, babyID, "diaper")
+	healthObj := uploadCarePhotoBytes(t, h, auth, babyID, "status_note")
+
+	newRecord := func(category, subType string, payload map[string]any, objects []string) *httptest.ResponseRecorder {
+		return h.doReq("POST", fmt.Sprintf("/api/v1/babies/%s/care-records", babyID), map[string]any{
+			"id":               uuid.NewString(),
+			"category":         category,
+			"sub_type":         subType,
+			"start_time":       time.Now().UTC().Format(time.RFC3339),
+			"detail_payload":   payload,
+			"photo_object_ids": objects,
+		}, auth)
+	}
+
+	bad := newRecord("status_note", "skin", map[string]any{"skin_status": "红疹"}, []string{diaperObj})
+	if bad.Code != 422 {
+		t.Fatalf("expected 422 for diaper_photo on status_note, got %d %s", bad.Code, bad.Body.String())
+	}
+
+	ok := newRecord("status_note", "skin", map[string]any{"skin_status": "红疹"}, []string{healthObj})
+	if ok.Code != 201 {
+		t.Fatalf("expected 201 for health_photo on status_note, got %d %s", ok.Code, ok.Body.String())
+	}
+	var created struct {
+		Photos []struct {
+			StorageObjectID string `json:"storage_object_id"`
+		} `json:"photos"`
+	}
+	_ = json.Unmarshal(ok.Body.Bytes(), &created)
+	if len(created.Photos) != 1 || created.Photos[0].StorageObjectID != healthObj {
+		t.Fatalf("expected health photo bound, got %s", ok.Body.String())
+	}
+
+	badDiaper := newRecord("diaper", "pee", map[string]any{"pee_amount": "medium"}, []string{healthObj})
+	if badDiaper.Code != 422 {
+		t.Fatalf("expected 422 for health_photo on diaper, got %d %s", badDiaper.Code, badDiaper.Body.String())
+	}
 }
