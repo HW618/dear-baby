@@ -733,3 +733,51 @@ DO $$ BEGIN
     RAISE NOTICE 'PASS rejected diaper with health_photo';
   END;
 END $$;
+
+\echo 'T46 album title/description/message length limits (000012)'
+DO $$ BEGIN
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes, uploaded_by_member_id)
+  VALUES ('f0000000-0000-0000-0000-000000000010','22222222-2222-2222-2222-222222222222',
+          'test/album-title','test-bucket','baby_album','image/jpeg',10,
+          'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
+
+  INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, title, description, message)
+  VALUES ('f0000000-0000-0000-0000-000000000011','22222222-2222-2222-2222-222222222222',
+          'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+          'f0000000-0000-0000-0000-000000000010','image', now(),
+          '第一次去公园', '趴在窗边看雨', '愿你永远好奇');
+
+  BEGIN
+    INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, title)
+    VALUES ('f0000000-0000-0000-0000-000000000012','22222222-2222-2222-2222-222222222222',
+            'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            'f0000000-0000-0000-0000-000000000010','image', now(), repeat('长', 41));
+    RAISE EXCEPTION 'FAILED: 41-char album title accepted';
+  EXCEPTION WHEN check_violation OR string_data_right_truncation THEN
+    RAISE NOTICE 'PASS rejected 41-char album title';
+  END;
+END $$;
+
+\echo 'T47 diary album_refs cardinality limit (000012)'
+DO $$ BEGIN
+  INSERT INTO growth_diary_entries (id, family_id, baby_id, creator_id, entry_type, entry_date, title, album_refs)
+  VALUES ('f0000000-0000-0000-0000-000000000020','22222222-2222-2222-2222-222222222222',
+          'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+          'wish', current_date, '家人寄语',
+          ARRAY['f0000000-0000-0000-0000-000000000011']::uuid[]);
+
+  IF (SELECT cardinality(album_refs) FROM growth_diary_entries WHERE id='f0000000-0000-0000-0000-000000000020') <> 1 THEN
+    RAISE EXCEPTION 'FAILED: album_refs not persisted';
+  END IF;
+
+  BEGIN
+    INSERT INTO growth_diary_entries (id, family_id, baby_id, creator_id, entry_type, entry_date, title, album_refs)
+    VALUES ('f0000000-0000-0000-0000-000000000021','22222222-2222-2222-2222-222222222222',
+            'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            'wish', current_date, '超量引用',
+            ARRAY[gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()]::uuid[]);
+    RAISE EXCEPTION 'FAILED: 4 album refs accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected 4 diary album refs';
+  END;
+END $$;

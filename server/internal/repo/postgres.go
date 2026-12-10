@@ -76,6 +76,11 @@ func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsVi
 
 // CurrentMigrationVersion reports the highest detected migration baseline.
 func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
+	var has012 bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'baby_album_items' AND column_name = 'title')`).Scan(&has012)
+	if has012 {
+		return "000012_album_diary_fields"
+	}
 	// 000010 is a guarded data migration: it rewrites the seed copy only while the
 	// rows still hold the old default. Treat its baseline as reached once neither
 	// old default remains (whether rewritten by the migration or curated by ops).

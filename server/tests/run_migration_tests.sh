@@ -60,7 +60,7 @@ apply test 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000005_runtime_sequences.up.sql 000006_v11_growth_voice_m2_m3.up.sql \
   000007_admin_console_enhancements.up.sql 000008_custom_family_code_and_site_settings.up.sql \
   000009_admin_account_lifecycle.up.sql 000010_feeding_terminology.up.sql \
-  000011_health_photos_and_archive.up.sql
+  000011_health_photos_and_archive.up.sql 000012_album_diary_fields.up.sql
 
 echo "== running constraint probes =="
 OUT="$(docker exec "$CONTAINER" psql -U postgres -d test -f /tests/constraints_test.sql 2>&1)"
@@ -79,9 +79,53 @@ apply rollback 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000005_runtime_sequences.up.sql 000006_v11_growth_voice_m2_m3.up.sql \
   000007_admin_console_enhancements.up.sql 000008_custom_family_code_and_site_settings.up.sql \
   000009_admin_account_lifecycle.up.sql 000010_feeding_terminology.up.sql \
-  000011_health_photos_and_archive.up.sql
+  000011_health_photos_and_archive.up.sql 000012_album_diary_fields.up.sql
+echo "== seeding a health upload before 000011 rollback =="
+docker exec "$CONTAINER" psql -U postgres -d rollback -q -v ON_ERROR_STOP=1 -c \
+  "INSERT INTO families (id, family_code, name, super_admin_email)
+   VALUES ('11111111-1111-1111-1111-111111111111','987654','rollback-family','rollback@example.com');" >/dev/null
+docker exec "$CONTAINER" psql -U postgres -d rollback -q -v ON_ERROR_STOP=1 -c \
+  "INSERT INTO storage_objects (family_id, object_key, bucket, purpose, content_type, size_bytes)
+   VALUES ('11111111-1111-1111-1111-111111111111','test/rollback-health-photo','test-bucket','health_photo','image/jpeg',10);" >/dev/null
+apply rollback 000012_album_diary_fields.down.sql
 apply rollback 000011_health_photos_and_archive.down.sql
 apply rollback 000010_feeding_terminology.down.sql
+
+echo "== verifying 000012 rollback removes album/diary columns =="
+ROLLBACK_000012_COLS="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND ((table_name='baby_album_items' AND column_name IN ('title','description','message')) OR (table_name='growth_diary_entries' AND column_name='album_refs'));")"
+if [[ "$ROLLBACK_000012_COLS" != "0" ]]; then
+  echo "000012 rollback left album/diary columns behind (count: $ROLLBACK_000012_COLS)" >&2
+  exit 1
+fi
+echo "000012 rollback OK"
+
+echo "== verifying 000011 rollback removes health uploads and restores the old purpose check =="
+ROLLBACK_HEALTH_OBJ="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT count(*) FROM storage_objects WHERE object_key='test/rollback-health-photo';")"
+if [[ "$ROLLBACK_HEALTH_OBJ" != "0" ]]; then
+  echo "000011 rollback left health uploads behind (count: $ROLLBACK_HEALTH_OBJ)" >&2
+  exit 1
+fi
+ROLLBACK_HEALTH_TABLES="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('health_documents','health_document_files');")"
+if [[ "$ROLLBACK_HEALTH_TABLES" != "0" ]]; then
+  echo "000011 rollback left health tables behind (count: $ROLLBACK_HEALTH_TABLES)" >&2
+  exit 1
+fi
+ROLLBACK_HEALTH_FUNCS="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT count(*) FROM pg_proc WHERE proname IN ('validate_health_document_file','enforce_health_document_limit');")"
+if [[ "$ROLLBACK_HEALTH_FUNCS" != "0" ]]; then
+  echo "000011 rollback left health functions behind (count: $ROLLBACK_HEALTH_FUNCS)" >&2
+  exit 1
+fi
+ROLLBACK_PURPOSE="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='storage_objects_purpose_check';")"
+if [[ "$ROLLBACK_PURPOSE" == *health_photo* || "$ROLLBACK_PURPOSE" == *health_document* ]]; then
+  echo "000011 rollback left health purposes in the constraint: $ROLLBACK_PURPOSE" >&2
+  exit 1
+fi
+echo "000011 rollback OK"
 
 OLD_HERO="为家人设计的极简私密育儿记录：喂奶、尿布、睡眠、生长曲线与就医一页纸，全家实时同步。"
 OLD_NOTE="口服疫苗，注意与喂奶间隔"
@@ -150,6 +194,7 @@ apply rollback 000003_tenant_integrity_and_sync.up.sql \
   000008_custom_family_code_and_site_settings.up.sql \
   000009_admin_account_lifecycle.up.sql \
   000010_feeding_terminology.up.sql \
-  000011_health_photos_and_archive.up.sql
+  000011_health_photos_and_archive.up.sql \
+  000012_album_diary_fields.up.sql
 
 echo "all migration tests passed"
