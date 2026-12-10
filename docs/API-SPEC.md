@@ -1,11 +1,12 @@
 # 「亲亲宝贝（Qinqin Baby / dear-baby）」数据库 DDL 与 OpenAPI 契约设计说明
 
 > **关联文档**：
-> - 产品需求：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.1）
+> - 产品需求：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.1 + V1.2）
 > - 技术架构：[ARCHITECTURE.md](file:///Users/user/dear-baby/docs/ARCHITECTURE.md)
-> - 移动端原型：[mobile/index.html](file:///Users/user/dear-baby/design/prototypes/mobile/index.html)
+> - 设计契约入口：[design/README.md](file:///Users/user/dear-baby/docs/design/README.md)（[V1.2 设计文档](file:///Users/user/dear-baby/docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md)）
+> - 移动端原型：[mobile-v12/index.html](file:///Users/user/dear-baby/design/prototypes/mobile-v12/index.html)（V1.2.1 主原型） / [mobile/index.html](file:///Users/user/dear-baby/design/prototypes/mobile/index.html)（V1.0 基线）
 > - 管理后台原型：[admin/index.html](file:///Users/user/dear-baby/design/prototypes/admin/index.html)
-> - DDL 迁移脚本：[000001_init_schema.up.sql](file:///Users/user/dear-baby/server/migrations/000001_init_schema.up.sql)、[000002_seed_defaults.up.sql](file:///Users/user/dear-baby/server/migrations/000002_seed_defaults.up.sql)、[000003_tenant_integrity_and_sync.up.sql](file:///Users/user/dear-baby/server/migrations/000003_tenant_integrity_and_sync.up.sql)、[000004_storage_audit_hardening.up.sql](file:///Users/user/dear-baby/server/migrations/000004_storage_audit_hardening.up.sql)、[000005_runtime_sequences.up.sql](file:///Users/user/dear-baby/server/migrations/000005_runtime_sequences.up.sql)、[000006_v11_growth_voice_m2_m3.up.sql](file:///Users/user/dear-baby/server/migrations/000006_v11_growth_voice_m2_m3.up.sql)、[000007_admin_console_enhancements.up.sql](file:///Users/user/dear-baby/server/migrations/000007_admin_console_enhancements.up.sql)、[000008_custom_family_code_and_site_settings.up.sql](file:///Users/user/dear-baby/server/migrations/000008_custom_family_code_and_site_settings.up.sql)、[000009_admin_account_lifecycle.up.sql](file:///Users/user/dear-baby/server/migrations/000009_admin_account_lifecycle.up.sql)、[000010_feeding_terminology.up.sql](file:///Users/user/dear-baby/server/migrations/000010_feeding_terminology.up.sql)
+> - DDL 迁移脚本：[000001_init_schema.up.sql](file:///Users/user/dear-baby/server/migrations/000001_init_schema.up.sql)、[000002_seed_defaults.up.sql](file:///Users/user/dear-baby/server/migrations/000002_seed_defaults.up.sql)、[000003_tenant_integrity_and_sync.up.sql](file:///Users/user/dear-baby/server/migrations/000003_tenant_integrity_and_sync.up.sql)、[000004_storage_audit_hardening.up.sql](file:///Users/user/dear-baby/server/migrations/000004_storage_audit_hardening.up.sql)、[000005_runtime_sequences.up.sql](file:///Users/user/dear-baby/server/migrations/000005_runtime_sequences.up.sql)、[000006_v11_growth_voice_m2_m3.up.sql](file:///Users/user/dear-baby/server/migrations/000006_v11_growth_voice_m2_m3.up.sql)、[000007_admin_console_enhancements.up.sql](file:///Users/user/dear-baby/server/migrations/000007_admin_console_enhancements.up.sql)、[000008_custom_family_code_and_site_settings.up.sql](file:///Users/user/dear-baby/server/migrations/000008_custom_family_code_and_site_settings.up.sql)、[000009_admin_account_lifecycle.up.sql](file:///Users/user/dear-baby/server/migrations/000009_admin_account_lifecycle.up.sql)、[000010_feeding_terminology.up.sql](file:///Users/user/dear-baby/server/migrations/000010_feeding_terminology.up.sql)、[000011_health_photos_and_archive.up.sql](file:///Users/user/dear-baby/server/migrations/000011_health_photos_and_archive.up.sql)（以及 V1.2.1 待落地 `000012` 规划）
 > - OpenAPI 契约：[openapi.yaml](file:///Users/user/dear-baby/api/openapi.yaml)
 
 ---
@@ -40,7 +41,7 @@
 | | `members` | 成员账号（预设/自定义称呼 2–12 字家庭唯一、角色、停用状态、`token_version`） |
 | | `member_sessions` | 多端并发 Refresh 会话（允许同成员多设备同时在线，停用/改密全量吊销） |
 | | `invite_tokens` | 家庭内成员一次性登录链接/口令（72h 有效、原子单次消费） |
-| | `family_custom_tags` | 全家共用自定义标签池（最长 8 字、每家庭上限 20 个、不与 7 个预设标签重名） |
+| | `family_custom_tags` | 全家共用自定义标签池（最长 8 字、每家庭上限 20 个、不与预设标签重名；V1.2 活跃 6 项，含已下线「吐奶」保留字） |
 | **宝宝与护理** | `babies` | 宝宝档案（V1.0 单宝宝、预留 `baby_id` 多宝宝、头像对象 Key、过敏原、隐私同意时间） |
 | | `care_records` | 喂养 / 尿布 / 睡眠 / 日常状况核心表（`JSONB detail_payload`、`TEXT[] tags`、`is_backfill`、墓碑 `is_deleted`） |
 | **疫苗计划** | `vaccine_catalog` | 0~6 岁标准疫苗目录（11 种一类免费 + 5 种常见二类自费，支持后台启停与导入） |
@@ -63,10 +64,12 @@
 | **V1.1 成长与扩展** | `growth_measurements` | 身高/体重/头围测量（`version` 乐观锁 + 家庭/宝宝维度同步索引 + 生理上下界校验） |
 | | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录与成长日记（里程碑/家人寄语） |
 | | `diary_entry_photos` | 成长日记配图关联表（最多 3 张，组合外键校验同家庭） |
+| | `diary_entry_album_refs`（V1.2.1 规划） | 成长日记关联相册条目表（最多 3 条，同宝宝同家庭且活跃） |
 | | `voice_parse_logs` | V1.1 语音快记解析日志（不保存音频正文） |
-| **M2 / M3 预留** | `member_oauth_bindings` | 微信等第三方账号绑定关系（预留） |
-| | `care_record_photos` | 护理记录图片关联表（预留，按用途与家庭校验） |
-| | `baby_album_items` | 宝贝相册条目（预留） |
+| **M2 / M3 / V1.2** | `member_oauth_bindings` | 微信等第三方账号绑定关系（预留） |
+| | `care_record_photos` | 护理记录图片关联表（`diaper` / `status_note` 最多 3 张，按用途与家庭校验） |
+| | `baby_album_items` | 宝贝相册条目（V1.2 扩充 `title` / `description` / `message` 与派生 `milestone_linked`） |
+| **V1.2 记录与档案** | `health_documents` & `health_document_files` | 健康档案条目与附件（每文档 12 张图片或 1 个 PDF，墓碑删除与 `version` 乐观锁） |
 
 ### 2.2 关键索引与约束设计说明
 
@@ -80,7 +83,7 @@
 2. **多端增量同步索引**：`idx_care_records_sync ON care_records(family_id, updated_at, id)`，配合 `is_deleted` 墓碑字段，客户端携带 `(since, since_id)` 拉取增量。`updated_at` 由 `clock_timestamp()` 生成，避免长事务下时间倒退导致漏行；同一时间戳用 `id` 作为并列排序键。
 3. **跨夜睡眠归属索引**：`idx_care_records_sleep_end ON care_records(baby_id, end_time DESC) WHERE category = 'sleep' AND is_deleted = FALSE`，保证日历统计与睡眠专项页按 `end_time` 高效聚合。
 4. **业务组合约束**：
-   - `chk_care_records_category_subtype`：`category` 与 `sub_type` 必须匹配（如 `feeding` 不能是 `poop`）；
+   - `chk_care_records_category_subtype`：`category` 与 `sub_type` 必须匹配（如 `feeding` 不能是 `poop`；V1.2.1 在 `status_note` 下新增 `illness`，并保留 `spit_up` 兼容历史记录）；
    - `chk_care_records_sleep_state`：非睡眠记录 `status='completed' AND end_time IS NULL`；睡眠记录 `in_progress` 必须无 `end_time`、`completed` 必须有 `end_time`；
    - `chk_care_records_start_not_future`：`start_time` 不得晚于当前时间 5 分钟（容忍客户端时钟漂移）；
    - `chk_babies_birthday_not_future`：生日不得晚于 `Asia/Shanghai` 的今天；
@@ -109,9 +112,10 @@
 | `sleep` | `nap` / `night_sleep` | `{"duration_min": 95}` | 进行中时 `status='in_progress'`, `end_time=NULL`；结束后计算 `duration_min`；单段不超过 24 小时；`<5 分钟` 由前端弹窗确认是否丢弃 |
 | `status_note` | `temp` | `{"temp_c": 37.3, "site": "axillary"}` | `temp_c` 范围 `34.0..43.0`；`site` 默认 `axillary`（腋温） |
 | `status_note` | `med` | `{"medicine_name": "维生素 D3", "dose": "1 滴"}` | `medicine_name` 必填（最长 30 字），`dose` 选填（最长 30 字） |
-| `status_note` | `spit_up` | `{"severity": "small"}` | `severity`: `small`（少量）\| `large`（较多）\| `projectile`（喷射性） |
+| `status_note` | `spit_up`（**deprecated**） | `{"severity": "small"}` | 已下线，仅保留历史记录展示与编辑；`severity`: `small`（少量）\| `large`（较多）\| `projectile`（喷射性） |
 | `status_note` | `mood` | `{"mood": "happy"}` | `mood`: `happy`（开心）\| `fussy`（烦躁）\| `crying`（哭闹）\| `sleepy`（困倦） |
 | `status_note` | `skin` | `{"skin_status": "脸颊轻微起皮", "is_custom": true}` | 固定四项（`正常`/`红疹`/`干燥`/`红屁屁`）时 `is_custom=false`；自定义最多 20 字，仅属于当前记录，**不写入 `family_custom_tags`** |
+| `status_note` | `illness` | `{"symptoms": ["发热", "咳嗽"], "temperature_c": 38.2, "visited": true, "note": "精神一般，医生建议观察"}` | V1.2.1 新增：`symptoms`（字符串数组 ≤10 项，每项 ≤20 字）与 `temperature_c`（`34.0..43.0`）至少填一项；`visited` 布尔值（是否就医）；`note`（≤500 字）可与顶层 `CareRecord.note` 同步 |
 | `status_note` | `other` | `{"text": "下午精神很好"}` | 随手记/其他日常文本记录 |
 
 ---
@@ -184,8 +188,9 @@ LIMIT 1;
   - `purpose='baby_avatar'`；
   - `status='active'`。
 - 反馈截图改为 `feedback_screenshots(ticket_id, storage_object_id, family_id, sort_order)` 关联表，最多 4 张；上传先调用 `POST /api/v1/feedback/screenshot-upload-url` 获取 `storage_object_id`，提交反馈时只传 ID。
-- 护理记录照片用途与记录类别严格匹配：`category='diaper'` 只能绑定 `purpose='diaper_photo'` 的对象；`category='status_note'` 只能绑定 `purpose='health_photo'` 的对象。上传接口的 `category` 缺省为 `diaper`，用于兼容旧客户端。
-- 健康档案文件使用 `purpose='health_document'`，一份文档最多 12 张图片或 1 个 PDF。
+- 护理记录照片用途与记录类别严格匹配：`category='diaper'` 只能绑定 `purpose='diaper_photo'` 的对象；`category='status_note'` 只能绑定 `purpose='health_photo'` 的对象。上传接口的 `category` 缺省为 `diaper`，用于兼容旧客户端。护理照片由客户端静默压缩至 ≤1MB（服务端按用途校验 ≤1MB，超限返回 `413 FILE_TOO_LARGE`）。
+- 相册照片/视频（`purpose='baby_album'`）与成长日记配图（`purpose='diary_photo'`）保留原画质、不设产品级大小上限，服务端仅保留 **50MB** 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
+- 健康档案文件使用 `purpose='health_document'`，一份文档最多 12 张图片（JPG/PNG/WebP，单张默认 ≤5MB，受后台 `max_file_size_mb` 约束）或 1 个 PDF（固定 ≤20MB），两者不可混用（混用返回 `422`），超限返回 `413 FILE_TOO_LARGE`。
 - 这样即使客户端伪造 `object_key`/`object_id`，也无法把其他家庭的对象绑定到当前家庭（阻断 IDOR）。
 
 ### 4.6 审计日志 append-only
@@ -217,10 +222,13 @@ LIMIT 1;
 | 新增记录 / 结束睡眠计时 / 新增标签 | ✅ | ✅ | ✅ | ❌ |
 | 编辑 / 删除本人记录 | ✅ | ✅ | ✅ | ❌ |
 | 编辑 / 删除他人记录 | ✅ | ✅ | 取决于 `families.allow_mutual_edit` | ❌ |
+| 编辑 / 删除他人记录、日记、相册与健康档案 | ✅ | ✅ | 取决于 `families.allow_mutual_edit` | ❌ |
+| 新增语音快记 / 护理拍照 / 成长日记 / 相册 / 健康档案 | ✅ | ✅ | ✅ | ❌ |
 | 修改宝宝档案 / 上传头像 / 管理自定义疫苗 | ✅ | ✅ | ❌ | ❌ |
 | 新增成员 / 签发邀请 / 重置普通成员密码 | ✅ | ✅ | ❌ | ❌ |
 | 停用/移除/修改其他成员（含普通管理员） | ✅ | 仅非超管 | ❌ | ❌ |
-| 导出就医长图数据 | ✅ | ✅ | ✅ | ❌ |
+| 导出健康报告数据 | ✅ | ✅ | ✅ | ❌ |
+| 查看健康档案文件 | ✅ | ✅ | ✅ | ✅ |
 | 解散注销家庭 | ✅ | ❌ | ❌ | ❌ |
 
 ### 5.2 管理后台角色（`admin_users.role`）
@@ -322,3 +330,45 @@ LIMIT 1;
 | 语音日配额计数 | `rl:voice:fam:{family_id}:{YYYYMMDD}` | 26 小时 | 按家庭控制每日 AI 语音/文本解析最大调用次数 |
 
 > 清理规则保持不变：`POST /api/v1/admin/services/cache-clear` 仍仅清理 `rl:*`、`captcha:*`、`cache:*`，严禁删除 `auth:*` 与 `admin:setup:*`。
+
+---
+
+## 9. V1.2.1 / V1.2.2 契约对齐说明（成长中心、语音模型、健康报告与健康档案）
+
+### 9.1 成长中心与相册 / 日记联动
+
+| 模块 | 契约约定 | 服务端与同步语义 |
+| :--- | :--- | :--- |
+| **里程碑目录完成态** | `MilestoneCatalogItem` 新增只读派生字段 `achieved`（`boolean`）与 `achieved_entry_id`（`uuid \| null`） | 按同家庭、同宝宝、`entry_type='milestone'`、`catalog_code` 匹配且 `is_deleted=FALSE` 计算；软删除日记后自动恢复 `achieved=false` |
+| **相册三层信息** | `BabyAlbumItem` / `CreateAlbumItemRequest` / `UpdateAlbumItemRequest` 新增 `title`（≤40）、`description`（≤500）、`message`（≤200）；`BabyAlbumItem` 新增只读 `milestone_linked`（`boolean`） | 保留 `caption`（`deprecated`）兼容老客户端；`milestone_linked` 由活跃日记 `album_refs` 派生 |
+| **日记关联相册** | `GrowthDiaryEntry` / `CreateDiaryEntryRequest` / `UpdateDiaryEntryRequest` 新增 `album_refs[]`（最多 3 个 UUID） | 服务端校验所引相册同宝宝、同家庭、未删除；相册保存本体，日记通过 `album_refs` 引用 |
+| **删除与关联保留** | 1. 删除相册（单删或 `POST /api/v1/babies/{babyId}/album/batch-delete`，1–50 个 ID 幂等）<br>2. 删除日记（`DELETE /api/v1/babies/{babyId}/diary/{entryId}?delete_linked_photos=false\|true`） | 1. 删除相册时保留 `growth_diary_entries` 文字，自动移除 `album_refs` 对被删条目的引用并刷新日记 `updated_at` 供同步<br>2. 删除日记默认保留相册照片本体并清除关联；仅当用户二次确认传 `delete_linked_photos=true` 时连带软删除关联相册条目 |
+
+### 9.2 首页跨天统计与健康入口子类型
+
+- **跨天统计**：`GET /api/v1/babies/{babyId}/home-summary` 当 `is_today=true` 时，`last_feed` 与 `last_completed_sleep` 跨天取当前时间之前最近一条有效记录，不受所选日期限制；历史日期则仅统计该日历日。客户端实时双卡不得仅过滤当天记录。
+- **吐奶下线与生病新增**：`CareSubType.spit_up` 标记 `deprecated`（仅历史展示与编辑）；`status_note` 新增 `CareSubType.illness`（字段契约见 §3）。
+
+### 9.3 语音识别双模式（`asr_provider`）
+
+- 请求参数新增 `asr_provider: system | server`（默认 `system`）：
+  - `system` 模式：客户端完成本地/系统转写，通过 `application/json` 上传 `transcript`（≤500 字），不上传音频；
+  - `server` 模式：客户端通过 `multipart/form-data` 上传 `audio`（≤10MB）；若服务端未开启（`403`）、ASR 不可用（`503`）或超时，客户端自动回退 `system` 模式。
+- 响应 `VoiceQuickRecordResponse.provider` 明确返回 `system_asr` 或 `server_asr` 供客户端标注来源。
+
+### 9.4 健康报告接口直接重命名
+
+- 原 `GET /api/v1/babies/{babyId}/medical-report`（`getBabiesBabyIdMedicalReport`）直接更名为 `GET /api/v1/babies/{babyId}/health-report`（`getBabiesBabyIdHealthReport`），**不保留旧路径别名**。
+- 响应 `HealthReportResponse` 保留全部统计结构，并在 V1.2.2 末尾新增可选 `health_documents` 索引数组（仅返回 `id`、`doc_type`、`title`、`organization`、`document_date`、`file_count`，不嵌文件内容）。
+
+### 9.5 健康档案（V1.2.2：`health_documents` & `health_document_files`）
+
+- **接口集合（6 个操作）**：
+  - `POST /api/v1/babies/{babyId}/health-documents/upload-url`（用途 `health_document`，图片 JPG/PNG/WebP 默认 ≤5MB、PDF 固定 ≤20MB，超限 `413 FILE_TOO_LARGE`）
+  - `GET /api/v1/babies/{babyId}/health-documents`（按 `document_date DESC, id DESC` 游标分页，支持 `doc_type` 筛选与 `q` 标题/医院搜索）
+  - `POST /api/v1/babies/{babyId}/health-documents`（客户端 UUID 幂等；单家庭上限 1000 份活跃文档，超限 `409 HEALTH_ARCHIVE_LIMIT_REACHED`）
+  - `PATCH /api/v1/babies/{babyId}/health-documents/{documentId}`（支持 `If-Match` 乐观锁，冲突 `412`；替换附件时旧无引用对象转 `orphan`）
+  - `DELETE /api/v1/babies/{babyId}/health-documents/{documentId}`（墓碑软删除，附件对象交由孤儿清理任务回收）
+  - `GET /api/v1/babies/{babyId}/health-documents/sync`（`(updated_at, id)` 元组增量游标 + 墓碑 `deleted_document_ids`）
+- **附件硬约束**：每份文档绑定 `1–12` 张图片或 `1` 个 PDF，图片与 PDF 不可混用（混用返回 `422`）；数据库组合外键与触发器阻断跨家庭或非 `health_document` 对象引用。
+- **隐私边界**：文件仅通过短时预签名 URL 访问，不生成公开外链；管理后台对象存储仅展示 `health_document` 聚合文件数与容量统计，**严禁提供内容预览或后台下载**。
