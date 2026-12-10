@@ -308,7 +308,7 @@ LIMIT 1;
 | **V1.1 成长日记** | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录（16 项内置种子）+ 里程碑/家人寄语日记（`(baby_id, catalog_code)` 活跃唯一） |
 | **V1.1 成长日记** | `diary_entry_photos` | 日记配图关联表（最多 3 张，组合外键 + 触发器校验 `purpose='diary_photo'`） |
 | **V1.1 语音快记** | `voice_parse_logs` | 脱敏语音/智能文本解析调用日志，配合 `platform_settings`（`voice.enabled`、`voice.daily_quota_per_family`） |
-| **M2 尿布拍照** | `care_record_photos` | 仅允许绑定 `category='diaper'` 的活跃护理记录（最多 3 张，`purpose='diaper_photo'`） |
+| **M2 尿布拍照 / V1.2 日常状况拍照** | `care_record_photos` | 仅允许绑定 `category IN ('diaper', 'status_note')` 的活跃护理记录（最多 3 张）；`diaper` 记录必须使用 `purpose='diaper_photo'`，`status_note` 记录必须使用 `purpose='health_photo'`，由触发器校验 |
 | **M3 多宝宝** | `babies` 扩展字段 | 新增 `is_default`（部分唯一索引保证每家庭至多一个活跃默认宝宝）、`is_archived`、`display_order` |
 | **M3 微信生态** | `member_oauth_bindings` & `member_sessions` | 扩展 `platform` 支持 `wechat_miniapp`；绑定 `(provider, open_id)` 唯一且通过 `(family_id, member_id)` 隔离 |
 | **M3 宝贝相册** | `baby_album_items` | 照片/视频元数据、标签（≤5）、收藏与 `(updated_at, id)` 增量同步（校验 `purpose='baby_album'`） |
