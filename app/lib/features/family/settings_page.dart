@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/notifications/reminder_service.dart';
 import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -109,6 +110,61 @@ class SettingsPage extends StatelessWidget {
                                 store.setThemePreference(option.$1),
                           ),
                         const SizedBox(height: 6),
+                      ],
+                    ),
+                  ),
+                  _sectionTitle('本地提醒', palette),
+                  _card(
+                    palette,
+                    Column(
+                      children: [
+                        _switchRow(
+                          palette,
+                          '本地提醒',
+                          '仅本机生效，不同步其他成员',
+                          settings.remindersEnabled,
+                          (value) async {
+                            if (value) {
+                              final granted = await ReminderService.instance
+                                  .requestPermission();
+                              if (!granted) {
+                                if (context.mounted) {
+                                  showToast(context, '请在系统设置中允许通知');
+                                }
+                                return;
+                              }
+                            } else {
+                              await ReminderService.instance.cancelAll();
+                            }
+                            await store.setRemindersEnabled(value);
+                          },
+                        ),
+                        if (settings.remindersEnabled) ...[
+                          Divider(color: palette.line, height: 1),
+                          _switchRow(
+                            palette,
+                            '疫苗提醒',
+                            '接种前 3 天与当天 09:00 提醒',
+                            settings.vaccineReminders,
+                            store.setVaccineReminders,
+                          ),
+                          Divider(color: palette.line, height: 1),
+                          _switchRow(
+                            palette,
+                            '亲喂单边提醒',
+                            '单侧到设定时长后提醒，可继续',
+                            settings.breastSideReminders,
+                            store.setBreastSideReminders,
+                          ),
+                          Divider(color: palette.line, height: 1),
+                          _switchRow(
+                            palette,
+                            '辅食观察提醒',
+                            '首次尝试 72 小时后提醒观察过敏',
+                            settings.foodObservationReminders,
+                            store.setFoodObservationReminders,
+                          ),
+                        ],
                       ],
                     ),
                   ),

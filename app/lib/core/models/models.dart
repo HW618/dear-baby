@@ -692,6 +692,10 @@ class AppSettings {
     this.nightStartHour = 19,
     this.nightEndHour = 7,
     this.breastSideLimitMin = 15,
+    this.remindersEnabled = false,
+    this.vaccineReminders = false,
+    this.breastSideReminders = false,
+    this.foodObservationReminders = false,
   });
 
   final ThemePreference themePreference;
@@ -716,6 +720,12 @@ class AppSettings {
   /// side during live breastfeeding timing. `0` disables the reminder.
   final int breastSideLimitMin;
 
+  /// 本机通知总开关与分项开关（不同步其他成员）。
+  final bool remindersEnabled;
+  final bool vaccineReminders;
+  final bool breastSideReminders;
+  final bool foodObservationReminders;
+
   AppSettings copyWith({
     ThemePreference? themePreference,
     bool? elderMode,
@@ -736,6 +746,10 @@ class AppSettings {
     int? nightStartHour,
     int? nightEndHour,
     int? breastSideLimitMin,
+    bool? remindersEnabled,
+    bool? vaccineReminders,
+    bool? breastSideReminders,
+    bool? foodObservationReminders,
   }) {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
@@ -757,6 +771,11 @@ class AppSettings {
       nightStartHour: nightStartHour ?? this.nightStartHour,
       nightEndHour: nightEndHour ?? this.nightEndHour,
       breastSideLimitMin: breastSideLimitMin ?? this.breastSideLimitMin,
+      remindersEnabled: remindersEnabled ?? this.remindersEnabled,
+      vaccineReminders: vaccineReminders ?? this.vaccineReminders,
+      breastSideReminders: breastSideReminders ?? this.breastSideReminders,
+      foodObservationReminders:
+          foodObservationReminders ?? this.foodObservationReminders,
     );
   }
 
@@ -779,6 +798,10 @@ class AppSettings {
         'nightStartHour': nightStartHour,
         'nightEndHour': nightEndHour,
         'breastSideLimitMin': breastSideLimitMin,
+        'remindersEnabled': remindersEnabled,
+        'vaccineReminders': vaccineReminders,
+        'breastSideReminders': breastSideReminders,
+        'foodObservationReminders': foodObservationReminders,
       };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
@@ -821,6 +844,11 @@ class AppSettings {
         nightStartHour: (json['nightStartHour'] as num?)?.toInt() ?? 19,
         nightEndHour: (json['nightEndHour'] as num?)?.toInt() ?? 7,
         breastSideLimitMin: sideLimit,
+        remindersEnabled: json['remindersEnabled'] as bool? ?? false,
+        vaccineReminders: json['vaccineReminders'] as bool? ?? false,
+        breastSideReminders: json['breastSideReminders'] as bool? ?? false,
+        foodObservationReminders:
+            json['foodObservationReminders'] as bool? ?? false,
       );
   }
 }

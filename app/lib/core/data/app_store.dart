@@ -12,6 +12,7 @@ import 'package:dear_baby/core/data/demo_data.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/notifications/reminder_service.dart';
 import 'package:dear_baby/core/storage/media_cache.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -214,6 +215,7 @@ class AppStore extends ChangeNotifier {
 
   Future<void> _clearAllLocalData() async {
     await _session?.clearSession();
+    await ReminderService.instance.cancelAll();
     await _avatarCache.clearAll();
     _customTagIds = {};
     _hydratedDates.clear();
@@ -2125,6 +2127,26 @@ class AppStore extends ChangeNotifier {
   Future<void> setBreastSideLimitMin(int minutes) async {
     final normalized = minutes <= 0 ? 0 : minutes.clamp(1, 60);
     settings = settings.copyWith(breastSideLimitMin: normalized);
+    await save();
+  }
+
+  Future<void> setRemindersEnabled(bool enabled) async {
+    settings = settings.copyWith(remindersEnabled: enabled);
+    await save();
+  }
+
+  Future<void> setVaccineReminders(bool enabled) async {
+    settings = settings.copyWith(vaccineReminders: enabled);
+    await save();
+  }
+
+  Future<void> setBreastSideReminders(bool enabled) async {
+    settings = settings.copyWith(breastSideReminders: enabled);
+    await save();
+  }
+
+  Future<void> setFoodObservationReminders(bool enabled) async {
+    settings = settings.copyWith(foodObservationReminders: enabled);
     await save();
   }
 

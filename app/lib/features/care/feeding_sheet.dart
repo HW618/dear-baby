@@ -4,6 +4,8 @@ import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/notifications/reminder_schedule.dart';
+import 'package:dear_baby/core/notifications/reminder_service.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -102,6 +104,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
   @override
   void dispose() {
     _ticker?.cancel();
+    unawaited(ReminderService.instance.cancel(200001));
     _amount.dispose();
     _brand.dispose();
     _note.dispose();
@@ -514,10 +517,30 @@ class _FeedingSheetState extends State<FeedingSheet> {
       _leftBase = _leftSeconds;
       _rightBase = _rightSeconds;
     });
+    _scheduleSideReminder();
+  }
+
+  void _scheduleSideReminder() {
+    if (!_store.settings.remindersEnabled ||
+        !_store.settings.breastSideReminders ||
+        _sideLimitMin <= 0 ||
+        _breastBackfill) {
+      return;
+    }
+    unawaited(ReminderService.instance.schedule(
+      id: 200001,
+      title: '亲喂单边到点',
+      body: '本侧已到设定时长，可继续或结束这一侧',
+      at: breastSideReminderTime(
+        sideStartedAt: _now(),
+        maxMinutes: _sideLimitMin,
+      ),
+    ));
   }
 
   void _pauseTimer() {
     if (_runningSide == null) return;
+    unawaited(ReminderService.instance.cancel(200001));
     setState(() {
       _leftBase = _leftSeconds;
       _rightBase = _rightSeconds;
@@ -664,6 +687,20 @@ class _FeedingSheetState extends State<FeedingSheet> {
       force: forcedByLocalCheck,
     );
     if (!ok || !mounted) return;
+    unawaited(ReminderService.instance.cancel(200001));
+    if (_store.settings.remindersEnabled &&
+        _store.settings.foodObservationReminders &&
+        _method == FeedingMethod.solids &&
+        _firstTry) {
+      unawaited(ReminderService.instance.schedule(
+        id: 300001,
+        title: '辅食观察期结束',
+        body: '72 小时观察期已结束，请留意宝宝是否有过敏反应',
+        at: foodObservationReminderTime(
+          watchUntil: _at.add(const Duration(hours: 72)),
+        ),
+      ));
+    }
     Navigator.of(context).pop();
     showToast(
       context,
