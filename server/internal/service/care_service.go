@@ -83,15 +83,27 @@ func (s *CareService) ListCareRecords(ctx context.Context, p domain.MemberPrinci
 	return items, nextCursor, stats, nil
 }
 
-func (s *CareService) RequestDiaperPhotoUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, contentType string, sizeBytes int64) (domain.ObjectUploadURLResponse, error) {
+func (s *CareService) RequestCarePhotoUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, category, contentType string, sizeBytes int64) (domain.ObjectUploadURLResponse, error) {
 	if p.Role == domain.MemberRoleViewer {
-		return domain.ObjectUploadURLResponse{}, domain.ErrForbidden("只读观察者不能上传尿布照片")
+		return domain.ObjectUploadURLResponse{}, domain.ErrForbidden("只读观察者不能上传记录照片")
 	}
 	if err := ensureStorageAvailable(s.storage); err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return domain.ObjectUploadURLResponse{}, err
+	}
+	if category == "" {
+		category = domain.CareCategoryDiaper
+	}
+	var purpose, scope string
+	switch category {
+	case domain.CareCategoryDiaper:
+		purpose, scope = domain.StoragePurposeDiaperPhoto, "diaper"
+	case domain.CareCategoryStatusNote:
+		purpose, scope = domain.StoragePurposeHealthPhoto, "health"
+	default:
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("category 仅支持 diaper 或 status_note")
 	}
 	if !domain.IsAllowedImageMIME(contentType) {
 		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
@@ -101,13 +113,13 @@ func (s *CareService) RequestDiaperPhotoUploadURL(ctx context.Context, p domain.
 	if sizeBytes < 1 || sizeBytes > maxBytes {
 		return domain.ObjectUploadURLResponse{}, domain.ErrValidation(fmt.Sprintf("照片大小须在 1B–%dMB 之间", maxMB))
 	}
-	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "diaper", contentType)
+	objectKey := buildMediaObjectKey(p.FamilyID, babyID, scope, contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
 	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	objID, err := s.careRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, domain.StoragePurposeDiaperPhoto, contentType, sizeBytes, "care_record", nil)
+	objID, err := s.careRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, purpose, contentType, sizeBytes, "care_record", nil)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}

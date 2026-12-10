@@ -99,6 +99,8 @@ const (
 	StoragePurposeDiaperPhoto        = "diaper_photo"
 	StoragePurposeDiaryPhoto         = "diary_photo"
 	StoragePurposeBabyAlbum          = "baby_album"
+	StoragePurposeHealthPhoto        = "health_photo"
+	StoragePurposeHealthDocument     = "health_document"
 
 	StorageStatusActive  = "active"
 	StorageStatusOrphan  = "orphan"

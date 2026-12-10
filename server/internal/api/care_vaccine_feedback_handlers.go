@@ -321,12 +321,13 @@ func (h *careVaccineFeedbackHandler) postCarePhotoUploadURL(w http.ResponseWrite
 	var req struct {
 		ContentType string `json:"content_type"`
 		SizeBytes   int64  `json:"size_bytes"`
+		Category    string `json:"category"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	res, err := h.careSvc.RequestDiaperPhotoUploadURL(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.ContentType, req.SizeBytes)
+	res, err := h.careSvc.RequestCarePhotoUploadURL(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.Category, req.ContentType, req.SizeBytes)
 	if err != nil {
 		writeError(w, err)
 		return
