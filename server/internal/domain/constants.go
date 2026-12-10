@@ -1,0 +1,289 @@
+// Package domain defines canonical entities, enums, error codes, and invariants
+// matching docs/API-SPEC.md, api/openapi.yaml, and server/migrations/*.sql.
+package domain
+
+// Family member roles (members.role).
+const (
+	MemberRoleSuperAdmin = "super_admin"
+	MemberRoleAdmin      = "admin"
+	MemberRoleEditor     = "editor"
+	MemberRoleViewer     = "viewer"
+)
+
+// Platform admin roles (admin_users.role).
+const (
+	AdminRolePlatformSuper = "platform_super"
+	AdminRoleOps           = "ops"
+	AdminRoleSupport       = "support"
+)
+
+// Family statuses (families.status).
+const (
+	FamilyStatusActive    = "active"
+	FamilyStatusAttention = "attention"
+	FamilyStatusDisabled  = "disabled"
+)
+
+// Admin user statuses (admin_users.status).
+const (
+	AdminStatusActive   = "active"
+	AdminStatusDisabled = "disabled"
+)
+
+// Admin access token scopes. A scoped token only permits the endpoints needed
+// to finish the forced step (password change or 2FA setup).
+const (
+	AdminScopeFull           = "full"
+	AdminScopePasswordChange = "password_change"
+	AdminScopeTwoFASetup     = "twofa_setup"
+)
+
+// Care record categories (care_records.category).
+const (
+	CareCategoryFeeding    = "feeding"
+	CareCategoryDiaper     = "diaper"
+	CareCategorySleep      = "sleep"
+	CareCategoryStatusNote = "status_note"
+)
+
+// Care record sub-types (care_records.sub_type).
+const (
+	SubTypeFormula      = "formula"
+	SubTypeBreastDirect = "breast_direct"
+	SubTypeBottle       = "bottle"
+	SubTypeFood         = "food"
+
+	SubTypeDry  = "dry"
+	SubTypePee  = "pee"
+	SubTypePoop = "poop"
+	SubTypeBoth = "both"
+
+	SubTypeNap        = "nap"
+	SubTypeNightSleep = "night_sleep"
+
+	SubTypeTemp   = "temp"
+	SubTypeMed    = "med"
+	SubTypeSpitUp = "spit_up"
+	SubTypeMood   = "mood"
+	SubTypeSkin   = "skin"
+	SubTypeOther  = "other"
+)
+
+// Care record statuses (care_records.status).
+const (
+	CareStatusCompleted  = "completed"
+	CareStatusInProgress = "in_progress"
+)
+
+// Care record sources (care_records.source).
+const (
+	CareSourceManual  = "manual"
+	CareSourceVoice11 = "voice_v11"
+)
+
+// Vaccine record statuses.
+const (
+	VaccineStatusPending   = "pending"
+	VaccineStatusScheduled = "scheduled"
+	VaccineStatusCompleted = "completed"
+	VaccineStatusSkipped   = "skipped"
+	VaccineDisplayOverdue  = "overdue"
+)
+
+// Storage object purposes and statuses.
+const (
+	StoragePurposeBabyAvatar         = "baby_avatar"
+	StoragePurposeMedicalExport      = "medical_export"
+	StoragePurposeFeedbackScreenshot = "feedback_screenshot"
+	StoragePurposeDBBackup           = "db_backup"
+	StoragePurposeDiaperPhoto        = "diaper_photo"
+	StoragePurposeDiaryPhoto         = "diary_photo"
+	StoragePurposeBabyAlbum          = "baby_album"
+
+	StorageStatusActive  = "active"
+	StorageStatusOrphan  = "orphan"
+	StorageStatusDeleted = "deleted"
+)
+
+// Ops request types and statuses.
+const (
+	OpsTypeServiceRestart = "service_restart"
+	OpsTypeBackupDownload = "backup_download"
+	OpsTypeFamilyExport   = "family_export"
+	OpsTypeManualBackup   = "manual_backup"
+
+	OpsStatusPending   = "pending"
+	OpsStatusApproved  = "approved"
+	OpsStatusRejected  = "rejected"
+	OpsStatusCompleted = "completed"
+)
+
+// Audit log modules & risk levels.
+const (
+	AuditModuleAccount = "account"
+	AuditModuleFamily  = "family"
+	AuditModuleInvite  = "invite"
+	AuditModuleConfig  = "config"
+	AuditModuleContent = "content"
+
+	RiskLow    = "low"
+	RiskMedium = "medium"
+	RiskHigh   = "high"
+)
+
+// Platform settings keys (matching 000002_seed_defaults.up.sql).
+const (
+	SettingRegistrationOpen          = "registration.open"
+	SettingRegistrationClosedTip     = "registration.closed_tip"
+	SettingRegistrationKeepInvites   = "registration.keep_issued_invites"
+	SettingRegistrationKeepJoinEntry = "registration.keep_join_entry"
+	SettingRegistrationEmailVerify   = "registration.email_verify_enabled"
+	SettingRegistrationSMSVerify     = "registration.sms_verify_enabled"
+	SettingRegistrationRateLimit     = "registration.rate_limit"
+	SettingMessagingSMTP             = "messaging.smtp_config"
+	SettingMessagingSMS              = "messaging.sms_config"
+	SettingDisabledFamilyRetention   = "audit.disabled_family_retention_days"
+	SettingAdminNotificationPrefs    = "admin.notification_prefs"
+	SettingVoiceEnabled              = "voice.enabled"
+	SettingVoiceDailyQuota           = "voice.daily_quota_per_family"
+	SettingSiteAdminPath             = "site.admin_path"
+	SettingSiteBrandTitle            = "site.brand_title"
+	SettingSiteHeroSubtitle          = "site.hero_subtitle"
+	SettingSiteIOSDownloadURL        = "site.ios_download_url"
+	SettingSiteAndroidDownloadURL    = "site.android_download_url"
+	SettingSiteAppVersion            = "site.app_version"
+	SettingSiteReleaseNotes          = "site.release_notes"
+	SettingSiteWeChatMiniappTip      = "site.wechat_miniapp_tip"
+	SettingSiteICPRecord             = "site.icp_record"
+	SettingSitePoliceRecord          = "site.police_record"
+	SettingSiteContactEmail          = "site.contact_email"
+)
+
+// Canonical OpenAPI ErrorResponse codes.
+const (
+	ErrCodeInvalidArgument     = "INVALID_ARGUMENT"
+	ErrCodeValidation          = "VALIDATION_ERROR"
+	ErrCodeUnauthorized        = "UNAUTHORIZED"
+	ErrCodeForbidden           = "FORBIDDEN"
+	ErrCodeNotFound            = "NOT_FOUND"
+	ErrCodeGone                = "GONE"
+	ErrCodeConflict            = "CONFLICT"
+	ErrCodePreconditionFailed  = "PRECONDITION_FAILED"
+	ErrCodeDuplicateWithin5Min = "DUPLICATE_WITHIN_5_MINUTES"
+	ErrCodeRecordIDConflict    = "RECORD_ID_CONFLICT"
+	ErrCodeActiveSleepExists   = "ACTIVE_SLEEP_EXISTS"
+	ErrCodeEmailAlreadyExists  = "EMAIL_ALREADY_EXISTS"
+	ErrCodeFamilyCodeConflict  = "FAMILY_CODE_CONFLICT"
+	ErrCodeRegistrationClosed  = "REGISTRATION_CLOSED"
+	ErrCodeCaptchaRequired     = "CAPTCHA_REQUIRED"
+	ErrCodeTwoFARequired       = "TWOFA_REQUIRED"
+	ErrCodeTwoFASetupRequired  = "TWO_FA_SETUP_REQUIRED"
+	ErrCodeMustChangePassword  = "MUST_CHANGE_PASSWORD"
+	ErrCodeSuperAdminExists    = "SUPER_ADMIN_EXISTS"
+	ErrCodeLastSuperProtected  = "LAST_SUPER_ADMIN_PROTECTED"
+	ErrCodeAdminHasHistory     = "ADMIN_HAS_BUSINESS_HISTORY"
+	ErrCodeFamilyPurgeConfirm  = "FAMILY_PURGE_CONFIRMATION_REQUIRED"
+	ErrCodeTagLimitReached     = "TAG_LIMIT_REACHED"
+	ErrCodeRateLimited         = "RATE_LIMITED"
+	ErrCodeQuotaExceeded       = "QUOTA_EXCEEDED"
+	ErrCodeWeChatNotBound      = "WECHAT_NOT_BOUND"
+	ErrCodeNotImplemented      = "NOT_IMPLEMENTED"
+	ErrCodeInternal            = "INTERNAL_ERROR"
+)
+
+// DefaultTimeZone is the default calendar day timezone for aggregations.
+const DefaultTimeZone = "Asia/Shanghai"
+
+// MaxCustomTagsPerFamily and MaxTagsPerRecord match DB constraints.
+const (
+	MaxCustomTagsPerFamily = 20
+	MaxTagsPerRecord       = 3
+	MaxAlbumTags           = 5
+	MaxBabiesPerFamily     = 10
+	MaxUploadBytes         = 5 * 1024 * 1024
+	MaxAlbumVideoBytes     = 50 * 1024 * 1024
+	MaxVoiceAudioBytes     = 10 * 1024 * 1024
+	MaxImportCSVBytes      = 2 * 1024 * 1024
+	MaxImportCSVRows       = 200
+)
+
+// PresetUsernames returns the 7 preset family role nicknames.
+func PresetUsernames() []string {
+	return []string{"爸爸", "妈妈", "爷爷", "奶奶", "姥姥", "姥爷", "月嫂"}
+}
+
+// PresetTags returns the 7 preset care record tags (also enforced in 000003 migration).
+func PresetTags() []string {
+	return []string{"随手记", "吐奶", "体温", "吃药", "情绪", "皮肤", "其他"}
+}
+
+// IsPresetTag reports whether name matches one of the 7 preset tags.
+func IsPresetTag(name string) bool {
+	for _, p := range PresetTags() {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
+// MemberTonePool lists the allowed member badge tones.
+func MemberTonePool() []string {
+	return []string{"coral", "blue", "sage", "amber", "muted"}
+}
+
+// FixedSkinStatuses lists the 4 fixed skin status options.
+func IsFixedSkinStatus(s string) bool {
+	switch s {
+	case "正常", "红疹", "干燥", "红屁屁":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAbnormalStoolColor reports whether stool_color triggers medical alert.
+func IsAbnormalStoolColor(color string) bool {
+	switch color {
+	case "gray_white", "red_blood", "black":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidCategorySubType checks that category and sub_type match DB constraint chk_care_records_category_subtype.
+func ValidCategorySubType(category, subType string) bool {
+	switch category {
+	case CareCategoryFeeding:
+		return subType == SubTypeFormula || subType == SubTypeBreastDirect || subType == SubTypeBottle || subType == SubTypeFood
+	case CareCategoryDiaper:
+		return subType == SubTypeDry || subType == SubTypePee || subType == SubTypePoop || subType == SubTypeBoth
+	case CareCategorySleep:
+		return subType == SubTypeNap || subType == SubTypeNightSleep
+	case CareCategoryStatusNote:
+		return subType == SubTypeTemp || subType == SubTypeMed || subType == SubTypeSpitUp || subType == SubTypeMood || subType == SubTypeSkin || subType == SubTypeOther
+	default:
+		return false
+	}
+}
+
+// IsAllowedImageMIME checks supported image content types for uploads.
+func IsAllowedImageMIME(ct string) bool {
+	switch ct {
+	case "image/jpeg", "image/png", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAllowedAlbumVideoMIME checks supported video content types for M3 baby album.
+func IsAllowedAlbumVideoMIME(ct string) bool {
+	switch ct {
+	case "video/mp4", "video/quicktime":
+		return true
+	default:
+		return false
+	}
+}

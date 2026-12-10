@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>{{if .Valid}}受邀创建新家庭 · 亲亲宝贝{{else}}注册邀请不可用 · 亲亲宝贝{{end}}</title>
+<link rel="stylesheet" href="/static/admin.css" />
+</head>
+<body>
+<main class="h5-page">
+  <article class="h5-standalone">
+    <div class="h5-hero">
+      <div class="h5-brand">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/></svg>
+        <span>亲亲宝贝 · 新家庭注册邀请</span>
+      </div>
+      {{if .Valid}}
+      <div class="h5-avatar">家</div>
+      <h3>欢迎创建你们的家庭空间</h3>
+      <p>凭下方专属注册口令即可完成新家庭建家与宝宝建档</p>
+      {{else}}
+      <div class="h5-avatar" style="background:var(--danger-soft);color:var(--danger)">!</div>
+      <h3>注册邀请暂不可用</h3>
+      <p>{{.ErrorMessage}}</p>
+      {{end}}
+    </div>
+
+    {{if .Valid}}
+    <div class="h5-body">
+      <div class="secret-box" style="margin-bottom:14px">
+        <div class="sb-label">8 位注册邀请口令</div>
+        <div class="secret-value">{{.Code}}</div>
+        <div class="sb-note">剩余可用 {{.RemainingUses}} / {{.MaxUses}} 次 · 有效期至 {{.ExpiresAtLabel}}</div>
+      </div>
+
+      <a class="h5-primary" style="display:grid;place-items:center" href="{{.DeepLink}}">打开亲亲宝贝 App 创建家庭</a>
+      <button class="h5-secondary" type="button" id="copyJoinBtn" data-code="{{.Code}}">复制注册口令 {{.Code}}</button>
+
+      <p class="h5-tip">若在微信内无法直接唤醒 App，请先复制 8 位口令，打开「亲亲宝贝」App 点击「创建家庭」，粘贴口令即可完成注册。</p>
+    </div>
+    {{else}}
+    <div class="h5-status-card is-err">
+      <p style="font-size:13px;font-weight:700;margin-bottom:6px">注册邀请无效</p>
+      <p style="font-size:12px">{{.ErrorMessage}}</p>
+    </div>
+    <p class="h5-tip" style="padding:0 20px 24px">如需创建新家庭，请联系客服人员重新获取注册邀请链接。</p>
+    {{end}}
+  </article>
+</main>
+<script>
+(function(){
+  var btn = document.getElementById('copyJoinBtn');
+  if (!btn) return;
+  btn.addEventListener('click', function(){
+    var code = btn.getAttribute('data-code') || '';
+    var done = function(){ btn.textContent = '已复制口令 ' + code; };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(code).then(done).catch(function(){ fallback(code, done); });
+    } else {
+      fallback(code, done);
+    }
+  });
+  function fallback(text, cb){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch(e){}
+    document.body.removeChild(ta); cb();
+  }
+})();
+</script>
+</body>
+</html>

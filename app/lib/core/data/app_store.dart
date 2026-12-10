@@ -1,0 +1,2200 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+import 'package:dear_baby/core/data/api_repository.dart';
+import 'package:dear_baby/core/data/demo_data.dart';
+import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/storage/media_cache.dart';
+import 'package:dear_baby/core/storage/session_storage.dart';
+import 'package:dear_baby/core/utils/date_helpers.dart';
+
+const _storageKey = 'dear_baby_state_v1';
+const _uuid = Uuid();
+
+/// Application state backed by [ApiRepository] + [SessionStorage] when running
+/// connected to the Go server, or by local demo data in unit/widget tests.
+class AppStore extends ChangeNotifier {
+  AppStore({
+    ApiRepository? api,
+    bool enableRemote = false,
+    AvatarCacheManager? avatarCache,
+  })  : _injectedApi = api,
+        _enableRemote = enableRemote || api != null,
+        _avatarCache = avatarCache ?? AvatarCacheManager();
+
+  final ApiRepository? _injectedApi;
+  final bool _enableRemote;
+  final AvatarCacheManager _avatarCache;
+
+  ApiRepository? _api;
+  SessionStorage? _session;
+  SharedPreferences? _prefs;
+  Timer? _ticker;
+  int _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+  DateTime? _lastResumeSyncAt;
+  bool _loading = true;
+  bool _syncing = false;
+  Map<String, String> _customTagIds = {};
+  final Set<String> _hydratedDates = {};
+  final Set<String> _pendingOfflineRecordIds = {};
+  final List<String> _syncNotices = [];
+
+  bool loggedIn = false;
+  bool mustChangePassword = false;
+  PublicRegistrationPolicy? registrationPolicy;
+  String currentMemberId = 'm1';
+  late AppSettings settings;
+  late FamilyInfo family;
+  late BabyProfile baby;
+  late List<FamilyMember> members;
+  late List<CareRecord> records;
+  late List<GrowthMeasurement> growthMeasurements;
+  late List<VaccineRecord> vaccines;
+  DateTime? lastWakeAt;
+  DateTime selectedDate = dateOnly(DateTime.now());
+
+  bool get loading => _loading;
+  bool get syncing => _syncing;
+  bool get isOnlineMode => _api != null;
+  bool get isDemoMode => _api == null;
+  int get pendingOfflineCount => _session?.readOfflineQueue().length ?? 0;
+  List<OfflineSyncConflict> get pendingDuplicateConflicts =>
+      _session?.readOfflineConflicts() ?? const [];
+  List<String> get syncNotices => List.unmodifiable(_syncNotices);
+  bool isRecordPendingSync(String recordId) =>
+      _pendingOfflineRecordIds.contains(recordId);
+
+  void dismissSyncNotices() {
+    if (_syncNotices.isEmpty) return;
+    _syncNotices.clear();
+    notifyListeners();
+  }
+
+  void _refreshPendingOfflineIds() {
+    _pendingOfflineRecordIds
+      ..clear()
+      ..addAll((_session?.readOfflineQueue() ?? const [])
+          .map((item) => item.recordId))
+      ..addAll((_session?.readOfflineConflicts() ?? const [])
+          .map((c) => c.mutation.recordId));
+  }
+
+  Future<void> load() async {
+    _prefs = await SharedPreferences.getInstance();
+    if (_enableRemote) {
+      _session = SessionStorage(_prefs!);
+      _avatarCache.attachSession(_session!);
+      _api = _injectedApi ??
+          ApiRepository.fromConfig(
+            readTokens: () async => _session?.readTokens(),
+            writeTokens: (tokens) async => _session?.writeTokens(tokens),
+            onSessionExpired: _handleSessionExpired,
+          );
+      _customTagIds = _session?.readCustomTagIds() ?? {};
+      _refreshPendingOfflineIds();
+    }
+
+    final raw = _prefs?.getString(_storageKey);
+    if (raw != null) {
+      try {
+        _apply(AppSnapshot.fromJson(
+            (jsonDecode(raw) as Map).cast<String, dynamic>()));
+      } catch (_) {
+        _apply(_emptyOrDemoSnapshot());
+        await _persist();
+      }
+    } else {
+      _apply(_emptyOrDemoSnapshot());
+      await _persist();
+    }
+
+    if (isOnlineMode) {
+      final hasTokens = _session?.readTokens() != null;
+      final meta = _session?.readAuthMeta();
+      if (!hasTokens || meta == null || meta.babyId.isEmpty) {
+        loggedIn = false;
+      } else {
+        loggedIn = true;
+        mustChangePassword = meta.mustChangePassword;
+        if (baby.id.isEmpty) {
+          baby = baby.copyWith(id: meta.babyId);
+        }
+        _hydratedDates
+          ..clear()
+          ..addAll(_session?.readHydratedDates(baby.id) ?? const {});
+      }
+    }
+
+    _loading = false;
+    _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+    _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      final currentMinute = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+      final minuteChanged = currentMinute != _lastMinuteBucket;
+      if (minuteChanged) {
+        _lastMinuteBucket = currentMinute;
+      }
+      if (activeSleepRecord != null ||
+          settings.themePreference == ThemePreference.scheduled ||
+          (loggedIn && minuteChanged)) {
+        notifyListeners();
+      }
+    });
+    notifyListeners();
+
+    if (isOnlineMode) {
+      unawaited(fetchRegistrationPolicy().catchError((_) {}));
+      if (loggedIn) {
+        unawaited(refreshFromServer().catchError((_) {}));
+      }
+    }
+  }
+
+  AppSnapshot _emptyOrDemoSnapshot() {
+    if (!_enableRemote) {
+      return buildDemoSnapshot();
+    }
+    return AppSnapshot(
+      loggedIn: false,
+      currentMemberId: '',
+      settings: AppSettings(),
+      family: FamilyInfo(
+        name: '我的家庭',
+        id: '',
+        role: '',
+        createdAt: DateTime.now(),
+      ),
+      baby: BabyProfile(
+        name: '宝宝',
+        fullName: '宝宝',
+        birthday: DateTime.now(),
+        sex: '未知',
+      ),
+      members: const [],
+      records: const [],
+      growthMeasurements: const [],
+      vaccines: const [],
+      lastWakeAt: null,
+    );
+  }
+
+  Future<void> _handleSessionExpired() async {
+    await _clearAllLocalData();
+    notifyListeners();
+  }
+
+  Future<void> _clearAllLocalData() async {
+    await _session?.clearSession();
+    await _avatarCache.clearAll();
+    _customTagIds = {};
+    _hydratedDates.clear();
+    _pendingOfflineRecordIds.clear();
+    _syncNotices.clear();
+    selectedDate = dateOnly(DateTime.now());
+    loggedIn = false;
+    mustChangePassword = false;
+    if (_enableRemote) {
+      _apply(_emptyOrDemoSnapshot());
+      await _prefs?.remove(_storageKey);
+    } else {
+      _apply(buildDemoSnapshot());
+      settings = AppSettings();
+      loggedIn = false;
+      await _persist();
+    }
+  }
+
+  void _apply(AppSnapshot snapshot) {
+    loggedIn = snapshot.loggedIn;
+    currentMemberId = snapshot.currentMemberId;
+    settings = snapshot.settings;
+    family = snapshot.family;
+    baby = snapshot.baby;
+    members = snapshot.members.isEmpty && !_enableRemote
+        ? [
+            FamilyMember(
+              id: 'm1',
+              name: '妈妈',
+              role: '管理员',
+              status: 'online',
+              lastActive: '在线',
+              isSelf: true,
+            )
+          ]
+        : snapshot.members;
+    records = snapshot.records;
+    growthMeasurements = snapshot.growthMeasurements;
+    vaccines = snapshot.vaccines;
+    lastWakeAt = snapshot.lastWakeAt;
+    selectedDate = dateOnly(DateTime.now());
+    if (members.isNotEmpty &&
+        !members.any((member) => member.id == currentMemberId)) {
+      currentMemberId = members.first.id;
+    }
+  }
+
+  AppSnapshot get snapshot => AppSnapshot(
+        loggedIn: loggedIn,
+        currentMemberId: currentMemberId,
+        settings: settings,
+        family: family,
+        baby: baby,
+        members: members,
+        records: records,
+        growthMeasurements: growthMeasurements,
+        vaccines: vaccines,
+        lastWakeAt: lastWakeAt,
+      );
+
+  Future<void> _persist() async {
+    await _prefs?.setString(_storageKey, encodeSnapshot(snapshot));
+  }
+
+  Future<void> save() async {
+    await _persist();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- identity
+
+  FamilyMember get currentMember {
+    if (members.isEmpty) {
+      return FamilyMember(
+        id: currentMemberId,
+        name: '我',
+        role: '记录者',
+        status: 'online',
+        lastActive: '在线',
+        isSelf: true,
+      );
+    }
+    return members.firstWhere(
+      (member) => member.id == currentMemberId,
+      orElse: () => members.first,
+    );
+  }
+
+  String get currentMemberName => currentMember.name;
+
+  String get currentRole => currentMember.role;
+
+  bool get isAdmin => currentMember.role == '管理员';
+
+  bool get canRecord => currentMember.role != '只读';
+
+  bool canModifyRecord(CareRecord record) =>
+      canRecord &&
+      (isAdmin || family.allowMutualEdit || record.recorder == currentMemberName);
+
+  bool canModifyGrowth(GrowthMeasurement measurement) =>
+      canRecord &&
+      (isAdmin ||
+          family.allowMutualEdit ||
+          measurement.recorder == currentMemberName);
+
+  int get babyAgeMonths => ageInCompletedMonths(baby.birthday);
+
+  bool get solidsVisible => babyAgeMonths >= 6;
+
+  int get daysWithFamily =>
+      calendarDaysBetween(family.createdAt, DateTime.now()) + 1;
+
+  // ---------------------------------------------------------------- auth
+
+  Future<void> fetchRegistrationPolicy() async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      registrationPolicy = await api.getRegistrationPolicy();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<int> sendVerificationCode({
+    required String channel,
+    required String target,
+  }) async {
+    final api = _api;
+    if (api == null) return 60;
+    return api.sendVerificationCode(channel: channel, target: target);
+  }
+
+  Future<PublicInvitePreview?> previewInvite(String tokenOrLink) async {
+    final api = _api;
+    if (api == null) {
+      final token = ApiRepository.extractInviteToken(tokenOrLink);
+      if (token == null) {
+        throw ApiException(
+          statusCode: 404,
+          code: 'INVALID_INVITE_QR',
+          message: '没有识别到可用的家庭邀请',
+        );
+      }
+      if (token.toUpperCase().contains('EXPIRED')) {
+        throw ApiException(
+          statusCode: 410,
+          code: 'INVITE_EXPIRED',
+          message: '邀请已使用或超过 72 小时有效期',
+        );
+      }
+      return PublicInvitePreview(
+        familyName: family.name,
+        inviterLabel: '妈妈',
+        memberUsername: '小姨',
+        memberRole: 'editor',
+        babyNickname: baby.name,
+        babyAgeLabel: formatAge(baby.birthday),
+        expiresAt: DateTime.now().add(const Duration(hours: 72)),
+      );
+    }
+    return api.getPublicInvite(tokenOrLink);
+  }
+
+  Future<({String captchaId, String imageDataUrl})?> fetchPublicCaptcha() async {
+    final api = _api;
+    if (api == null) return null;
+    return api.getPublicCaptcha();
+  }
+
+  Future<FamilyCodeCheckResult> checkFamilyCode(String familyCode) async {
+    final api = _api;
+    if (api != null) {
+      return api.checkFamilyCode(familyCode);
+    }
+    return _checkFamilyCodeLocally(familyCode);
+  }
+
+  FamilyCodeCheckResult _checkFamilyCodeLocally(String raw) {
+    final norm = raw.trim().toLowerCase();
+    final validFmt = RegExp(r'^[a-z0-9_]{6,20}$').hasMatch(norm) &&
+        RegExp(r'[a-z0-9]').hasMatch(norm);
+    if (!validFmt) {
+      return FamilyCodeCheckResult(
+        available: false,
+        normalizedCode: norm,
+        reason: 'INVALID_FORMAT',
+        message: '需为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字',
+      );
+    }
+    const reserved = {
+      'admin',
+      'administrator',
+      'system',
+      'root',
+      'superuser',
+      'platform',
+      'official',
+      'support',
+      'service',
+      'public',
+      'private',
+      'invite',
+      'static',
+      'healthz',
+      'readyz',
+      'well_known',
+      'api_v1',
+      'dearbaby',
+      'dear_baby',
+      'qinqin',
+      'qinqinbaby',
+      'qinqin_baby',
+      'family',
+      'login',
+      'register',
+      'help',
+      'test',
+    };
+    if (reserved.contains(norm) ||
+        norm.startsWith('admin_') ||
+        norm.startsWith('system_') ||
+        norm.startsWith('official_') ||
+        norm.startsWith('dearbaby_')) {
+      return FamilyCodeCheckResult(
+        available: false,
+        normalizedCode: norm,
+        reason: 'RESERVED',
+        message: '这个 ID 是系统保留词，请换一个',
+        suggestions: _localFamilyCodeSuggestions(norm),
+      );
+    }
+    if (norm == family.id.trim().toLowerCase() && norm.isNotEmpty) {
+      return FamilyCodeCheckResult(
+        available: false,
+        normalizedCode: norm,
+        reason: 'CONFLICT',
+        message: '这个家庭 ID 已被占用',
+        suggestions: _localFamilyCodeSuggestions(norm),
+      );
+    }
+    return FamilyCodeCheckResult(
+      available: true,
+      normalizedCode: norm,
+      message: '这个 ID 可用，家人可用它登录',
+    );
+  }
+
+  List<String> _localFamilyCodeSuggestions(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^a-z0-9_]'), '');
+    final base = cleaned.length >= 3 ? cleaned : 'baby_home';
+    String trimBase(int maxLen) =>
+        base.length <= maxLen ? base : base.substring(0, maxLen);
+    return [
+      '${trimBase(15)}2026',
+      '${trimBase(15)}_home',
+      'qq${trimBase(18)}',
+    ];
+  }
+
+  Future<void> registerFamily({
+    required String email,
+    required String password,
+    required String familyCode,
+    required String familyName,
+    required String adminUsername,
+    required String babyNickname,
+    required DateTime babyBirthday,
+    String babyGender = 'unknown',
+    String? emailCode,
+    String? phone,
+    String? smsCode,
+    String? registrationInviteCode,
+  }) async {
+    final api = _api;
+    if (api == null) {
+      throw StateError('Not in online mode');
+    }
+    final sess = await api.registerFamily(
+      email: email,
+      password: password,
+      familyCode: familyCode,
+      familyName: familyName,
+      adminUsername: adminUsername,
+      babyNickname: babyNickname,
+      babyBirthday: babyBirthday,
+      babyGender: babyGender,
+      emailCode: emailCode,
+      phone: phone,
+      smsCode: smsCode,
+      registrationInviteCode: registrationInviteCode,
+    );
+    await _applyAuthSession(sess);
+  }
+
+  Future<void> loginWithFamily({
+    String familyCode = '',
+    required String username,
+    required String password,
+    String? captchaId,
+    String? captchaCode,
+  }) async {
+    final api = _api;
+    if (api == null) {
+      await loginAs(memberName: username, role: '管理员');
+      return;
+    }
+    final sess = await api.loginFamily(
+      familyCode: familyCode,
+      username: username,
+      password: password,
+      captchaId: captchaId,
+      captchaCode: captchaCode,
+    );
+    await _applyAuthSession(sess);
+  }
+
+  Future<void> loginWithInvite(
+    String tokenOrLink, {
+    String demoMemberName = '奶奶',
+    String demoMemberRole = '记录者',
+  }) async {
+    final api = _api;
+    if (api == null) {
+      await loginAs(memberName: demoMemberName, role: demoMemberRole);
+      final idx = members.indexWhere((m) => m.name == demoMemberName);
+      if (idx >= 0) {
+        replaceMember(
+          members[idx].copyWith(status: 'online', lastActive: '刚刚加入'),
+        );
+        await save();
+      }
+      return;
+    }
+    final sess = await api.loginInvite(tokenOrLink);
+    await _applyAuthSession(sess);
+  }
+
+  Future<void> _applyAuthSession(AuthSessionResult sess) async {
+    await _session?.clearSession();
+    await _session?.writeTokens(sess.tokens);
+    final selectedBaby = sess.babies.isNotEmpty
+        ? sess.babies.first
+        : BabyProfile(
+            name: '宝宝',
+            fullName: '宝宝',
+            birthday: DateTime.now(),
+            sex: '未知',
+          );
+    await _session?.writeAuthMeta(
+      AuthMeta(
+        familyId: sess.family.uuid,
+        familyCode: sess.family.id,
+        memberId: sess.member.id,
+        babyId: selectedBaby.id,
+        mustChangePassword: sess.mustChangePassword,
+      ),
+    );
+    currentMemberId = sess.member.id;
+    family = sess.family;
+    baby = selectedBaby;
+    members = [sess.member];
+    records = [];
+    growthMeasurements = [];
+    vaccines = [];
+    lastWakeAt = null;
+    _customTagIds = {};
+    _hydratedDates.clear();
+    mustChangePassword = sess.mustChangePassword;
+    loggedIn = true;
+    selectedDate = dateOnly(DateTime.now());
+    await save();
+    await refreshFromServer();
+  }
+
+  Future<void> loginAs({
+    required String memberName,
+    String role = '管理员',
+  }) async {
+    final existing = members.where((member) => member.name == memberName);
+    if (existing.isNotEmpty) {
+      currentMemberId = existing.first.id;
+    } else {
+      members = [
+        ...members,
+        FamilyMember(
+          id: _uuid.v4(),
+          name: memberName,
+          role: role,
+          status: 'online',
+          lastActive: '在线',
+          isSelf: true,
+        ),
+      ];
+      currentMemberId = members.last.id;
+    }
+    currentMemberId =
+        members.firstWhere((member) => member.name == memberName).id;
+    for (final member in members) {
+      final isCurrent = member.id == currentMemberId;
+      final update = member.copyWith(
+        isSelf: isCurrent,
+        status: isCurrent ? 'online' : member.status,
+        lastActive: isCurrent ? '在线' : member.lastActive,
+      );
+      replaceMember(update, notify: false);
+    }
+    loggedIn = true;
+    family = family.copyWith(role: '$memberName · $role');
+    await save();
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final api = _api;
+    if (api == null) {
+      mustChangePassword = false;
+      notifyListeners();
+      return;
+    }
+    try {
+      await flushOfflineQueue();
+    } catch (_) {
+      // Best effort flush before session tokens are revoked by password change.
+    }
+    await api.changePassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    );
+    // Server bumps token_version and revokes all sessions on password change.
+    await _clearAllLocalData();
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    final api = _api;
+    if (api != null) {
+      final tokens = _session?.readTokens();
+      try {
+        await api.logout(tokens?.refreshToken);
+      } catch (_) {
+        // Proceed with local cleanup even if token was already revoked.
+      }
+    }
+    await _clearAllLocalData();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- sync
+
+  String? get resolvedBabyAvatarPath =>
+      _avatarCache.resolveCachedPath(baby.id, baby.avatarPath) ??
+      baby.avatarPath;
+
+  Future<void> _syncBabyAvatar() async {
+    if (!isOnlineMode || baby.id.isEmpty) return;
+    final previous = _avatarCache.resolveCachedPath(baby.id, baby.avatarPath);
+    final next = await _avatarCache.syncAvatar(baby.id, baby.avatarPath);
+    if (next != previous) {
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshFromServer() async {
+    final api = _api;
+    if (api == null || !loggedIn || _syncing) return;
+    _syncing = true;
+    notifyListeners();
+    try {
+      await flushOfflineQueue();
+
+      final famDetail = await api.getFamilyDetail();
+      currentMemberId = famDetail.currentMember.id;
+      family = famDetail.family;
+      if (famDetail.babies.isNotEmpty) {
+        final match = famDetail.babies.where((b) => b.id == baby.id).toList();
+        baby = match.isNotEmpty ? match.first : famDetail.babies.first;
+      }
+
+      try {
+        members = await api.listMembers(currentMemberId);
+      } catch (_) {
+        members = [famDetail.currentMember];
+      }
+
+      if (baby.id.isNotEmpty) {
+        try {
+          vaccines = await api.listVaccines(baby.id);
+        } catch (_) {}
+        await _syncRecordsLoop(api, baby.id);
+        try {
+          await _syncGrowthLoop(api, baby.id);
+        } catch (_) {}
+        unawaited(_syncBabyAvatar());
+      }
+
+      await save();
+    } finally {
+      _syncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> syncNow() async {
+    await refreshFromServer();
+  }
+
+  Future<void> onAppResumed() async {
+    if (!isOnlineMode || !loggedIn || _syncing) return;
+    final now = DateTime.now();
+    if (_lastResumeSyncAt != null &&
+        now.difference(_lastResumeSyncAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastResumeSyncAt = now;
+    try {
+      await refreshFromServer();
+    } catch (_) {}
+  }
+
+  Future<void> _syncRecordsLoop(ApiRepository api, String babyId) async {
+    var cursor = _session?.readSyncCursor();
+    var pages = 0;
+    while (pages < 10) {
+      pages++;
+      final res = await api.syncCareRecords(
+        babyId,
+        since: cursor?.since,
+        sinceId: cursor?.sinceId,
+      );
+      _mergeSyncResult(res);
+      if (res.nextSince.isNotEmpty) {
+        cursor = SyncCursor(since: res.nextSince, sinceId: res.nextSinceId);
+        await _session?.writeSyncCursor(cursor);
+      }
+      if (!res.hasMore) break;
+    }
+  }
+
+  void _mergeSyncResult(SyncResult res) {
+    final byId = <String, CareRecord>{
+      for (final r in records) r.id: r,
+    };
+    for (final delId in res.deletedRecordIds) {
+      byId.remove(delId);
+    }
+    for (final r in res.upsertedRecords) {
+      if (r.isDeleted) {
+        byId.remove(r.id);
+      } else {
+        byId[r.id] = r;
+      }
+    }
+    if (res.activeSleep != null && !res.activeSleep!.isDeleted) {
+      byId[res.activeSleep!.id] = res.activeSleep!;
+    }
+    records = byId.values.toList();
+    lastWakeAt = lastCompletedSleepOverall()?.endAt ?? lastWakeAt;
+
+    _customTagIds = res.customTagIds;
+    unawaited(_session?.writeCustomTagIds(_customTagIds));
+    settings = settings.copyWith(customTags: res.customTags);
+  }
+
+  Future<void> _syncGrowthLoop(ApiRepository api, String babyId) async {
+    var cursor = _session?.readGrowthSyncCursor();
+    var pages = 0;
+    while (pages < 50) {
+      pages++;
+      final res = await api.syncGrowthDiary(
+        babyId,
+        since: cursor?.since,
+        sinceId: cursor?.sinceId,
+        limit: cursor == null ? 500 : 200,
+        includeDiary: false,
+      );
+      _mergeGrowthSyncResult(res);
+      if (res.nextSince.isNotEmpty) {
+        cursor = SyncCursor(since: res.nextSince, sinceId: res.nextSinceId);
+        await _session?.writeGrowthSyncCursor(cursor);
+      }
+      if (!res.hasMore) break;
+    }
+  }
+
+  void _mergeGrowthSyncResult(GrowthSyncResult res) {
+    final byId = <String, GrowthMeasurement>{
+      for (final g in growthMeasurements) g.id: g,
+    };
+    for (final delId in res.deletedMeasurementIds) {
+      byId.remove(delId);
+    }
+    for (final g in res.upsertedMeasurements) {
+      if (g.isDeleted) {
+        byId.remove(g.id);
+      } else {
+        byId[g.id] = g;
+      }
+    }
+    growthMeasurements = byId.values.toList();
+  }
+
+  Future<void> flushOfflineQueue() async {
+    final api = _api;
+    final session = _session;
+    if (api == null || session == null) return;
+    final queue = session.readOfflineQueue();
+    if (queue.isEmpty) return;
+
+    final remaining = <OfflineMutation>[];
+    final conflicts = List<OfflineSyncConflict>.from(
+      session.readOfflineConflicts(),
+    );
+    var stateChanged = false;
+    var conflictsChanged = false;
+    var noticeAdded = false;
+    for (var i = 0; i < queue.length; i++) {
+      final item = queue[i];
+      try {
+        switch (item.type) {
+          case OfflineOpType.createCare:
+            final rec = CareRecord.fromJson(item.payload);
+            final saved = await api.createCareRecord(
+              item.babyId,
+              rec,
+              force: item.force,
+            );
+            _upsertLocalRecord(saved);
+            break;
+          case OfflineOpType.updateCare:
+            final rec = CareRecord.fromJson(item.payload);
+            final saved = await api.updateCareRecord(item.babyId, rec);
+            _upsertLocalRecord(saved);
+            break;
+          case OfflineOpType.deleteCare:
+            await api.deleteCareRecord(item.babyId, item.recordId);
+            records = records.where((r) => r.id != item.recordId).toList();
+            break;
+          case OfflineOpType.startSleep:
+            final rec = CareRecord.fromJson(item.payload);
+            final saved = await api.startSleep(
+              item.babyId,
+              recordId: rec.id,
+              startTime: rec.at,
+              note: rec.note,
+            );
+            _upsertLocalRecord(saved);
+            break;
+          case OfflineOpType.stopSleep:
+            final endAt = DateTime.tryParse(
+                    item.payload['endAt'] as String? ?? '') ??
+                DateTime.now();
+            final keep = item.payload['keep'] as bool? ?? true;
+            final res = await api.stopSleep(
+              item.babyId,
+              recordId: item.recordId,
+              endTime: endAt,
+              discard: !keep,
+            );
+            if (res.record != null) {
+              _upsertLocalRecord(res.record!);
+            } else if (res.discarded) {
+              records = records.where((r) => r.id != item.recordId).toList();
+            }
+            break;
+          case OfflineOpType.createGrowth:
+            final m = GrowthMeasurement.fromJson(item.payload);
+            final saved = await api.createGrowthMeasurement(item.babyId, m);
+            _upsertLocalGrowth(saved);
+            break;
+          case OfflineOpType.updateGrowth:
+            final m = GrowthMeasurement.fromJson(item.payload);
+            final saved = await api.updateGrowthMeasurement(item.babyId, m);
+            _upsertLocalGrowth(saved);
+            break;
+          case OfflineOpType.deleteGrowth:
+            await api.deleteGrowthMeasurement(item.babyId, item.recordId);
+            growthMeasurements = growthMeasurements
+                .where((g) => g.id != item.recordId)
+                .toList();
+            break;
+        }
+      } on ApiException catch (e) {
+        if (e.isNetworkError || e.isUnauthorized) {
+          remaining.addAll(queue.sublist(i));
+          break;
+        }
+        // Preserve unforced 5-minute duplicate care records for explicit user confirmation.
+        if (item.type == OfflineOpType.createCare &&
+            !item.force &&
+            e.isDuplicateWithin5Min) {
+          final creator =
+              e.previousRecord?['creator_name'] as String? ?? '家人';
+          if (!conflicts.any((c) => c.mutation.recordId == item.recordId)) {
+            conflicts.add(
+              OfflineSyncConflict(
+                mutation: item,
+                creatorName: creator,
+                minutesAgo: e.minutesAgo,
+                message: e.message,
+              ),
+            );
+            conflictsChanged = true;
+          }
+          continue;
+        }
+        if (_rollbackFailedMutation(item, e)) {
+          stateChanged = true;
+        }
+        if (_recordSyncNotice(item, e)) {
+          noticeAdded = true;
+        }
+      }
+    }
+    await session.writeOfflineQueue(remaining);
+    if (conflictsChanged) {
+      await session.writeOfflineConflicts(conflicts);
+    }
+    _refreshPendingOfflineIds();
+    if (stateChanged) {
+      await save();
+    } else if (conflictsChanged || noticeAdded) {
+      notifyListeners();
+    }
+  }
+
+  bool _rollbackFailedMutation(OfflineMutation item, ApiException e) {
+    switch (item.type) {
+      case OfflineOpType.createCare:
+      case OfflineOpType.startSleep:
+        final before = records.length;
+        records = records.where((r) => r.id != item.recordId).toList();
+        if (records.length != before) {
+          if (item.type == OfflineOpType.startSleep) {
+            lastWakeAt = lastCompletedSleepOverall()?.endAt;
+          }
+          return true;
+        }
+        return false;
+      case OfflineOpType.stopSleep:
+        if (item.rollbackSnapshot != null) {
+          _upsertLocalRecord(CareRecord.fromJson(item.rollbackSnapshot!));
+          lastWakeAt = lastCompletedSleepOverall()?.endAt;
+          return true;
+        }
+        final before = records.length;
+        records = records.where((r) => r.id != item.recordId).toList();
+        if (records.length != before) {
+          lastWakeAt = lastCompletedSleepOverall()?.endAt;
+          return true;
+        }
+        return false;
+      case OfflineOpType.updateCare:
+        if (item.rollbackSnapshot != null &&
+            records.any((r) => r.id == item.recordId)) {
+          _upsertLocalRecord(CareRecord.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+      case OfflineOpType.deleteCare:
+        if (e.statusCode == 404) return false;
+        if (item.rollbackSnapshot != null) {
+          _upsertLocalRecord(CareRecord.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+      case OfflineOpType.createGrowth:
+        final before = growthMeasurements.length;
+        growthMeasurements =
+            growthMeasurements.where((g) => g.id != item.recordId).toList();
+        return growthMeasurements.length != before;
+      case OfflineOpType.updateGrowth:
+        if (item.rollbackSnapshot != null &&
+            growthMeasurements.any((g) => g.id == item.recordId)) {
+          _upsertLocalGrowth(GrowthMeasurement.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+      case OfflineOpType.deleteGrowth:
+        if (e.statusCode == 404) return false;
+        if (item.rollbackSnapshot != null) {
+          _upsertLocalGrowth(GrowthMeasurement.fromJson(item.rollbackSnapshot!));
+          return true;
+        }
+        return false;
+    }
+  }
+
+  bool _recordSyncNotice(OfflineMutation item, ApiException e) {
+    if ((item.type == OfflineOpType.deleteCare ||
+            item.type == OfflineOpType.deleteGrowth) &&
+        e.statusCode == 404) {
+      return false;
+    }
+    final String msg;
+    if (e.isPreconditionFailed) {
+      msg = '离线修改未同步：数据已被家人更新，已为你恢复最新状态';
+    } else if (e.isForbidden) {
+      msg = '离线操作被拒绝：${e.message}';
+    } else {
+      msg = '离线操作同步失败（${e.message}），已恢复本地状态';
+    }
+    if (!_syncNotices.contains(msg)) {
+      _syncNotices.add(msg);
+    }
+    return true;
+  }
+
+  Future<void> resolveDuplicateConflict(
+    OfflineSyncConflict conflict, {
+    required bool forceSave,
+  }) async {
+    final session = _session;
+    final api = _api;
+    final conflicts = List<OfflineSyncConflict>.from(
+      session?.readOfflineConflicts() ?? const [],
+    )..removeWhere((c) => c.mutation.opId == conflict.mutation.opId);
+
+    if (!forceSave) {
+      records =
+          records.where((r) => r.id != conflict.mutation.recordId).toList();
+      await session?.writeOfflineConflicts(conflicts);
+      _refreshPendingOfflineIds();
+      await save();
+      return;
+    }
+
+    if (api == null) return;
+    final rec = CareRecord.fromJson(conflict.mutation.payload);
+    try {
+      final saved = await api.createCareRecord(
+        conflict.mutation.babyId,
+        rec,
+        force: true,
+      );
+      _upsertLocalRecord(saved);
+      await session?.writeOfflineConflicts(conflicts);
+      _refreshPendingOfflineIds();
+      await save();
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        await _enqueueMutation(
+          OfflineMutation(
+            opId: conflict.mutation.opId,
+            type: OfflineOpType.createCare,
+            babyId: conflict.mutation.babyId,
+            recordId: conflict.mutation.recordId,
+            payload: conflict.mutation.payload,
+            createdAt: conflict.mutation.createdAt,
+            force: true,
+          ),
+        );
+        await session?.writeOfflineConflicts(conflicts);
+        _refreshPendingOfflineIds();
+        notifyListeners();
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _enqueueMutation(OfflineMutation mutation) async {
+    final session = _session;
+    if (session == null) return;
+    final queue = session.readOfflineQueue();
+    queue.add(mutation);
+    await session.writeOfflineQueue(queue);
+    _refreshPendingOfflineIds();
+  }
+
+  void _upsertLocalRecord(CareRecord record) {
+    final idx = records.indexWhere((r) => r.id == record.id);
+    if (idx >= 0) {
+      records = [
+        for (var i = 0; i < records.length; i++)
+          if (i == idx) record else records[i],
+      ];
+    } else {
+      records = [...records, record];
+    }
+    if (record.type == CareType.sleep) {
+      lastWakeAt = lastCompletedSleepOverall()?.endAt ?? lastWakeAt;
+    }
+  }
+
+  void _upsertLocalGrowth(GrowthMeasurement measurement) {
+    final idx = growthMeasurements.indexWhere((g) => g.id == measurement.id);
+    if (idx >= 0) {
+      growthMeasurements = [
+        for (var i = 0; i < growthMeasurements.length; i++)
+          if (i == idx) measurement else growthMeasurements[i],
+      ];
+    } else {
+      growthMeasurements = [...growthMeasurements, measurement];
+    }
+  }
+
+  // ------------------------------------------------------------------- dates
+
+  void selectDate(DateTime date) {
+    final first = dateOnly(baby.birthday);
+    final last = dateOnly(DateTime.now());
+    var next = dateOnly(date);
+    if (next.isBefore(first)) next = first;
+    if (next.isAfter(last)) next = last;
+    selectedDate = next;
+    notifyListeners();
+
+    if (isOnlineMode && baby.id.isNotEmpty) {
+      final key = dateKey(next);
+      if (!_hydratedDates.contains(key)) {
+        _hydratedDates.add(key);
+        unawaited(_hydrateDate(next));
+      }
+    }
+  }
+
+  Future<void> _hydrateDate(DateTime date) async {
+    final api = _api;
+    if (api == null || baby.id.isEmpty) return;
+    final key = dateKey(date);
+    try {
+      final items = await api.listCareRecordsForDate(baby.id, date);
+      for (final item in items) {
+        _upsertLocalRecord(item);
+      }
+      await _session?.writeHydratedDates(baby.id, _hydratedDates);
+      await save();
+    } catch (_) {
+      _hydratedDates.remove(key);
+    }
+  }
+
+  Future<void> ensureDateRangeLoaded(DateTime start, DateTime end) async {
+    if (!isOnlineMode || baby.id.isEmpty) return;
+    final first = dateOnly(baby.birthday);
+    final today = dateOnly(DateTime.now());
+    var from = dateOnly(start);
+    var to = dateOnly(end);
+    if (from.isBefore(first)) from = first;
+    if (to.isAfter(today)) to = today;
+    if (from.isAfter(to)) return;
+
+    final missing = <DateTime>[];
+    for (var d = from; !d.isAfter(to); d = d.add(const Duration(days: 1))) {
+      final key = dateKey(d);
+      if (!_hydratedDates.contains(key)) {
+        _hydratedDates.add(key);
+        missing.add(d);
+      }
+    }
+    if (missing.isEmpty) return;
+
+    final api = _api;
+    if (api == null) return;
+    var updated = false;
+    for (final day in missing) {
+      final key = dateKey(day);
+      try {
+        final items = await api.listCareRecordsForDate(baby.id, day);
+        for (final item in items) {
+          _upsertLocalRecord(item);
+        }
+        updated = true;
+      } catch (_) {
+        _hydratedDates.remove(key);
+      }
+    }
+    await _session?.writeHydratedDates(baby.id, _hydratedDates);
+    if (updated) {
+      await save();
+    }
+  }
+
+  void goToToday() {
+    selectedDate = dateOnly(DateTime.now());
+    notifyListeners();
+  }
+
+  bool get selectedDateIsToday => isSameDate(selectedDate, DateTime.now());
+
+  // ---------------------------------------------------------------- summaries
+
+  List<CareRecord> get activeRecords =>
+      records.where((record) => !record.isDeleted).toList();
+
+  List<CareRecord> recordsOn(DateTime date) =>
+      recordsOnDate(activeRecords, date);
+
+  CareRecord? get activeSleepRecord => activeSleep(activeRecords);
+
+  bool get isSleeping => activeSleepRecord != null;
+
+  DateTime? get sleepStartedAt => activeSleepRecord?.at;
+
+  CareRecord? lastFeedOn(DateTime date) => latestFeedOn(activeRecords, date);
+
+  CareRecord? lastCompletedSleepEndingOn(DateTime date) =>
+      latestCompletedSleepEndingOn(activeRecords, date);
+
+  CareRecord? lastCompletedSleepOverall() {
+    final completed = activeRecords
+        .where((record) => record.type == CareType.sleep && record.endAt != null)
+        .toList()
+      ..sort((a, b) => b.endAt!.compareTo(a.endAt!));
+    return completed.isEmpty ? null : completed.first;
+  }
+
+  DateTime? get effectiveLastWakeAt {
+    final latest = lastCompletedSleepOverall()?.endAt;
+    if (latest != null) return latest;
+    return lastWakeAt;
+  }
+
+  String? get lastFormulaBrand {
+    final formulas = activeRecords
+        .where((record) =>
+            record.type == CareType.feeding &&
+            record.feedingMethod == FeedingMethod.formula &&
+            record.formulaBrand != null &&
+            record.formulaBrand!.trim().isNotEmpty)
+        .toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+    return formulas.isEmpty ? null : formulas.first.formulaBrand!.trim();
+  }
+
+  int milkMlOn(DateTime date) => activeRecords
+      .where((record) =>
+          record.type == CareType.feeding &&
+          isSameDate(record.at, date) &&
+          (record.feedingMethod == FeedingMethod.formula ||
+              record.feedingMethod == FeedingMethod.bottle) &&
+          record.amountMl != null)
+      .fold<double>(0, (sum, record) => sum + record.amountMl!)
+      .round();
+
+  int feedingCountOn(DateTime date) => activeRecords
+      .where((record) =>
+          record.type == CareType.feeding && isSameDate(record.at, date))
+      .length;
+
+  int bottleFeedingCountOn(DateTime date) => activeRecords
+      .where((record) =>
+          record.type == CareType.feeding &&
+          isSameDate(record.at, date) &&
+          (record.feedingMethod == FeedingMethod.formula ||
+              record.feedingMethod == FeedingMethod.bottle))
+      .length;
+
+  int peeCountOn(DateTime date) => activeRecords
+      .where((record) =>
+          record.type == CareType.diaper &&
+          isSameDate(record.at, date) &&
+          (record.diaperKind == DiaperKind.pee ||
+              record.diaperKind == DiaperKind.both))
+      .length;
+
+  int poopCountOn(DateTime date) => activeRecords
+      .where((record) =>
+          record.type == CareType.diaper &&
+          isSameDate(record.at, date) &&
+          (record.diaperKind == DiaperKind.poop ||
+              record.diaperKind == DiaperKind.both))
+      .length;
+
+  int sleepMinutesOn(DateTime date) =>
+      totalSleepMinutesOn(activeRecords, date);
+
+  List<CareRecord> feedingRecordsOn(DateTime date) => activeRecords
+      .where((record) =>
+          record.type == CareType.feeding &&
+          isSameDate(record.at, date) &&
+          record.feedingMethod != FeedingMethod.breast &&
+          record.feedingMethod != FeedingMethod.solids)
+      .toList()
+    ..sort((a, b) => b.at.compareTo(a.at));
+
+  List<CareRecord> diaperRecordsOn(DateTime date, {required bool pee}) =>
+      activeRecords
+          .where((record) =>
+              record.type == CareType.diaper &&
+              isSameDate(record.at, date) &&
+              (pee
+                  ? record.diaperKind == DiaperKind.pee ||
+                      record.diaperKind == DiaperKind.both
+                  : record.diaperKind == DiaperKind.poop ||
+                      record.diaperKind == DiaperKind.both))
+          .toList()
+        ..sort((a, b) => b.at.compareTo(a.at));
+
+  List<CareRecord> sleepRecordsOn(DateTime date) => activeRecords
+      .where((record) =>
+          record.type == CareType.sleep &&
+          record.endAt != null &&
+          isSameDate(record.endAt!, date))
+      .toList()
+    ..sort((a, b) => b.endAt!.compareTo(a.endAt!));
+
+  // ------------------------------------------------------------------ writing
+
+  CareRecord? findRecentDuplicate(CareType type, DateTime at) {
+    if (type != CareType.feeding && type != CareType.diaper) return null;
+    CareRecord? candidate;
+    for (final record in activeRecords) {
+      if (record.type != type) continue;
+      final delta = at.difference(record.at).inSeconds.abs();
+      if (delta <= 300) {
+        if (candidate == null || record.at.isAfter(candidate.at)) {
+          candidate = record;
+        }
+      }
+    }
+    return candidate;
+  }
+
+  Future<CareRecord> addRecord(
+    CareRecord record, {
+    bool force = false,
+  }) async {
+    var saved = record;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        saved = await api.createCareRecord(baby.id, record, force: force);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.createCare,
+              babyId: baby.id,
+              recordId: record.id,
+              payload: record.toJson(),
+              createdAt: DateTime.now(),
+              force: force,
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
+    _upsertLocalRecord(saved);
+    if (saved.type == CareType.feeding && saved.feedingMethod != null) {
+      settings = settings.copyWith(lastFeedingMethod: saved.feedingMethod);
+    }
+    await save();
+    return saved;
+  }
+
+  Future<void> updateRecord(CareRecord record) async {
+    var updated = record;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      final existing = records.where((r) => r.id == record.id).toList();
+      try {
+        updated = await api.updateCareRecord(baby.id, record);
+      } on ApiException catch (e) {
+        if (e.isPreconditionFailed) {
+          await syncNow();
+          rethrow;
+        }
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.updateCare,
+              babyId: baby.id,
+              recordId: record.id,
+              payload: record.toJson(),
+              createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  existing.isNotEmpty ? existing.first.toJson() : null,
+            ),
+          );
+          updated = record.copyWith(version: record.version + 1);
+        } else {
+          rethrow;
+        }
+      }
+    } else {
+      final existing = records.where((r) => r.id == record.id).toList();
+      final nextVer =
+          existing.isNotEmpty ? existing.first.version + 1 : record.version + 1;
+      updated = record.copyWith(version: nextVer);
+    }
+
+    _upsertLocalRecord(updated);
+    await save();
+  }
+
+  Future<void> deleteRecord(String id) async {
+    final target = records.where((r) => r.id == id).toList();
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        await api.deleteCareRecord(baby.id, id);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.deleteCare,
+              babyId: baby.id,
+              recordId: id,
+              payload: const {},
+              createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  target.isNotEmpty ? target.first.toJson() : null,
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
+    records = records.where((record) => record.id != id).toList();
+    if (target.isNotEmpty && target.first.type == CareType.sleep) {
+      lastWakeAt = lastCompletedSleepOverall()?.endAt;
+    }
+    await save();
+  }
+
+  Future<void> startSleep({DateTime? at}) async {
+    if (isSleeping) return;
+    final start = at ?? DateTime.now();
+    final night = start.hour >= 20 || start.hour < 6;
+    var record = CareRecord(
+      id: _uuid.v4(),
+      type: CareType.sleep,
+      at: start,
+      recorder: currentMemberName,
+      isBackfill: at != null,
+      sleepKind: night ? '夜间睡眠' : '小睡',
+    );
+
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        record = await api.startSleep(
+          baby.id,
+          recordId: record.id,
+          startTime: start,
+        );
+      } on ApiException catch (e) {
+        if (e.isActiveSleepExists) {
+          await syncNow();
+          rethrow;
+        }
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.startSleep,
+              babyId: baby.id,
+              recordId: record.id,
+              payload: record.toJson(),
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
+    _upsertLocalRecord(record);
+    await save();
+  }
+
+  Future<void> stopSleep({required bool keep, DateTime? endAt}) async {
+    final active = activeSleepRecord;
+    if (active == null) return;
+    final end = endAt ?? DateTime.now();
+
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        final res = await api.stopSleep(
+          baby.id,
+          recordId: active.id,
+          endTime: end,
+          discard: !keep,
+        );
+        if (res.discarded || !keep) {
+          records = records.where((r) => r.id != active.id).toList();
+        } else if (res.record != null) {
+          _upsertLocalRecord(res.record!);
+        }
+        lastWakeAt = lastCompletedSleepOverall()?.endAt ?? (keep ? end : lastWakeAt);
+        await save();
+        return;
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.stopSleep,
+              babyId: baby.id,
+              recordId: active.id,
+              payload: {
+                'endAt': end.toUtc().toIso8601String(),
+                'keep': keep,
+              },
+              createdAt: DateTime.now(),
+              rollbackSnapshot: active.toJson(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+
+    if (!keep) {
+      records = records.where((record) => record.id != active.id).toList();
+    } else {
+      records = [
+        for (final record in records)
+          if (record.id == active.id)
+            record.copyWith(endAt: end, endedBy: currentMemberName)
+          else
+            record,
+      ];
+    }
+    lastWakeAt = end;
+    await save();
+  }
+
+  Future<void> addCompletedSleep(CareRecord record, {bool force = false}) async {
+    await addRecord(record, force: force);
+  }
+
+  // ------------------------------------------------------------------ growth
+
+  List<GrowthMeasurement> get activeGrowthMeasurements => growthMeasurements
+      .where((g) => !g.isDeleted)
+      .toList()
+    ..sort((a, b) => a.measuredAt.compareTo(b.measuredAt));
+
+  List<GrowthMeasurement> growthMeasurementsOn(DateTime date) =>
+      activeGrowthMeasurements
+          .where((g) => isSameDate(g.measuredAt, date))
+          .toList()
+        ..sort((a, b) => b.measuredAt.compareTo(a.measuredAt));
+
+  GrowthMeasurement? latestGrowth({String? metric}) {
+    final list = activeGrowthMeasurements.where((g) {
+      switch (metric) {
+        case 'weight':
+          return g.weightKg != null;
+        case 'height':
+          return g.heightCm != null;
+        case 'head':
+          return g.headCm != null;
+        default:
+          return g.weightKg != null || g.heightCm != null || g.headCm != null;
+      }
+    }).toList();
+    return list.isEmpty ? null : list.last;
+  }
+
+  Future<GrowthMeasurement> addGrowthMeasurement(
+    GrowthMeasurement measurement,
+  ) async {
+    var saved = measurement;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        saved = await api.createGrowthMeasurement(baby.id, measurement);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.createGrowth,
+              babyId: baby.id,
+              recordId: measurement.id,
+              payload: measurement.toJson(),
+              createdAt: DateTime.now(),
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+    _upsertLocalGrowth(saved);
+    await save();
+    return saved;
+  }
+
+  Future<void> updateGrowthMeasurement(GrowthMeasurement measurement) async {
+    var updated = measurement;
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      final existing =
+          growthMeasurements.where((g) => g.id == measurement.id).toList();
+      try {
+        updated = await api.updateGrowthMeasurement(baby.id, measurement);
+      } on ApiException catch (e) {
+        if (e.isPreconditionFailed) {
+          await syncNow();
+          rethrow;
+        }
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.updateGrowth,
+              babyId: baby.id,
+              recordId: measurement.id,
+              payload: measurement.toJson(),
+              createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  existing.isNotEmpty ? existing.first.toJson() : null,
+            ),
+          );
+          updated = measurement.copyWith(version: measurement.version + 1);
+        } else {
+          rethrow;
+        }
+      }
+    } else {
+      final existing =
+          growthMeasurements.where((g) => g.id == measurement.id).toList();
+      final nextVer = existing.isNotEmpty
+          ? existing.first.version + 1
+          : measurement.version + 1;
+      updated = measurement.copyWith(version: nextVer);
+    }
+    _upsertLocalGrowth(updated);
+    await save();
+  }
+
+  Future<void> deleteGrowthMeasurement(String id) async {
+    final target = growthMeasurements.where((g) => g.id == id).toList();
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty) {
+      try {
+        await api.deleteGrowthMeasurement(baby.id, id);
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await _enqueueMutation(
+            OfflineMutation(
+              opId: _uuid.v4(),
+              type: OfflineOpType.deleteGrowth,
+              babyId: baby.id,
+              recordId: id,
+              payload: const {},
+              createdAt: DateTime.now(),
+              rollbackSnapshot:
+                  target.isNotEmpty ? target.first.toJson() : null,
+            ),
+          );
+        } else {
+          rethrow;
+        }
+      }
+    }
+    growthMeasurements =
+        growthMeasurements.where((item) => item.id != id).toList();
+    await save();
+  }
+
+  // ------------------------------------------------------------------ members
+
+  void replaceMember(FamilyMember member, {bool notify = true}) {
+    members = [
+      for (final existing in members)
+        if (existing.id == member.id) member else existing,
+    ];
+    if (notify) notifyListeners();
+  }
+
+  Future<FamilyMember> addMember({
+    required String name,
+    required String role,
+    bool customRole = false,
+  }) async {
+    final api = _api;
+    if (api != null) {
+      final created = await api.createMember(username: name, uiRole: role);
+      members = [...members, created];
+      await save();
+      return created;
+    }
+
+    final password = (100000 + Random().nextInt(900000)).toString();
+    final demoCode =
+        'INV-DEMO${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
+    final member = FamilyMember(
+      id: _uuid.v4(),
+      name: name,
+      role: role,
+      status: 'pending',
+      lastActive: '未登录过',
+      initialPassword: password,
+      customRole: customRole,
+      inviteUrl: 'https://dearbaby.app/invite/$demoCode',
+      inviteCode: demoCode,
+    );
+    members = [...members, member];
+    await save();
+    return member;
+  }
+
+  Future<void> updateMember(FamilyMember member) async {
+    final api = _api;
+    if (api != null) {
+      final prev = members.where((m) => m.id == member.id).toList();
+      final version = prev.isNotEmpty ? prev.first.version : member.version;
+      final updated = await api.updateMember(
+        memberId: member.id,
+        currentMemberId: currentMemberId,
+        uiRole: member.role,
+        isActive: member.status != 'disabled',
+        version: version,
+      );
+      replaceMember(updated, notify: false);
+      await save();
+      return;
+    }
+    replaceMember(member, notify: false);
+    await save();
+  }
+
+  Future<void> removeMember(String id) async {
+    if (id == currentMemberId) return;
+    final api = _api;
+    if (api != null) {
+      await api.deleteMember(id);
+      members = await api.listMembers(currentMemberId);
+      await save();
+      return;
+    }
+    members = members.where((member) => member.id != id).toList();
+    await save();
+  }
+
+  Future<String> resetMemberPassword(String id) async {
+    final api = _api;
+    if (api != null) {
+      final tempPwd = await api.resetMemberPassword(id);
+      members = [
+        for (final member in members)
+          if (member.id == id)
+            member.copyWith(initialPassword: tempPwd, status: 'pending')
+          else
+            member,
+      ];
+      await save();
+      return tempPwd;
+    }
+    final password = (100000 + Random().nextInt(900000)).toString();
+    members = [
+      for (final member in members)
+        if (member.id == id)
+          member.copyWith(initialPassword: password, status: 'pending')
+        else
+          member,
+    ];
+    await save();
+    return password;
+  }
+
+  Future<({String inviteUrl, String inviteCode})?> issueMemberInviteLink(
+      String memberId) async {
+    final api = _api;
+    if (api == null) {
+      final demoCode =
+          'INV-DEMO${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}';
+      final res = (
+        inviteUrl: 'https://dearbaby.app/invite/$demoCode',
+        inviteCode: demoCode,
+      );
+      members = [
+        for (final m in members)
+          if (m.id == memberId)
+            m.copyWith(inviteUrl: res.inviteUrl, inviteCode: res.inviteCode)
+          else
+            m,
+      ];
+      await save();
+      return res;
+    }
+    final res = await api.issueInviteToken(memberId);
+    members = [
+      for (final m in members)
+        if (m.id == memberId)
+          m.copyWith(inviteUrl: res.inviteUrl, inviteCode: res.inviteCode)
+        else
+          m,
+    ];
+    await save();
+    return res;
+  }
+
+  Future<void> clearMemberInitialPassword(String memberId) async {
+    var changed = false;
+    final next = <FamilyMember>[];
+    for (final m in members) {
+      if (m.id == memberId && m.initialPassword != null) {
+        changed = true;
+        next.add(m.copyWith(clearInitialPassword: true));
+      } else {
+        next.add(m);
+      }
+    }
+    if (changed) {
+      members = next;
+      await save();
+    }
+  }
+
+  // ------------------------------------------------------------------ vaccines
+
+  Future<VaccineRecord> addVaccine(VaccineRecord vaccine) async {
+    final api = _api;
+    var created = vaccine;
+    if (api != null && baby.id.isNotEmpty) {
+      created = await api.createCustomVaccine(baby.id, vaccine);
+    }
+    vaccines = [...vaccines, created];
+    await save();
+    return created;
+  }
+
+  Future<void> updateVaccine(VaccineRecord vaccine) async {
+    final api = _api;
+    var updated = vaccine;
+    if (api != null && baby.id.isNotEmpty) {
+      final prevList = vaccines.where((v) => v.id == vaccine.id).toList();
+      final prev = prevList.isNotEmpty ? prevList.first : null;
+      updated = await api.patchVaccine(baby.id, vaccine, prev);
+    }
+    vaccines = [
+      for (final existing in vaccines)
+        if (existing.id == updated.id) updated else existing,
+    ];
+    await save();
+  }
+
+  List<String> get _todayDismissedBannerIds {
+    final today = dateKey(DateTime.now());
+    if (settings.bannerDismissedOn != today) return const [];
+    return settings.bannerDismissedIds;
+  }
+
+  bool get _isBannerMuted {
+    final muted = settings.bannerMutedUntil;
+    return muted != null && muted.isAfter(DateTime.now());
+  }
+
+  List<HomeReminder> get activeHomeReminders {
+    if (_isBannerMuted) return const [];
+    final dismissed = _todayDismissedBannerIds.toSet();
+    final reminders = <HomeReminder>[];
+
+    final vaccineCandidates = vaccines
+        .where((v) =>
+            v.status == VaccineStatus.overdue || v.status == VaccineStatus.due)
+        .toList()
+      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    final urgentVaccines = vaccineCandidates.where((v) {
+      final days = daysUntil(v.dueDate);
+      return v.status == VaccineStatus.overdue || days <= 3;
+    }).take(2);
+    final selectedVaccines = urgentVaccines.isNotEmpty
+        ? urgentVaccines
+        : vaccineCandidates.take(1);
+
+    for (final vaccine in selectedVaccines) {
+      final id = 'vaccine:${vaccine.id}';
+      if (dismissed.contains(id)) continue;
+      final days = daysUntil(vaccine.dueDate);
+      final when = days < 0
+          ? '已逾期 ${-days} 天'
+          : days == 0
+              ? '就是今天'
+              : '还有 $days 天';
+      reminders.add(
+        HomeReminder(
+          id: id,
+          kind: 'vaccine',
+          title: days < 0 ? '疫苗已逾期' : '疫苗倒计时',
+          copy:
+              '${vaccine.name}第 ${vaccine.dose} 针$when · ${vaccine.dueDate.month}月${vaccine.dueDate.day}日',
+          vaccine: vaccine,
+        ),
+      );
+    }
+
+    final cutoff = DateTime.now().subtract(const Duration(hours: 72));
+    final foodCandidates = activeRecords
+        .where((record) =>
+            record.type == CareType.feeding &&
+            record.firstTry &&
+            record.at.isAfter(cutoff))
+        .toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+    for (final food in foodCandidates.take(3)) {
+      final id = 'food:${food.id}';
+      if (dismissed.contains(id)) continue;
+      reminders.add(
+        HomeReminder(
+          id: id,
+          kind: 'food',
+          title: '辅食观察',
+          copy: '${food.foodName ?? '新食材'} 观察期 72 小时，注意皮疹与便便变化',
+          foodRecord: food,
+        ),
+      );
+    }
+
+    return reminders;
+  }
+
+  VaccineRecord? get bannerVaccine {
+    final first =
+        activeHomeReminders.where((r) => r.kind == 'vaccine').toList();
+    return first.isEmpty ? null : first.first.vaccine;
+  }
+
+  CareRecord? get firstTryObservation {
+    final first = activeHomeReminders.where((r) => r.kind == 'food').toList();
+    return first.isEmpty ? null : first.first.foodRecord;
+  }
+
+  bool get bannerVisible => activeHomeReminders.isNotEmpty;
+
+  Future<void> dismissBanner({
+    required bool forOneWeek,
+    String? reminderId,
+  }) async {
+    final today = dateKey(DateTime.now());
+    if (forOneWeek) {
+      settings = settings.copyWith(
+        bannerDismissedOn: today,
+        bannerMutedUntil: DateTime.now().add(const Duration(days: 7)),
+      );
+      await save();
+      return;
+    }
+    final existingIds = settings.bannerDismissedOn == today
+        ? settings.bannerDismissedIds
+        : const <String>[];
+    final nextIds = <String>{
+      ...existingIds,
+      if (reminderId != null && reminderId.isNotEmpty)
+        reminderId
+      else
+        ...activeHomeReminders.map((r) => r.id),
+    }.toList();
+    settings = settings.copyWith(
+      bannerDismissedOn: today,
+      bannerDismissedIds: nextIds,
+    );
+    await save();
+  }
+
+  // -------------------------------------------------------------------- baby
+
+  Future<void> updateBaby(BabyProfile profile) async {
+    final api = _api;
+    var updated = profile;
+    if (api != null && profile.id.isNotEmpty) {
+      updated = await api.updateBaby(profile);
+    }
+    baby = updated;
+    await save();
+  }
+
+  Future<void> setAvatar(String? path) async {
+    final api = _api;
+    if (api != null && baby.id.isNotEmpty && path == null) {
+      baby = await api.clearBabyAvatar(baby.id);
+      await _avatarCache.clearBabyAvatar(baby.id);
+      await save();
+      return;
+    }
+    if (path == null) {
+      await _avatarCache.clearBabyAvatar(baby.id);
+    }
+    baby = baby.copyWith(avatarPath: path, clearAvatar: path == null);
+    await save();
+  }
+
+  Future<void> uploadBabyAvatarBytes(
+    Uint8List bytes, {
+    String contentType = 'image/png',
+  }) async {
+    final api = _api;
+    if (api == null || baby.id.isEmpty) return;
+    baby = await api.uploadBabyAvatar(
+      babyId: baby.id,
+      bytes: bytes,
+      contentType: contentType,
+    );
+    await _avatarCache.saveAvatarBytes(baby.id, baby.avatarPath, bytes);
+    await save();
+  }
+
+  Future<void> updateFamilySettings({
+    String? name,
+    bool? allowMutualEdit,
+  }) async {
+    final api = _api;
+    if (api != null) {
+      await api.updateFamily(name: name, allowMutualEdit: allowMutualEdit);
+    }
+    family = family.copyWith(
+      name: name ?? family.name,
+      allowMutualEdit: allowMutualEdit ?? family.allowMutualEdit,
+    );
+    await save();
+  }
+
+  Future<void> submitFeedback({
+    String category = 'other',
+    required String content,
+  }) async {
+    final api = _api;
+    if (api == null) return;
+    await api.submitFeedback(
+      category: category,
+      content: content,
+      contactName: currentMemberName,
+    );
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  Future<void> setThemePreference(ThemePreference preference) async {
+    settings = settings.copyWith(themePreference: preference);
+    await save();
+  }
+
+  Future<void> toggleNightMode() async {
+    final isDark = _isDarkNow;
+    await setThemePreference(
+        isDark ? ThemePreference.off : ThemePreference.on);
+  }
+
+  bool get _isDarkNow {
+    switch (settings.themePreference) {
+      case ThemePreference.on:
+        return true;
+      case ThemePreference.off:
+        return false;
+      case ThemePreference.system:
+        final brightness =
+            WidgetsBinding.instance.platformDispatcher.platformBrightness;
+        return brightness == Brightness.dark;
+      case ThemePreference.scheduled:
+        final now = DateTime.now().hour;
+        final start = settings.nightStartHour;
+        final end = settings.nightEndHour;
+        if (start <= end) return now >= start && now < end;
+        return now >= start || now < end;
+    }
+  }
+
+  ThemeMode get themeMode {
+    switch (settings.themePreference) {
+      case ThemePreference.system:
+        return ThemeMode.system;
+      case ThemePreference.on:
+        return ThemeMode.dark;
+      case ThemePreference.off:
+        return ThemeMode.light;
+      case ThemePreference.scheduled:
+        return _isDarkNow ? ThemeMode.dark : ThemeMode.light;
+    }
+  }
+
+  bool get isDarkNow => _isDarkNow;
+
+  Future<void> setElderMode(bool enabled) async {
+    settings = settings.copyWith(elderMode: enabled);
+    await save();
+  }
+
+  Future<void> setVolumeUnit(VolumeUnit unit) async {
+    settings = settings.copyWith(volumeUnit: unit);
+    await save();
+  }
+
+  Future<void> setTemperatureUnit(TemperatureUnit unit) async {
+    settings = settings.copyWith(temperatureUnit: unit);
+    await save();
+  }
+
+  Future<void> setWeightUnit(GrowthWeightUnit unit) async {
+    settings = settings.copyWith(weightUnit: unit);
+    await save();
+  }
+
+  Future<void> setFeedPreference(FeedPreference preference) async {
+    settings = settings.copyWith(feedPreference: preference);
+    await save();
+  }
+
+  Future<void> setBreastSideLimitMin(int minutes) async {
+    final normalized = minutes <= 0 ? 0 : minutes.clamp(1, 60);
+    settings = settings.copyWith(breastSideLimitMin: normalized);
+    await save();
+  }
+
+  Future<void> setQuickActions({
+    required List<String> main,
+    required List<String> extras,
+  }) async {
+    settings = settings.copyWith(quickMain: main, quickExtras: extras);
+    await save();
+  }
+
+  Future<void> markQuickStripHintSeen() async {
+    if (settings.quickStripHintSeen) return;
+    settings = settings.copyWith(quickStripHintSeen: true);
+    await save();
+  }
+
+  Future<void> markFoodHintSeen() async {
+    if (settings.foodHintSeen) return;
+    settings = settings.copyWith(foodHintSeen: true);
+    await save();
+  }
+
+  Future<void> addCustomTag(String raw) async {
+    final tag = raw.trim();
+    if (tag.isEmpty || tag.length > 8) {
+      throw ArgumentError('标签需为 1–8 个字');
+    }
+    if (settings.customTags.contains(tag) || defaultCareTags.contains(tag)) {
+      throw ArgumentError('该标签已存在');
+    }
+    if (settings.customTags.length >= 20) {
+      throw ArgumentError('自定义标签最多 20 个');
+    }
+    final api = _api;
+    if (api != null) {
+      final created = await api.createCustomTag(tag);
+      _customTagIds[created.name] = created.id;
+      await _session?.writeCustomTagIds(_customTagIds);
+    }
+    settings = settings.copyWith(
+      customTags: [...settings.customTags, tag],
+    );
+    await save();
+  }
+
+  Future<void> removeCustomTag(String tag) async {
+    final api = _api;
+    if (api != null) {
+      final id = _customTagIds[tag];
+      if (id != null && id.isNotEmpty) {
+        await api.deleteCustomTag(id);
+        _customTagIds.remove(tag);
+        await _session?.writeCustomTagIds(_customTagIds);
+      }
+    }
+    settings = settings.copyWith(
+      customTags: settings.customTags.where((item) => item != tag).toList(),
+    );
+    await save();
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+}
+
+const List<String> defaultCareTags = [
+  '随手记',
+  '吐奶',
+  '体温',
+  '吃药',
+  '情绪',
+  '皮肤',
+  '其他',
+];
+
+class HomeReminder {
+  const HomeReminder({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.copy,
+    this.vaccine,
+    this.foodRecord,
+  });
+
+  final String id;
+  final String kind;
+  final String title;
+  final String copy;
+  final VaccineRecord? vaccine;
+  final CareRecord? foodRecord;
+}

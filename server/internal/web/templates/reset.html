@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>{{if .Valid}}重置家庭超级管理员密码 · 亲亲宝贝{{else}}重置链接已失效 · 亲亲宝贝{{end}}</title>
+<link rel="stylesheet" href="/static/admin.css" />
+</head>
+<body>
+<main class="h5-page">
+  <article class="h5-standalone">
+    <div class="h5-hero">
+      <div class="h5-brand">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/></svg>
+        <span>亲亲宝贝 · 账号安全重置</span>
+      </div>
+      {{if .Valid}}
+      <div class="h5-avatar">锁</div>
+      <h3>设置新的登录密码</h3>
+      <p>平台客服已核验您的身份并为您开启 24 小时一次性重置通道</p>
+      {{else}}
+      <div class="h5-avatar" style="background:var(--danger-soft);color:var(--danger)">!</div>
+      <h3>重置链接已失效</h3>
+      <p>{{.ErrorMessage}}</p>
+      {{end}}
+    </div>
+
+    {{if .Valid}}
+    <div class="h5-body">
+      <div class="h5-card">
+        <div class="h5-row"><span>家庭空间</span><strong>{{.FamilyName}}</strong></div>
+        <div class="h5-row"><span>重置账号</span><strong>{{.MemberUsername}}（家庭超管）</strong></div>
+        <div class="h5-row"><span>剩余有效查看</span><strong id="remViewsLabel">{{.RemainingViews}} 次</strong></div>
+        <div class="h5-row"><span>链接有效期</span><strong>至 {{.ExpiresAtLabel}}</strong></div>
+      </div>
+
+      <div id="stepPreview" style="margin-top:14px">
+        <button class="h5-primary" type="button" id="continueResetBtn">确认本人操作，继续重置密码</button>
+        <p class="h5-tip">点击继续将消耗 1 次链接查看额度，并立即吊销旧设备登录态。</p>
+      </div>
+
+      <form id="resetForm" class="h5-form-card" hidden>
+        <div class="field">
+          <label class="field-label" for="newPwd">设置新密码（6–64 位）</label>
+          <input class="input" id="newPwd" type="password" minlength="6" maxlength="64" required placeholder="输入新密码" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="confirmPwd">再次确认新密码</label>
+          <input class="input" id="confirmPwd" type="password" minlength="6" maxlength="64" required placeholder="再次输入新密码" />
+        </div>
+        <div class="inline-error" id="resetErr" hidden style="margin-top:12px"></div>
+        <button class="h5-primary" type="submit" id="confirmSubmitBtn">确认更新密码</button>
+      </form>
+
+      <div id="resetDone" class="h5-status-card is-ok" hidden>
+        <p style="font-size:14px;font-weight:750;margin-bottom:6px">密码已成功重置</p>
+        <p style="font-size:12px;margin-bottom:14px">请使用新密码在「亲亲宝贝」App 重新登录。</p>
+        <a class="btn btn-primary" style="width:100%" href="dearbaby://login">打开亲亲宝贝 App</a>
+      </div>
+    </div>
+    {{else}}
+    <div class="h5-status-card is-err">
+      <p style="font-size:13px;font-weight:700;margin-bottom:6px">链接无法使用</p>
+      <p style="font-size:12px">{{.ErrorMessage}}</p>
+    </div>
+    <p class="h5-tip" style="padding:0 20px 24px">如需重置家庭超级管理员密码，请联系平台客服重新核验身份后生成新的重置链接。</p>
+    {{end}}
+  </article>
+</main>
+{{if .Valid}}
+<script>
+(function(){
+  var token = "{{.Token}}";
+  var contBtn = document.getElementById('continueResetBtn');
+  var stepPreview = document.getElementById('stepPreview');
+  var form = document.getElementById('resetForm');
+  var doneBox = document.getElementById('resetDone');
+  var errBox = document.getElementById('resetErr');
+  var remEl = document.getElementById('remViewsLabel');
+
+  contBtn.addEventListener('click', function(){
+    contBtn.disabled = true;
+    fetch('/api/v1/public/password-reset/' + encodeURIComponent(token) + '/views', { method: 'POST' })
+      .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+      .then(function(res){
+        if (!res.ok) {
+          alert((res.d && res.d.message) || '链接已失效或超过最大查看次数');
+          window.location.reload();
+          return;
+        }
+        if (remEl && typeof res.d.remaining_views === 'number') {
+          remEl.textContent = res.d.remaining_views + ' 次';
+        }
+        stepPreview.hidden = true;
+        form.hidden = false;
+        document.getElementById('newPwd').focus();
+      })
+      .catch(function(){ contBtn.disabled = false; alert('网络异常，请重试'); });
+  });
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    errBox.hidden = true;
+    var p1 = document.getElementById('newPwd').value;
+    var p2 = document.getElementById('confirmPwd').value;
+    if (p1.length < 6 || p1.length > 64) {
+      errBox.textContent = '新密码长度需在 6–64 位之间';
+      errBox.hidden = false;
+      return;
+    }
+    if (p1 !== p2) {
+      errBox.textContent = '两次输入的密码不一致';
+      errBox.hidden = false;
+      return;
+    }
+    var btn = document.getElementById('confirmSubmitBtn');
+    btn.disabled = true;
+    fetch('/api/v1/public/password-reset/' + encodeURIComponent(token) + '/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_password: p1 })
+    })
+      .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+      .then(function(res){
+        if (!res.ok) {
+          errBox.textContent = (res.d && res.d.message) || '重置失败，请重试';
+          errBox.hidden = false;
+          btn.disabled = false;
+          return;
+        }
+        form.hidden = true;
+        doneBox.hidden = false;
+      })
+      .catch(function(){
+        errBox.textContent = '网络请求失败';
+        errBox.hidden = false;
+        btn.disabled = false;
+      });
+  });
+})();
+</script>
+{{end}}
+</body>
+</html>

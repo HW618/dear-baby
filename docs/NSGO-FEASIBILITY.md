@@ -1,8 +1,8 @@
-# 「亲爱宝贝（Dear Baby）」NSGo 框架可行性评估报告
+# 「亲亲宝贝（Qinqin Baby）」NSGo 框架可行性评估报告
 
 > **评估对象**：NSGo（`github.com/nsgo-dev/nsgo`）  
 > **参考依据**：[PRD.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/PRD.md)（v2.0）、[TECH-EVALUATION.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/TECH-EVALUATION.md) 及 NSGo 官方技能说明  
-> **评估目标**：验证 NSGo 是否适合作为「亲爱宝贝」iOS + Android + 微信小程序（及 Go 服务端全栈）的核心技术栈。
+> **评估目标**：验证 NSGo 是否适合作为「亲亲宝贝」iOS + Android + 微信小程序（及 Go 服务端全栈）的核心技术栈。
 
 ---
 

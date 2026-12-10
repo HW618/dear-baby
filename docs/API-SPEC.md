@@ -1,0 +1,322 @@
+# 「亲亲宝贝（Qinqin Baby / dear-baby）」数据库 DDL 与 OpenAPI 契约设计说明
+
+> **关联文档**：
+> - 产品需求：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.1）
+> - 技术架构：[ARCHITECTURE.md](file:///Users/user/dear-baby/docs/ARCHITECTURE.md)
+> - 移动端原型：[mobile/index.html](file:///Users/user/dear-baby/design/prototypes/mobile/index.html)
+> - 管理后台原型：[admin/index.html](file:///Users/user/dear-baby/design/prototypes/admin/index.html)
+> - DDL 迁移脚本：[000001_init_schema.up.sql](file:///Users/user/dear-baby/server/migrations/000001_init_schema.up.sql)、[000002_seed_defaults.up.sql](file:///Users/user/dear-baby/server/migrations/000002_seed_defaults.up.sql)、[000003_tenant_integrity_and_sync.up.sql](file:///Users/user/dear-baby/server/migrations/000003_tenant_integrity_and_sync.up.sql)、[000004_storage_audit_hardening.up.sql](file:///Users/user/dear-baby/server/migrations/000004_storage_audit_hardening.up.sql)、[000005_runtime_sequences.up.sql](file:///Users/user/dear-baby/server/migrations/000005_runtime_sequences.up.sql)、[000006_v11_growth_voice_m2_m3.up.sql](file:///Users/user/dear-baby/server/migrations/000006_v11_growth_voice_m2_m3.up.sql)、[000007_admin_console_enhancements.up.sql](file:///Users/user/dear-baby/server/migrations/000007_admin_console_enhancements.up.sql)、[000008_custom_family_code_and_site_settings.up.sql](file:///Users/user/dear-baby/server/migrations/000008_custom_family_code_and_site_settings.up.sql)
+> - OpenAPI 契约：[openapi.yaml](file:///Users/user/dear-baby/api/openapi.yaml)
+
+---
+
+## 1. 核心工程约定
+
+| 维度 | 约定规范 |
+| :--- | :--- |
+| **数据库版本** | 固定 **PostgreSQL 16.2**（原生 `gen_random_uuid()`、`JSONB`、`TEXT[]`、部分唯一索引；不支持在线切换数据库类型） |
+| **主键与幂等** | 全部业务表主键为 `UUID`；`care_records.id` 由客户端生成 UUID v4/v7，弱网离线队列重传时按主键幂等落库；`vaccine_records.client_ref` 为自定义疫苗的客户端幂等键 |
+| **租户隔离** | `family_id` 永远从 JWT 派生，不接受客户端传入；`care_records`、`vaccine_records`、`invite_tokens`、`member_sessions`、`password_reset_links`、`family_custom_tags`、`feedback_tickets`、`storage_objects` 等均使用 `(family_id, 引用列)` 组合外键，数据库层阻断跨家庭引用 |
+| **并发编辑** | `members` / `babies` / `care_records` 带 `version` 乐观锁列；PATCH 支持 `If-Match`，版本不一致返回 `412 Precondition Failed`，避免协同互改时静默覆盖 |
+| **家庭注销** | 注销为**立即硬删除**：`DELETE FROM families` 依赖 `ON DELETE CASCADE` 同步清空成员、宝宝、护理记录、疫苗、标签、会话、反馈等业务数据；对象存储文件由异步任务清理；`status='disabled'` 仅表示后台停用（可恢复），两者语义不同 |
+| **密码重置边界** | 普通成员**不支持自助重置**，须联系家庭管理员通过 `/family/members/{memberId}/reset-password` 重置；家庭超级管理员由平台后台生成 24h 一次性重置链接（`/public/password-reset/*`）。因此验证码用途只保留 `register_family` |
+| **增量同步游标** | `updated_at` 由 `clock_timestamp()` 生成（非事务开始时间），同步索引为 `(family_id, updated_at, id)`；客户端以 `(since, since_id)` 元组游标分页拉取，保留重叠窗口并对记录 upsert |
+| **审计日志** | `audit_logs` 为 append-only：数据库触发器拒绝 `UPDATE/DELETE`；180 天保留通过受控 `purge_audit_logs_before()` 执行，避免业务代码误删 |
+| **自定义家庭 ID** | `families.family_code` 为 `VARCHAR(20)`，由建家用户自定义 6–20 位字母、数字、下划线（至少含 1 个字母或数字），统一小写存储、大小写不敏感判重，兼容存量 6 位数字；格式、保留词与唯一性校验详见 §4.8 |
+| **时间与跨夜口径** | 服务端全部存储 UTC `TIMESTAMPTZ`；按日查询需带 `tz`（默认 `Asia/Shanghai`，非法 IANA 时区返回 `422`）。护理记录 `start_time`/`end_time` 不得早于宝宝出生日期，并允许最多 **5 分钟客户端时钟偏差容差**。**跨夜睡眠整段归属到醒来时间（`end_time`）所在的日历日**；进行中睡眠（`status='in_progress'`）不计入已完成汇总 |
+| **单位归一化** | 奶量/液量统一以整数或数值 **毫升（`ml`）** 存储；体温统一以 **摄氏度（`℃`）** 存储；前端按本机设置（`ml`/`oz`、`℃`/`℉`）实时换算展示 |
+| **敏感情报边界** | 密码使用 Argon2id 哈希；一次性邀请 Token、重置链接 Token、Refresh Token 仅存 SHA-256 哈希；数据库密码与对象存储密钥仅通过 `secret_ref` 引用环境变量/KMS，永不回显 |
+| **套餐字段说明** | 依 PRD v3.0 §12.2 约定，V1.0 所有家庭按免费用户处理，**`families` 主表暂不添加套餐字段**，待后续订阅计费上线时独立建表关联 |
+
+---
+
+## 2. 数据库实体关系（ER）与分域表清单
+
+### 2.1 33 张核心数据表分域总览（含 V1.1 / M2 / M3 预留扩展表）
+
+| 业务域 | 表名 | 核心职责 |
+| :--- | :--- | :--- |
+| **家庭与成员** | `families` | 家庭主表（6–20 位自定义 `family_code`、超管邮箱、`allow_mutual_edit`、`status`） |
+| | `members` | 成员账号（预设/自定义称呼 2–12 字家庭唯一、角色、停用状态、`token_version`） |
+| | `member_sessions` | 多端并发 Refresh 会话（允许同成员多设备同时在线，停用/改密全量吊销） |
+| | `invite_tokens` | 家庭内成员一次性登录链接/口令（72h 有效、原子单次消费） |
+| | `family_custom_tags` | 全家共用自定义标签池（最长 8 字、每家庭上限 20 个、不与 7 个预设标签重名） |
+| **宝宝与护理** | `babies` | 宝宝档案（V1.0 单宝宝、预留 `baby_id` 多宝宝、头像对象 Key、过敏原、隐私同意时间） |
+| | `care_records` | 喂养 / 尿布 / 睡眠 / 日常状况核心表（`JSONB detail_payload`、`TEXT[] tags`、`is_backfill`、墓碑 `is_deleted`） |
+| **疫苗计划** | `vaccine_catalog` | 0~6 岁标准疫苗目录（11 种一类免费 + 5 种常见二类自费，支持后台启停与导入） |
+| | `vaccine_records` | 宝宝个人疫苗接种计划与登记记录（免费/自费、第 X 针/共 Y 针、自定义疫苗） |
+| **管理后台 (v3.0)** | `admin_users` | 平台员工账号（`platform_super` / `ops` / `support`、2FA 状态） |
+| | `admin_sessions` | 管理后台员工会话（支持强踢下线） |
+| | `platform_settings` | 平台开关与策略（开放注册、邮箱/短信验证开关、关闭文案、保留天数、通知偏好） |
+| | `registration_invites` | 平台级注册邀请（链接+口令、有效期 24h/72h/7d/1–30 天、生效次数 1–20 次） |
+| | `registration_invite_redemptions` | 注册邀请兑换明细（关联已创建的家庭） |
+| | `password_reset_links` | 家庭超管密码重置（16 位随机临时密码哈希 + 24h 一次性链接、最多查看 3 次） |
+| | `storage_configs` | 对象存储受控配置元数据（Bucket/Endpoint/CDN/单文件上限、`secret_ref`） |
+| | `db_connection_configs` | 数据库受控连接配置元数据（固定 PostgreSQL 16.2、`pending_restart` 标记） |
+| | `storage_objects` | 对象存储文件元数据（`(bucket, object_key)` 唯一、按用途/家庭归属校验，用于聚合统计与孤儿扫描，不预览内容） |
+| | `db_backups` | 数据库全量/手动备份记录 |
+| | `ops_requests` | 敏感运维申请单（服务重启、备份下载、家庭导出、手动备份；禁止自批，记录审批/完成时间） |
+| | `messaging_logs` | 邮件/短信脱敏发送日志（不存正文、验证码和链接） |
+| | `audit_logs` | 全量操作审计日志（append-only、模块、风险等级、原因、IP，保留 180 天） |
+| **用户反馈** | `feedback_tickets` & `feedback_replies` | 家庭反馈工单与客服回复流水 |
+| | `feedback_screenshots` | 反馈截图与 `storage_objects` 的关联表（最多 4 张，校验同家庭） |
+| **V1.1 成长与扩展** | `growth_measurements` | 身高/体重/头围测量（`version` 乐观锁 + 家庭/宝宝维度同步索引 + 生理上下界校验） |
+| | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录与成长日记（里程碑/家人寄语） |
+| | `diary_entry_photos` | 成长日记配图关联表（最多 3 张，组合外键校验同家庭） |
+| | `voice_parse_logs` | V1.1 语音快记解析日志（不保存音频正文） |
+| **M2 / M3 预留** | `member_oauth_bindings` | 微信等第三方账号绑定关系（预留） |
+| | `care_record_photos` | 护理记录图片关联表（预留，按用途与家庭校验） |
+| | `baby_album_items` | 宝贝相册条目（预留） |
+
+### 2.2 关键索引与约束设计说明
+
+1. **全家庭并发单睡眠互斥**：
+   ```sql
+   CREATE UNIQUE INDEX uq_care_records_one_active_sleep
+       ON care_records(baby_id)
+       WHERE category = 'sleep' AND status = 'in_progress' AND is_deleted = FALSE;
+   ```
+   确保多人同时点击「开始睡觉」时，数据库层强制最多只生成一条 `in_progress` 睡眠记录。
+2. **多端增量同步索引**：`idx_care_records_sync ON care_records(family_id, updated_at, id)`，配合 `is_deleted` 墓碑字段，客户端携带 `(since, since_id)` 拉取增量。`updated_at` 由 `clock_timestamp()` 生成，避免长事务下时间倒退导致漏行；同一时间戳用 `id` 作为并列排序键。
+3. **跨夜睡眠归属索引**：`idx_care_records_sleep_end ON care_records(baby_id, end_time DESC) WHERE category = 'sleep' AND is_deleted = FALSE`，保证日历统计与睡眠专项页按 `end_time` 高效聚合。
+4. **业务组合约束**：
+   - `chk_care_records_category_subtype`：`category` 与 `sub_type` 必须匹配（如 `feeding` 不能是 `poop`）；
+   - `chk_care_records_sleep_state`：非睡眠记录 `status='completed' AND end_time IS NULL`；睡眠记录 `in_progress` 必须无 `end_time`、`completed` 必须有 `end_time`；
+   - `chk_care_records_start_not_future`：`start_time` 不得晚于当前时间 5 分钟（容忍客户端时钟漂移）；
+   - `chk_babies_birthday_not_future`：生日不得晚于 `Asia/Shanghai` 的今天；
+   - `uq_vaccine_records_catalog_dose`：同一宝宝同一目录同一剂次最多一条未删除记录；
+   - `uq_vaccine_records_client_ref`：自定义疫苗按 `(baby_id, client_ref)` 幂等；
+   - `family_custom_tags` 插入触发器锁定家庭行，保证每家庭最多 20 个且不得与 7 个预设标签重名；
+   - `chk_db_connection_pool`：`1 <= pool_min <= pool_max <= 1000`；
+   - `chk_ops_requests_no_self_approval`：审批人不得等于申请人。
+
+---
+
+## 3. `care_records.detail_payload` JSONB 字段契约
+
+每条记录带 `detail_schema_version`（V1 固定为 `1`）。OpenAPI 的 `CareDetailPayload` 定义了全部字段的类型/枚举超集，并通过 `x-subtype-required` 声明每个 `sub_type` 的条件必填字段；服务端必须按 `sub_type` 做字段级校验，不能只依赖 JSONB 接受任意结构。统计关键值（奶量、睡眠时长、体温、便便色）在写入时保持单位归一化。
+
+| `category` | `sub_type` | `detail_payload` 结构与字段说明 | 业务校验规则 |
+| :--- | :--- | :--- | :--- |
+| `feeding` | `formula` | `{"amount_ml": 120, "brand": "爱他美", "stage": "1段"}` | `amount_ml` 整数 `0..500`；`brand`/`stage` 选填，前端自动沿用上次配方奶品牌 |
+| `feeding` | `bottle` | `{"amount_ml": 90}` | 母乳瓶喂，`amount_ml` 整数 `0..500`（奶瓶滑块主范围 `0..240ml`） |
+| `feeding` | `breast_direct` | `{"left_sec": 600, "right_sec": 480, "duration_min": 18, "last_side": "right"}` | `left_sec + right_sec >= 1`；`last_side` 用于下次推荐另一侧先喂 |
+| `feeding` | `food` | `{"food_type": "solid", "food_name": "米糊", "amount": 30, "unit": "ml", "is_first_try": true, "allergy_watch_until": "2026-12-11T21:58:18Z", "acceptance": "like"}` | `food_name` 必填；`food_type`: `solid` \| `water`；`unit`: `ml` \| `g` \| `spoon`；`acceptance`: `like` \| `neutral` \| `reject`；开启 `is_first_try` 自动生成 72h 过敏观察横幅 |
+| `diaper` | `dry` | `{"red_butt": false, "diaper_cream": false}` | 仅出现在时间轴，不计入嘘嘘/便便专项页 |
+| `diaper` | `pee` | `{"pee_amount": "medium", "pee_color": "light_yellow", "red_butt": false, "diaper_cream": false}` | `pee_amount`: `small` \| `medium` \| `large`；`pee_color`: `clear` \| `light_yellow` \| `dark_yellow` |
+| `diaper` | `poop` | `{"poop_amount": "medium", "stool_color": "golden_yellow", "is_abnormal_color": false, "consistency": ["soft"], "red_butt": false, "diaper_cream": false}` | `stool_color`: `golden_yellow` \| `yellow_green` \| `dark_green` \| `gray_white` \| `red_blood` \| `black`；后三者 `is_abnormal_color=true` 触发就医提示；`consistency` 多选：`watery`, `mushy`, `soft`, `formed`, `hard`, `mucus`, `curds`, `foamy` |
+| `diaper` | `both` | 合并包含上述 `pee_*` 与 `poop_*` 字段 + `red_butt` / `diaper_cream` | 在「今日嘘嘘」与「今日便便」两个专项页同时出现并各计 1 次 |
+| `sleep` | `nap` / `night_sleep` | `{"duration_min": 95}` | 进行中时 `status='in_progress'`, `end_time=NULL`；结束后计算 `duration_min`；单段不超过 24 小时；`<5 分钟` 由前端弹窗确认是否丢弃 |
+| `status_note` | `temp` | `{"temp_c": 37.3, "site": "axillary"}` | `temp_c` 范围 `34.0..43.0`；`site` 默认 `axillary`（腋温） |
+| `status_note` | `med` | `{"medicine_name": "维生素 D3", "dose": "1 滴"}` | `medicine_name` 必填（最长 30 字），`dose` 选填（最长 30 字） |
+| `status_note` | `spit_up` | `{"severity": "small"}` | `severity`: `small`（少量）\| `large`（较多）\| `projectile`（喷射性） |
+| `status_note` | `mood` | `{"mood": "happy"}` | `mood`: `happy`（开心）\| `fussy`（烦躁）\| `crying`（哭闹）\| `sleepy`（困倦） |
+| `status_note` | `skin` | `{"skin_status": "脸颊轻微起皮", "is_custom": true}` | 固定四项（`正常`/`红疹`/`干燥`/`红屁屁`）时 `is_custom=false`；自定义最多 20 字，仅属于当前记录，**不写入 `family_custom_tags`** |
+| `status_note` | `other` | `{"text": "下午精神很好"}` | 随手记/其他日常文本记录 |
+
+---
+
+## 4. 关键原子操作与安全设计
+
+### 4.1 一次性成员邀请链接原子消费
+
+```sql
+UPDATE invite_tokens
+SET used_at = NOW()
+WHERE token_hash = $1
+  AND used_at IS NULL
+  AND is_revoked = FALSE
+  AND expires_at > NOW()
+RETURNING family_id, member_id;
+```
+- 仅当返回 1 行且对应 `members.is_active = TRUE`、`families.status <> 'disabled'` 时签发会话，否则返回 `410 Gone` 或 `403 Forbidden`。
+
+### 4.2 平台注册邀请原子兑换扣次
+
+```sql
+UPDATE registration_invites
+SET used_count = used_count + 1
+WHERE code = $1
+  AND state = 'active'
+  AND expires_at > NOW()
+  AND used_count < max_uses
+RETURNING id;
+```
+- 与创建 `families`、`members`、`babies`、`registration_invite_redemptions` 在同一数据库事务中执行；并发抢占归零时自动返回 `410 Gone`。
+
+### 4.3 5 分钟全家庭同大类防重检测
+
+- 语义为**全家庭同大类**：同一 `family_id` 下，任意成员/任意宝宝在 5 分钟内已有 `feeding` 或 `diaper` 记录即触发提示；V1 仅单宝宝，多宝宝时仍按全家庭口径。
+- 仅当 `category IN ('feeding', 'diaper')` 且 `is_backfill = FALSE` 且 `force = FALSE` 时执行：
+```sql
+SELECT id, creator_id, sub_type, start_time
+FROM care_records
+WHERE family_id = $1
+  AND category = $2
+  AND is_deleted = FALSE
+  AND start_time >= ($3::timestamptz - INTERVAL '5 minutes')
+ORDER BY start_time DESC
+LIMIT 1;
+```
+- 若命中则返回 `409 Conflict`（`code: DUPLICATE_WITHIN_5_MINUTES`），携带 `details.previous_record` 与 `details.minutes_ago`；前端弹出确认弹窗，用户选择「仍要保存」后携带 `force: true` 重新请求。
+- 同 `id` 重试与防重是两种不同冲突：同家庭同 `id` 走幂等重放 `200`；`id` 被其他家庭占用返回 `409`（`code: RECORD_ID_CONFLICT`），不得回显其他家庭数据。
+
+### 4.4 Redis Key 规范
+
+| 用途 | Key 格式 | TTL | 说明 |
+| :--- | :--- | :--- | :--- |
+| 成员登录限流 | `rl:login:member:{ip}` / `rl:login:family:{family_code}` | 15 分钟 | 连续失败 5 次要求图形验证码或临时锁定 |
+| 注册 IP / 邮箱限流 | `rl:reg:ip:{ip}` / `rl:reg:email:{email_hash}` | 24 小时 | 同 IP 24 小时最多 3 次注册 |
+| 邮箱/短信验证码 | `otp:{purpose}:{channel}:{target_hash}` | 10 分钟 | 发送冷却 60 秒 |
+| 成员即时踢下线 | `auth:member_ver:{member_id}` | 与 Access JWT 同长（e.g. 2h） | 停用/移除/改密/超管重置时写入最新 `token_version`，中间件比对 JWT 内版本号 |
+| 管理员即时踢下线 | `auth:admin_ver:{admin_id}` | 与 Admin JWT 同长 | 强踢下线/停用/改角色时刷新 |
+| 管理员一次性设置密码 | `admin:setup:{token_hash}` | 24 小时 | 创建管理员后发送一次性 `setup_url`，`/admin/auth/setup` 消费即删除 |
+| 管理员当前初始化链接索引 | `admin:setup:current:{admin_id}` | 24 小时 | 重发链接时删除旧 `admin:setup:{token_hash}`，保证旧链接立即失效 |
+| 图形验证码 | `captcha:{captcha_id}` | 5 分钟 | 管理后台登录与防爆破兜底 |
+
+> 注意：后台「清理 Redis 缓存」接口（`POST /api/v1/admin/services/cache-clear`）**严禁删除 `auth:member_ver:*` 与 `auth:admin_ver:*`**，仅清理限流与查询缓存键。
+
+### 4.5 对象存储归属与绑定
+
+- `storage_objects` 唯一键为 `(bucket, object_key)`，不再全局唯一；`family_id` 为空的系统对象仅允许 `purpose='db_backup'`。
+- 宝宝头像不再直接存 `object_key`，而是 `babies.avatar_object_id` 引用 `storage_objects(id)`，并由组合外键 + 触发器校验：
+  - 对象必须属于同一 `family_id`；
+  - `purpose='baby_avatar'`；
+  - `status='active'`。
+- 反馈截图改为 `feedback_screenshots(ticket_id, storage_object_id, family_id, sort_order)` 关联表，最多 4 张；上传先调用 `POST /api/v1/feedback/screenshot-upload-url` 获取 `storage_object_id`，提交反馈时只传 ID。
+- 这样即使客户端伪造 `object_key`/`object_id`，也无法把其他家庭的对象绑定到当前家庭（阻断 IDOR）。
+
+### 4.6 审计日志 append-only
+
+- `audit_logs` 上的触发器拒绝 `UPDATE` 与 `DELETE`；业务代码无法篡改历史。
+- 180 天保留由 `purge_audit_logs_before(cutoff)` 执行：函数内部临时设置 `app.audit_retention_purge='on'` 才允许删除，并要求 `cutoff` 至少早于当前时间 30 天，避免误清近期日志。
+- 审计导出 CSV 时，所有以 `= + - @` 开头的单元格必须加单引号前缀，防止公式注入。
+
+### 4.7 家庭注销与数据清理
+
+- 注销接口为 `POST /api/v1/family/purge`（不再使用带请求体的 `DELETE`），需密码 + 家庭 ID + `ack=true`。
+- 数据库同步硬删除，事务提交后由异步任务删除对象存储中的头像、反馈截图与导出文件。
+- 审计日志保留注销动作本身（`target_id` 为家庭 ID 字符串，不依赖外键），但不保留家庭业务数据。
+
+### 4.8 自定义家庭 ID 规范（`000008`）
+
+- `families.family_code` 升级为 `VARCHAR(20)`，数据库校验 `family_code ~ '^[a-z0-9_]{6,20}$' AND family_code ~ '[a-z0-9]'`（统一小写存储，唯一约束覆盖大小写不敏感判重，兼容存量 6 位纯数字）。
+- 注册接口 `POST /api/v1/auth/register-family` 必填 `family_code`；预检接口 `GET /api/v1/public/auth/family-code-check`（IP 限流）与提交冲突均校验格式、保留词黑名单与唯一性，冲突时在 `suggestions` / `details.suggestions` 中返回最多 3 个可用替换 ID。
+
+---
+
+## 5. RBAC 权限矩阵（接口守卫规则）
+
+### 5.1 移动端家庭角色（`members.role`）
+
+| 权限项 | `super_admin` | `admin` | `editor` | `viewer` |
+| :--- | :---: | :---: | :---: | :---: |
+| 读取首页汇总 / 记录 / 疫苗 / 标签 | ✅ | ✅ | ✅ | ✅ |
+| 新增记录 / 结束睡眠计时 / 新增标签 | ✅ | ✅ | ✅ | ❌ |
+| 编辑 / 删除本人记录 | ✅ | ✅ | ✅ | ❌ |
+| 编辑 / 删除他人记录 | ✅ | ✅ | 取决于 `families.allow_mutual_edit` | ❌ |
+| 修改宝宝档案 / 上传头像 / 管理自定义疫苗 | ✅ | ✅ | ❌ | ❌ |
+| 新增成员 / 签发邀请 / 重置普通成员密码 | ✅ | ✅ | ❌ | ❌ |
+| 停用/移除/修改其他成员（含普通管理员） | ✅ | 仅非超管 | ❌ | ❌ |
+| 导出就医长图数据 | ✅ | ✅ | ✅ | ❌ |
+| 解散注销家庭 | ✅ | ❌ | ❌ | ❌ |
+
+### 5.2 管理后台角色（`admin_users.role`）
+
+| 权限项 | `platform_super` | `ops` | `support` |
+| :--- | :---: | :---: | :---: |
+| 查看概览 / 家庭 / 成员邀请 / 反馈 / 日志 | ✅ | ✅ | ✅ |
+| 重置家庭超管密码 / 停用恢复家庭 / 导出家庭数据 | ✅ | ❌ | ✅ |
+| 处理反馈（改状态、备注、回复） | ✅ | ❌ | ✅ |
+| 注册开关 / 验证开关 / 生成延期撤销注册邀请 | ✅ | ✅ | 只读 |
+| 数据库 & 对象存储配置修改 / 孤儿清理 / 服务重启 / 清缓存 | ✅ | ✅ | ❌ |
+| 疫苗目录维护与批量导入 | ✅ | ✅ | ❌ |
+| 管理员账号创建 / 改角色 / 强踢 / 停用 | ✅ | 只读 | ❌ |
+| 重置管理员密码 / 重发初始化链接 | ✅ | ❌ | ❌ |
+| 转让平台超级管理员 | ✅ | ❌ | ❌ |
+| 紧急硬删除家庭 | ✅ | ❌ | ❌ |
+| 高风险运维申请审批（`ops.approve`） | ✅ | ✅ | ❌ |
+| 导出操作日志 | ✅ | ✅ | 只读 |
+
+> 平台超级管理员唯一：数据库部分唯一索引 `uq_admin_users_single_active_super` 保证最多一个 `active` 的 `platform_super`。超管变更只能通过“转让超管”或宿主机 break-glass CLI；审批人必须 ≠ 申请人。
+
+### 5.3 管理员账号生命周期与受限 Token
+
+| 场景 | 契约 | 关键约束 |
+| :--- | :--- | :--- |
+| 首次登录 | `POST /api/v1/admin/auth/login` | 若 `must_change_password = TRUE`，只签发 `scope=password_change` 的 Access Token；除 `GET/PATCH /admin/me`、`POST /admin/auth/change-password`、`POST /admin/auth/logout` 外一律 `403 MUST_CHANGE_PASSWORD` |
+| 修改密码 | `POST /api/v1/admin/auth/change-password` | 校验当前密码；新密码 12–64 位、非常见口令、不含邮箱账号名；成功后 `token_version + 1` 并吊销全部 Session，必须重新登录 |
+| 修改资料 | `PATCH /api/v1/admin/me` | 姓名 1–20 字；修改邮箱必须重验当前密码；改邮箱后 `token_version + 1` 并强制重登 |
+| 重发初始化链接 | `POST /api/v1/admin/admins/{id}/password-reset-link` | 仅超管；需当前密码 + 原因 + `ack`；旧 `admin:setup:*` 立即删除；目标全部会话失效并置 `must_change_password=TRUE` |
+| 硬删除管理员 | `DELETE /api/v1/admin/admins/{id}` | 仅超管；不能删除自己或唯一超管；仅当 `registration_invites.created_by`、`password_reset_links.created_by`、`ops_requests.requested_by` 均无记录时允许，否则 `409 ADMIN_HAS_BUSINESS_HISTORY`，只能停用 |
+| 转让超管 | `POST /api/v1/admin/admins/{id}/transfer-super` | 仅当前超管；需当前密码 + 原因 + `ack`；事务内旧超管降为 `ops`、目标升为 `platform_super`；双方 Session 全部失效 |
+| 停用超管 | `POST /api/v1/admin/admins/{id}/status` | 禁止停用唯一 `platform_super`，返回 `403 LAST_SUPER_ADMIN_PROTECTED` |
+| 2FA 强制 | 登录响应与中间件 | `force_twofa_setup=TRUE && twofa_enabled=FALSE` 时只签发 `scope=twofa_setup`，仅允许 2FA 绑定与登出 |
+| 初始超管 | 启动 `Bootstrap` | 未设置 `BOOTSTRAP_ADMIN_PASSWORD` 时使用默认口令并置 `must_change_password=TRUE`、`force_twofa_setup=TRUE`；设置后不强制改密但强制 2FA |
+| Break-glass | `make admin-reset-super EMAIL=...` | 仅宿主机可执行；必要时降级现有超管并提升目标，生成 24h 一次性 setup URL，写管理员审计 |
+
+---
+
+## 6. Go SSR 网页路由与 App Links 约定
+
+除 [openapi.yaml](file:///Users/user/dear-baby/api/openapi.yaml) 定义的 `/api/v1/*` JSON 接口外，Go 服务内置 SSR 渲染以下轻量页面：
+
+| 路由 | 职责 |
+| :--- | :--- |
+| `GET /{$}` | 公网产品推广官网首页（功能特性、App 下载地址、使用步骤、隐私承诺与开放注册状态/邀请码直达；**不含管理端入口**） |
+| `GET /invite/{token}` | 家庭成员一次性邀请 H5 落地页（微信内防拦截口令复制 + 唤起 App） |
+| `GET /join/{code}` | 新家庭注册邀请 H5 落地页（展示 8 位口令与引导下载/唤醒 App） |
+| `GET /reset/{token}` | 家庭超管 24 小时一次性密码重置 H5 页（只读预览不扣次数，用户点击继续后调用 `POST /api/v1/public/password-reset/{token}/views`） |
+| `GET {admin_path}/*` | 管理后台服务端渲染（默认 `/admin/*`，支持 `ADMIN_PATH` 环境变量与后台 `site.admin_path` 动态热切换；静态资源 `embed.FS`） |
+| `GET /.well-known/apple-app-site-association` | iOS Universal Links 配置 |
+| `GET /.well-known/assetlinks.json` | Android App Links 配置 |
+
+**管理后台前后端边界**：`{admin_path}/*`（默认 `/admin/*`）只负责页面骨架与静态资源；所有数据读写、审批、2FA、管理员邀请登录都通过 `/api/v1/admin/*` JSON 接口完成，不在 SSR 表单中隐式执行。若 `site.admin_path` 修改为自定义路径，旧路径立即返回 `404` 不作跳转。这样审批流（`ops_requests`）、2FA（`/admin/auth/2fa/*`）与管理员邀请设置密码（`/admin/auth/setup`）都有明确的契约、审计与测试入口。
+
+---
+
+## 7. 审查修复记录（2026-12-08）
+
+本次针对 DDL 与 OpenAPI 的审查结论已落地为 `000003`、`000004` 两个迁移与契约修订，关键决策如下：
+
+| 议题 | 决策 | 落地位置 |
+| :--- | :--- | :--- |
+| 家庭注销 | **立即硬删除**，`ON DELETE CASCADE` 清空业务数据，移除 `deleted_at/archived_at` 歧义 | `families`、`POST /api/v1/family/purge` |
+| 5 分钟防重 | **全家庭同大类**，查询条件由 `baby_id` 改为 `family_id` | API-SPEC §4.3、`POST /care-records` |
+| 普通成员忘记密码 | **不支持自助重置**，联系家庭管理员；验证码用途删除 `reset_password` | `/auth/verification-codes` |
+| 管理后台 | 页面 SSR + **全部变更走 JSON API**；补审批、2FA、管理员邀请登录、refresh | `/api/v1/admin/*` |
+| 租户隔离 | 组合外键 `(family_id, ...)`，阻断跨家庭引用 | `000003` |
+| 同步游标 | `clock_timestamp()` + `(updated_at, id)` 元组 | `000003`、`GET /sync` |
+| 并发编辑 | `version` 列 + `If-Match` + `412` | `000003`、PATCH 接口 |
+| 对象归属 | `(bucket, object_key)` 唯一；头像/截图改对象 ID 关联 | `000004` |
+| 审计日志 | append-only + 受控 180 天 purge | `000004` |
+| 契约完整性 | 102 个 operation 全部补 `operationId`、`401/403/404/429`；`409` 统一 `ErrorResponse` | `openapi.yaml` |
+
+**验证方式**：`000001`–`000004` 已在 PostgreSQL 16 容器中执行通过；28 组约束/行为探针全部通过（跨租户引用、状态组合、邮箱大小写、疫苗剂次、标签上限、连接池、自批、审计防篡改、硬删除级联等）；`000004`/`000003` 回滚脚本在干净库验证可逆；OpenAPI 通过 YAML 解析、`$ref` 解析、路径参数、operationId 唯一性与错误响应覆盖检查。
+
+---
+
+## 8. V1.1 / M2 / M3 阶段扩展设计（`000006_v11_growth_voice_m2_m3`）
+
+### 8.1 新增数据表与扩展约定
+
+| 阶段 | 表名 / 变更 | 核心职责与约束 |
+| :--- | :--- | :--- |
+| **V1.1 成长日记** | `growth_measurements` | 身高/体重/头围测量（`version` 乐观锁 + `(family_id, baby_id, updated_at, id)` 同步索引 + 生理上下界校验） |
+| **V1.1 成长日记** | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录（16 项内置种子）+ 里程碑/家人寄语日记（`(baby_id, catalog_code)` 活跃唯一） |
+| **V1.1 成长日记** | `diary_entry_photos` | 日记配图关联表（最多 3 张，组合外键 + 触发器校验 `purpose='diary_photo'`） |
+| **V1.1 语音快记** | `voice_parse_logs` | 脱敏语音/智能文本解析调用日志，配合 `platform_settings`（`voice.enabled`、`voice.daily_quota_per_family`） |
+| **M2 尿布拍照** | `care_record_photos` | 仅允许绑定 `category='diaper'` 的活跃护理记录（最多 3 张，`purpose='diaper_photo'`） |
+| **M3 多宝宝** | `babies` 扩展字段 | 新增 `is_default`（部分唯一索引保证每家庭至多一个活跃默认宝宝）、`is_archived`、`display_order` |
+| **M3 微信生态** | `member_oauth_bindings` & `member_sessions` | 扩展 `platform` 支持 `wechat_miniapp`；绑定 `(provider, open_id)` 唯一且通过 `(family_id, member_id)` 隔离 |
+| **M3 宝贝相册** | `baby_album_items` | 照片/视频元数据、标签（≤5）、收藏与 `(updated_at, id)` 增量同步（校验 `purpose='baby_album'`） |
+
+### 8.2 新增 Redis Key 规范
+
+| 用途 | Key 格式 | TTL | 说明 |
+| :--- | :--- | :--- | :--- |
+| 扫码登录会话 | `qr:sess:{qr_session_id}` | 3 分钟 | 存储扫码状态（`pending` / `scanned` / `confirmed` / `rejected`）、`qr_token` SHA-256 与授权目标成员；确认后仅允许一次原子消费 |
+| 微信绑定票据 | `wechat:bind:{ticket}` | 10 分钟 | 未绑定微信扫码登录时签发短效票据，供成员登录后一键完成绑定 |
+| 语音日配额计数 | `rl:voice:fam:{family_id}:{YYYYMMDD}` | 26 小时 | 按家庭控制每日 AI 语音/文本解析最大调用次数 |
+
+> 清理规则保持不变：`POST /api/v1/admin/services/cache-clear` 仍仅清理 `rl:*`、`captcha:*`、`cache:*`，严禁删除 `auth:*` 与 `admin:setup:*`。

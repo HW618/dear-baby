@@ -1,0 +1,873 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dear_baby/core/config/app_config.dart';
+import 'package:dear_baby/core/data/api_mapper.dart';
+import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/network/api_client.dart';
+import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/utils/date_helpers.dart';
+
+class AuthSessionResult {
+  AuthSessionResult({
+    required this.tokens,
+    required this.member,
+    required this.family,
+    required this.babies,
+    required this.mustChangePassword,
+  });
+
+  final AuthTokenPair tokens;
+  final FamilyMember member;
+  final FamilyInfo family;
+  final List<BabyProfile> babies;
+  final bool mustChangePassword;
+}
+
+class SyncResult {
+  SyncResult({
+    required this.nextSince,
+    required this.nextSinceId,
+    required this.hasMore,
+    required this.upsertedRecords,
+    required this.deletedRecordIds,
+    required this.activeSleep,
+    required this.customTags,
+    required this.customTagIds,
+  });
+
+  final String nextSince;
+  final String nextSinceId;
+  final bool hasMore;
+  final List<CareRecord> upsertedRecords;
+  final List<String> deletedRecordIds;
+  final CareRecord? activeSleep;
+  final List<String> customTags;
+  final Map<String, String> customTagIds;
+}
+
+class GrowthSyncResult {
+  GrowthSyncResult({
+    required this.nextSince,
+    required this.nextSinceId,
+    required this.hasMore,
+    required this.upsertedMeasurements,
+    required this.deletedMeasurementIds,
+  });
+
+  final String nextSince;
+  final String nextSinceId;
+  final bool hasMore;
+  final List<GrowthMeasurement> upsertedMeasurements;
+  final List<String> deletedMeasurementIds;
+}
+
+class ApiRepository {
+  ApiRepository(this.client);
+
+  factory ApiRepository.fromConfig({
+    TokenPairReader? readTokens,
+    TokenPairWriter? writeTokens,
+    SessionExpiredCallback? onSessionExpired,
+  }) {
+    return ApiRepository(
+      ApiClient(
+        baseUrl: AppConfig.apiBaseUrl,
+        readTokens: readTokens,
+        writeTokens: writeTokens,
+        onSessionExpired: onSessionExpired,
+      ),
+    );
+  }
+
+  final ApiClient client;
+
+  String get _platform {
+    try {
+      if (Platform.isAndroid) return 'android';
+      if (Platform.isIOS) return 'ios';
+    } catch (_) {}
+    return 'web';
+  }
+
+  // ------------------------------------------------------------------ Public
+
+  Future<bool> checkHealth() async {
+    try {
+      final resp = await client.getJson('/healthz', skipAuth: true);
+      return resp['status'] == 'ok';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<PublicRegistrationPolicy> getRegistrationPolicy() async {
+    final json = await client.getJson(
+      '/api/v1/public/registration-policy',
+      skipAuth: true,
+    );
+    return PublicRegistrationPolicy.fromJson(json);
+  }
+
+  Future<PublicInvitePreview> getPublicInvite(String tokenOrLink) async {
+    final token = extractInviteToken(tokenOrLink);
+    if (token == null || token.isEmpty) {
+      throw ApiException(
+        statusCode: 404,
+        code: 'INVALID_INVITE_QR',
+        message: '没有识别到可用的家庭邀请',
+      );
+    }
+    final json = await client.getJson(
+      '/api/v1/public/invite/${Uri.encodeComponent(token)}',
+      skipAuth: true,
+    );
+    return PublicInvitePreview.fromJson(json);
+  }
+
+  Future<({String captchaId, String imageDataUrl})> getPublicCaptcha() async {
+    final json = await client.getJson(
+      '/api/v1/public/auth/captcha',
+      skipAuth: true,
+    );
+    return (
+      captchaId: json['captcha_id'] as String? ?? '',
+      imageDataUrl: json['image_data_url'] as String? ?? '',
+    );
+  }
+
+  Future<FamilyCodeCheckResult> checkFamilyCode(String familyCode) async {
+    final json = await client.getJson(
+      '/api/v1/public/auth/family-code-check',
+      query: {'family_code': familyCode.trim()},
+      skipAuth: true,
+    );
+    return FamilyCodeCheckResult.fromJson(json);
+  }
+
+  // ------------------------------------------------------------------ Auth
+
+  Future<int> sendVerificationCode({
+    required String channel,
+    required String target,
+  }) async {
+    final json = await client.postJson(
+      '/api/v1/auth/verification-codes',
+      skipAuth: true,
+      body: {
+        'channel': channel,
+        'target': target.trim(),
+        'purpose': 'register_family',
+      },
+    );
+    return (json['cooldown_seconds'] as num?)?.toInt() ?? 60;
+  }
+
+  Future<AuthSessionResult> registerFamily({
+    required String email,
+    required String password,
+    required String familyCode,
+    required String familyName,
+    required String adminUsername,
+    required String babyNickname,
+    required DateTime babyBirthday,
+    String babyGender = 'unknown',
+    String? emailCode,
+    String? phone,
+    String? smsCode,
+    String? registrationInviteCode,
+  }) async {
+    final body = <String, dynamic>{
+      'email': email.trim(),
+      'password': password,
+      'family_code': familyCode.trim(),
+      'family_name': familyName.trim(),
+      'admin_username': adminUsername.trim(),
+      'privacy_consent': true,
+      'platform': _platform,
+      'baby': {
+        'nickname': babyNickname.trim(),
+        'gender': ApiMapper.genderToApi(babyGender),
+        'birthday': dateKey(babyBirthday),
+      },
+    };
+    if (emailCode != null && emailCode.trim().isNotEmpty) {
+      body['email_code'] = emailCode.trim();
+    }
+    if (phone != null && phone.trim().isNotEmpty) {
+      body['phone'] = phone.trim();
+    }
+    if (smsCode != null && smsCode.trim().isNotEmpty) {
+      body['sms_code'] = smsCode.trim();
+    }
+    if (registrationInviteCode != null &&
+        registrationInviteCode.trim().isNotEmpty) {
+      body['registration_invite_code'] = registrationInviteCode.trim();
+    }
+    final json = await client.postJson(
+      '/api/v1/auth/register-family',
+      skipAuth: true,
+      body: body,
+    );
+    return _parseAuthSession(json);
+  }
+
+  Future<AuthSessionResult> loginFamily({
+    String familyCode = '',
+    required String username,
+    required String password,
+    String? captchaId,
+    String? captchaCode,
+  }) async {
+    final body = <String, dynamic>{
+      'username': username.trim(),
+      'password': password,
+      'platform': _platform,
+    };
+    if (familyCode.trim().isNotEmpty) {
+      body['family_code'] = familyCode.trim();
+    }
+    if (captchaId != null && captchaId.isNotEmpty) {
+      body['captcha_id'] = captchaId;
+      body['captcha_code'] = captchaCode ?? '';
+    }
+    final json = await client.postJson(
+      '/api/v1/auth/login/family',
+      skipAuth: true,
+      body: body,
+    );
+    return _parseAuthSession(json);
+  }
+
+  Future<AuthSessionResult> loginInvite(String tokenOrLink) async {
+    final json = await client.postJson(
+      '/api/v1/auth/login/invite',
+      skipAuth: true,
+      body: {
+        'token_or_link': tokenOrLink.trim(),
+        'platform': _platform,
+      },
+    );
+    return _parseAuthSession(json);
+  }
+
+  Future<void> logout(String? refreshToken) async {
+    await client.postJson(
+      '/api/v1/auth/logout',
+      body: {
+        if (refreshToken != null && refreshToken.isNotEmpty)
+          'refresh_token': refreshToken,
+      },
+    );
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await client.putJson(
+      '/api/v1/auth/password',
+      body: {
+        'current_password': currentPassword,
+        'new_password': newPassword,
+      },
+    );
+  }
+
+  AuthSessionResult _parseAuthSession(Map<String, dynamic> json) {
+    final tokensJson =
+        (json['tokens'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final memberJson =
+        (json['member'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final familyJson =
+        (json['family'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final babiesList = (json['babies'] as List?) ?? const [];
+
+    final tokens = AuthTokenPair.fromJson(tokensJson);
+    final member = ApiMapper.memberFromApi(
+      memberJson,
+      currentMemberId: memberJson['id'] as String?,
+    );
+    final family = ApiMapper.familyFromApi(
+      familyJson,
+      memberName: member.name,
+      memberRole: member.role,
+    );
+    final babies = babiesList
+        .whereType<Map>()
+        .map((b) => ApiMapper.babyFromApi(b.cast<String, dynamic>()))
+        .toList();
+
+    return AuthSessionResult(
+      tokens: tokens,
+      member: member,
+      family: family,
+      babies: babies,
+      mustChangePassword: json['must_change_password'] as bool? ?? false,
+    );
+  }
+
+  // ------------------------------------------------------------------ Family
+
+  Future<({FamilyInfo family, FamilyMember currentMember, List<BabyProfile> babies})>
+      getFamilyDetail() async {
+    final json = await client.getJson('/api/v1/family');
+    final memberJson =
+        (json['current_member'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final familyJson =
+        (json['family'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final currentMember = ApiMapper.memberFromApi(
+      memberJson,
+      currentMemberId: memberJson['id'] as String?,
+    );
+    final family = ApiMapper.familyFromApi(
+      familyJson,
+      memberName: currentMember.name,
+      memberRole: currentMember.role,
+    );
+    final babies = ((json['babies'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((b) => ApiMapper.babyFromApi(b.cast<String, dynamic>()))
+        .toList();
+    return (family: family, currentMember: currentMember, babies: babies);
+  }
+
+  Future<void> updateFamily({String? name, bool? allowMutualEdit}) async {
+    final body = <String, dynamic>{};
+    if (name != null) body['name'] = name.trim();
+    if (allowMutualEdit != null) body['allow_mutual_edit'] = allowMutualEdit;
+    await client.patchJson('/api/v1/family', body: body);
+  }
+
+  Future<List<FamilyMember>> listMembers(String currentMemberId) async {
+    final json = await client.getJson('/api/v1/family/members');
+    final items = (json['items'] as List?) ?? const [];
+    return items
+        .whereType<Map>()
+        .map((m) => ApiMapper.memberFromApi(
+              m.cast<String, dynamic>(),
+              currentMemberId: currentMemberId,
+            ))
+        .toList();
+  }
+
+  Future<FamilyMember> createMember({
+    required String username,
+    required String uiRole,
+    String? initialPassword,
+  }) async {
+    final body = <String, dynamic>{
+      'username': username.trim(),
+      'role': ApiMapper.roleToApi(uiRole),
+    };
+    if (initialPassword != null && initialPassword.trim().isNotEmpty) {
+      body['initial_password'] = initialPassword.trim();
+    }
+    final json = await client.postJson('/api/v1/family/members', body: body);
+    final memberJson =
+        (json['member'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final inviteJson =
+        (json['invite'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return ApiMapper.memberFromApi(
+      memberJson,
+      initialPassword: json['initial_password'] as String?,
+      inviteUrl: inviteJson['invite_url'] as String?,
+      inviteCode: inviteJson['invite_code'] as String?,
+    );
+  }
+
+  Future<FamilyMember> updateMember({
+    required String memberId,
+    required String currentMemberId,
+    String? uiRole,
+    bool? isActive,
+    int? version,
+  }) async {
+    final body = <String, dynamic>{};
+    if (uiRole != null) body['role'] = ApiMapper.roleToApi(uiRole);
+    if (isActive != null) body['is_active'] = isActive;
+    final json = await client.patchJson(
+      '/api/v1/family/members/$memberId',
+      body: body,
+      ifMatchVersion: version,
+    );
+    return ApiMapper.memberFromApi(json, currentMemberId: currentMemberId);
+  }
+
+  Future<void> deleteMember(String memberId) async {
+    await client.deleteJson('/api/v1/family/members/$memberId');
+  }
+
+  Future<({String inviteUrl, String inviteCode})> issueInviteToken(
+      String memberId) async {
+    final json = await client.postJson('/api/v1/family/members/$memberId/invite-token');
+    return (
+      inviteUrl: json['invite_url'] as String? ?? '',
+      inviteCode: json['invite_code'] as String? ?? '',
+    );
+  }
+
+  Future<String> resetMemberPassword(String memberId) async {
+    final json = await client
+        .postJson('/api/v1/family/members/$memberId/reset-password');
+    return json['temp_password'] as String? ?? '';
+  }
+
+  // ------------------------------------------------------------------ Tags
+
+  Future<({List<String> names, Map<String, String> idsByName})> getCustomTags() async {
+    final json = await client.getJson('/api/v1/family/tags');
+    final custom = (json['custom_tags'] as List?) ?? const [];
+    final names = <String>[];
+    final ids = <String, String>{};
+    for (final item in custom.whereType<Map>()) {
+      final name = item['name'] as String? ?? '';
+      final id = item['id'] as String? ?? '';
+      if (name.isNotEmpty) {
+        names.add(name);
+        if (id.isNotEmpty) ids[name] = id;
+      }
+    }
+    return (names: names, idsByName: ids);
+  }
+
+  Future<({String id, String name})> createCustomTag(String name) async {
+    final json =
+        await client.postJson('/api/v1/family/tags', body: {'name': name.trim()});
+    return (
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? name.trim(),
+    );
+  }
+
+  Future<void> deleteCustomTag(String tagId) async {
+    await client.deleteJson('/api/v1/family/tags/$tagId');
+  }
+
+  // ------------------------------------------------------------------ Baby & Avatar
+
+  Future<BabyProfile> getBaby(String babyId) async {
+    final json = await client.getJson('/api/v1/babies/$babyId');
+    return ApiMapper.babyFromApi(json);
+  }
+
+  Future<BabyProfile> updateBaby(BabyProfile profile) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/${profile.id}',
+      body: ApiMapper.babyUpdatePayload(profile),
+      ifMatchVersion: profile.version,
+    );
+    return ApiMapper.babyFromApi(json);
+  }
+
+  Future<BabyProfile> uploadBabyAvatar({
+    required String babyId,
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    final uploadMeta = await client.postJson(
+      '/api/v1/babies/$babyId/avatar/upload-url',
+      body: {
+        'content_type': contentType,
+        'size_bytes': bytes.length,
+      },
+    );
+    final uploadUrl = uploadMeta['upload_url'] as String? ?? '';
+    final objectKey = uploadMeta['object_key'] as String? ?? '';
+    await client.putRawBytes(uploadUrl, bytes, contentType);
+    final json = await client.putJson(
+      '/api/v1/babies/$babyId/avatar',
+      body: {'object_key': objectKey},
+    );
+    return ApiMapper.babyFromApi(json);
+  }
+
+  Future<BabyProfile> clearBabyAvatar(String babyId) async {
+    final json = await client.putJson(
+      '/api/v1/babies/$babyId/avatar',
+      body: {'object_key': null},
+    );
+    return ApiMapper.babyFromApi(json);
+  }
+
+  // ------------------------------------------------------------------ Care & Sync
+
+  Future<CareRecord> createCareRecord(
+    String babyId,
+    CareRecord record, {
+    bool force = false,
+  }) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/care-records',
+      body: ApiMapper.careCreatePayload(record, force: force),
+      headers: {'Idempotency-Key': record.id},
+    );
+    return ApiMapper.careRecordFromApi(json);
+  }
+
+  Future<CareRecord> updateCareRecord(String babyId, CareRecord record) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/care-records/${record.id}',
+      body: ApiMapper.careUpdatePayload(record),
+      ifMatchVersion: record.version,
+    );
+    return ApiMapper.careRecordFromApi(json);
+  }
+
+  Future<void> deleteCareRecord(String babyId, String recordId) async {
+    await client.deleteJson('/api/v1/babies/$babyId/care-records/$recordId');
+  }
+
+  Future<CareRecord> startSleep(
+    String babyId, {
+    required String recordId,
+    required DateTime startTime,
+    String? note,
+  }) async {
+    final body = <String, dynamic>{
+      'id': recordId,
+      'start_time': startTime.toUtc().toIso8601String(),
+    };
+    if (note != null && note.trim().isNotEmpty) {
+      body['note'] = note.trim();
+    }
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/sleep/start',
+      body: body,
+    );
+    return ApiMapper.careRecordFromApi(json);
+  }
+
+  Future<({bool discarded, CareRecord? record})> stopSleep(
+    String babyId, {
+    required String recordId,
+    required DateTime endTime,
+    required bool discard,
+    String? note,
+  }) async {
+    final body = <String, dynamic>{
+      'record_id': recordId,
+      'end_time': endTime.toUtc().toIso8601String(),
+      'discard': discard,
+    };
+    if (note != null && note.trim().isNotEmpty) {
+      body['note'] = note.trim();
+    }
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/sleep/stop',
+      body: body,
+    );
+    final discarded = json['discarded'] as bool? ?? false;
+    final recMap = (json['record'] as Map?)?.cast<String, dynamic>();
+    return (
+      discarded: discarded,
+      record: recMap != null ? ApiMapper.careRecordFromApi(recMap) : null,
+    );
+  }
+
+  Future<SyncResult> syncCareRecords(
+    String babyId, {
+    String? since,
+    String? sinceId,
+    int limit = 200,
+  }) async {
+    final query = <String, dynamic>{'limit': limit};
+    if (since != null && since.isNotEmpty) query['since'] = since;
+    if (sinceId != null && sinceId.isNotEmpty) query['since_id'] = sinceId;
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/sync',
+      query: query,
+    );
+    final upserted = ((json['upserted_records'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((r) => ApiMapper.careRecordFromApi(r.cast<String, dynamic>()))
+        .toList();
+    final deleted = ((json['deleted_record_ids'] as List?) ?? const [])
+        .whereType<String>()
+        .toList();
+    final activeMap = (json['active_sleep'] as Map?)?.cast<String, dynamic>();
+    final tagNames = <String>[];
+    final tagIds = <String, String>{};
+    for (final t in ((json['custom_tags'] as List?) ?? const []).whereType<Map>()) {
+      final name = t['name'] as String? ?? '';
+      final id = t['id'] as String? ?? '';
+      if (name.isNotEmpty) {
+        tagNames.add(name);
+        if (id.isNotEmpty) tagIds[name] = id;
+      }
+    }
+    return SyncResult(
+      nextSince: json['next_since'] as String? ?? '',
+      nextSinceId: json['next_since_id'] as String? ?? '',
+      hasMore: json['has_more'] as bool? ?? false,
+      upsertedRecords: upserted,
+      deletedRecordIds: deleted,
+      activeSleep:
+          activeMap != null ? ApiMapper.careRecordFromApi(activeMap) : null,
+      customTags: tagNames,
+      customTagIds: tagIds,
+    );
+  }
+
+  Future<List<CareRecord>> listCareRecordsForDate(
+    String babyId,
+    DateTime date,
+  ) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/care-records',
+      query: {
+        'date': dateKey(date),
+        'tz': deviceTimeZoneParam(DateTime(date.year, date.month, date.day, 12)),
+        'limit': 200,
+      },
+    );
+    final items = (json['items'] as List?) ?? const [];
+    return items
+        .whereType<Map>()
+        .map((r) => ApiMapper.careRecordFromApi(r.cast<String, dynamic>()))
+        .toList();
+  }
+
+  // ------------------------------------------------------------------ Growth
+
+  Future<List<GrowthMeasurement>> listGrowthMeasurements(
+    String babyId, {
+    int limit = 200,
+  }) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/growth/measurements',
+      query: {'limit': limit},
+    );
+    final items = (json['items'] as List?) ?? const [];
+    return items
+        .whereType<Map>()
+        .map((m) =>
+            ApiMapper.growthMeasurementFromApi(m.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<GrowthMeasurement> createGrowthMeasurement(
+    String babyId,
+    GrowthMeasurement measurement,
+  ) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/growth/measurements',
+      body: ApiMapper.growthCreatePayload(measurement),
+      headers: {'Idempotency-Key': measurement.id},
+    );
+    return ApiMapper.growthMeasurementFromApi(json);
+  }
+
+  Future<GrowthMeasurement> updateGrowthMeasurement(
+    String babyId,
+    GrowthMeasurement measurement,
+  ) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/growth/measurements/${measurement.id}',
+      body: ApiMapper.growthUpdatePayload(measurement),
+      ifMatchVersion: measurement.version,
+    );
+    return ApiMapper.growthMeasurementFromApi(json);
+  }
+
+  Future<void> deleteGrowthMeasurement(String babyId, String id) async {
+    await client.deleteJson('/api/v1/babies/$babyId/growth/measurements/$id');
+  }
+
+  Future<GrowthSyncResult> syncGrowthDiary(
+    String babyId, {
+    String? since,
+    String? sinceId,
+    int limit = 200,
+    bool includeDiary = true,
+  }) async {
+    final query = <String, dynamic>{'limit': limit};
+    if (since != null && since.isNotEmpty) query['since'] = since;
+    if (sinceId != null && sinceId.isNotEmpty) query['since_id'] = sinceId;
+    if (!includeDiary) query['include_diary'] = 'false';
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/growth/sync',
+      query: query,
+    );
+    final upserted = ((json['upserted_measurements'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) =>
+            ApiMapper.growthMeasurementFromApi(m.cast<String, dynamic>()))
+        .toList();
+    final deleted = ((json['deleted_measurement_ids'] as List?) ?? const [])
+        .whereType<String>()
+        .toList();
+    return GrowthSyncResult(
+      nextSince: json['next_since'] as String? ?? '',
+      nextSinceId: json['next_since_id'] as String? ?? '',
+      hasMore: json['has_more'] as bool? ?? false,
+      upsertedMeasurements: upserted,
+      deletedMeasurementIds: deleted,
+    );
+  }
+
+  // ------------------------------------------------------------------ Vaccines
+
+  Future<List<VaccineRecord>> listVaccines(String babyId) async {
+    final json = await client.getJson('/api/v1/babies/$babyId/vaccines');
+    final items = (json['items'] as List?) ?? const [];
+    return items
+        .whereType<Map>()
+        .map((v) => ApiMapper.vaccineFromApi(v.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<VaccineRecord> createCustomVaccine(
+    String babyId,
+    VaccineRecord vaccine,
+  ) async {
+    final reminder = vaccine.reminder?.trim() ?? '';
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/vaccines',
+      body: {
+        'client_ref': vaccine.id,
+        'vaccine_name': vaccine.name,
+        'is_free': vaccine.type == VaccineType.free,
+        'dose_number': vaccine.dose,
+        'total_doses': vaccine.total,
+        'scheduled_date': dateKey(vaccine.dueDate),
+        if (reminder.isNotEmpty) 'special_reminder': reminder,
+      },
+    );
+    return ApiMapper.vaccineFromApi(json);
+  }
+
+  Future<VaccineRecord> patchVaccine(
+    String babyId,
+    VaccineRecord next,
+    VaccineRecord? prev,
+  ) async {
+    final String action;
+    final body = <String, dynamic>{};
+    switch (next.status) {
+      case VaccineStatus.done:
+        action = 'register';
+        body['actual_date'] = dateKey(next.doneAt ?? DateTime.now());
+        if (next.clinicName != null && next.clinicName!.isNotEmpty) {
+          body['clinic_name'] = next.clinicName;
+        }
+        if (next.batchNumber != null && next.batchNumber!.isNotEmpty) {
+          body['batch_number'] = next.batchNumber;
+        }
+        if (next.reactionNote != null && next.reactionNote!.isNotEmpty) {
+          body['reaction_note'] = next.reactionNote;
+        }
+        break;
+      case VaccineStatus.booked:
+        action = 'book';
+        body['scheduled_date'] = dateKey(next.bookedAt ?? next.dueDate);
+        break;
+      case VaccineStatus.skipped:
+        action = 'skip';
+        break;
+      case VaccineStatus.due:
+      case VaccineStatus.overdue:
+        if (prev?.status == VaccineStatus.booked) {
+          action = 'unbook';
+        } else {
+          action = 'restore';
+        }
+        break;
+    }
+    body['action'] = action;
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/vaccines/${next.id}',
+      body: body,
+    );
+    return ApiMapper.vaccineFromApi(json);
+  }
+
+  // ------------------------------------------------------------------ Report & Feedback
+
+  Future<Map<String, dynamic>> getMedicalReport(
+    String babyId, {
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async {
+    return client.getJson(
+      '/api/v1/babies/$babyId/medical-report',
+      query: {
+        'start_date': dateKey(startDate),
+        'end_date': dateKey(endDate),
+        'tz': deviceTimeZoneParam(
+          DateTime(endDate.year, endDate.month, endDate.day, 12),
+        ),
+      },
+    );
+  }
+
+  Future<void> submitFeedback({
+    String category = 'other',
+    required String content,
+    String? contactName,
+  }) async {
+    await client.postJson(
+      '/api/v1/feedback',
+      body: {
+        'category': category,
+        'content': content.trim(),
+        if (contactName != null && contactName.trim().isNotEmpty)
+          'contact_name': contactName.trim(),
+      },
+    );
+  }
+
+  /// Extracts a raw invite token from a URL, deep link, copied invitation text,
+  /// or bare invite code. Returns `null` when the payload is not a family invite.
+  static String? extractInviteToken(String input) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return null;
+
+    final tokenPattern = RegExp(r'^[A-Za-z0-9_-]{6,128}$');
+
+    final urlMatch =
+        RegExp(r'(?:https?|dearbaby)://[^\s]+', caseSensitive: false)
+            .firstMatch(trimmed);
+    final candidateUrl = urlMatch?.group(0);
+    if (candidateUrl != null) {
+      final uri = Uri.tryParse(candidateUrl);
+      if (uri != null) {
+        final qToken = (uri.queryParameters['token'] ?? '').trim();
+        if (tokenPattern.hasMatch(qToken)) {
+          return qToken;
+        }
+        final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        final scheme = uri.scheme.toLowerCase();
+        final host = uri.host.toLowerCase();
+        if (scheme == 'dearbaby' && (host == 'invite' || host == 'join')) {
+          if (segs.isNotEmpty && tokenPattern.hasMatch(segs.first.trim())) {
+            return segs.first.trim();
+          }
+        }
+        for (var i = 0; i < segs.length - 1; i++) {
+          final seg = segs[i].toLowerCase();
+          if (seg == 'invite' || seg == 'join') {
+            final tok = segs[i + 1].trim();
+            if (tokenPattern.hasMatch(tok)) {
+              return tok;
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    final textMatch = RegExp(
+      r'(?:/invite/|/join/|口令[:：\s]*)([A-Za-z0-9_-]{6,128})',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (textMatch != null) {
+      return textMatch.group(1);
+    }
+
+    if (tokenPattern.hasMatch(trimmed)) {
+      return trimmed;
+    }
+    return null;
+  }
+}

@@ -1,4 +1,4 @@
-# 「亲爱宝贝（Dear Baby）」Rust + Tauri 技术可行性评估报告
+# 「亲亲宝贝（Qinqin Baby）」Rust + Tauri 技术可行性评估报告
 
 > **评估对象**：Tauri v2 Mobile（Web 前端 + Rust 移动壳 / 系统 WebView 渲染）  
 > **对照基准**：[PRD.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/PRD.md)（v2.1）及已评估的 [FLUTTER-GO-FEASIBILITY.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/FLUTTER-GO-FEASIBILITY.md)
@@ -9,7 +9,7 @@
 
 **可行性评级：理论上可行，但工程性价比低，不推荐用于本项目（强烈建议坚持 Flutter + Go）。**
 
-Tauri（特指支持 iOS/Android 的 **Tauri v2**）的核心定位是**“桌面端优先（macOS / Windows / Linux），兼顾移动端”**。而「亲爱宝贝」是一个**纯移动端高频交互、面向抱娃单手与长辈旧安卓机场景**的应用，把 Tauri Mobile 用在这里属于技术错配，会带来较高的原生桥接与 WebView 兼容成本。
+Tauri（特指支持 iOS/Android 的 **Tauri v2**）的核心定位是**“桌面端优先（macOS / Windows / Linux），兼顾移动端”**。而「亲亲宝贝」是一个**纯移动端高频交互、面向抱娃单手与长辈旧安卓机场景**的应用，把 Tauri Mobile 用在这里属于技术错配，会带来较高的原生桥接与 WebView 兼容成本。
 
 ---
 
@@ -22,7 +22,7 @@ Tauri v2 的运行机制是：**Web 前端（HTML/CSS/JS）跑在系统原生 We
 2. **Rust 本地核心安全高效**：本地 SQLite 加密存储、数据校验由 Rust 承担，内存安全且性能高。
 3. **后期做网页版（H5）无缝**：Web UI 本身就是网页技术，如果未来需要独立 H5 版几乎零改造成本。
 
-### 2.2 针对「亲爱宝贝」的四大核心短板（劝退点）
+### 2.2 针对「亲亲宝贝」的四大核心短板（劝退点）
 
 | 风险维度 | 具体表现与对 PRD 落地的影响 |
 | :--- | :--- |
@@ -49,4 +49,4 @@ Tauri v2 的运行机制是：**Web 前端（HTML/CSS/JS）跑在系统原生 We
 ## 4. 总结建议
 
 - **什么时候该用 Tauri？** 当你要做桌面端软件（如电脑端育儿管理后台、本地 AI 知识库、跨平台桌面效率工具）时，Tauri 是极佳选择。
-- **「亲爱宝贝」该怎么选？** 维持上一轮确认的 **Flutter（iOS + Android）+ Go（服务端）** 路线是最理性的选择——研发路径最短、长辈手机兼容最稳、插件生态最全、后续微信小程序也能 100% 复用 Go 后端。
+- **「亲亲宝贝」该怎么选？** 维持上一轮确认的 **Flutter（iOS + Android）+ Go（服务端）** 路线是最理性的选择——研发路径最短、长辈手机兼容最稳、插件生态最全、后续微信小程序也能 100% 复用 Go 后端。

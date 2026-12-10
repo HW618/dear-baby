@@ -1,0 +1,16 @@
+analyzer:
+  errors:
+    # Flutter 3.50 deprecated material.dart in favour of material_ui, which is
+    # not bundled in this stable SDK yet; keep using the supported import.
+    deprecated_member_use: ignore
+  exclude:
+    - build/**
+    - android/**
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    prefer_const_constructors: true
+    prefer_const_literals_to_create_immutables: true
+    avoid_print: true
+    always_use_package_imports: true
