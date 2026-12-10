@@ -1,5 +1,6 @@
 import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -124,5 +125,26 @@ void main() {
     );
     final body = ApiMapper.careCreatePayload(record);
     expect(body['photo_object_ids'], ['obj-9']);
+  });
+
+  test('voice result parses saved records and pending drafts', () {
+    final result = VoiceQuickRecordResult.fromJson({
+      'transcript': '奶粉120毫升',
+      'provider': 'builtin_rules',
+      'saved_records': [
+        {
+          'id': 'v1',
+          'category': 'feeding',
+          'sub_type': 'formula',
+          'start_time': '2026-12-10T09:00:00Z',
+          'status': 'completed',
+          'detail_payload': {'amount_ml': 120},
+          'tags': [],
+        }
+      ],
+      'pending_drafts': [],
+    });
+    expect(result.transcript, '奶粉120毫升');
+    expect(result.savedRecordIds, ['v1']);
   });
 }

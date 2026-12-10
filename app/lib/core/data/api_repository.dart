@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_client.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -533,6 +534,52 @@ class ApiRepository {
       options: Options(responseType: ResponseType.bytes),
     );
     return Uint8List.fromList(resp.data ?? const []);
+  }
+
+  // ------------------------------------------------------------------ Voice
+
+  Future<VoiceQuickRecordResult> voiceQuickRecord({
+    required String babyId,
+    required Uint8List audioBytes,
+    required String contentType,
+    String? transcript,
+    bool autoSave = true,
+    bool force = false,
+    String tz = 'Asia/Shanghai',
+  }) async {
+    final json = await client.postMultipart(
+      '/api/v1/babies/$babyId/voice-records',
+      bytes: audioBytes,
+      filename: 'voice.m4a',
+      contentType: contentType,
+      fields: {
+        'auto_save': autoSave ? 'true' : 'false',
+        'force': force ? 'true' : 'false',
+        'tz': tz,
+        if (transcript != null && transcript.trim().isNotEmpty)
+          'transcript': transcript.trim(),
+      },
+    );
+    return VoiceQuickRecordResult.fromJson(json);
+  }
+
+  Future<VoiceQuickRecordResult> voiceQuickRecordText({
+    required String babyId,
+    required String transcript,
+    bool autoSave = true,
+    bool force = false,
+    String tz = 'Asia/Shanghai',
+  }) async {
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/voice-records',
+      body: {
+        'transcript': transcript,
+        'auto_save': autoSave,
+        'force': force,
+        'tz': tz,
+      },
+    );
+    return VoiceQuickRecordResult.fromJson(json);
   }
 
   Future<CareRecord> createCareRecord(
