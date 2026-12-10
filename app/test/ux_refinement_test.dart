@@ -261,4 +261,18 @@ void main() {
       store.dispose();
     });
   });
+
+  test('care record with photos exposes photo count', () {
+    final record = CareRecord(
+      id: 'x1',
+      type: CareType.diaper,
+      at: DateTime.utc(2026, 12, 10, 12),
+      recorder: '妈妈',
+      photos: const [
+        MediaAttachment(storageObjectId: 'a'),
+        MediaAttachment(storageObjectId: 'b'),
+      ],
+    );
+    expect(record.photos.length, 2);
+  });
 }

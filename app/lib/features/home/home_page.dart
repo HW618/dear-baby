@@ -1533,11 +1533,27 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      recordSubline(record, store, includeTags: false),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.2, color: palette.muted),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            recordSubline(record, store, includeTags: false),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(fontSize: 11.2, color: palette.muted),
+                          ),
+                        ),
+                        if (record.photos.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: Icon(
+                              Icons.photo_camera_outlined,
+                              size: 13,
+                              color: palette.muted,
+                            ),
+                          ),
+                      ],
                     ),
                     if (record.tags.isNotEmpty) ...[
                       const SizedBox(height: 5),

@@ -383,6 +383,55 @@ class RecordDetailSheet extends StatelessWidget {
               ),
             ),
           ],
+          if (record.photos.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              '照片',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: palette.muted,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final photo in record.photos)
+                  GestureDetector(
+                    onTap: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => Dialog(
+                        backgroundColor: Colors.transparent,
+                        child: InteractiveViewer(
+                          child: photo.localBytes != null
+                              ? Image.memory(photo.localBytes!)
+                              : Image.network(photo.url ?? ''),
+                        ),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: SizedBox(
+                        width: 72,
+                        height: 72,
+                        child: photo.localBytes != null
+                            ? Image.memory(photo.localBytes!, fit: BoxFit.cover)
+                            : Image.network(
+                                photo.url ?? '',
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Icon(
+                                  Icons.broken_image_outlined,
+                                  color: palette.muted,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           if (canModify) ...[
             const SizedBox(height: 14),
             _DetailTagPicker(record: record, store: store),
