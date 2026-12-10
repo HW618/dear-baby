@@ -781,3 +781,12 @@ DO $$ BEGIN
     RAISE NOTICE 'PASS rejected 4 diary album refs';
   END;
 END $$;
+
+\echo 'T48 illness status-note sub-type accepted (000012)'
+DO $$ BEGIN
+  INSERT INTO care_records (id, family_id, baby_id, creator_id, category, sub_type, start_time, status, detail_payload)
+  VALUES ('f0000000-0000-0000-0000-000000000030','22222222-2222-2222-2222-222222222222',
+          'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+          'status_note','illness', now(), 'completed', '{"symptoms":["流鼻涕"]}');
+  RAISE NOTICE 'PASS accepted illness care record';
+END $$;

@@ -61,12 +61,13 @@ const (
 	SubTypeNap        = "nap"
 	SubTypeNightSleep = "night_sleep"
 
-	SubTypeTemp   = "temp"
-	SubTypeMed    = "med"
-	SubTypeSpitUp = "spit_up"
-	SubTypeMood   = "mood"
-	SubTypeSkin   = "skin"
-	SubTypeOther  = "other"
+	SubTypeTemp    = "temp"
+	SubTypeMed     = "med"
+	SubTypeSpitUp  = "spit_up"
+	SubTypeMood    = "mood"
+	SubTypeSkin    = "skin"
+	SubTypeIllness = "illness"
+	SubTypeOther   = "other"
 )
 
 // Care record statuses (care_records.status).
@@ -188,6 +189,8 @@ const (
 	ErrCodeTagLimitReached     = "TAG_LIMIT_REACHED"
 	ErrCodeRateLimited         = "RATE_LIMITED"
 	ErrCodeQuotaExceeded       = "QUOTA_EXCEEDED"
+	ErrCodeHealthArchiveLimit  = "HEALTH_ARCHIVE_LIMIT_REACHED"
+	ErrCodeFileTooLarge        = "FILE_TOO_LARGE"
 	ErrCodeWeChatNotBound      = "WECHAT_NOT_BOUND"
 	ErrCodeNotImplemented      = "NOT_IMPLEMENTED"
 	ErrCodeInternal            = "INTERNAL_ERROR"
@@ -204,6 +207,8 @@ const (
 	MaxBabiesPerFamily     = 10
 	MaxUploadBytes         = 5 * 1024 * 1024
 	MaxAlbumVideoBytes     = 50 * 1024 * 1024
+	MaxMediaObjectBytes    = 50 * 1024 * 1024
+	MaxCarePhotoBytes      = 1 * 1024 * 1024
 	MaxVoiceAudioBytes     = 10 * 1024 * 1024
 	MaxImportCSVBytes      = 2 * 1024 * 1024
 	MaxImportCSVRows       = 200
@@ -264,7 +269,7 @@ func ValidCategorySubType(category, subType string) bool {
 	case CareCategorySleep:
 		return subType == SubTypeNap || subType == SubTypeNightSleep
 	case CareCategoryStatusNote:
-		return subType == SubTypeTemp || subType == SubTypeMed || subType == SubTypeSpitUp || subType == SubTypeMood || subType == SubTypeSkin || subType == SubTypeOther
+		return subType == SubTypeTemp || subType == SubTypeMed || subType == SubTypeSpitUp || subType == SubTypeMood || subType == SubTypeSkin || subType == SubTypeIllness || subType == SubTypeOther
 	default:
 		return false
 	}

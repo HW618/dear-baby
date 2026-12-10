@@ -66,6 +66,7 @@ func main() {
 	growthRepo := repo.NewGrowthRepo(pg)
 	voiceRepo := repo.NewVoiceRepo(pg)
 	albumRepo := repo.NewAlbumRepo(pg)
+	healthDocRepo := repo.NewHealthDocumentRepo(pg)
 	vaccineRepo := repo.NewVaccineRepo(pg)
 	feedbackRepo := repo.NewFeedbackRepo(pg)
 	adminAuthRepo := repo.NewAdminAuthRepo(pg)
@@ -92,6 +93,7 @@ func main() {
 	voiceSvc := service.NewVoiceService(cfg, voiceRepo, babyRepo, careRepo, careSvc, rdb)
 	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, storage)
 	albumSvc := service.NewAlbumService(albumRepo, careRepo, familyRepo, storage)
+	healthDocSvc := service.NewHealthDocumentService(healthDocRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
@@ -123,6 +125,7 @@ func main() {
 		VoiceSvc:     voiceSvc,
 		GrowthSvc:    growthSvc,
 		AlbumSvc:     albumSvc,
+		HealthDocSvc: healthDocSvc,
 		VaccineSvc:   vaccineSvc,
 		FeedbackSvc:  feedbackSvc,
 		AdminAuthSvc: adminAuthSvc,

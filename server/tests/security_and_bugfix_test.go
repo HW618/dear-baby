@@ -763,7 +763,7 @@ func TestPhase1_ServerBugfixes_S1ToS10(t *testing.T) {
 	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/care-records?tz=Mars/Base", nil, auth); rec.Code != 422 {
 		t.Fatalf("expected 422 for invalid tz, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/medical-report?start_date=2026-12-01&end_date=2026-12-05&tz=Invalid/Zone", nil, auth); rec.Code != 422 {
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/health-report?start_date=2026-12-01&end_date=2026-12-05&tz=Invalid/Zone", nil, auth); rec.Code != 422 {
 		t.Fatalf("expected 422 for invalid tz on medical-report, got %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -833,10 +833,10 @@ func TestPhase1_ServerBugfixes_S1ToS10(t *testing.T) {
 	endStr := todayLocal.Format("2006-01-02")
 	start14Str := todayLocal.AddDate(0, 0, -13).Format("2006-01-02")
 	start15Str := todayLocal.AddDate(0, 0, -14).Format("2006-01-02")
-	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/medical-report?start_date="+start14Str+"&end_date="+endStr, nil, auth); rec.Code != 200 {
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/health-report?start_date="+start14Str+"&end_date="+endStr, nil, auth); rec.Code != 200 {
 		t.Fatalf("expected 200 for 14 inclusive days medical-report, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/medical-report?start_date="+start15Str+"&end_date="+endStr, nil, auth); rec.Code != 400 {
+	if rec := h.doReq("GET", "/api/v1/babies/"+babyID+"/health-report?start_date="+start15Str+"&end_date="+endStr, nil, auth); rec.Code != 400 {
 		t.Fatalf("expected 400 for 15 inclusive days medical-report, got %d %s", rec.Code, rec.Body.String())
 	}
 

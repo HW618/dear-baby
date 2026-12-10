@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HW618/dear-baby/server/internal/domain"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -236,6 +237,7 @@ func (r *GrowthRepo) ListMilestoneCatalogForBaby(ctx context.Context, familyID, 
 			s := achievedDate.Format("2006-01-02")
 			it.AchievedDate = &s
 		}
+		it.Achieved = it.AchievedEntryID != nil
 		out = append(out, it)
 	}
 	return out, rows.Err()
@@ -246,13 +248,13 @@ func (r *GrowthRepo) GetDiaryEntryByID(ctx context.Context, familyID, babyID, en
 	var entryDate time.Time
 	err := r.pg.Pool.QueryRow(ctx, `
 		SELECT ge.id, ge.baby_id, ge.creator_id, c.username, ge.entry_type, ge.catalog_code,
-		       ge.entry_date, ge.title, ge.content, ge.version, ge.is_deleted, ge.updated_at
+		       ge.entry_date, ge.title, ge.content, ge.album_refs, ge.version, ge.is_deleted, ge.updated_at
 		FROM growth_diary_entries ge
 		JOIN members c ON c.id = ge.creator_id AND c.family_id = ge.family_id
 		WHERE ge.id = $1 AND ge.family_id = $2 AND ge.baby_id = $3
 	`, entryID, familyID, babyID).Scan(
 		&e.ID, &e.BabyID, &e.CreatorID, &e.CreatorName, &e.EntryType, &e.CatalogCode,
-		&entryDate, &e.Title, &e.Content, &e.Version, &e.IsDeleted, &e.UpdatedAt,
+		&entryDate, &e.Title, &e.Content, &e.AlbumRefs, &e.Version, &e.IsDeleted, &e.UpdatedAt,
 	)
 	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return e, domain.ErrNotFound("成长日记条目不存在")
@@ -261,6 +263,9 @@ func (r *GrowthRepo) GetDiaryEntryByID(ctx context.Context, familyID, babyID, en
 		return e, err
 	}
 	e.EntryDate = entryDate.Format("2006-01-02")
+	if e.AlbumRefs == nil {
+		e.AlbumRefs = []string{}
+	}
 	e.Photos = []domain.MediaAttachment{}
 	if !e.IsDeleted {
 		pm, err := r.loadDiaryPhotos(ctx, familyID, []string{e.ID})
@@ -298,6 +303,57 @@ func (r *GrowthRepo) loadDiaryPhotos(ctx context.Context, familyID string, entry
 		out[eid] = append(out[eid], att)
 	}
 	return out, rows.Err()
+}
+
+// ValidateDiaryAlbumRefs checks that every referenced album item exists in the
+// same family and baby, is active, and is not already linked to another entry.
+func (r *GrowthRepo) ValidateDiaryAlbumRefs(ctx context.Context, familyID, babyID, excludeEntryID string, refs []string) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	if len(refs) > 3 {
+		return domain.ErrValidation("每条日记最多关联 3 个相册条目")
+	}
+	seen := make(map[string]struct{}, len(refs))
+	for _, id := range refs {
+		if _, err := uuid.Parse(id); err != nil {
+			return domain.ErrValidation("album_refs 须为合法 UUID")
+		}
+		if _, ok := seen[id]; ok {
+			return domain.ErrValidation("album_refs 不能重复")
+		}
+		seen[id] = struct{}{}
+	}
+	var cnt int
+	if err := r.pg.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM baby_album_items
+		WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
+		  AND id = ANY($3::uuid[])
+	`, familyID, babyID, refs).Scan(&cnt); err != nil {
+		return err
+	}
+	if cnt != len(refs) {
+		return domain.ErrUnprocessable("关联相册条目不存在、已删除或不属于当前宝宝")
+	}
+	if excludeEntryID == "" {
+		excludeEntryID = "00000000-0000-0000-0000-000000000000"
+	}
+	var conflictEntryID string
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT id::text FROM growth_diary_entries
+		WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
+		  AND id <> $3::uuid AND album_refs && $4::uuid[]
+		LIMIT 1
+	`, familyID, babyID, excludeEntryID, refs).Scan(&conflictEntryID)
+	if err == nil {
+		return domain.ErrConflict(domain.ErrCodeConflict, "照片已关联其他里程碑，请编辑原记录", map[string]any{
+			"entry_id": conflictEntryID,
+		})
+	}
+	if !IsNoRows(err) {
+		return err
+	}
+	return nil
 }
 
 func (r *GrowthRepo) CheckDiaryConflictOrReplay(ctx context.Context, familyID, babyID, entryID string) (replay *domain.GrowthDiaryEntry, conflict bool, err error) {
@@ -347,7 +403,7 @@ func (r *GrowthRepo) ListDiaryEntries(ctx context.Context, familyID, babyID, ent
 	args = append(args, limit+1)
 	rows, err := r.pg.Pool.Query(ctx, `
 		SELECT ge.id, ge.baby_id, ge.creator_id, c.username, ge.entry_type, ge.catalog_code,
-		       ge.entry_date, ge.title, ge.content, ge.version, ge.is_deleted, ge.updated_at, ge.created_at
+		       ge.entry_date, ge.title, ge.content, ge.album_refs, ge.version, ge.is_deleted, ge.updated_at, ge.created_at
 		FROM growth_diary_entries ge
 		JOIN members c ON c.id = ge.creator_id AND c.family_id = ge.family_id
 		WHERE `+cond+`
@@ -366,11 +422,14 @@ func (r *GrowthRepo) ListDiaryEntries(ctx context.Context, familyID, babyID, ent
 		var ed, cAt time.Time
 		if err := rows.Scan(
 			&e.ID, &e.BabyID, &e.CreatorID, &e.CreatorName, &e.EntryType, &e.CatalogCode,
-			&ed, &e.Title, &e.Content, &e.Version, &e.IsDeleted, &e.UpdatedAt, &cAt,
+			&ed, &e.Title, &e.Content, &e.AlbumRefs, &e.Version, &e.IsDeleted, &e.UpdatedAt, &cAt,
 		); err != nil {
 			return nil, nil, err
 		}
 		e.EntryDate = ed.Format("2006-01-02")
+		if e.AlbumRefs == nil {
+			e.AlbumRefs = []string{}
+		}
 		e.Photos = []domain.MediaAttachment{}
 		entries = append(entries, e)
 		createdTimes = append(createdTimes, cAt)
@@ -423,9 +482,10 @@ func (r *GrowthRepo) CreateDiaryEntry(ctx context.Context, familyID, babyID, mem
 	_, err = tx.Exec(ctx, `
 		INSERT INTO growth_diary_entries (
 			id, family_id, baby_id, creator_id, updated_by_id,
-			entry_type, catalog_code, entry_date, title, content, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, clock_timestamp(), clock_timestamp())
-	`, req.ID, familyID, babyID, memberID, req.EntryType, req.CatalogCode, entryDate, req.Title, req.Content)
+			entry_type, catalog_code, entry_date, title, content, album_refs,
+			created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, clock_timestamp(), clock_timestamp())
+	`, req.ID, familyID, babyID, memberID, req.EntryType, req.CatalogCode, entryDate, req.Title, req.Content, req.AlbumRefs)
 	if err != nil {
 		if c, ok := IsUniqueViolation(err); ok {
 			if strings.Contains(c, "milestone_catalog") {
@@ -461,7 +521,7 @@ func (r *GrowthRepo) CreateDiaryEntry(ctx context.Context, familyID, babyID, mem
 	return r.GetDiaryEntryByID(ctx, familyID, babyID, req.ID)
 }
 
-func (r *GrowthRepo) UpdateDiaryEntry(ctx context.Context, familyID, babyID, entryID, editorID string, entryDate *time.Time, title, content *string, photoObjectIDs *[]string, expectedVersion *int64) (domain.GrowthDiaryEntry, error) {
+func (r *GrowthRepo) UpdateDiaryEntry(ctx context.Context, familyID, babyID, entryID, editorID string, entryDate *time.Time, title, content *string, photoObjectIDs, albumRefs *[]string, expectedVersion *int64) (domain.GrowthDiaryEntry, error) {
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return domain.GrowthDiaryEntry{}, err
@@ -489,9 +549,10 @@ func (r *GrowthRepo) UpdateDiaryEntry(ctx context.Context, familyID, babyID, ent
 		SET entry_date = COALESCE($4, entry_date),
 		    title = COALESCE($5, title),
 		    content = COALESCE($6, content),
+		    album_refs = COALESCE($8::uuid[], album_refs),
 		    updated_by_id = $7
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
-	`, entryID, familyID, babyID, entryDate, title, content, editorID)
+	`, entryID, familyID, babyID, entryDate, title, content, editorID, albumRefs)
 	if err != nil {
 		return domain.GrowthDiaryEntry{}, err
 	}
@@ -624,7 +685,7 @@ func (r *GrowthRepo) SyncGrowth(ctx context.Context, familyID, babyID string, si
 	if includeDiary {
 		eRows, err := r.pg.Pool.Query(ctx, `
 			SELECT ge.id, ge.baby_id, ge.creator_id, c.username, ge.entry_type, ge.catalog_code,
-			       ge.entry_date, ge.title, ge.content, ge.version, ge.is_deleted, ge.updated_at
+			       ge.entry_date, ge.title, ge.content, ge.album_refs, ge.version, ge.is_deleted, ge.updated_at
 			FROM growth_diary_entries ge
 			JOIN members c ON c.id = ge.creator_id AND c.family_id = ge.family_id
 			WHERE ge.family_id = $1 AND ge.baby_id = $2
@@ -641,12 +702,15 @@ func (r *GrowthRepo) SyncGrowth(ctx context.Context, familyID, babyID string, si
 			var ed time.Time
 			if err := eRows.Scan(
 				&e.ID, &e.BabyID, &e.CreatorID, &e.CreatorName, &e.EntryType, &e.CatalogCode,
-				&ed, &e.Title, &e.Content, &e.Version, &e.IsDeleted, &e.UpdatedAt,
+				&ed, &e.Title, &e.Content, &e.AlbumRefs, &e.Version, &e.IsDeleted, &e.UpdatedAt,
 			); err != nil {
 				eRows.Close()
 				return domain.GrowthSyncResponse{}, err
 			}
 			e.EntryDate = ed.Format("2006-01-02")
+			if e.AlbumRefs == nil {
+				e.AlbumRefs = []string{}
+			}
 			e.Photos = []domain.MediaAttachment{}
 			if !e.IsDeleted {
 				entryIDs = append(entryIDs, e.ID)

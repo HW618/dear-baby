@@ -81,6 +81,11 @@ func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
 	if has012 {
 		return "000012_album_diary_fields"
 	}
+	var has011 bool
+	_ = p.Pool.QueryRow(ctx, `SELECT to_regclass('public.health_documents') IS NOT NULL`).Scan(&has011)
+	if has011 {
+		return "000011_health_photos_and_archive"
+	}
 	// 000010 is a guarded data migration: it rewrites the seed copy only while the
 	// rows still hold the old default. Treat its baseline as reached once neither
 	// old default remains (whether rewritten by the migration or curated by ops).

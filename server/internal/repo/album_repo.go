@@ -34,9 +34,14 @@ func (r *AlbumRepo) GetStorageObjectByID(ctx context.Context, objectID string) (
 const albumSelectCols = `
 	ba.id, ba.baby_id, ba.uploader_id, u.username, ba.storage_object_id,
 	so.bucket, so.object_key, so.content_type, so.size_bytes,
-	ba.media_type, ba.taken_at, ba.caption, ba.tags,
+	ba.media_type, ba.taken_at, ba.title, ba.description, ba.message, ba.caption, ba.tags,
 	ba.width, ba.height, ba.duration_sec, ba.is_favorite,
-	ba.version, ba.is_deleted, ba.updated_at, b.birthday
+	ba.version, ba.is_deleted, ba.updated_at, b.birthday,
+	EXISTS (
+		SELECT 1 FROM growth_diary_entries ge
+		WHERE ge.family_id = ba.family_id AND ge.baby_id = ba.baby_id
+		  AND ge.is_deleted = FALSE AND ba.id = ANY(ge.album_refs)
+	) AS milestone_linked
 `
 
 const albumFromJoins = `
@@ -53,9 +58,10 @@ func scanAlbumItem(row pgx.Row) (domain.BabyAlbumItem, error) {
 	err := row.Scan(
 		&it.ID, &it.BabyID, &it.UploaderID, &it.UploaderName, &it.StorageObjectID,
 		&it.Bucket, &it.ObjectKey, &it.ContentType, &it.SizeBytes,
-		&it.MediaType, &it.TakenAt, &it.Caption, &tags,
+		&it.MediaType, &it.TakenAt, &it.Title, &it.Description, &it.Message, &it.Caption, &tags,
 		&it.Width, &it.Height, &it.DurationSec, &it.IsFavorite,
 		&it.Version, &it.IsDeleted, &it.UpdatedAt, &bday,
+		&it.MilestoneLinked,
 	)
 	if err != nil {
 		return it, err
@@ -116,15 +122,18 @@ func (r *AlbumRepo) CreateAlbumItem(ctx context.Context, familyID, babyID, membe
 	_, err = tx.Exec(ctx, `
 		INSERT INTO baby_album_items (
 			id, family_id, baby_id, uploader_id, updated_by_id,
-			storage_object_id, media_type, taken_at, caption, tags,
+			storage_object_id, media_type, taken_at,
+			title, description, message, caption, tags,
 			width, height, duration_sec, is_favorite, created_at, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $4,
-			$5, $6, $7, $8, $9,
-			$10, $11, $12, $13, clock_timestamp(), clock_timestamp()
+			$5, $6, $7,
+			$8, $9, $10, $11, $12,
+			$13, $14, $15, $16, clock_timestamp(), clock_timestamp()
 		)
 	`, req.ID, familyID, babyID, memberID,
-		req.StorageObjectID, req.MediaType, req.TakenAt.UTC(), req.Caption, tags,
+		req.StorageObjectID, req.MediaType, req.TakenAt.UTC(),
+		req.Title, req.Description, req.Message, req.Caption, tags,
 		req.Width, req.Height, req.DurationSec, req.IsFavorite)
 	if err != nil {
 		if _, ok := IsUniqueViolation(err); ok {
@@ -228,7 +237,7 @@ func (r *AlbumRepo) ListAlbumItems(ctx context.Context, familyID, babyID string,
 	return items, nextCursor, nil
 }
 
-func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemID, editorID string, takenAt *time.Time, caption *string, tags *[]string, isFavorite *bool, expectedVersion *int64) (domain.BabyAlbumItem, error) {
+func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemID, editorID string, takenAt *time.Time, title, description, message, caption *string, tags *[]string, isFavorite *bool, clearTitle, clearDescription, clearMessage bool, expectedVersion *int64) (domain.BabyAlbumItem, error) {
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		if IsCheckViolation(err) {
@@ -270,12 +279,16 @@ func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemI
 	_, err = tx.Exec(ctx, `
 		UPDATE baby_album_items
 		SET taken_at = COALESCE($4, taken_at),
-		    caption = COALESCE($5, caption),
-		    tags = CASE WHEN $6 THEN $7 ELSE tags END,
-		    is_favorite = COALESCE($8, is_favorite),
-		    updated_by_id = $9
+		    title = CASE WHEN $13 THEN NULL ELSE COALESCE($5, title) END,
+		    description = CASE WHEN $14 THEN NULL ELSE COALESCE($6, description) END,
+		    message = CASE WHEN $15 THEN NULL ELSE COALESCE($7, message) END,
+		    caption = COALESCE($8, caption),
+		    tags = CASE WHEN $9 THEN $10 ELSE tags END,
+		    is_favorite = COALESCE($11, is_favorite),
+		    updated_by_id = $12
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
-	`, itemID, familyID, babyID, takenAt, caption, hasTags, tagSlice, isFavorite, editorID)
+	`, itemID, familyID, babyID, takenAt, title, description, message, caption,
+		hasTags, tagSlice, isFavorite, editorID, clearTitle, clearDescription, clearMessage)
 	if err != nil {
 		if IsCheckViolation(err) {
 			return domain.BabyAlbumItem{}, domain.ErrValidation("相册条目字段或标签数量不符合约束")
@@ -309,7 +322,75 @@ func (r *AlbumRepo) SoftDeleteAlbumItem(ctx context.Context, familyID, babyID, i
 		return err
 	}
 	_, _ = tx.Exec(ctx, `UPDATE storage_objects SET status = 'orphan' WHERE id = $1 AND family_id = $2 AND status = 'active'`, objID, familyID)
+	if _, err := tx.Exec(ctx, `
+		UPDATE growth_diary_entries
+		SET album_refs = array_remove(album_refs, $1::uuid)
+		WHERE family_id = $2 AND baby_id = $3 AND is_deleted = FALSE
+		  AND album_refs @> ARRAY[$1::uuid]
+	`, itemID, familyID, babyID); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
+}
+
+// BatchSoftDeleteAlbumItems soft-deletes up to 50 active items and clears the
+// diary album_refs that point at them. Missing or already-deleted IDs are
+// treated as done (idempotent) and are not counted.
+func (r *AlbumRepo) BatchSoftDeleteAlbumItems(ctx context.Context, familyID, babyID string, itemIDs []string, memberID string) ([]string, error) {
+	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `
+		UPDATE baby_album_items
+		SET is_deleted = TRUE, deleted_at = clock_timestamp(), updated_by_id = $4
+		WHERE family_id = $1 AND baby_id = $2 AND id = ANY($3::uuid[]) AND is_deleted = FALSE
+		RETURNING id, storage_object_id
+	`, familyID, babyID, itemIDs, memberID)
+	if err != nil {
+		if IsInvalidTextRep(err) {
+			return nil, domain.ErrValidation("item_ids 须为合法 UUID")
+		}
+		return nil, err
+	}
+	var deletedIDs, objectIDs []string
+	for rows.Next() {
+		var id, objID string
+		if err := rows.Scan(&id, &objID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		deletedIDs = append(deletedIDs, id)
+		objectIDs = append(objectIDs, objID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(objectIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE storage_objects SET status = 'orphan'
+			WHERE family_id = $1 AND id = ANY($2::uuid[]) AND status = 'active'
+		`, familyID, objectIDs); err != nil {
+			return nil, err
+		}
+	}
+	if len(deletedIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE growth_diary_entries
+			SET album_refs = ARRAY(SELECT x FROM unnest(album_refs) AS x WHERE NOT x = ANY($3::uuid[]))
+			WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
+			  AND album_refs && $3::uuid[]
+		`, familyID, babyID, deletedIDs); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return deletedIDs, nil
 }
 
 func (r *AlbumRepo) SyncAlbumItems(ctx context.Context, familyID, babyID string, since time.Time, sinceID string, limit int) (domain.AlbumSyncResponse, error) {

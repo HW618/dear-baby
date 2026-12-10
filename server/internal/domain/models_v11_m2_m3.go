@@ -215,6 +215,7 @@ type MilestoneCatalogItem struct {
 	Description     *string `json:"description"`
 	SortOrder       int     `json:"sort_order"`
 	IsEnabled       bool    `json:"is_enabled"`
+	Achieved        bool    `json:"achieved"`
 	AchievedEntryID *string `json:"achieved_entry_id,omitempty"`
 	AchievedDate    *string `json:"achieved_date,omitempty"`
 }
@@ -231,6 +232,7 @@ type GrowthDiaryEntry struct {
 	Title       string            `json:"title"`
 	Content     *string           `json:"content"`
 	Photos      []MediaAttachment `json:"photos"`
+	AlbumRefs   []string          `json:"album_refs"`
 	Version     int64             `json:"version"`
 	IsDeleted   bool              `json:"is_deleted"`
 	UpdatedAt   time.Time         `json:"updated_at"`
@@ -252,6 +254,7 @@ type CreateDiaryEntryRequest struct {
 	Title          string   `json:"title"`
 	Content        *string  `json:"content"`
 	PhotoObjectIDs []string `json:"photo_object_ids"`
+	AlbumRefs      []string `json:"album_refs"`
 }
 
 // UpdateDiaryEntryRequest represents PATCH /babies/{babyId}/diary/{entryId}.
@@ -260,6 +263,7 @@ type UpdateDiaryEntryRequest struct {
 	Title          *string   `json:"title"`
 	Content        *string   `json:"content"`
 	PhotoObjectIDs *[]string `json:"photo_object_ids"`
+	AlbumRefs      *[]string `json:"album_refs"`
 }
 
 // GrowthSyncResponse is returned by GET /babies/{babyId}/growth/sync.
@@ -289,12 +293,16 @@ type BabyAlbumItem struct {
 	URL             string    `json:"url"`
 	TakenAt         time.Time `json:"taken_at"`
 	AgeLabelAtTaken string    `json:"age_label_at_taken"`
+	Title           *string   `json:"title"`
+	Description     *string   `json:"description"`
+	Message         *string   `json:"message"`
 	Caption         *string   `json:"caption"`
 	Tags            []string  `json:"tags"`
 	Width           *int      `json:"width"`
 	Height          *int      `json:"height"`
 	DurationSec     *int      `json:"duration_sec"`
 	IsFavorite      bool      `json:"is_favorite"`
+	MilestoneLinked bool      `json:"milestone_linked"`
 	Version         int64     `json:"version"`
 	IsDeleted       bool      `json:"is_deleted"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -306,6 +314,9 @@ type CreateAlbumItemRequest struct {
 	StorageObjectID string    `json:"storage_object_id"`
 	MediaType       string    `json:"media_type"`
 	TakenAt         time.Time `json:"taken_at"`
+	Title           *string   `json:"title"`
+	Description     *string   `json:"description"`
+	Message         *string   `json:"message"`
 	Caption         *string   `json:"caption"`
 	Tags            []string  `json:"tags"`
 	Width           *int      `json:"width"`
@@ -316,10 +327,28 @@ type CreateAlbumItemRequest struct {
 
 // UpdateAlbumItemRequest represents PATCH /babies/{babyId}/album/{itemId}.
 type UpdateAlbumItemRequest struct {
-	TakenAt    *time.Time `json:"taken_at"`
-	Caption    *string    `json:"caption"`
-	Tags       *[]string  `json:"tags"`
-	IsFavorite *bool      `json:"is_favorite"`
+	TakenAt          *time.Time `json:"taken_at"`
+	Title            *string    `json:"title"`
+	Description      *string    `json:"description"`
+	Message          *string    `json:"message"`
+	Caption          *string    `json:"caption"`
+	Tags             *[]string  `json:"tags"`
+	IsFavorite       *bool      `json:"is_favorite"`
+	ClearTitle       bool       `json:"-"`
+	ClearDescription bool       `json:"-"`
+	ClearMessage     bool       `json:"-"`
+}
+
+// BatchDeleteAlbumItemsRequest represents POST /babies/{babyId}/album/batch-delete.
+type BatchDeleteAlbumItemsRequest struct {
+	ItemIDs []string `json:"item_ids"`
+}
+
+// BatchDeleteAlbumItemsResponse is returned by POST /babies/{babyId}/album/batch-delete.
+type BatchDeleteAlbumItemsResponse struct {
+	DeletedCount int      `json:"deleted_count"`
+	DeletedIDs   []string `json:"deleted_ids"`
+	Message      string   `json:"message"`
 }
 
 // AlbumSyncResponse is returned by GET /babies/{babyId}/album/sync.

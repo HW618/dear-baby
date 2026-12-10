@@ -1,4 +1,6 @@
 -- 000011: health photos + health archive
+BEGIN;
+
 -- 1) storage purposes
 ALTER TABLE storage_objects
     DROP CONSTRAINT IF EXISTS storage_objects_purpose_check;
@@ -75,7 +77,9 @@ CREATE TABLE health_documents (
         FOREIGN KEY (family_id, creator_id) REFERENCES members(family_id, id) ON DELETE RESTRICT,
     CONSTRAINT fk_health_documents_updated_by_family
         FOREIGN KEY (family_id, updated_by_id) REFERENCES members(family_id, id) ON DELETE SET NULL (updated_by_id),
-    CONSTRAINT uq_health_documents_family_id UNIQUE (family_id, id)
+    CONSTRAINT uq_health_documents_family_id UNIQUE (family_id, id),
+    CONSTRAINT chk_health_documents_deleted_at
+        CHECK (is_deleted = (deleted_at IS NOT NULL))
 );
 
 CREATE INDEX idx_health_documents_sync
@@ -157,7 +161,8 @@ BEGIN
     INTO v_count, v_pdf_count
     FROM health_document_files f
     JOIN storage_objects so ON so.id = f.storage_object_id
-    WHERE f.document_id = NEW.document_id;
+    WHERE f.document_id = NEW.document_id
+      AND NOT (TG_OP = 'UPDATE' AND f.storage_object_id = OLD.storage_object_id);
 
     IF v_content_type = 'application/pdf' AND v_count > 0 THEN
         RAISE EXCEPTION 'PDF must be the only attachment'
@@ -178,3 +183,5 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_health_document_files_validate
     BEFORE INSERT OR UPDATE OF storage_object_id, document_id ON health_document_files
     FOR EACH ROW EXECUTE FUNCTION validate_health_document_file();
+
+COMMIT;

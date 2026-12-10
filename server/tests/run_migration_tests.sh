@@ -100,6 +100,16 @@ if [[ "$ROLLBACK_000012_COLS" != "0" ]]; then
 fi
 echo "000012 rollback OK"
 
+echo "== verifying 000012 rollback restores the pre-illness sub-type checks =="
+ROLLBACK_ILLNESS="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='chk_care_records_category_subtype') LIKE '%illness%'
+       OR (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='care_records_sub_type_check') LIKE '%illness%';")"
+if [[ "$ROLLBACK_ILLNESS" != "f" ]]; then
+  echo "000012 rollback left illness in a category/sub_type check ($ROLLBACK_ILLNESS)" >&2
+  exit 1
+fi
+echo "000012 illness check rollback OK"
+
 echo "== verifying 000011 rollback removes health uploads and restores the old purpose check =="
 ROLLBACK_HEALTH_OBJ="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
   "SELECT count(*) FROM storage_objects WHERE object_key='test/rollback-health-photo';")"

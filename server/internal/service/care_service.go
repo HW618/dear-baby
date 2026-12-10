@@ -108,10 +108,12 @@ func (s *CareService) RequestCarePhotoUploadURL(ctx context.Context, p domain.Me
 	if !domain.IsAllowedImageMIME(contentType) {
 		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
 	}
-	maxMB, ttlMin := s.careRepo.GetStorageLimits(ctx)
-	maxBytes := int64(maxMB) * 1024 * 1024
-	if sizeBytes < 1 || sizeBytes > maxBytes {
-		return domain.ObjectUploadURLResponse{}, domain.ErrValidation(fmt.Sprintf("照片大小须在 1B–%dMB 之间", maxMB))
+	_, ttlMin := s.careRepo.GetStorageLimits(ctx)
+	if sizeBytes < 1 || sizeBytes > domain.MaxCarePhotoBytes {
+		if sizeBytes > domain.MaxCarePhotoBytes {
+			return domain.ObjectUploadURLResponse{}, domain.ErrPayloadTooLarge("照片大小不能超过 1MB")
+		}
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("照片大小不能为空")
 	}
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, scope, contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
@@ -253,8 +255,7 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 		if len(req.PhotoObjectIDs) > 3 {
 			return domain.CareRecord{}, false, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
-		maxMB, _ := s.careRepo.GetStorageLimits(ctx)
-		if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, int64(maxMB)*1024*1024, true, false, req.ID, req.PhotoObjectIDs); err != nil {
+		if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, req.ID, req.PhotoObjectIDs); err != nil {
 			return domain.CareRecord{}, false, err
 		}
 	}
@@ -400,8 +401,7 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 			return domain.CareRecord{}, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
 		if len(*req.PhotoObjectIDs) > 0 {
-			maxMB, _ := s.careRepo.GetStorageLimits(ctx)
-			if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, int64(maxMB)*1024*1024, true, false, recordID, *req.PhotoObjectIDs); err != nil {
+			if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, recordID, *req.PhotoObjectIDs); err != nil {
 				return domain.CareRecord{}, err
 			}
 		}
