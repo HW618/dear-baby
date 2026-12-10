@@ -9,6 +9,7 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/core/widgets/photo_attachment_picker.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
 import 'package:dear_baby/features/care/record_utils.dart';
 
@@ -40,6 +41,7 @@ class _DailySheetState extends State<DailySheet> {
   String? _skinInlineError;
   final Set<String> _tags = {};
   String? _error;
+  late List<MediaAttachment> _photos;
 
   static const _fixedSkins = ['正常', '红疹', '干燥', '红屁屁'];
 
@@ -62,6 +64,7 @@ class _DailySheetState extends State<DailySheet> {
     _spitAmount = existing?.spitAmount ?? '少量';
     _mood = existing?.mood ?? '开心';
     _skin = existing?.skinStatus ?? '正常';
+    _photos = List<MediaAttachment>.from(existing?.photos ?? const []);
     _customSkin = TextEditingController();
     if (existing != null &&
         existing.skinStatus != null &&
@@ -178,6 +181,7 @@ class _DailySheetState extends State<DailySheet> {
       skinStatus: _type == CareType.skin ? _skin : null,
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
       tags: _tags.toList(),
+      photos: _photos,
     );
     final ok = await saveCareRecordWithGuards(
       context,
@@ -230,6 +234,26 @@ class _DailySheetState extends State<DailySheet> {
           ),
           const SizedBox(height: 14),
           _tagSection(palette),
+          const SizedBox(height: 14),
+          PhotoAttachmentPicker(
+            photos: _photos,
+            onAdd: () async {
+              final added = await pickAndUploadCarePhotos(
+                context: context,
+                babyId: _store.baby.id,
+                category: 'status_note',
+                remaining: 3 - _photos.length,
+                upload: _store.api.uploadCarePhoto,
+              );
+              if (!mounted) return;
+              setState(() => _photos = [..._photos, ...added]);
+            },
+            onRemove: (photo) async {
+              setState(() => _photos = _photos
+                  .where((p) => p.storageObjectId != photo.storageObjectId)
+                  .toList());
+            },
+          ),
           const SizedBox(height: 14),
           TextField(
             controller: _note,
