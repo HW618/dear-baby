@@ -23,6 +23,7 @@ import 'package:dear_baby/features/care/growth_sheet.dart';
 import 'package:dear_baby/features/care/record_utils.dart';
 import 'package:dear_baby/features/care/sleep_sheet.dart';
 import 'package:dear_baby/features/care/status_page.dart';
+import 'package:dear_baby/features/care/voice_record_sheet.dart';
 import 'package:dear_baby/features/family/export_page.dart';
 import 'package:dear_baby/features/family/settings_page.dart';
 import 'package:dear_baby/features/family/family_page.dart';
@@ -2310,10 +2311,11 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
                 IconButton(
-                  onPressed: () => showToast(context, '语音记事将在 V1.1 开放'),
+                  onPressed: () =>
+                      showAppSheet(context, const VoiceRecordSheet()),
                   icon: Icon(Icons.mic_none_rounded,
                       size: 21, color: palette.muted),
-                  tooltip: '语音记事（V1.1）',
+                  tooltip: '语音快记',
                 ),
                 SizedBox(
                   width: 42,

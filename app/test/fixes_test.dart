@@ -1,3 +1,4 @@
+import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/store_provider.dart';
@@ -411,5 +412,19 @@ void main() {
       photos: const [MediaAttachment(storageObjectId: 'p1')],
     );
     expect(record.photos.single.storageObjectId, 'p1');
+  });
+
+  test('voice draft maps to a care record', () {
+    final record = ApiMapper.careRecordFromVoiceDraft({
+      'action': 'create_care',
+      'category': 'feeding',
+      'sub_type': 'formula',
+      'start_time': '2026-12-10T09:00:00Z',
+      'detail_payload': {'amount_ml': 120},
+      'summary': '奶粉 120ml',
+    });
+    expect(record, isNotNull);
+    expect(record!.type, CareType.feeding);
+    expect(record.amountMl, 120);
   });
 }

@@ -1,3 +1,5 @@
+import 'package:uuid/uuid.dart';
+
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
@@ -446,6 +448,31 @@ class ApiMapper {
               .toList() ??
           const [],
     );
+  }
+
+  static CareRecord? careRecordFromVoiceDraft(Map<String, dynamic> draft) {
+    if (draft['action'] != 'create_care') return null;
+    final category = draft['category'] as String? ?? 'status_note';
+    final subType = draft['sub_type'] as String? ?? 'other';
+    final now = DateTime.now().toUtc().toIso8601String();
+    final map = <String, dynamic>{
+      'id': const Uuid().v4(),
+      'category': category,
+      'sub_type': subType,
+      'start_time': draft['start_time'] ?? now,
+      'end_time': draft['end_time'],
+      'status': 'completed',
+      'detail_payload': draft['detail_payload'] ?? const <String, dynamic>{},
+      'detail_schema_version': 1,
+      'note': draft['summary'],
+      'tags': const <String>[],
+      'is_backfill': false,
+      'is_deleted': false,
+      'source': 'voice_v11',
+      'created_at': now,
+      'updated_at': now,
+    };
+    return careRecordFromApi(map);
   }
 
   static Map<String, dynamic> careCreatePayload(

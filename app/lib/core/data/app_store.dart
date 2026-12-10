@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'package:dear_baby/core/data/api_repository.dart';
 import 'package:dear_baby/core/data/demo_data.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/storage/media_cache.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
@@ -41,6 +42,18 @@ class AppStore extends ChangeNotifier {
       throw StateError('ApiRepository 尚未初始化');
     }
     return repo;
+  }
+
+  Future<VoiceQuickRecordResult> voiceQuickRecord(Uint8List bytes) {
+    return api.voiceQuickRecord(
+      babyId: baby.id,
+      audioBytes: bytes,
+      contentType: 'audio/mp4',
+    );
+  }
+
+  Future<VoiceQuickRecordResult> voiceQuickRecordText(String text) {
+    return api.voiceQuickRecordText(babyId: baby.id, transcript: text);
   }
 
   ApiRepository? _api;
