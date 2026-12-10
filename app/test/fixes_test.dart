@@ -400,4 +400,16 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();
   });
+
+  test('diaper record keeps photo attachments', () {
+    final record = CareRecord(
+      id: 'd1',
+      type: CareType.diaper,
+      at: DateTime.utc(2026, 12, 10, 8),
+      recorder: '妈妈',
+      diaperKind: DiaperKind.pee,
+      photos: const [MediaAttachment(storageObjectId: 'p1')],
+    );
+    expect(record.photos.single.storageObjectId, 'p1');
+  });
 }
