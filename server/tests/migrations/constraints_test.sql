@@ -673,3 +673,22 @@ BEGIN
     RAISE NOTICE 'PASS rejected re-enabling second active super';
   END;
 END $$;
+
+\echo 'T43 feeding terminology (000010): seeded copy updated'
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM platform_settings
+    WHERE key='site.hero_subtitle'
+      AND value = to_jsonb('为家人设计的极简私密育儿记录：喂养、尿布、睡眠、生长曲线与就医一页纸，全家实时同步。'::text)
+  ) THEN
+    RAISE EXCEPTION 'FAILED: hero subtitle not updated';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM vaccine_catalog
+    WHERE code='rotavirus' AND note = '口服疫苗，注意与喂养间隔'
+  ) THEN
+    RAISE EXCEPTION 'FAILED: rotavirus vaccine note not updated';
+  END IF;
+  RAISE NOTICE 'PASS feeding terminology seed copy updated';
+END $$;
