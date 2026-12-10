@@ -133,10 +133,10 @@ Expected: 全部通过。
 Run: `make validate-openapi && make test-migrations`
 Expected: 全部通过。
 
-- [ ] **Step 4: 检查 Flutter 工具是否存在**
+- [x] **Step 4: 运行 Flutter 门禁**
 
-Run: `command -v flutter || command -v dart`
-Expected: 本机无输出；如无工具，在最终汇报中明确说明未执行 `flutter analyze && flutter test`。
+Run: `cd app && ~/flutter/bin/flutter analyze && ~/flutter/bin/flutter test`
+Expected: 均通过。本机 Flutter 位于 `~/flutter/bin`（不在 PATH），不可仅用 `command -v flutter` 判断工具缺失。
 
 - [ ] **Step 5: 提交**
 

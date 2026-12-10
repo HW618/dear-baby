@@ -91,7 +91,7 @@ v1.0.0 收尾阶段要求全端术语统一：所有面向用户与文档的「�
 3. `make validate-openapi` 退出码 `0`。
 4. `make test-migrations` 通过（含新增迁移的全新应用、回滚与重放）。
 5. `make server-vet && make server-test && make server-build` 通过。
-6. 本机无 Flutter/Dart SDK，`cd app && flutter analyze && flutter test` 无法执行；App 测试断言已同步修改，需在客户端 PC 复核。
+6. 本机 `~/flutter/bin/flutter`（Flutter 3.50.1）可用，`cd app && ~/flutter/bin/flutter analyze && ~/flutter/bin/flutter test` 均已执行通过；App 测试断言已同步修改。
 
 ---
 
@@ -102,4 +102,4 @@ v1.0.0 收尾阶段要求全端术语统一：所有面向用户与文档的「�
 | 批量替换误伤内部标识符 | 仅替换中文字面量「喂奶」，白名单文件逐 diff 审查 |
 | 覆盖后台已自定义的站点文案/疫苗备注 | 迁移使用 `WHERE 当前值 = 旧默认值` 条件更新 |
 | 语音用户仍说「喂奶」 | 保留旧关键词并新增「喂养」 |
-| App 无法本机验证 | 明确汇报工具缺失，不宣称 Flutter 检查通过 |
+| App 本机验证 | 使用 `~/flutter/bin/flutter`（不在 PATH）执行 analyze/test，避免仅凭 PATH 误判工具缺失 |

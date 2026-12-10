@@ -76,6 +76,34 @@ func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsVi
 
 // CurrentMigrationVersion reports the highest detected migration baseline.
 func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
+	// 000010 is a guarded data migration: it rewrites the seed copy only while the
+	// rows still hold the old default. Treat its baseline as reached once neither
+	// old default remains (whether rewritten by the migration or curated by ops).
+	var has010 bool
+	_ = p.Pool.QueryRow(ctx, `
+		SELECT NOT EXISTS (
+			SELECT 1 FROM platform_settings
+			WHERE key = 'site.hero_subtitle' AND value = to_jsonb($1::text)
+		) AND NOT EXISTS (
+			SELECT 1 FROM vaccine_catalog
+			WHERE code = 'rotavirus' AND note = $2
+		)`,
+		"为家人设计的极简私密育儿记录：喂奶、尿布、睡眠、生长曲线与就医一页纸，全家实时同步。",
+		"口服疫苗，注意与喂奶间隔",
+	).Scan(&has010)
+	if has010 {
+		return "000010_feeding_terminology"
+	}
+	var has009 bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'admin_users' AND column_name = 'must_change_password')`).Scan(&has009)
+	if has009 {
+		return "000009_admin_account_lifecycle"
+	}
+	var has008 bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_settings WHERE key = 'site.admin_path')`).Scan(&has008)
+	if has008 {
+		return "000008_custom_family_code_and_site_settings"
+	}
 	var has007 bool
 	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'storage_configs' AND column_name = 'secret_key_enc')`).Scan(&has007)
 	if has007 {

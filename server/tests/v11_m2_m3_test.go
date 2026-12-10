@@ -1214,9 +1214,9 @@ func TestBugfixes_V11M2M3_Regression(t *testing.T) {
 		t.Fatalf("expected 409 reusing already-bound storage object, got %d %s", dupObj.Code, dupObj.Body.String())
 	}
 
-	// 5. Migration version reflects 000007
-	if ver := h.pg.CurrentMigrationVersion(context.Background()); ver != "000007_admin_console_enhancements" {
-		t.Fatalf("expected migration version 000007_admin_console_enhancements, got %q", ver)
+	// 5. Migration version reflects 000010 (latest applied migration baseline)
+	if ver := h.pg.CurrentMigrationVersion(context.Background()); ver != "000010_feeding_terminology" {
+		t.Fatalf("expected migration version 000010_feeding_terminology, got %q", ver)
 	}
 
 	// 6. Email login failure rate-limit is isolated per email (does not trigger CAPTCHA for another family)
