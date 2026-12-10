@@ -184,6 +184,8 @@ LIMIT 1;
   - `purpose='baby_avatar'`；
   - `status='active'`。
 - 反馈截图改为 `feedback_screenshots(ticket_id, storage_object_id, family_id, sort_order)` 关联表，最多 4 张；上传先调用 `POST /api/v1/feedback/screenshot-upload-url` 获取 `storage_object_id`，提交反馈时只传 ID。
+- 护理记录照片用途与记录类别严格匹配：`category='diaper'` 只能绑定 `purpose='diaper_photo'` 的对象；`category='status_note'` 只能绑定 `purpose='health_photo'` 的对象。上传接口的 `category` 缺省为 `diaper`，用于兼容旧客户端。
+- 健康档案文件使用 `purpose='health_document'`，一份文档最多 12 张图片或 1 个 PDF。
 - 这样即使客户端伪造 `object_key`/`object_id`，也无法把其他家庭的对象绑定到当前家庭（阻断 IDOR）。
 
 ### 4.6 审计日志 append-only
