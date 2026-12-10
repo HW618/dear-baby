@@ -12,9 +12,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>亲亲宝贝 · Qinqin Baby 移动端原型</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23E9895B'/%3E%3Ccircle cx='32' cy='36' r='14' fill='%232B1A12'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&display=swap" rel="stylesheet" />
   <style>
     /* Native hidden remains authoritative over component flex/grid styles. */
     [hidden]:not([hidden="until-found" i]) { display: none !important; }
@@ -493,6 +490,43 @@ html[data-theme="dark"] .phone-screen::after { mix-blend-mode: screen; opacity: 
 .login-error-wrap { margin-top: 12px; }
 .login-helper { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .login-helper .text-btn { font-size: 11px; }
+.scan-invite-entry { width: 100%; min-height: 58px; display: flex; align-items: center; gap: 11px; padding: 10px 12px; margin-bottom: 12px; border-radius: 17px; background: linear-gradient(135deg, var(--coral-soft), #FFF4E9); border: 1px solid rgba(233, 137, 91, .32); text-align: left; }
+.scan-invite-icon { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 13px; color: #FFF9F2; background: var(--coral); box-shadow: 0 7px 16px rgba(233, 137, 91, .24); }
+.scan-invite-icon .od-icon { --od-icon-size: 20px; }
+.scan-invite-copy { flex: 1; min-width: 0; }
+.scan-invite-copy strong { display: block; font-size: 13.5px; font-weight: 800; color: var(--ink); }
+.scan-invite-copy span { display: block; margin-top: 2px; font-size: 10.5px; line-height: 1.45; color: var(--muted-ink); }
+.scan-invite-entry > .od-icon { --od-icon-size: 18px; color: var(--coral-ink); }
+.login-divider { display: flex; align-items: center; gap: 8px; margin: -1px 0 10px; color: var(--muted-2); font-size: 9.5px; }
+.login-divider::before, .login-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.scan-sim { position: relative; min-height: 232px; overflow: hidden; border-radius: 22px; background: radial-gradient(circle at 50% 42%, #4C4039, #26201D 72%); color: #FFF9F2; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 22px; }
+.scan-sim::after { content: ""; position: absolute; inset: 0; opacity: .08; background-image: radial-gradient(#fff 0.7px, transparent 0.7px); background-size: 7px 7px; pointer-events: none; }
+.scan-frame { position: relative; width: 138px; height: 138px; border: 2px solid rgba(255,255,255,.82); border-radius: 20px; box-shadow: 0 0 0 999px rgba(18, 14, 12, .18); }
+.scan-frame::before, .scan-frame::after { content: ""; position: absolute; width: 28px; height: 28px; border-color: var(--coral); border-style: solid; }
+.scan-frame::before { left: -4px; top: -4px; border-width: 4px 0 0 4px; border-radius: 10px 0 0 0; }
+.scan-frame::after { right: -4px; bottom: -4px; border-width: 0 4px 4px 0; border-radius: 0 0 10px 0; }
+.scan-frame i { position: absolute; left: 8px; right: 8px; top: 24px; height: 2px; background: linear-gradient(90deg, transparent, #FFD9C7, transparent); box-shadow: 0 0 9px #FFD9C7; animation: scanline 2.2s ease-in-out infinite; }
+@keyframes scanline { 0%, 100% { transform: translateY(0); opacity: .55; } 50% { transform: translateY(88px); opacity: 1; } }
+.scan-sim .scan-title { position: relative; z-index: 1; margin-top: 18px; font-size: 14px; font-weight: 800; }
+.scan-sim .scan-copy { position: relative; z-index: 1; margin-top: 5px; font-size: 10.5px; color: rgba(255,249,242,.78); line-height: 1.55; text-align: center; }
+.scan-sim .scan-actions { position: relative; z-index: 1; width: 100%; display: flex; gap: 8px; margin-top: 16px; }
+.scan-sim .scan-actions .btn { flex: 1; }
+.scan-sim .btn-ghost { color: #FFF9F2; background: rgba(255,255,255,.12); }
+.scan-sim .btn-primary { box-shadow: none; }
+.scan-try-errors { position: relative; z-index: 1; margin-top: 10px; display: flex; gap: 14px; }
+.scan-try-errors button { font-size: 9.5px; color: rgba(255,249,242,.62); text-decoration: underline; text-underline-offset: 3px; }
+.scan-preview-card { padding: 14px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-soft); }
+.scan-preview-hero { display: flex; align-items: center; gap: 12px; }
+.scan-preview-mark { width: 50px; height: 50px; flex: none; display: grid; place-items: center; border-radius: 17px; background: var(--coral-soft); color: var(--coral-ink); }
+.scan-preview-mark .od-icon { --od-icon-size: 25px; }
+.scan-preview-hero h3 { font-size: 17px; line-height: 1.35; font-weight: 800; }
+.scan-preview-hero p { margin-top: 3px; font-size: 10.5px; color: var(--muted-ink); }
+.scan-preview-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 13px; }
+.scan-preview-cell { padding: 10px; border-radius: 14px; background: var(--bg-deep); }
+.scan-preview-cell span { display: block; font-size: 9px; color: var(--muted-ink); }
+.scan-preview-cell strong { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 800; }
+.scan-trust { display: flex; align-items: flex-start; gap: 7px; margin-top: 12px; padding: 9px 10px; border-radius: 13px; background: var(--sage-soft); color: var(--sage-ink); font-size: 10.5px; line-height: 1.5; }
+.scan-trust .od-icon { --od-icon-size: 17px; flex: none; margin-top: 1px; }
 .create-family { position: relative; z-index: 1; text-align: center; margin: 18px 0 0; font-size: var(--fs-sm); color: var(--muted-ink); }
 .create-family button { min-height: 44px; padding: 0 8px; color: var(--coral-ink); font-weight: 750; }
 .reg-closed { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 10px; margin: 16px 0 0; padding: 12px 13px; border-radius: 15px; background: var(--amber-soft); border: 1px solid rgba(246, 198, 103, .55); }
@@ -724,6 +758,33 @@ html[data-theme="dark"] .phone-screen::after { mix-blend-mode: screen; opacity: 
 .invite-link-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: var(--bg-deep); border: 1px solid var(--line); }
 .invite-link-box code { display: block; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10.5px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
 .invite-link-box .btn { align-self: flex-start; }
+.invite-share-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 15px; background: var(--bg-deep); margin-bottom: 12px; }
+.invite-share-tabs button { flex: 1; min-height: 40px; border-radius: 11px; color: var(--muted-ink); font-size: 11px; font-weight: 750; white-space: nowrap; }
+.invite-share-tabs button.is-active { background: var(--card); color: var(--ink); box-shadow: var(--shadow-soft); }
+.invite-qr-stage { padding: 14px 13px; border-radius: 22px; background: linear-gradient(145deg, #FFFDF9, #FFF5EA); border: 1px solid rgba(233, 137, 91, .22); text-align: center; }
+.invite-qr-frame { width: 170px; height: 170px; margin: 3px auto 10px; padding: 11px; border-radius: 20px; background: #FFFFFF; box-shadow: 0 10px 26px rgba(62,44,35,.12); }
+.invite-qr-frame img { width: 100%; height: 100%; display: block; }
+.invite-qr-stage h3 { font-size: 15px; font-weight: 800; }
+.invite-qr-stage p { max-width: 255px; margin: 5px auto 0; font-size: 10.5px; color: var(--muted-ink); line-height: 1.55; }
+.invite-expiry { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; padding: 5px 9px; border-radius: 999px; background: var(--amber-soft); color: var(--amber-ink); font-size: 9.5px; font-weight: 750; }
+.invite-expiry .od-icon { --od-icon-size: 14px; }
+.invite-share-note { display: flex; align-items: flex-start; gap: 7px; margin-top: 11px; padding: 9px 10px; border-radius: 13px; background: var(--coral-soft); color: var(--coral-ink); font-size: 10px; line-height: 1.55; }
+.invite-share-note .od-icon { --od-icon-size: 16px; flex: none; margin-top: 1px; }
+.invite-link-row { display: flex; align-items: flex-start; gap: 8px; padding: 11px; border-radius: 14px; background: var(--bg-deep); border: 1px solid var(--line); }
+.invite-link-row .invite-link-copy { flex: 1; min-width: 0; }
+.invite-link-row span { display: block; font-size: 9px; color: var(--muted-ink); }
+.invite-link-row code { display: block; margin-top: 3px; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10.5px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
+.copy-mini { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 11px; background: var(--card); color: var(--coral-ink); border: 1px solid var(--line); }
+.copy-mini .od-icon { --od-icon-size: 17px; }
+.credential-card { border-radius: 18px; background: var(--card); border: 1px solid var(--line); overflow: hidden; }
+.credential-line { display: flex; align-items: center; gap: 10px; min-height: 55px; padding: 10px 12px; }
+.credential-line + .credential-line { border-top: 1px solid var(--line); }
+.credential-line .credential-copy { flex: 1; min-width: 0; }
+.credential-line span { display: block; font-size: 9px; color: var(--muted-ink); }
+.credential-line strong { display: block; margin-top: 2px; font-size: 14px; font-weight: 800; letter-spacing: .03em; overflow-wrap: anywhere; }
+.credential-line.is-secret strong { font-family: var(--font-num); font-size: 18px; letter-spacing: .13em; }
+.credential-warning { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; padding: 9px 10px; border-radius: 13px; background: var(--amber-soft); color: var(--amber-ink); font-size: 10px; line-height: 1.55; }
+.credential-warning .od-icon { --od-icon-size: 16px; flex: none; margin-top: 1px; }
 
 /* ============ export ============ */
 .range-card { padding: 14px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-soft); }
@@ -920,11 +981,27 @@ html[data-theme="dark"] .proto-fab { background: #2a211b; border-color: #3d3027;
 .breast-circle .bc-side { font-size: 11px; font-weight: 700; color: var(--muted-ink); }
 .breast-circle .bc-time { font-family: var(--font-num); font-size: 25px; font-weight: 800; line-height: 1.15; }
 .breast-circle .bc-state { font-size: 9.5px; color: var(--muted-ink); }
-.breast-circle .rec-badge { position: absolute; top: 7px; left: 7px; font-size: 8px; font-weight: 750; color: var(--sage-ink); background: var(--sage-soft); border-radius: 999px; padding: 3px 6px; }
 .breast-circle .pulse { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--coral); box-shadow: 0 0 0 0 rgba(233, 137, 91, .5); animation: pulse 1.4s infinite; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(233, 137, 91, .45); } 70% { box-shadow: 0 0 0 8px rgba(233, 137, 91, 0); } 100% { box-shadow: 0 0 0 0 rgba(233, 137, 91, 0); } }
 .breast-controls { display: flex; gap: 7px; }
 .breast-controls .btn { flex: 1; }
+.breast-controls .btn:disabled { opacity: .45; }
+.breast-limit-card { display: flex; align-items: center; gap: 10px; padding: 10px 11px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+.breast-limit-icon { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 11px; background: var(--sage-soft); color: var(--sage-ink); }
+.breast-limit-icon .od-icon { --od-icon-size: 18px; }
+.breast-limit-copy { flex: 1; min-width: 0; }
+.breast-limit-copy strong { display: block; font-size: 12.5px; font-weight: 800; }
+.breast-limit-copy span { display: block; margin-top: 1px; font-size: 9.5px; color: var(--muted-ink); line-height: 1.45; }
+.breast-limit-value { display: flex; align-items: center; gap: 3px; color: var(--coral-ink); font-size: 11px; font-weight: 800; }
+.breast-limit-value .od-icon { --od-icon-size: 16px; }
+.limit-choice-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 8px; }
+.limit-choice { min-height: 42px; border-radius: 13px; background: var(--bg-deep); color: var(--muted-ink); font-size: 12px; font-weight: 750; border: 1px solid transparent; }
+.limit-choice.is-active { background: var(--coral-soft); color: var(--coral-ink); border-color: rgba(233,137,91,.55); }
+.limit-custom-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.limit-custom-row .input { flex: 1; }
+.limit-custom-row span { flex: none; font-size: 11px; color: var(--muted-ink); }
+.limit-reminder-preview { margin-top: 12px; padding: 10px 11px; border-radius: 15px; background: var(--sage-soft); color: var(--sage-ink); font-size: 10.5px; line-height: 1.55; }
+.limit-preview-link { width: 100%; min-height: 38px; margin-top: 7px; font-size: 10px; color: var(--coral-ink); text-decoration: underline; text-underline-offset: 3px; }
 .diaper-color-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .color-card { min-height: 76px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px 3px; }
 .color-card .swatch { width: 28px; height: 20px; border-radius: 7px; border: 1px solid rgba(62, 44, 35, .12); }
@@ -1516,6 +1593,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   <symbol id="i-mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m5 7 7 6 7-6"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.5-4.5 2.8-6.5 7-6.5s6.5 2 7 6.5"/></symbol>
   <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z"/><circle cx="12" cy="13.5" r="3.2"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM18 11h2.5M11 11v2.5M11 18v2.5M15.5 11H18"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4.5 17 4.5-4.5 3.5 3 2.5-2.5 4.5 4.5"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="11.5" r="4"/><path d="m11.5 14.5 7-7M16 8l2 2M14 10l2 2"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 12S6 6 12 6s9.2 6 9.2 6-3.2 6-9.2 6-9.2-6-9.2-6Z"/><circle cx="12" cy="12" r="2.6"/></symbol>
@@ -1612,6 +1690,12 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
         <p>和家人一起照顾小橙子的每一天。喂奶、睡眠、疫苗和那些微小又重要的瞬间，都在这里。</p>
       </div>
       <div class="login-card">
+        <button type="button" class="scan-invite-entry" id="scanInviteEntry">
+          <span class="scan-invite-icon"><svg class="od-icon" aria-hidden="true"><use href="#i-qr"></use></svg></span>
+          <span class="scan-invite-copy"><strong>扫描家庭邀请，直接加入</strong><span>向家庭管理员获取二维码，无需手动填写家庭 ID</span></span>
+          <svg class="od-icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+        </button>
+        <div class="login-divider"><span>或使用其他登录方式</span></div>
         <div class="login-tabs" role="tablist" aria-label="登录方式">
           <button type="button" class="is-active" data-login-mode="admin" role="tab">管理员</button>
           <button type="button" data-login-mode="family" role="tab">家庭成员</button>
@@ -1619,8 +1703,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
         </div>
         <div class="reg-closed is-compact" id="regClosedNote" role="note">
           <span class="rc-icon"><svg class="od-icon" aria-hidden="true"><use href="#i-lock"></use></svg></span>
-          <span class="rc-text">当前仅限邀请注册，请联系客服获取链接</span>
-          <button type="button" id="regJoinBtn">去登录</button>
+          <span class="rc-text">当前仅限邀请注册，扫描家庭二维码即可加入</span>
+          <button type="button" id="regJoinBtn">去扫码</button>
         </div>
         <div id="loginForm" class="login-form"></div>
         <div id="loginErrorWrap" class="login-error-wrap" aria-live="polite"></div>
@@ -1991,6 +2075,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
   const DEMO = new Date(2026, 11, 8, 21, 58, 18, 0);
+  const INVITE_QR_DATA = 'data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz48IURPQ1RZUEUgc3ZnIFBVQkxJQyAiLS8vVzNDLy9EVEQgU1ZHIDEuMS8vRU4iICJodHRwOi8vd3d3LnczLm9yZy9HcmFwaGljcy9TVkcvMS4xL0RURC9zdmcxMS5kdGQiPjxzdmcgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB2aWV3Qm94PSIwIDAgMzcgMzciIHNoYXBlLXJlbmRlcmluZz0iY3Jpc3BFZGdlcyI+PHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTAgMGgzN3YzN0gweiIvPjxwYXRoIHN0cm9rZT0iIzAwMDAwMCIgZD0iTTQgNC41aDdtMiAwaDNtNSAwaDNtMiAwaDdNNCA1LjVoMW01IDBoMW0xIDBoMm0xIDBoMW0yIDBoMW0zIDBoM20xIDBoMW01IDBoMU00IDYuNWgxbTEgMGgzbTEgMGgxbTIgMGg0bTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgzbTEgMGgxTTQgNy41aDFtMSAwaDNtMSAwaDFtMyAwaDJtMSAwaDFtMSAwaDJtMSAwaDFtMyAwaDFtMSAwaDNtMSAwaDFNNCA4LjVoMW0xIDBoM20xIDBoMW0xIDBoMm0zIDBoM20zIDBoMW0yIDBoMW0xIDBoM20xIDBoMU00IDkuNWgxbTUgMGgxbTQgMGgybTEgMGgxbTEgMGgxbTEgMGgzbTEgMGgxbTUgMGgxTTQgMTAuNWg3bTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgxbTEgMGg3TTE0IDExLjVoMW02IDBoMW0yIDBoMU00IDEyLjVoMW0xIDBoMW0xIDBoMW0xIDBoMW00IDBoMm0zIDBoMm0xIDBoMm0zIDBoMW0yIDBoMU00IDEzLjVoMW0zIDBoMW0zIDBoM20xIDBoMm0xIDBoMm00IDBoMm0yIDBoMW0yIDBoMU00IDE0LjVoMW0xIDBoMTFtMSAwaDFtMSAwaDFtMSAwaDFtMSAwaDFtMSAwaDFtMyAwaDNNNCAxNS41aDJtMSAwaDNtMiAwaDJtMyAwaDJtMSAwaDRtMSAwaDNtMyAwaDFNNCAxNi41aDRtMSAwaDVtMSAwaDJtMSAwaDFtMSAwaDJtMyAwaDNtMSAwaDFtMSAwaDJNNCAxNy41aDFtMSAwaDFtMSAwaDJtMyAwaDFtMSAwaDJtMSAwaDVtMSAwaDNtMiAwaDFtMiAwaDFNNCAxOC41aDFtMiAwaDRtMyAwaDFtMSAwaDJtNiAwaDFtMSAwaDRtMSAwaDJNNSAxOS41aDFtMiAwaDFtMiAwaDJtMiAwaDJtMiAwaDFtMSAwaDFtMSAwaDFtMyAwaDFtMSAwaDFtMSAwaDFNNSAyMC41aDFtMyAwaDJtMSAwaDJtMSAwaDFtMyAwaDNtMyAwaDJtMiAwaDFtMSAwaDJNNyAyMS41aDFtMyAwaDFtMSAwaDFtMSAwaDNtMSAwaDFtMSAwaDFtMiAwaDNtMiAwaDJtMSAwaDFNNCAyMi41aDFtMSAwaDZtMyAwaDFtMiAwaDFtNyAwaDNtMiAwaDJNNSAyMy41aDJtNSAwaDJtMSAwaDltMSAwaDJtMiAwaDFtMSAwaDFNNCAyNC41aDFtMiAwaDFtMSAwaDNtMSAwaDNtMiAwaDJtMSAwaDJtMSAwaDVNMTIgMjUuNWgzbTMgMGg0bTEgMGgybTMgMGgxbTEgMGgzTTQgMjYuNWg3bTMgMGgxbTEgMGgybTQgMGgzbTEgMGgxbTEgMGgybTEgMGgyTTQgMjcuNWgxbTUgMGgxbTIgMGgzbTMgMGgzbTIgMGgxbTMgMGgybTIgMGgxTTQgMjguNWgxbTEgMGgzbTEgMGgxbTEgMGg1bTMgMGgybTIgMGg1TTQgMjkuNWgxbTEgMGgzbTEgMGgxbTIgMGgxbTMgMGgxbTEgMGgxbTEgMGgxbTEgMGgybTIgMGgybTEgMGgxTTQgMzAuNWgxbTEgMGgzbTEgMGgxbTEgMGgxbTEgMGgzbTEgMGgybTEgMGgxbTEgMGgxbTEgMGgxbTEgMGgzbTIgMGgxTTQgMzEuNWgxbTUgMGgxbTIgMGgybTMgMGgybTIgMGg2bTMgMGgxTTQgMzIuNWg3bTEgMGg1bTEgMGgxbTEgMGgzbTEgMGg1bTIgMGgyIi8+PC9zdmc+Cg==';
   let tick = 0;
   const nowMs = () => DEMO.getTime() + tick * 1000;
   const nowDate = () => new Date(nowMs());
@@ -2193,6 +2278,12 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     babyMonths: 3,
     babyAgeLabel: '3个月12天',
     feedPreference: 'choose',
+    breastSideLimitMin: (() => {
+      try {
+        const value = Number(localStorage.getItem('dearbaby_breast_side_limit_min'));
+        return Number.isInteger(value) && value >= 0 && value <= 60 ? value : 15;
+      } catch (e) { return 15; }
+    })(),
     sleeping: true,
     sleepStartedAt: at(21, 10),
     sleepOwner: '妈妈',
@@ -3529,6 +3620,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       leftSec: editing && editing.leftSec ? editing.leftSec : 0,
       rightSec: editing && editing.rightSec ? editing.rightSec : 0,
       activeSide: null,
+      sideLimitMin: state.breastSideLimitMin,
+      sideReminded: { left: false, right: false },
       at: editing ? editing.at : selectedTimeNow(0),
       timeMode: editing ? 'keep' : 'now',
       offset: 0,
@@ -3575,6 +3668,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           if (side) { toggleBreastSide(side.dataset.breastSide); return; }
           if (e.target.closest('#pauseBreast')) { pauseBreast(); return; }
           if (e.target.closest('#switchSide')) { switchBreastSide(); return; }
+          if (e.target.closest('#breastLimitBtn')) { openBreastLimitSettings(); return; }
         });
         const rail = $('#feedTimeRail');
         if (rail) rail.addEventListener('click', (e) => {
@@ -3592,9 +3686,16 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
         if (feedTimer) clearInterval(feedTimer);
         feedTimer = setInterval(() => {
           if (!feedState || !feedState.activeSide) return;
-          if (feedState.activeSide === 'left') feedState.leftSec += 1;
+          const side = feedState.activeSide;
+          if (side === 'left') feedState.leftSec += 1;
           else feedState.rightSec += 1;
           updateBreastUI();
+          const limitMin = Number(feedState.sideLimitMin) || 0;
+          const sideSec = side === 'left' ? feedState.leftSec : feedState.rightSec;
+          if (limitMin > 0 && sideSec >= limitMin * 60 && !feedState.sideReminded[side]) {
+            feedState.sideReminded[side] = true;
+            showBreastSideReminder(side, limitMin);
+          }
         }, 1000);
       },
       onClose() {
@@ -3608,11 +3709,14 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const wrap = $('#feedFields');
     if (!wrap || !feedState) return;
     if (feedState.method === 'breast') {
-      wrap.innerHTML = '<div class="breast-panel"><div class="breast-circles">' +
-        '<button type="button" class="breast-circle" data-breast-side="left"><span class="rec-badge">推荐先喂</span><span class="bc-side">左侧</span><span class="bc-time" id="leftTimer">' + fmtHMS(feedState.leftSec * 1000) + '</span><span class="bc-state" id="leftState">轻触开始</span></button>' +
+      const limitMin = Number(feedState.sideLimitMin) || 0;
+      wrap.innerHTML = '<div class="breast-panel">' +
+        '<button type="button" class="breast-limit-card" id="breastLimitBtn"><span class="breast-limit-icon">' + icon('clock') + '</span><span class="breast-limit-copy"><strong>单边最长时长</strong><span>每侧分别计时，到时提醒；仅保存在本机</span></span><span class="breast-limit-value">' + (limitMin ? limitMin + ' 分钟' : '已关闭') + icon('chevron-right') + '</span></button>' +
+        '<div class="breast-circles">' +
+        '<button type="button" class="breast-circle" data-breast-side="left"><span class="bc-side">左侧</span><span class="bc-time" id="leftTimer">' + fmtHMS(feedState.leftSec * 1000) + '</span><span class="bc-state" id="leftState">轻触开始</span></button>' +
         '<button type="button" class="breast-circle" data-breast-side="right"><span class="bc-side">右侧</span><span class="bc-time" id="rightTimer">' + fmtHMS(feedState.rightSec * 1000) + '</span><span class="bc-state" id="rightState">轻触开始</span></button>' +
-        '</div><div class="breast-controls"><button type="button" class="btn btn-ghost btn-sm" id="pauseBreast">' + icon('pause') + '暂停</button><button type="button" class="btn btn-soft btn-sm" id="switchSide">' + icon('refresh') + '切换到右侧</button></div>' +
-        '<p class="hint">两侧合计 ' + durationLabel(Math.round((feedState.leftSec + feedState.rightSec) / 60)) + '。亲喂按实际吮吸时长记录。</p></div>';
+        '</div><div class="breast-controls"><button type="button" class="btn btn-ghost btn-sm" id="pauseBreast" disabled>' + icon('play') + '暂停</button><button type="button" class="btn btn-soft btn-sm" id="switchSide" disabled>' + icon('refresh') + '切换侧别</button></div>' +
+        '<p class="hint">两侧合计 ' + durationLabel(Math.round((feedState.leftSec + feedState.rightSec) / 60)) + '。先喂哪一侧由你决定，亲喂按实际吮吸时长记录。</p></div>';
       updateBreastUI();
       return;
     }
@@ -3760,10 +3864,93 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     updateBreastUI();
   }
   function switchBreastSide() {
-    if (!feedState) return;
+    if (!feedState || !feedState.activeSide) return;
     feedState.activeSide = feedState.activeSide === 'left' ? 'right' : 'left';
     updateBreastUI();
   }
+
+  function openBreastLimitSettings() {
+    if (!feedState) return;
+    let selectedLimit = Number(feedState.sideLimitMin) || 0;
+    const presets = [0, 10, 15, 20, 30];
+    const optionLabel = (value) => value === 0 ? '关闭' : value + ' 分钟';
+    openModal({
+      title: '设置单边最长时长',
+      body: '<p class="modal-message">每一侧分别计时。达到时长后会提醒一次，计时不会自动暂停。</p>' +
+        '<div class="limit-choice-grid" id="breastLimitChoices">' +
+          presets.map((value) => '<button type="button" class="limit-choice' + (selectedLimit === value ? ' is-active' : '') + '" data-limit-min="' + value + '">' + optionLabel(value) + '</button>').join('') +
+          '<button type="button" class="limit-choice' + (!presets.includes(selectedLimit) ? ' is-active' : '') + '" data-limit-custom="1">自定义</button>' +
+        '</div><div class="limit-custom-row" id="breastLimitCustomRow"' + (presets.includes(selectedLimit) ? ' hidden' : '') + '><input class="input" id="breastLimitCustom" type="number" inputmode="numeric" min="1" max="60" value="' + (presets.includes(selectedLimit) ? 15 : selectedLimit) + '" aria-label="自定义单边提醒分钟数" /><span>分钟（1–60）</span></div>' +
+        '<div class="limit-reminder-preview">' + icon('info') + ' 达到设定时长时，会显示「继续计时 / 结束这一侧」。设置只保存在这台设备，不会同步给其他家人。</div>' +
+        '<button type="button" class="limit-preview-link" id="previewBreastLimit">预览提醒对话框</button>' +
+        '<div class="inline-error" id="breastLimitError" style="margin-top:8px" hidden></div>',
+      footer: '<button type="button" class="btn btn-ghost" id="breastLimitCancel">取消</button><button type="button" class="btn btn-primary" id="breastLimitSave">保存设置</button>',
+      onMount() {
+        const customRow = $('#breastLimitCustomRow');
+        const customInput = $('#breastLimitCustom');
+        const error = $('#breastLimitError');
+        const mark = (button) => {
+          $$('#breastLimitChoices .limit-choice').forEach((item) => item.classList.toggle('is-active', item === button));
+          error.hidden = true;
+        };
+        $$('#breastLimitChoices [data-limit-min]').forEach((button) => button.addEventListener('click', () => {
+          selectedLimit = Number(button.dataset.limitMin);
+          customRow.hidden = true;
+          mark(button);
+        }));
+        $('#breastLimitChoices [data-limit-custom]').addEventListener('click', (event) => {
+          customRow.hidden = false;
+          mark(event.currentTarget);
+          if (!presets.includes(selectedLimit)) customInput.value = String(selectedLimit);
+          setTimeout(() => { try { customInput.focus({ preventScroll: true }); customInput.select(); } catch (e) {} }, 40);
+        });
+        $('#previewBreastLimit').addEventListener('click', () => {
+          const value = customRow.hidden ? selectedLimit : Number(customInput.value);
+          if (!Number.isInteger(value) || value < 1 || value > 60) {
+            error.hidden = false;
+            error.innerHTML = icon('alert') + '<span>自定义时长需为 1–60 分钟</span>';
+            return;
+          }
+          showBreastSideReminder('left', value);
+        });
+        $('#breastLimitCancel').addEventListener('click', closeModal);
+        $('#breastLimitSave').addEventListener('click', () => {
+          const value = customRow.hidden ? selectedLimit : Number(customInput.value);
+          if (!Number.isInteger(value) || value < 0 || value > 60 || (value > 0 && value < 1)) {
+            error.hidden = false;
+            error.innerHTML = icon('alert') + '<span>请输入 1–60 分钟，或选择关闭</span>';
+            return;
+          }
+          const normalized = value === 0 ? 0 : clamp(value, 1, 60);
+          try { localStorage.setItem('dearbaby_breast_side_limit_min', String(normalized)); } catch (e) {}
+          state.breastSideLimitMin = normalized;
+          feedState.sideLimitMin = normalized;
+          feedState.sideReminded = { left: false, right: false };
+          closeModal();
+          renderFeedFields();
+          showToast(normalized ? '单边最长时长已设为 ' + normalized + ' 分钟' : '单边时长提醒已关闭');
+        });
+      }
+    });
+  }
+
+  function showBreastSideReminder(side, limitMin) {
+    const sideLabel = side === 'left' ? '左侧' : '右侧';
+    openModal({
+      title: sideLabel + '已到 ' + limitMin + ' 分钟',
+      body: '<div class="scan-preview-card" style="text-align:center"><span class="scan-preview-mark" style="margin:0 auto 10px;background:var(--amber-soft);color:var(--amber-ink)">' + icon('clock') + '</span><h3 style="font-size:18px">已达到你设置的单边提醒时长</h3><p class="hint" style="margin-top:6px;line-height:1.6">可以检查宝宝状态，或结束这一侧。计时仍会继续，不会自动暂停。</p></div>',
+      footer: '<button type="button" class="btn btn-ghost" id="continueBreastTiming">继续计时</button><button type="button" class="btn btn-primary" id="finishBreastSide">结束' + sideLabel + '</button>',
+      onMount() {
+        $('#continueBreastTiming').addEventListener('click', closeModal);
+        $('#finishBreastSide').addEventListener('click', () => {
+          if (feedState) feedState.activeSide = null;
+          closeModal();
+          updateBreastUI();
+        });
+      }
+    });
+  }
+
   function updateBreastUI() {
     if (!feedState || feedState.method !== 'breast') return;
     const left = $('#leftTimer');
@@ -3782,9 +3969,15 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       if (feedState.activeSide !== side && pulse) pulse.remove();
     });
     const pause = $('#pauseBreast');
-    if (pause) pause.innerHTML = icon(feedState.activeSide ? 'pause' : 'play') + (feedState.activeSide ? '暂停' : '继续');
+    if (pause) {
+      pause.disabled = !feedState.activeSide;
+      pause.innerHTML = icon(feedState.activeSide ? 'pause' : 'play') + '暂停';
+    }
     const switchBtn = $('#switchSide');
-    if (switchBtn) switchBtn.innerHTML = icon('refresh') + '切换到' + (feedState.activeSide === 'left' ? '右侧' : '左侧');
+    if (switchBtn) {
+      switchBtn.disabled = !feedState.activeSide;
+      switchBtn.innerHTML = icon('refresh') + (feedState.activeSide ? '切换到' + (feedState.activeSide === 'left' ? '右侧' : '左侧') : '切换侧别');
+    }
   }
 
   function saveFeeding() {
@@ -4523,7 +4716,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const st = memberStatus(m);
     const actions = m.self
       ? '<button type="button" class="btn btn-soft" id="memberPassword">修改我的密码</button>'
-      : '<button type="button" class="btn btn-soft" id="memberInvite">生成一次性邀请链接</button>' +
+      : '<button type="button" class="btn btn-soft" id="memberInvite">分享家庭邀请</button>' +
         '<button type="button" class="btn btn-ghost" id="memberReset">重置密码</button>' +
         '<button type="button" class="btn btn-ghost" id="memberToggle">' + (m.status === 'disabled' ? '启用成员' : '停用成员') + '</button>' +
         '<button type="button" class="btn btn-danger" id="memberRemove">移除成员</button>';
@@ -4566,7 +4759,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const presets = ['爸爸', '妈妈', '爷爷', '奶奶', '姥姥', '姥爷', '月嫂'];
     openModal({
       title: '新增家庭成员',
-      body: '<p class="modal-message">给家人一个称呼，保存后会生成一次性邀请链接。</p>' +
+      body: '<p class="modal-message">给家人一个称呼，保存后可直接用二维码、链接或账号密码邀请。</p>' +
         '<div class="field"><span class="field-label">预设称呼</span><div class="choice-row">' +
         presets.map((n) => '<button type="button" class="chip ' + (taken.has(n) ? 'is-taken' : 'is-soft') + '" data-preset="' + n + '" ' + (taken.has(n) ? 'disabled' : '') + '>' + n + (taken.has(n) ? ' · 已加入' : '') + '</button>').join('') + '</div></div>' +
         '<label class="field" style="margin-top:12px"><span class="field-label">或自定义称呼</span><input class="input" id="newMemberName" type="text" maxlength="12" placeholder="2–12 个字，例如：小姨" /></label>' +
@@ -4594,7 +4787,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           if (length < 2) return fail('称呼至少 2 个字');
           if (length > 12) return fail('称呼最多 12 个字');
           if (state.members.some((m) => m.name === name)) return fail('这个称呼已经存在');
-          const member = { id: 'm' + Date.now(), name, role: $('#newMemberRole').value, status: 'pending', last: '未登录过', tone: ['sage', 'blue', 'amber', 'muted'][state.members.length % 4] };
+          const initialPassword = String(Math.floor(100000 + Math.random() * 900000));
+          const member = { id: 'm' + Date.now(), name, role: $('#newMemberRole').value, status: 'pending', last: '未登录过', tone: ['sage', 'blue', 'amber', 'muted'][state.members.length % 4], sharePassword: initialPassword };
           state.members.push(member);
           renderMembers();
           closeModal();
@@ -4606,19 +4800,61 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   }
 
   function openInviteModal(member) {
-    const token = Math.random().toString(36).slice(2, 8).toUpperCase();
-    const link = 'https://dearbaby.app/join/' + member.id.replace(/[^a-z0-9]/gi, '').toUpperCase() + '-' + token;
+    if (!member.sharePassword) member.sharePassword = String(Math.floor(100000 + Math.random() * 900000));
+    const link = 'https://dearbaby.app/invite/INV-DEMO72H';
+    const inviteCode = 'DEAR-72H';
+    const username = member.name;
+    const password = member.sharePassword;
+    let activeTab = 'qr';
     openModal({
-      title: '邀请 ' + member.name,
-      body: '<p class="modal-message">把链接发给 <strong>' + esc(member.name) + '</strong>，对方打开后就能加入「' + esc(state.family.name) + '」。</p>' +
-        '<div class="invite-link-box"><code>' + esc(link) + '</code><button type="button" class="btn btn-soft btn-sm" id="copyInvite">' + icon('copy') + '复制链接</button></div>' +
-        '<div class="success-note" style="margin-top:10px">' + icon('clock') + '<span>一次性链接，<strong>72 小时</strong>内有效，使用后自动失效。</span></div>',
-      footer: '<button type="button" class="btn btn-ghost" id="inviteClose">稍后邀请</button><button type="button" class="btn btn-primary" id="inviteCopy">复制并继续</button>',
+      title: '分享家庭邀请',
+      body: '<p class="modal-message">把最适合的方式发给 <strong>' + esc(member.name) + '</strong>，对方确认后加入「' + esc(state.family.name) + '」。</p>' +
+        '<div class="invite-share-tabs" id="inviteShareTabs" role="tablist" aria-label="邀请方式">' +
+          '<button type="button" data-invite-tab="qr" class="is-active" role="tab">扫码加入</button>' +
+          '<button type="button" data-invite-tab="link" role="tab">链接邀请</button>' +
+          '<button type="button" data-invite-tab="account" role="tab">账号密码</button>' +
+        '</div><div id="inviteSharePanel"></div>',
+      footer: '<button type="button" class="btn btn-primary" id="inviteDone">完成</button>',
       onMount() {
-        const copy = () => copyText(link);
-        $('#copyInvite').addEventListener('click', copy);
-        $('#inviteClose').addEventListener('click', closeModal);
-        $('#inviteCopy').addEventListener('click', () => { copy(); closeModal(); });
+        const panel = $('#inviteSharePanel');
+        const copyButton = (text, label) => '<button type="button" class="copy-mini" data-copy-invite="' + esc(text) + '" aria-label="复制' + esc(label) + '">' + icon('copy') + '</button>';
+        const renderTab = (tab) => {
+          activeTab = tab;
+          $$('#inviteShareTabs [data-invite-tab]').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.inviteTab === tab));
+          if (tab === 'qr') {
+            panel.innerHTML = '<div class="invite-qr-stage">' +
+              '<div class="invite-qr-frame"><img src="' + INVITE_QR_DATA + '" alt="包含一次性家庭邀请的二维码" /></div>' +
+              '<h3>请 ' + esc(member.name) + ' 打开亲亲宝贝扫码</h3>' +
+              '<p>二维码只承载一次性邀请，不包含密码。对方会先确认家庭与身份，再完成加入。</p>' +
+              '<span class="invite-expiry">' + icon('clock') + '72 小时内有效 · 使用后失效</span>' +
+              '<div class="scan-actions" style="display:flex;gap:8px;margin-top:12px"><a class="btn btn-soft" style="flex:1;text-decoration:none" href="' + INVITE_QR_DATA + '" download="dearbaby-invite-' + esc(member.name) + '.svg">' + icon('download') + '保存二维码</a><button type="button" class="btn btn-primary" id="shareInviteQr" style="flex:1">' + icon('send') + '转发二维码</button></div>' +
+              '</div><div class="invite-share-note">' + icon('shield') + '<span>二维码用于识别邀请，不作为密码传递。管理员可随时重新生成，旧的二维码会失效。</span></div>';
+            $('#shareInviteQr').addEventListener('click', () => showToast('已打开系统分享（原型模拟）'));
+          } else if (tab === 'link') {
+            panel.innerHTML = '<div class="stack-8">' +
+              '<div class="invite-link-row"><div class="invite-link-copy"><span>邀请链接</span><code>' + esc(link) + '</code></div>' + copyButton(link, '邀请链接') + '</div>' +
+              '<div class="invite-link-row"><div class="invite-link-copy"><span>一次性口令</span><code style="font-size:15px;letter-spacing:.08em">' + esc(inviteCode) + '</code></div>' + copyButton(inviteCode, '邀请口令') + '</div>' +
+              '</div><div class="success-note" style="margin-top:10px">' + icon('clock') + '<span>链接与口令都是<strong>一次性邀请</strong>，72 小时内有效；打开链接后会自动带入口令。</span></div>' +
+              '<p class="drawer-note" style="margin-top:10px">如果对方不在身边，先复制链接；需要口头告知时，再单独复制口令。</p>';
+          } else {
+            panel.innerHTML = '<div class="credential-card">' +
+              '<div class="credential-line"><div class="credential-copy"><span>家庭 ID</span><strong>' + esc(state.family.id) + '</strong></div>' + copyButton(state.family.id, '家庭 ID') + '</div>' +
+              '<div class="credential-line"><div class="credential-copy"><span>登录称呼</span><strong>' + esc(username) + '</strong></div>' + copyButton(username, '登录称呼') + '</div>' +
+              '<div class="credential-line is-secret"><div class="credential-copy"><span>初始密码</span><strong>' + esc(password) + '</strong></div>' + copyButton(password, '初始密码') + '</div>' +
+              '</div><div class="credential-warning">' + icon('lock') + '<span>密码仅本次展示，请私聊发送。不要把二维码、链接或账号密码发到公开群聊。</span></div>' +
+              '<p class="drawer-note" style="margin-top:10px">账号密码用于无法扫码或打开链接时手动登录；首次登录后建议由对方修改密码。</p>';
+          }
+          $$('[data-copy-invite]', panel).forEach((btn) => btn.addEventListener('click', () => copyText(btn.dataset.copyInvite)));
+        };
+        $('#inviteShareTabs').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-invite-tab]');
+          if (btn) renderTab(btn.dataset.inviteTab);
+        });
+        renderTab(activeTab);
+        $('#inviteDone').addEventListener('click', closeModal);
+      },
+      onClose() {
+        member.sharePassword = '';
       }
     });
   }
@@ -5382,6 +5618,71 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     loginError('<div class="inline-error">' + icon('alert') + '<div><strong>' + esc(message.title) + '</strong><br>' + esc(message.body) + '</div></div>');
   }
 
+  function openQrJoinFlow() {
+    openModal({
+      title: '扫描家庭邀请',
+      body: '<div class="scan-sim">' +
+        '<div class="scan-frame" aria-hidden="true"><i></i></div>' +
+        '<strong class="scan-title">将邀请二维码放入框内</strong>' +
+        '<p class="scan-copy">二维码只用于邀请加入，不包含登录密码。扫描后仍会先展示加入信息。</p>' +
+        '<div class="scan-actions"><button type="button" class="btn btn-primary" id="scanDemoBtn">模拟扫码</button><button type="button" class="btn btn-ghost" id="scanAlbumBtn">' + icon('image') + '从相册识别</button></div>' +
+        '<div class="scan-try-errors"><button type="button" id="scanExpiredBtn">演示：二维码已过期</button><button type="button" id="scanInvalidBtn">演示：非家庭邀请</button></div>' +
+        '</div><p class="drawer-note" style="margin-top:10px">客户端需要相机权限；如果无法使用相机，也可以从相册识别二维码。</p>',
+      footer: '<button type="button" class="btn btn-ghost" id="scanCloseBtn">取消</button>',
+      onMount() {
+        const preview = () => openQrInvitePreview();
+        $('#scanDemoBtn').addEventListener('click', preview);
+        $('#scanAlbumBtn').addEventListener('click', preview);
+        $('#scanExpiredBtn').addEventListener('click', () => openQrInviteError('expired'));
+        $('#scanInvalidBtn').addEventListener('click', () => openQrInviteError('invalid'));
+        $('#scanCloseBtn').addEventListener('click', closeModal);
+      }
+    });
+  }
+
+  function openQrInvitePreview() {
+    openModal({
+      title: '确认加入家庭',
+      body: '<div class="scan-preview-card">' +
+        '<div class="scan-preview-hero"><span class="scan-preview-mark">' + icon('baby') + '</span><div><h3>' + esc(state.family.name) + '</h3><p>家庭管理员邀请你一起照顾 ' + esc(state.baby.name) + '</p></div></div>' +
+        '<div class="scan-preview-grid">' +
+          '<div class="scan-preview-cell"><span>宝宝</span><strong>' + esc(state.baby.name) + ' · ' + esc(state.baby.age) + '</strong></div>' +
+          '<div class="scan-preview-cell"><span>邀请人</span><strong>妈妈</strong></div>' +
+          '<div class="scan-preview-cell"><span>你的称呼</span><strong>小姨</strong></div>' +
+          '<div class="scan-preview-cell"><span>权限</span><strong>记录者</strong></div>' +
+        '</div><div class="scan-trust">' + icon('shield') + '<span>确认后，你会以「小姨」的身份加入，仅能访问这个家庭的数据。二维码不能重复使用。</span></div>' +
+        '</div>',
+      footer: '<button type="button" class="btn btn-ghost" id="scanRescan">重新扫描</button><button type="button" class="btn btn-primary" id="scanJoinBtn">确认加入</button>',
+      onMount() {
+        $('#scanRescan').addEventListener('click', openQrJoinFlow);
+        $('#scanJoinBtn').addEventListener('click', () => {
+          if (!state.members.some((m) => m.name === '小姨')) {
+            state.members.push({ id: 'm' + Date.now(), name: '小姨', role: '记录者', status: 'online', last: '刚刚加入', tone: 'amber' });
+          }
+          state.loggedIn = true;
+          loginError('');
+          closeModal();
+          navigate('home');
+          showToast('已加入橙子之家，欢迎小姨');
+        });
+      }
+    });
+  }
+
+  function openQrInviteError(kind) {
+    const expired = kind === 'expired';
+    openModal({
+      title: expired ? '二维码已失效' : '不是家庭邀请',
+      body: '<div class="scan-preview-card"><div class="scan-preview-hero"><span class="scan-preview-mark" style="background:var(--amber-soft);color:var(--amber-ink)">' + icon('alert') + '</span><div><h3>' + (expired ? '请向家庭管理员获取新二维码' : '没有识别到可用的家庭邀请') + '</h3><p>' + (expired ? '这张二维码已使用或超过 72 小时有效期，不能再次加入家庭。' : '当前二维码可能来自其他网站。请确认发送人身份后再扫描。') + '</p></div></div>' +
+      '<div class="scan-trust" style="background:var(--amber-soft);color:var(--amber-ink)">' + icon('shield') + '<span>为保护家庭数据，客户端不会保存失效二维码中的信息。</span></div></div>',
+      footer: '<button type="button" class="btn btn-ghost" id="scanErrorCancel">返回登录</button><button type="button" class="btn btn-primary" id="scanTryAgain">重新扫描</button>',
+      onMount() {
+        $('#scanErrorCancel').addEventListener('click', closeModal);
+        $('#scanTryAgain').addEventListener('click', openQrJoinFlow);
+      }
+    });
+  }
+
   function loginSubmit() {
     if (state.loginMode === 'admin') {
       const email = $('#loginEmail').value.trim();
@@ -6002,6 +6303,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     }
   });
 
+  $('#scanInviteEntry').addEventListener('click', openQrJoinFlow);
   $('.login-tabs').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-login-mode]');
     if (!btn) return;
@@ -6037,9 +6339,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     $$('.identity-chip').forEach((c) => c.classList.toggle('is-active', c.dataset.identity === value));
   });
   $('#regJoinBtn').addEventListener('click', () => {
-    state.loginMode = 'link';
-    renderLogin();
-    showToast('请粘贴客服发来的邀请链接，或输入 6 位口令');
+    openQrJoinFlow();
   });
 
   $$('.tab-btn').forEach((btn) => btn.addEventListener('click', () => navigate(btn.dataset.tab)));
