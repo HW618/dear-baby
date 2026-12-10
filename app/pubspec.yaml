@@ -23,6 +23,9 @@ dependencies:
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.5.0
   record: ^7.2.0
+  flutter_local_notifications: ^23.0.4
+  timezone: ^0.11.2
+  flutter_timezone: ^3.0.0
 
 dev_dependencies:
   flutter_test:
