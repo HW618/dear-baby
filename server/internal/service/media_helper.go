@@ -6,12 +6,54 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/google/uuid"
 )
+
+// mediaStatConcurrency bounds parallel object-storage HEAD requests so one
+// request with many attachments does not open an unbounded number of sockets.
+const mediaStatConcurrency = 8
+
+type mediaStatTarget struct {
+	Index     int
+	Bucket    string
+	ObjectKey string
+}
+
+type mediaStatResult struct {
+	Size int64
+	Err  error
+}
+
+// statMediaObjectsConcurrently HEADs every target in parallel and returns the
+// results keyed by target index so callers can keep deterministic error order.
+func statMediaObjectsConcurrently(ctx context.Context, storage *repo.Storage, targets []mediaStatTarget) map[int]mediaStatResult {
+	results := make(map[int]mediaStatResult, len(targets))
+	if storage == nil || len(targets) == 0 {
+		return results
+	}
+	sem := make(chan struct{}, mediaStatConcurrency)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		wg.Add(1)
+		go func(target mediaStatTarget) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			info, err := storage.StatObject(ctx, target.Bucket, target.ObjectKey)
+			mu.Lock()
+			results[target.Index] = mediaStatResult{Size: info.Size, Err: err}
+			mu.Unlock()
+		}(target)
+	}
+	wg.Wait()
+	return results
+}
 
 func ensureStorageAvailable(storage *repo.Storage) error {
 	if storage == nil {

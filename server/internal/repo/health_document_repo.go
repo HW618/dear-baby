@@ -31,6 +31,10 @@ func (r *HealthDocumentRepo) GetStorageObjectByID(ctx context.Context, objectID 
 	return getStorageObjectMetaByID(ctx, r.pg.Pool, objectID)
 }
 
+func (r *HealthDocumentRepo) GetStorageObjectsByIDs(ctx context.Context, objectIDs []string) (map[string]StorageObjectMeta, error) {
+	return getStorageObjectMetasByIDs(ctx, r.pg.Pool, objectIDs)
+}
+
 const healthDocSelectCols = `
 	hd.id, hd.baby_id, hd.creator_id, m.username, hd.updated_by_id,
 	hd.doc_type, hd.title, hd.organization, hd.document_date, hd.note,

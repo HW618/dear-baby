@@ -111,7 +111,6 @@ func (s *HealthDocumentService) validateFiles(ctx context.Context, familyID, doc
 	maxMB, _ := s.healthRepo.GetStorageLimits(ctx)
 	imageMaxBytes := int64(maxMB) * 1024 * 1024
 	seen := make(map[string]struct{}, len(objectIDs))
-	pdfCount := 0
 	for _, id := range objectIDs {
 		if _, err := uuid.Parse(id); err != nil {
 			return domain.ErrValidation("附件对象 ID 须为合法 UUID")
@@ -120,9 +119,29 @@ func (s *HealthDocumentService) validateFiles(ctx context.Context, familyID, doc
 			return domain.ErrValidation("附件对象 ID 不能重复")
 		}
 		seen[id] = struct{}{}
-		meta, err := s.healthRepo.GetStorageObjectByID(ctx, id)
-		if err != nil {
-			return err
+	}
+
+	// One round trip for all attachments, then HEAD them concurrently; the
+	// per-attachment checks below still run in request order.
+	metas, err := s.healthRepo.GetStorageObjectsByIDs(ctx, objectIDs)
+	if err != nil {
+		return err
+	}
+	targets := make([]mediaStatTarget, 0, len(objectIDs))
+	for i, id := range objectIDs {
+		// Only HEAD objects this family may bind; the loop below rejects the
+		// rest on metadata before they would reach the storage check.
+		if meta, ok := metas[id]; ok && meta.FamilyID == familyID {
+			targets = append(targets, mediaStatTarget{Index: i, Bucket: meta.Bucket, ObjectKey: meta.ObjectKey})
+		}
+	}
+	stats := statMediaObjectsConcurrently(ctx, s.storage, targets)
+
+	pdfCount := 0
+	for i, id := range objectIDs {
+		meta, ok := metas[id]
+		if !ok {
+			return domain.ErrUnprocessable("文件对象元数据不存在")
 		}
 		if meta.FamilyID != familyID {
 			return domain.ErrForbidden("无权绑定其他家庭的存储对象")
@@ -147,15 +166,15 @@ func (s *HealthDocumentService) validateFiles(ctx context.Context, familyID, doc
 			return domain.ErrPayloadTooLarge("健康档案附件超出大小限制")
 		}
 		if s.storage != nil {
-			info, err := s.storage.StatObject(ctx, meta.Bucket, meta.ObjectKey)
-			if err != nil {
+			stat := stats[i]
+			if stat.Err != nil {
 				return domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
 			}
-			if info.Size < 1 || info.Size > maxBytes {
+			if stat.Size < 1 || stat.Size > maxBytes {
 				_ = s.storage.RemoveObject(ctx, meta.Bucket, meta.ObjectKey)
 				return domain.ErrPayloadTooLarge("健康档案附件超出大小限制")
 			}
-			if meta.SizeBytes > 0 && info.Size != meta.SizeBytes {
+			if meta.SizeBytes > 0 && stat.Size != meta.SizeBytes {
 				return domain.ErrValidation("上传文件大小与申请声明不一致")
 			}
 		}

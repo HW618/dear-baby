@@ -16,6 +16,7 @@ type GrowthService struct {
 	babyRepo   *repo.BabyRepo
 	careRepo   *repo.CareRepo
 	familyRepo *repo.FamilyRepo
+	albumRepo  *repo.AlbumRepo
 	storage    *repo.Storage
 }
 
@@ -24,6 +25,7 @@ func NewGrowthService(
 	babyRepo *repo.BabyRepo,
 	careRepo *repo.CareRepo,
 	familyRepo *repo.FamilyRepo,
+	albumRepo *repo.AlbumRepo,
 	storage *repo.Storage,
 ) *GrowthService {
 	return &GrowthService{
@@ -31,6 +33,7 @@ func NewGrowthService(
 		babyRepo:   babyRepo,
 		careRepo:   careRepo,
 		familyRepo: familyRepo,
+		albumRepo:  albumRepo,
 		storage:    storage,
 	}
 }
@@ -47,24 +50,36 @@ func parseBabyDatesForGrowth(b domain.BabyProfile) (time.Time, *time.Time) {
 	return bday, exp
 }
 
-func enrichMeasurementWithWHO(b domain.BabyProfile, m *domain.GrowthMeasurement) {
+// babyGrowthContext caches the per-baby inputs shared by every measurement in
+// one response, so enrichment does not re-parse the timezone per row.
+type babyGrowthContext struct {
+	birthday time.Time
+	expected *time.Time
+	gender   string
+}
+
+func newBabyGrowthContext(b domain.BabyProfile) babyGrowthContext {
 	bday, exp := parseBabyDatesForGrowth(b)
-	ageM, _ := domain.CalcGrowthAgeMonths(bday, exp, m.MeasuredAt, false)
-	m.AgeMonths = ageM
 	gender := b.Gender
 	if gender != "boy" && gender != "girl" {
 		gender = "boy"
 	}
+	return babyGrowthContext{birthday: bday, expected: exp, gender: gender}
+}
+
+func enrichMeasurementWithWHO(ctx babyGrowthContext, m *domain.GrowthMeasurement) {
+	ageM, _ := domain.CalcGrowthAgeMonths(ctx.birthday, ctx.expected, m.MeasuredAt, false)
+	m.AgeMonths = ageM
 	if m.WeightKg != nil {
-		_, pct := domain.EvaluateWHOGrowth("weight", gender, ageM, *m.WeightKg)
+		_, pct := domain.EvaluateWHOGrowth("weight", ctx.gender, ageM, *m.WeightKg)
 		m.WeightPercentile = pct
 	}
 	if m.HeightCm != nil {
-		_, pct := domain.EvaluateWHOGrowth("height", gender, ageM, *m.HeightCm)
+		_, pct := domain.EvaluateWHOGrowth("height", ctx.gender, ageM, *m.HeightCm)
 		m.HeightPercentile = pct
 	}
 	if m.HeadCm != nil {
-		_, pct := domain.EvaluateWHOGrowth("head", gender, ageM, *m.HeadCm)
+		_, pct := domain.EvaluateWHOGrowth("head", ctx.gender, ageM, *m.HeadCm)
 		m.HeadPercentile = pct
 	}
 }
@@ -92,8 +107,9 @@ func (s *GrowthService) ListMeasurements(ctx context.Context, p domain.MemberPri
 	if err != nil {
 		return nil, err
 	}
+	ctxGrowth := newBabyGrowthContext(baby)
 	for i := range items {
-		enrichMeasurementWithWHO(baby, &items[i])
+		enrichMeasurementWithWHO(ctxGrowth, &items[i])
 	}
 	return items, nil
 }
@@ -136,7 +152,7 @@ func (s *GrowthService) CreateMeasurement(ctx context.Context, p domain.MemberPr
 		return domain.GrowthMeasurement{}, false, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
 	}
 	if existing != nil {
-		enrichMeasurementWithWHO(baby, existing)
+		enrichMeasurementWithWHO(newBabyGrowthContext(baby), existing)
 		return *existing, true, nil
 	}
 
@@ -154,7 +170,7 @@ func (s *GrowthService) CreateMeasurement(ctx context.Context, p domain.MemberPr
 	if err != nil {
 		return domain.GrowthMeasurement{}, false, err
 	}
-	enrichMeasurementWithWHO(baby, &created)
+	enrichMeasurementWithWHO(newBabyGrowthContext(baby), &created)
 	return created, false, nil
 }
 
@@ -212,7 +228,7 @@ func (s *GrowthService) UpdateMeasurement(ctx context.Context, p domain.MemberPr
 	if err != nil {
 		return domain.GrowthMeasurement{}, err
 	}
-	enrichMeasurementWithWHO(baby, &updated)
+	enrichMeasurementWithWHO(newBabyGrowthContext(baby), &updated)
 	return updated, nil
 }
 
@@ -527,7 +543,7 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 	return updated, nil
 }
 
-func (s *GrowthService) DeleteDiaryEntry(ctx context.Context, p domain.MemberPrincipal, babyID, entryID string) error {
+func (s *GrowthService) DeleteDiaryEntry(ctx context.Context, p domain.MemberPrincipal, babyID, entryID string, deleteLinkedPhotos bool) error {
 	if p.Role == domain.MemberRoleViewer {
 		return domain.ErrForbidden("只读观察者不能删除成长日记")
 	}
@@ -541,7 +557,46 @@ func (s *GrowthService) DeleteDiaryEntry(ctx context.Context, p domain.MemberPri
 	if err := s.checkGrowthEditPermission(ctx, p, cur.CreatorID); err != nil {
 		return err
 	}
-	return s.growthRepo.SoftDeleteDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID)
+	if deleteLinkedPhotos && len(cur.AlbumRefs) > 0 {
+		// Linked album items may have been uploaded by other members; apply the
+		// same ownership rules as the album delete endpoints before removing them.
+		if err := s.checkAlbumDeletePermission(ctx, p, babyID, cur.AlbumRefs); err != nil {
+			return err
+		}
+	}
+	return s.growthRepo.SoftDeleteDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, deleteLinkedPhotos)
+}
+
+// checkAlbumDeletePermission lets admins delete any album item, uploads of the
+// caller always, and everyone else only when the family allows mutual edits.
+func (s *GrowthService) checkAlbumDeletePermission(ctx context.Context, p domain.MemberPrincipal, babyID string, itemIDs []string) error {
+	if isFamilyAdminRole(p.Role) {
+		return nil
+	}
+	metas, err := s.albumRepo.GetAlbumItemMetas(ctx, p.FamilyID, babyID, itemIDs)
+	if err != nil {
+		return err
+	}
+	needFamilySetting := false
+	for _, id := range itemIDs {
+		meta, ok := metas[id]
+		if !ok || meta.IsDeleted || meta.UploaderID == p.MemberID {
+			continue
+		}
+		needFamilySetting = true
+		break
+	}
+	if !needFamilySetting {
+		return nil
+	}
+	fam, err := s.familyRepo.GetFamilyDetail(ctx, p.FamilyID, p.MemberID, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if fam.Family.AllowMutualEdit {
+		return nil
+	}
+	return domain.ErrForbidden("当前家庭协同设置仅允许编辑或删除自己上传的相册条目")
 }
 
 func (s *GrowthService) SyncGrowth(ctx context.Context, p domain.MemberPrincipal, babyID, sinceStr, sinceIDStr string, limit int, includeDiary bool) (domain.GrowthSyncResponse, error) {
@@ -572,8 +627,9 @@ func (s *GrowthService) SyncGrowth(ctx context.Context, p domain.MemberPrincipal
 	if err != nil {
 		return res, err
 	}
+	ctxGrowth := newBabyGrowthContext(baby)
 	for i := range res.UpsertedMeasurements {
-		enrichMeasurementWithWHO(baby, &res.UpsertedMeasurements[i])
+		enrichMeasurementWithWHO(ctxGrowth, &res.UpsertedMeasurements[i])
 	}
 	for i := range res.UpsertedDiaryEntries {
 		resolveMediaAttachmentURLs(ctx, s.storage, res.UpsertedDiaryEntries[i].Photos)

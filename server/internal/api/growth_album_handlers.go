@@ -203,7 +203,16 @@ func (h *growthAlbumHandler) patchDiary(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *growthAlbumHandler) deleteDiary(w http.ResponseWriter, r *http.Request) {
-	if err := h.growthSvc.DeleteDiaryEntry(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), r.PathValue("entryId")); err != nil {
+	deleteLinkedPhotos := false
+	if raw := strings.TrimSpace(r.URL.Query().Get("delete_linked_photos")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeError(w, domain.ErrValidation("delete_linked_photos 须为布尔值"))
+			return
+		}
+		deleteLinkedPhotos = parsed
+	}
+	if err := h.growthSvc.DeleteDiaryEntry(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), r.PathValue("entryId"), deleteLinkedPhotos); err != nil {
 		writeError(w, err)
 		return
 	}

@@ -594,7 +594,7 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 	}
 	if s.growthRepo != nil {
 		if latest, gErr := s.growthRepo.GetLatestMeasurement(ctx, p.FamilyID, babyID); gErr == nil && latest != nil {
-			enrichMeasurementWithWHO(baby, latest)
+			enrichMeasurementWithWHO(newBabyGrowthContext(baby), latest)
 			report.LatestGrowth = &domain.MedicalGrowthSummary{
 				MeasuredAt:       latest.MeasuredAt,
 				WeightKg:         latest.WeightKg,

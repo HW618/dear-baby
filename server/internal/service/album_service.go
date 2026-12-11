@@ -254,19 +254,29 @@ func (s *AlbumService) BatchDeleteAlbumItems(ctx context.Context, p domain.Membe
 		seen[id] = struct{}{}
 		unique = append(unique, id)
 	}
+	metas, err := s.albumRepo.GetAlbumItemMetas(ctx, p.FamilyID, babyID, unique)
+	if err != nil {
+		return domain.BatchDeleteAlbumItemsResponse{}, err
+	}
+	var allowMutualEdit *bool
 	for _, id := range unique {
-		cur, err := s.albumRepo.GetAlbumItemByID(ctx, p.FamilyID, babyID, id)
-		if err != nil {
-			if appErr, ok := err.(*domain.AppError); ok && appErr.Code == domain.ErrCodeNotFound {
-				continue
-			}
-			return domain.BatchDeleteAlbumItemsResponse{}, err
-		}
-		if cur.IsDeleted {
+		meta, ok := metas[id]
+		if !ok || meta.IsDeleted {
 			continue
 		}
-		if err := s.checkAlbumEditPermission(ctx, p, cur.UploaderID); err != nil {
-			return domain.BatchDeleteAlbumItemsResponse{}, err
+		if isFamilyAdminRole(p.Role) || meta.UploaderID == p.MemberID {
+			continue
+		}
+		if allowMutualEdit == nil {
+			fam, err := s.familyRepo.GetFamilyDetail(ctx, p.FamilyID, p.MemberID, time.Now().UTC())
+			if err != nil {
+				return domain.BatchDeleteAlbumItemsResponse{}, err
+			}
+			allow := fam.Family.AllowMutualEdit
+			allowMutualEdit = &allow
+		}
+		if !*allowMutualEdit {
+			return domain.BatchDeleteAlbumItemsResponse{}, domain.ErrForbidden("当前家庭协同设置仅允许编辑或删除自己上传的相册条目")
 		}
 	}
 	deleted, err := s.albumRepo.BatchSoftDeleteAlbumItems(ctx, p.FamilyID, babyID, unique, p.MemberID)

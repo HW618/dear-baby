@@ -514,3 +514,97 @@ func TestV12_IllnessPayloadAndASRProvider(t *testing.T) {
 		t.Fatalf("expected 400 when audio sent in system mode, got %d %s", rec2.Code, rec2.Body.String())
 	}
 }
+
+func TestV12_DeleteDiaryLinkedPhotosAndMonthValidation(t *testing.T) {
+	h := setupHarness(t)
+	tok, _, _, babyID := h.registerTestFamily("v12-linked")
+	auth := map[string]string{"Authorization": "Bearer " + tok}
+
+	// album month filter rejects malformed values instead of silently ignoring them.
+	badMonth := h.doReq("GET", "/api/v1/babies/"+babyID+"/album?month=2026-13", nil, auth)
+	if badMonth.Code != 400 {
+		t.Fatalf("expected 400 for malformed month, got %d %s", badMonth.Code, badMonth.Body.String())
+	}
+
+	// Deleting an entry with delete_linked_photos=false keeps the album item.
+	keepID, _ := h.createAlbumItem(tok, babyID, nil)
+	keepEntry := uuid.NewString()
+	if rec := h.doReq("POST", "/api/v1/babies/"+babyID+"/diary", map[string]any{
+		"id":         keepEntry,
+		"entry_type": "wish",
+		"entry_date": "2026-11-20",
+		"title":      "保留照片",
+		"album_refs": []string{keepID},
+	}, auth); rec.Code != 201 {
+		t.Fatalf("create keep entry failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("DELETE", "/api/v1/babies/"+babyID+"/diary/"+keepEntry, nil, auth); rec.Code != 200 {
+		t.Fatalf("delete keep entry failed: %d %s", rec.Code, rec.Body.String())
+	}
+	listed := h.doReq("GET", "/api/v1/babies/"+babyID+"/album", nil, auth)
+	if !strings.Contains(listed.Body.String(), keepID) {
+		t.Fatalf("expected album item to survive default diary delete, got %s", listed.Body.String())
+	}
+
+	// delete_linked_photos=true tombstones the referenced album item.
+	dropID, _ := h.createAlbumItem(tok, babyID, nil)
+	dropEntry := uuid.NewString()
+	if rec := h.doReq("POST", "/api/v1/babies/"+babyID+"/diary", map[string]any{
+		"id":         dropEntry,
+		"entry_type": "wish",
+		"entry_date": "2026-11-21",
+		"title":      "同时删除照片",
+		"album_refs": []string{dropID},
+	}, auth); rec.Code != 201 {
+		t.Fatalf("create drop entry failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := h.doReq("DELETE", "/api/v1/babies/"+babyID+"/diary/"+dropEntry+"?delete_linked_photos=true", nil, auth); rec.Code != 200 {
+		t.Fatalf("delete with linked photos failed: %d %s", rec.Code, rec.Body.String())
+	}
+	listed = h.doReq("GET", "/api/v1/babies/"+babyID+"/album", nil, auth)
+	if strings.Contains(listed.Body.String(), dropID) {
+		t.Fatalf("expected linked album item hidden after delete_linked_photos=true, got %s", listed.Body.String())
+	}
+}
+
+func TestV12_DeleteDiaryLinkedPhotosRespectsAlbumPermissions(t *testing.T) {
+	h := setupHarness(t)
+	tok, _, _, babyID := h.registerTestFamily("v12-linked-perm")
+	auth := map[string]string{"Authorization": "Bearer " + tok}
+
+	// Admin uploads the photo; a non-admin editor links it from their own diary.
+	photoID, _ := h.createAlbumItem(tok, babyID, nil)
+	_, editorTok := h.createAndLoginMember(tok, "编辑甲", "editor")
+	entryID := uuid.NewString()
+	if rec := h.doReq("POST", "/api/v1/babies/"+babyID+"/diary", map[string]any{
+		"id":         entryID,
+		"entry_type": "wish",
+		"entry_date": "2026-11-22",
+		"title":      "引用他人照片",
+		"album_refs": []string{photoID},
+	}, map[string]string{"Authorization": "Bearer " + editorTok}); rec.Code != 201 {
+		t.Fatalf("create editor entry failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// allow_mutual_edit=false: deleting the entry may not remove the admin's photo.
+	denied := h.doReq("DELETE", "/api/v1/babies/"+babyID+"/diary/"+entryID+"?delete_linked_photos=true", nil,
+		map[string]string{"Authorization": "Bearer " + editorTok})
+	if denied.Code != 403 {
+		t.Fatalf("expected 403 deleting another member's photo, got %d %s", denied.Code, denied.Body.String())
+	}
+	listed := h.doReq("GET", "/api/v1/babies/"+babyID+"/album", nil, auth)
+	if !strings.Contains(listed.Body.String(), photoID) {
+		t.Fatalf("expected album item to survive denied delete, got %s", listed.Body.String())
+	}
+
+	// With mutual editing enabled the same delete removes both.
+	h.mustJSON(h.doReq("PATCH", "/api/v1/family", map[string]any{"allow_mutual_edit": true}, auth), 200, nil)
+	if rec := h.doReq("DELETE", "/api/v1/babies/"+babyID+"/diary/"+entryID+"?delete_linked_photos=true", nil,
+		map[string]string{"Authorization": "Bearer " + editorTok}); rec.Code != 200 {
+		t.Fatalf("expected 200 with mutual edit enabled, got %d %s", rec.Code, rec.Body.String())
+	}
+	listed = h.doReq("GET", "/api/v1/babies/"+babyID+"/album", nil, auth)
+	if strings.Contains(listed.Body.String(), photoID) {
+		t.Fatalf("expected album item removed with mutual edit enabled, got %s", listed.Body.String())
+	}
+}

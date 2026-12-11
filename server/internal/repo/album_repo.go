@@ -40,7 +40,7 @@ const albumSelectCols = `
 	EXISTS (
 		SELECT 1 FROM growth_diary_entries ge
 		WHERE ge.family_id = ba.family_id AND ge.baby_id = ba.baby_id
-		  AND ge.is_deleted = FALSE AND ba.id = ANY(ge.album_refs)
+		  AND ge.is_deleted = FALSE AND ge.album_refs @> ARRAY[ba.id]
 	) AS milestone_linked
 `
 
@@ -185,12 +185,14 @@ func (r *AlbumRepo) ListAlbumItems(ctx context.Context, familyID, babyID string,
 		conds = append(conds, fmt.Sprintf("$%d = ANY(ba.tags)", len(args)))
 	}
 	if strings.TrimSpace(month) != "" {
-		if mStart, err := time.ParseInLocation("2006-01", strings.TrimSpace(month), domain.LoadLocation(domain.DefaultTimeZone)); err == nil {
-			mEnd := mStart.AddDate(0, 1, 0)
-			args = append(args, mStart.UTC(), mEnd.UTC())
-			n := len(args)
-			conds = append(conds, fmt.Sprintf("ba.taken_at >= $%d AND ba.taken_at < $%d", n-1, n))
+		mStart, err := time.ParseInLocation("2006-01", strings.TrimSpace(month), domain.LoadLocation(domain.DefaultTimeZone))
+		if err != nil {
+			return nil, nil, domain.ErrValidation("month 须为 YYYY-MM")
 		}
+		mEnd := mStart.AddDate(0, 1, 0)
+		args = append(args, mStart.UTC(), mEnd.UTC())
+		n := len(args)
+		conds = append(conds, fmt.Sprintf("ba.taken_at >= $%d AND ba.taken_at < $%d", n-1, n))
 	}
 	if cursor != "" {
 		if raw, err := base64.RawURLEncoding.DecodeString(cursor); err == nil {
@@ -299,6 +301,41 @@ func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemI
 		return domain.BabyAlbumItem{}, err
 	}
 	return r.GetAlbumItemByID(ctx, familyID, babyID, itemID)
+}
+
+// AlbumItemMeta is the lightweight ownership view used by batch operations so
+// permission checks do not re-read the full joined item per ID.
+type AlbumItemMeta struct {
+	UploaderID string
+	IsDeleted  bool
+}
+
+func (r *AlbumRepo) GetAlbumItemMetas(ctx context.Context, familyID, babyID string, itemIDs []string) (map[string]AlbumItemMeta, error) {
+	out := make(map[string]AlbumItemMeta, len(itemIDs))
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT id, uploader_id, is_deleted
+		FROM baby_album_items
+		WHERE family_id = $1 AND baby_id = $2 AND id = ANY($3::uuid[])
+	`, familyID, babyID, itemIDs)
+	if err != nil {
+		if IsInvalidTextRep(err) {
+			return out, domain.ErrValidation("item_ids 须为合法 UUID")
+		}
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var meta AlbumItemMeta
+		if err := rows.Scan(&id, &meta.UploaderID, &meta.IsDeleted); err != nil {
+			return out, err
+		}
+		out[id] = meta
+	}
+	return out, rows.Err()
 }
 
 func (r *AlbumRepo) SoftDeleteAlbumItem(ctx context.Context, familyID, babyID, itemID, memberID string) error {

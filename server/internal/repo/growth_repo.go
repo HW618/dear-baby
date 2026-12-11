@@ -594,26 +594,59 @@ func (r *GrowthRepo) UpdateDiaryEntry(ctx context.Context, familyID, babyID, ent
 	return r.GetDiaryEntryByID(ctx, familyID, babyID, entryID)
 }
 
-func (r *GrowthRepo) SoftDeleteDiaryEntry(ctx context.Context, familyID, babyID, entryID, memberID string) error {
+func (r *GrowthRepo) SoftDeleteDiaryEntry(ctx context.Context, familyID, babyID, entryID, memberID string, deleteLinkedPhotos bool) error {
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	ct, err := tx.Exec(ctx, `
+	var albumRefs []string
+	err = tx.QueryRow(ctx, `
 		UPDATE growth_diary_entries
 		SET is_deleted = TRUE, deleted_at = clock_timestamp(), updated_by_id = $4
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3 AND is_deleted = FALSE
-	`, entryID, familyID, babyID, memberID)
-	if IsInvalidTextRep(err) {
+		RETURNING album_refs
+	`, entryID, familyID, babyID, memberID).Scan(&albumRefs)
+	if IsNoRows(err) || IsInvalidTextRep(err) {
 		return domain.ErrNotFound("成长日记条目不存在")
 	}
 	if err != nil {
 		return err
 	}
-	if ct.RowsAffected() == 0 {
-		return domain.ErrNotFound("成长日记条目不存在")
+
+	if deleteLinkedPhotos && len(albumRefs) > 0 {
+		// Orphan the storage objects before tombstoning their album rows so the
+		// subquery still sees the active items.
+		if _, err := tx.Exec(ctx, `
+			UPDATE storage_objects
+			SET status = 'orphan'
+			WHERE family_id = $1 AND status = 'active'
+			  AND id IN (
+			      SELECT storage_object_id FROM baby_album_items
+			      WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
+			        AND id = ANY($3::uuid[])
+			  )
+		`, familyID, babyID, albumRefs); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE baby_album_items
+			SET is_deleted = TRUE, deleted_at = clock_timestamp(), updated_by_id = $4
+			WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
+			  AND id = ANY($3::uuid[])
+		`, familyID, babyID, albumRefs, memberID); err != nil {
+			return err
+		}
+		// Clear these refs from any other live entry (legacy data may share them).
+		if _, err := tx.Exec(ctx, `
+			UPDATE growth_diary_entries
+			SET album_refs = ARRAY(SELECT x FROM unnest(album_refs) AS x WHERE NOT x = ANY($3::uuid[]))
+			WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
+			  AND album_refs && $3::uuid[]
+		`, familyID, babyID, albumRefs); err != nil {
+			return err
+		}
 	}
 
 	_, _ = tx.Exec(ctx, `

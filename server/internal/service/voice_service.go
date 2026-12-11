@@ -185,6 +185,9 @@ func (s *VoiceService) ParseAndCreate(ctx context.Context, p domain.MemberPrinci
 		if transcript == "" {
 			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("未能从语音中识别出有效文本")
 		}
+		if utf8.RuneCountInString(transcript) > 500 {
+			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("语音文本内容最多 500 字")
+		}
 	}
 
 	lastBrand, activeSleepID, customTags := s.voiceRepo.GetVoiceParseContext(ctx, p.FamilyID, babyID)

@@ -124,7 +124,7 @@ func setupHarness(t *testing.T) *testHarness {
 	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
 	careSvc.SetGrowthRepo(growthRepo)
 	voiceSvc := service.NewVoiceService(cfg, voiceRepo, babyRepo, careRepo, careSvc, rdb)
-	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, storage)
+	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, albumRepo, storage)
 	albumSvc := service.NewAlbumService(albumRepo, careRepo, familyRepo, storage)
 	healthDocSvc := service.NewHealthDocumentService(healthDocRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
