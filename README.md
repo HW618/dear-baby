@@ -133,7 +133,7 @@ make server-build      # 编译 Go 单体二进制到 bin/dearbaby-server
 | `SMTP_PASSWORD` | 空 | **开启邮箱验证码或后台发测试邮件/重置通知时必填** | SMTP 密码。未配置时：发信接口与测试发送会失败并记 `failed` 日志，且后台不允许开启「邮箱验证」开关；默认关闭验证时可忽略 |
 | `SMS_ACCESS_KEY` | 空 | 预留变量，当前可忽略 | 当前未接入真实短信网关，短信发送会返回不可用且禁止开启「短信验证」开关 |
 | `BOOTSTRAP_ADMIN_NAME` | `周敏` | 仅首次初始化库前需要自定义超管姓名时 | 引导超管显示名称 |
-| `SERVER_VERSION` / `BUILD_TIME` / `LAST_DEPLOYER` | `v1.0.0` / `2026-12-08T20:00:00+08:00` / `dear-baby-ci` | CI/CD 构建注入版本卡信息时 | 仅用于后台「服务状态」页面展示 |
+| `SERVER_VERSION` / `BUILD_TIME` / `LAST_DEPLOYER` | `v1.2.1` / `2026-12-08T20:00:00+08:00` / `dear-baby-ci` | CI/CD 构建注入版本卡信息时 | 仅用于后台「服务状态」页面展示 |
 | `IOS_APP_ID` / `ANDROID_PACKAGE_NAME` / `ANDROID_SHA256_CERT_FINGERPRINTS` | `TEAMID.com.dearbaby.app` / `com.dearbaby.app` / 空 | 联调 iOS Universal Links / Android App Links 时 | 用于 `GET /.well-known/apple-app-site-association` 与 `GET /.well-known/assetlinks.json` |
 
 ---

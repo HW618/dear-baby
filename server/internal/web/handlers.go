@@ -112,8 +112,8 @@ func (h *Handler) defaultSiteSettings() domain.SitePublicSettings {
 		AdminPath:        adminPath,
 		BrandTitle:       "亲亲宝贝",
 		HeroSubtitle:     "为家人设计的极简私密育儿记录：喂养、尿布、睡眠、生长曲线与就医一页纸，全家实时同步。",
-		AppVersion:       "v1.0.0",
-		ReleaseNotes:     "支持单手速记、跨夜睡眠计时、身高体重趋势与一键生成就医报告。",
+		AppVersion:       "v1.2.1",
+		ReleaseNotes:     "成长中心与宝贝相册上线；支持语音快记、记录拍照、健康报告照片、健康档案与本地提醒。",
 		WeChatMiniappTip: "微信小程序端同步开发中，现可直接使用 iOS / Android 客户端。",
 	}
 }
