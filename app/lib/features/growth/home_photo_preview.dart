@@ -182,7 +182,13 @@ class _HomePhotoPreviewSheetState extends State<HomePhotoPreviewSheet> {
               Flexible(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(16),
-                  child: Image.memory(_bytes, fit: BoxFit.contain),
+                  child: Image.memory(
+                    _bytes,
+                    fit: BoxFit.contain,
+                    cacheWidth: (MediaQuery.sizeOf(context).width *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
+                  ),
                 ),
               ),
               const SizedBox(height: 14),

@@ -18,6 +18,9 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   // Default landing tab is 宝宝养成, matching the V1.2.1 design contract.
   int _index = 1;
+  // Build other tabs on first visit so their network loads do not compete with
+  // the home screen at launch.
+  final Set<int> _visited = {1};
 
   @override
   void initState() {
@@ -36,7 +39,10 @@ class _HomeShellState extends State<HomeShell> {
     if (requested < 0) return;
     homeShellTabRequest.value = -1;
     if (!mounted) return;
-    setState(() => _index = requested);
+    setState(() {
+      _index = requested;
+      _visited.add(requested);
+    });
   }
 
   @override
@@ -60,7 +66,17 @@ class _HomeShellState extends State<HomeShell> {
           Expanded(
             child: IndexedStack(
               index: _index,
-              children: const [GrowthCenterPage(), HomePage(), FamilyPage()],
+              children: [
+                _visited.contains(0)
+                    ? const GrowthCenterPage()
+                    : const SizedBox.shrink(),
+                _visited.contains(1)
+                    ? const HomePage()
+                    : const SizedBox.shrink(),
+                _visited.contains(2)
+                    ? const FamilyPage()
+                    : const SizedBox.shrink(),
+              ],
             ),
           ),
           Container(
@@ -120,7 +136,10 @@ class _HomeShellState extends State<HomeShell> {
       child: GestureDetector(
         onTap: () {
           FocusManager.instance.primaryFocus?.unfocus();
-          setState(() => _index = index);
+          setState(() {
+            _index = index;
+            _visited.add(index);
+          });
         },
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(

@@ -48,7 +48,6 @@ class _HomePageState extends State<HomePage> {
   OverlayEntry? _quickEntry;
   String? _quickPanelActionId;
   Timer? _hintTimer;
-  Timer? _minuteTimer;
   bool _stripHintVisible = false;
   bool _composerExpanded = false;
   bool _historyRecorderExpanded = false;
@@ -68,15 +67,11 @@ class _HomePageState extends State<HomePage> {
         setState(() => _composerExpanded = true);
       }
     });
-    _minuteTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
-    });
   }
 
   @override
   void dispose() {
     _hintTimer?.cancel();
-    _minuteTimer?.cancel();
     _quickEntry?.remove();
     _noteController.dispose();
     _noteFocus.dispose();
@@ -788,9 +783,21 @@ class _HomePageState extends State<HomePage> {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(
                 children: [
-                  Expanded(child: _feedLiveCard(context, store, palette)),
+                  Expanded(
+                    child: ValueListenableBuilder<DateTime>(
+                      valueListenable: store.clockTick,
+                      builder: (context, now, _) =>
+                          _feedLiveCard(context, store, palette, now),
+                    ),
+                  ),
                   const SizedBox(width: 9),
-                  Expanded(child: _sleepLiveCard(context, store, palette)),
+                  Expanded(
+                    child: ValueListenableBuilder<DateTime>(
+                      valueListenable: store.clockTick,
+                      builder: (context, now, _) =>
+                          _sleepLiveCard(context, store, palette, now),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -800,10 +807,10 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _feedLiveCard(BuildContext context, AppStore store, AppPalette palette) {
+  Widget _feedLiveCard(
+      BuildContext context, AppStore store, AppPalette palette, DateTime now) {
     final past = !store.selectedDateIsToday;
     final last = past ? store.lastFeedOn(store.selectedDate) : store.lastFeedOverall;
-    final now = DateTime.now();
     final value = last == null
         ? '--'
         : past
@@ -867,14 +874,13 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _sleepLiveCard(
-      BuildContext context, AppStore store, AppPalette palette) {
+  Widget _sleepLiveCard(BuildContext context, AppStore store, AppPalette palette,
+      DateTime now) {
     final past = !store.selectedDateIsToday;
     final active = store.activeSleepRecord;
     final last = past
         ? store.lastCompletedSleepEndingOn(store.selectedDate)
         : store.lastCompletedSleepOverall();
-    final now = DateTime.now();
 
     if (past) {
       final minutes = store.sleepMinutesOn(store.selectedDate);
@@ -2736,8 +2742,11 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     try {
-      final picked =
-          await ImagePicker().pickImage(source: ImageSource.camera);
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 82,
+        maxWidth: 1600,
+      );
       if (picked == null || !mounted) return;
       final bytes = await picked.readAsBytes();
       if (!mounted) return;

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -892,6 +893,11 @@ class VisitReportPdfEncoder {
     final rgba = byteData.buffer.asUint8List();
     final width = image.width;
     final height = image.height;
+    // Pixel conversion + zlib are CPU-bound; keep them off the UI isolate.
+    return Isolate.run(() => _encodeRgbaToPdf(rgba, width, height));
+  }
+
+  static Uint8List _encodeRgbaToPdf(Uint8List rgba, int width, int height) {
     // A4 page 595 x 842 pt with 24pt horizontal/vertical margins -> content ratio 547:794.
     const contentRatio = 794.0 / 547.0;
     final sliceHeight = math.max(1, (width * contentRatio).round());

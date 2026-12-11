@@ -71,6 +71,12 @@ class AppStore extends ChangeNotifier {
   SharedPreferences? _prefs;
   Timer? _ticker;
   int _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+
+  /// Ticks for live countdown widgets (active sleep, elapsed feed time).
+  /// Kept separate from [notifyListeners] so a running sleep does not rebuild
+  /// every page that depends on the store.
+  final ValueNotifier<DateTime> clockTick =
+      ValueNotifier<DateTime>(DateTime.now());
   DateTime? _lastResumeSyncAt;
   bool _loading = true;
   bool _syncing = false;
@@ -169,14 +175,18 @@ class AppStore extends ChangeNotifier {
     _loading = false;
     _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
     _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      final currentMinute = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+      final now = DateTime.now();
+      final currentMinute = now.millisecondsSinceEpoch ~/ 60000;
       final minuteChanged = currentMinute != _lastMinuteBucket;
       if (minuteChanged) {
         _lastMinuteBucket = currentMinute;
       }
-      if (activeSleepRecord != null ||
-          settings.themePreference == ThemePreference.scheduled ||
-          (loggedIn && minuteChanged)) {
+      // Live countdowns listen to this cheap notifier, so a running sleep no
+      // longer rebuilds every page attached to the store once per second.
+      if (activeSleepRecord != null || minuteChanged) {
+        clockTick.value = now;
+      }
+      if (minuteChanged) {
         notifyListeners();
       }
     });
@@ -2329,6 +2339,7 @@ class AppStore extends ChangeNotifier {
   @override
   void dispose() {
     _ticker?.cancel();
+    clockTick.dispose();
     super.dispose();
   }
 }

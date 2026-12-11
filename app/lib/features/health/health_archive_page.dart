@@ -29,6 +29,7 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
   String _type = 'all';
   bool _loading = true;
   String? _error;
+  int _loadSeq = 0;
 
   @override
   void initState() {
@@ -69,6 +70,7 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
 
   Future<void> load() async {
     if (!mounted) return;
+    final seq = ++_loadSeq;
     setState(() {
       _loading = _docs.isEmpty;
       _error = null;
@@ -80,20 +82,20 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
         docType: _type,
         query: _search.text,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _docs = docs;
         _loading = false;
       });
     } on ApiException catch (e) {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() {
           _error = e.message;
           _loading = false;
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() {
           _error = '健康档案加载失败，请稍后重试';
           _loading = false;
@@ -286,7 +288,18 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
                             child: Icon(Icons.image_outlined,
                                 color: palette.muted),
                           )
-                        : Image.network(thumb, fit: BoxFit.cover),
+                        : Image.network(
+                            thumb,
+                            fit: BoxFit.cover,
+                            cacheWidth:
+                                (58 * MediaQuery.devicePixelRatioOf(context))
+                                    .round(),
+                            errorBuilder: (_, __, ___) => Container(
+                              color: palette.bgDeep,
+                              child: Icon(Icons.broken_image_outlined,
+                                  color: palette.muted),
+                            ),
+                          ),
               ),
             ),
             const SizedBox(width: 12),
@@ -479,6 +492,10 @@ class HealthDocumentDetailPage extends StatelessWidget {
                       child: Image.network(
                         file.url,
                         fit: BoxFit.cover,
+                        cacheWidth: (MediaQuery.sizeOf(context).width /
+                                3 *
+                                MediaQuery.devicePixelRatioOf(context))
+                            .round(),
                         errorBuilder: (_, __, ___) => Container(
                           color: palette.bgDeep,
                           child: Icon(Icons.broken_image_outlined,
@@ -885,10 +902,12 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
 
   Widget _thumb(MediaAttachment image, AppPalette palette) {
     final url = image.url ?? '';
+    final cacheWidth = (100 * MediaQuery.devicePixelRatioOf(context)).round();
     if (url.isNotEmpty) {
       return Image.network(
         url,
         fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
         errorBuilder: (_, __, ___) => _bytesThumb(image, palette),
       );
     }
@@ -903,7 +922,11 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
         child: Icon(Icons.image_outlined, color: palette.muted),
       );
     }
-    return Image.memory(bytes, fit: BoxFit.cover);
+    return Image.memory(
+      bytes,
+      fit: BoxFit.cover,
+      cacheWidth: (100 * MediaQuery.devicePixelRatioOf(context)).round(),
+    );
   }
 
   static String _formatBytes(int bytes) {

@@ -817,24 +817,36 @@ class ApiRepository {
     int limit = 100,
     String? cursor,
   }) async {
-    final json = await client.getJson(
-      '/api/v1/babies/$babyId/diary',
-      query: {
-        'entry_type': entryType,
-        'limit': limit,
-        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
-      },
-    );
+    final entries = <DiaryEntry>[];
+    List<MilestoneItem> milestones = const [];
+    String? next = cursor;
+    var pages = 0;
+    // Walk every page so the growth center never hides older entries.
+    do {
+      final json = await client.getJson(
+        '/api/v1/babies/$babyId/diary',
+        query: {
+          'entry_type': entryType,
+          'limit': limit,
+          if (next != null && next.isNotEmpty) 'cursor': next,
+        },
+      );
+      if (pages == 0) {
+        milestones = ((json['milestones'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((m) => ApiMapper.milestoneFromApi(m.cast<String, dynamic>()))
+            .toList();
+      }
+      entries.addAll(((json['entries'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => ApiMapper.diaryEntryFromApi(m.cast<String, dynamic>())));
+      next = json['next_cursor'] as String?;
+      pages++;
+    } while (next != null && next.isNotEmpty && pages < 30);
     return DiaryList(
-      milestones: ((json['milestones'] as List?) ?? const [])
-          .whereType<Map>()
-          .map((m) => ApiMapper.milestoneFromApi(m.cast<String, dynamic>()))
-          .toList(),
-      entries: ((json['entries'] as List?) ?? const [])
-          .whereType<Map>()
-          .map((m) => ApiMapper.diaryEntryFromApi(m.cast<String, dynamic>()))
-          .toList(),
-      nextCursor: json['next_cursor'] as String?,
+      milestones: milestones,
+      entries: entries,
+      nextCursor: next,
     );
   }
 
@@ -917,18 +929,29 @@ class ApiRepository {
     String? tag,
     String? month,
   }) async {
-    final json = await client.getJson(
-      '/api/v1/babies/$babyId/album',
-      query: {
-        if (favoriteOnly) 'favorite_only': 'true',
-        if (tag != null && tag.isNotEmpty) 'tag': tag,
-        if (month != null && month.isNotEmpty) 'month': month,
-      },
-    );
-    return ((json['items'] as List?) ?? const [])
-        .whereType<Map>()
-        .map((m) => ApiMapper.albumItemFromApi(m.cast<String, dynamic>()))
-        .toList();
+    final items = <AlbumItem>[];
+    String? next;
+    var pages = 0;
+    // Walk every page: the server pages at 30 by default and the album tab
+    // needs the full set for its grids and counts.
+    do {
+      final json = await client.getJson(
+        '/api/v1/babies/$babyId/album',
+        query: {
+          'limit': 100,
+          if (favoriteOnly) 'favorite_only': 'true',
+          if (tag != null && tag.isNotEmpty) 'tag': tag,
+          if (month != null && month.isNotEmpty) 'month': month,
+          if (next != null && next.isNotEmpty) 'cursor': next,
+        },
+      );
+      items.addAll(((json['items'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => ApiMapper.albumItemFromApi(m.cast<String, dynamic>())));
+      next = json['next_cursor'] as String?;
+      pages++;
+    } while (next != null && next.isNotEmpty && pages < 50);
+    return items;
   }
 
   Future<AlbumItem> createAlbumItem(
@@ -1068,19 +1091,27 @@ class ApiRepository {
     int limit = 100,
     String? cursor,
   }) async {
-    final json = await client.getJson(
-      '/api/v1/babies/$babyId/health-documents',
-      query: {
-        'doc_type': docType,
-        'limit': limit,
-        if (query.trim().isNotEmpty) 'q': query.trim(),
-        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
-      },
-    );
-    return ((json['items'] as List?) ?? const [])
-        .whereType<Map>()
-        .map((m) => ApiMapper.healthDocumentFromApi(m.cast<String, dynamic>()))
-        .toList();
+    final docs = <HealthDocument>[];
+    String? next = cursor;
+    var pages = 0;
+    // Walk every page; families can hold up to 1000 documents.
+    do {
+      final json = await client.getJson(
+        '/api/v1/babies/$babyId/health-documents',
+        query: {
+          'doc_type': docType,
+          'limit': limit,
+          if (query.trim().isNotEmpty) 'q': query.trim(),
+          if (next != null && next.isNotEmpty) 'cursor': next,
+        },
+      );
+      docs.addAll(((json['items'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => ApiMapper.healthDocumentFromApi(m.cast<String, dynamic>())));
+      next = json['next_cursor'] as String?;
+      pages++;
+    } while (next != null && next.isNotEmpty && pages < 20);
+    return docs;
   }
 
   Future<HealthDocument> createHealthDocument(

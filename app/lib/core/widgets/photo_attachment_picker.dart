@@ -94,13 +94,15 @@ class _Thumb extends StatelessWidget {
     final bytes = photo.localBytes;
     final url = photo.url;
     final localPath = photo.localPath;
+    final cacheWidth = (72 * MediaQuery.devicePixelRatioOf(context)).round();
     Widget image;
     if (bytes != null) {
-      image = Image.memory(bytes, fit: BoxFit.cover);
+      image = Image.memory(bytes, fit: BoxFit.cover, cacheWidth: cacheWidth);
     } else if (localPath != null && File(localPath).existsSync()) {
-      image = Image.file(File(localPath), fit: BoxFit.cover);
+      image = Image.file(File(localPath),
+          fit: BoxFit.cover, cacheWidth: cacheWidth);
     } else if (url != null && url.isNotEmpty) {
-      image = Image.network(url, fit: BoxFit.cover);
+      image = Image.network(url, fit: BoxFit.cover, cacheWidth: cacheWidth);
     } else {
       image = const Icon(Icons.image_outlined);
     }

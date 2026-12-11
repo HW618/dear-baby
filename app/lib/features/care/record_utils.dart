@@ -428,7 +428,13 @@ class RecordDetailSheet extends StatelessWidget {
                       child: SizedBox(
                         width: 72,
                         height: 72,
-                        child: _photoImage(photo, fit: BoxFit.cover),
+                        child: _photoImage(
+                          photo,
+                          fit: BoxFit.cover,
+                          cacheWidth:
+                              (72 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
+                        ),
                       ),
                     ),
                   ),
@@ -937,12 +943,14 @@ String saveSuccessMessage(AppStore store, String recordId, String baseText) {
   return baseText;
 }
 
-Widget _photoImage(MediaAttachment photo, {BoxFit? fit}) {
+Widget _photoImage(MediaAttachment photo, {BoxFit? fit, int? cacheWidth}) {
   final bytes = photo.localBytes;
-  if (bytes != null) return Image.memory(bytes, fit: fit);
+  if (bytes != null) {
+    return Image.memory(bytes, fit: fit, cacheWidth: cacheWidth);
+  }
   final path = photo.localPath;
   if (path != null && File(path).existsSync()) {
-    return Image.file(File(path), fit: fit);
+    return Image.file(File(path), fit: fit, cacheWidth: cacheWidth);
   }
   final url = photo.url ?? '';
   if (url.isEmpty) {
@@ -951,6 +959,7 @@ Widget _photoImage(MediaAttachment photo, {BoxFit? fit}) {
   return Image.network(
     url,
     fit: fit,
+    cacheWidth: cacheWidth,
     errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
   );
 }

@@ -114,10 +114,18 @@ class AlbumSegmentState extends State<AlbumSegment> {
         final video = await picker.pickVideo(source: ImageSource.gallery);
         if (video != null) files.add(video);
       } else if (source == 'camera') {
-        final one = await picker.pickImage(source: ImageSource.camera);
+        final one = await picker.pickImage(
+          source: ImageSource.camera,
+          imageQuality: 82,
+          maxWidth: 1600,
+        );
         if (one != null) files.add(one);
       } else {
-        files.addAll(await picker.pickMultiImage(limit: 9));
+        files.addAll(await picker.pickMultiImage(
+          limit: 9,
+          imageQuality: 82,
+          maxWidth: 1600,
+        ));
       }
     } catch (_) {
       if (mounted) showToast(context, '无法打开相机或相册，请检查系统权限');
@@ -131,6 +139,11 @@ class AlbumSegmentState extends State<AlbumSegment> {
     String? failure;
     for (final file in files.take(9)) {
       try {
+        // Check the size from metadata before reading the whole file into RAM.
+        if (await file.length() > 50 * 1024 * 1024) {
+          failure = '文件超过 50MB，请换一个';
+          break;
+        }
         final bytes = await file.readAsBytes();
         final contentType = file.mimeType ?? _guessContentType(file.name);
         final isVideo = contentType.startsWith('video/');
@@ -462,6 +475,10 @@ class AlbumSegmentState extends State<AlbumSegment> {
               Image.network(
                 item.url,
                 fit: BoxFit.cover,
+                cacheWidth: (MediaQuery.sizeOf(context).width /
+                        3 *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .round(),
                 errorBuilder: (_, __, ___) => Container(
                   color: palette.bgDeep,
                   child: Icon(Icons.broken_image_outlined,
@@ -556,7 +573,14 @@ class _AlbumDetailDialog extends StatelessWidget {
                           size: 56, color: palette.muted),
                     )
                   : InteractiveViewer(
-                      child: Image.network(item.url, fit: BoxFit.cover),
+                      child: Image.network(
+                        item.url,
+                        fit: BoxFit.cover,
+                        cacheWidth:
+                            (MediaQuery.sizeOf(context).width *
+                                    MediaQuery.devicePixelRatioOf(context))
+                                .round(),
+                      ),
                     ),
             ),
           ),
@@ -711,7 +735,10 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
       return;
     }
     final custom = _customMilestone.text.trim();
-    if (_milestoneOn && _milestoneCode == null && custom.isEmpty) {
+    if (_milestoneOn &&
+        !widget.item.milestoneLinked &&
+        _milestoneCode == null &&
+        custom.isEmpty) {
       showToast(context, '请选择一个里程碑或填写自定义里程碑');
       return;
     }
@@ -810,7 +837,13 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                           child: Icon(Icons.play_circle_fill_rounded,
                               size: 44, color: palette.muted),
                         )
-                      : Image.network(widget.item.url, fit: BoxFit.cover),
+                      : Image.network(
+                          widget.item.url,
+                          fit: BoxFit.cover,
+                          cacheWidth: (MediaQuery.sizeOf(context).width *
+                                  MediaQuery.devicePixelRatioOf(context))
+                              .round(),
+                        ),
                 ),
               ),
               const SizedBox(height: 6),

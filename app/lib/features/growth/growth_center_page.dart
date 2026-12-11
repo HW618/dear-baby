@@ -127,7 +127,7 @@ class _GrowthCenterPageState extends State<GrowthCenterPage> {
         children: [
           BabyAvatar(
             size: 44,
-            avatarPath: store.baby.avatarPath,
+            avatarPath: store.resolvedBabyAvatarPath,
             showRing: false,
           ),
           const SizedBox(width: 10),
@@ -492,6 +492,9 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
                           width: 64,
                           height: 64,
                           fit: BoxFit.cover,
+                          cacheWidth:
+                              (64 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
                           errorBuilder: (_, __, ___) => Container(
                             width: 64,
                             height: 64,
@@ -865,12 +868,14 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
 
   Widget _photoThumb(MediaAttachment photo, AppPalette palette) {
     final url = photo.url ?? '';
+    final cacheWidth = (68 * MediaQuery.devicePixelRatioOf(context)).round();
     if (url.isNotEmpty) {
       return Image.network(
         url,
         width: 68,
         height: 68,
         fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
         errorBuilder: (_, __, ___) => _localThumb(photo, palette),
       );
     }
@@ -892,6 +897,7 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
       width: 68,
       height: 68,
       fit: BoxFit.cover,
+      cacheWidth: (68 * MediaQuery.devicePixelRatioOf(context)).round(),
     );
   }
 
