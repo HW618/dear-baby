@@ -112,7 +112,7 @@ func LoadFromEnv() Config {
 		BootstrapAdminPassword:    bootstrapPassword,
 		BootstrapAdminName:        getEnv("BOOTSTRAP_ADMIN_NAME", "周敏"),
 		BootstrapPasswordProvided: bootstrapPasswordProvided,
-		ServerVersion:             getEnv("SERVER_VERSION", "v1.0.0"),
+		ServerVersion:             getEnv("SERVER_VERSION", "v1.2.1"),
 		BuildTime:                 getEnv("BUILD_TIME", "2026-12-08T20:00:00+08:00"),
 		LastDeployer:              getEnv("LAST_DEPLOYER", "dear-baby-ci"),
 		IOSAppID:                  getEnv("IOS_APP_ID", "TEAMID.com.dearbaby.app"),

@@ -99,6 +99,7 @@ func setupHarness(t *testing.T) *testHarness {
 	growthRepo := repo.NewGrowthRepo(pg)
 	voiceRepo := repo.NewVoiceRepo(pg)
 	albumRepo := repo.NewAlbumRepo(pg)
+	healthDocRepo := repo.NewHealthDocumentRepo(pg)
 	vaccineRepo := repo.NewVaccineRepo(pg)
 	feedbackRepo := repo.NewFeedbackRepo(pg)
 	adminAuthRepo := repo.NewAdminAuthRepo(pg)
@@ -123,8 +124,9 @@ func setupHarness(t *testing.T) *testHarness {
 	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
 	careSvc.SetGrowthRepo(growthRepo)
 	voiceSvc := service.NewVoiceService(cfg, voiceRepo, babyRepo, careRepo, careSvc, rdb)
-	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, storage)
+	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, albumRepo, storage)
 	albumSvc := service.NewAlbumService(albumRepo, careRepo, familyRepo, storage)
+	healthDocSvc := service.NewHealthDocumentService(healthDocRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
@@ -152,6 +154,7 @@ func setupHarness(t *testing.T) *testHarness {
 		VoiceSvc:     voiceSvc,
 		GrowthSvc:    growthSvc,
 		AlbumSvc:     albumSvc,
+		HealthDocSvc: healthDocSvc,
 		VaccineSvc:   vaccineSvc,
 		FeedbackSvc:  feedbackSvc,
 		AdminAuthSvc: adminAuthSvc,
@@ -661,7 +664,7 @@ func TestEndToEndBackend(t *testing.T) {
 	}, authA), 201, nil)
 
 	var medRep domain.MedicalReportResponse
-	h.mustJSON(h.doReq("GET", "/api/v1/babies/"+babyA+"/medical-report?start_date="+todayStr+"&end_date="+todayStr, nil, authA), 200, &medRep)
+	h.mustJSON(h.doReq("GET", "/api/v1/babies/"+babyA+"/health-report?start_date="+todayStr+"&end_date="+todayStr, nil, authA), 200, &medRep)
 	if len(medRep.StoolColorSummary) == 0 || !medRep.StoolColorSummary[0].IsAbnormal || len(medRep.TemperatureRecords) == 0 || len(medRep.SkinRecords) == 0 {
 		t.Fatalf("medical report missing expected entries: %+v", medRep)
 	}

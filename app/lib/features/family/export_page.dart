@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -35,11 +36,29 @@ class _ExportPageState extends State<ExportPage> {
   String? _lastHydratedRangeKey;
   GrowthTrendRange _weightRange = GrowthTrendRange.all;
   GrowthTrendRange _heightRange = GrowthTrendRange.all;
+  List<HealthDocument> _healthDocuments = const [];
+  String? _healthDocsRequestKey;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _scheduleRangeHydration();
+    _loadHealthDocuments();
+  }
+
+  Future<void> _loadHealthDocuments() async {
+    final store = StoreProvider.read(context);
+    if (!store.isOnlineMode) return;
+    final key = store.baby.id;
+    if (_healthDocsRequestKey == key) return;
+    _healthDocsRequestKey = key;
+    try {
+      final docs = await store.api.listHealthDocuments(store.baby.id);
+      if (!mounted) return;
+      setState(() => _healthDocuments = docs);
+    } catch (_) {
+      if (mounted) setState(() => _healthDocsRequestKey = null);
+    }
   }
 
   void _scheduleRangeHydration() {
@@ -76,6 +95,7 @@ class _ExportPageState extends State<ExportPage> {
       rangeLabel: rangeLabel,
       weightRange: _weightRange,
       heightRange: _heightRange,
+      healthDocuments: _healthDocuments,
     );
     final canExport = store.canRecord;
 
@@ -120,7 +140,7 @@ class _ExportPageState extends State<ExportPage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '就医数据导出',
+                                '健康数据导出',
                                 style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w700,
@@ -165,7 +185,7 @@ class _ExportPageState extends State<ExportPage> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      '当前为「只读」身份，仅管理员或记录者可导出就医报告。',
+                                      '当前为「只读」身份，仅管理员或记录者可导出健康报告。',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: palette.amberInk,
@@ -404,7 +424,7 @@ class _ExportPageState extends State<ExportPage> {
           height: 38,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? palette.card : Colors.transparent,
+            color: active ? palette.card : palette.card.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(11),
             boxShadow: active
                 ? [
@@ -484,7 +504,7 @@ class _ExportPageState extends State<ExportPage> {
     await showAppSheet(
       context,
       SheetFrame(
-        title: '就医报告',
+        title: '健康报告',
         subtitle: '${data.rangeLabel} · 完整长图预览',
         footer: canExport
             ? Row(
@@ -550,11 +570,90 @@ class _ExportPageState extends State<ExportPage> {
     );
   }
 
+  Future<List<ReportPhoto>> _collectAbnormalPhotos(
+    MedicalReportData data,
+    List<CareRecord> records,
+    Future<Uint8List> Function(String url)? download,
+  ) async {
+    final hits = records.where((record) {
+      final day = dateOnly(record.at);
+      if (day.isBefore(dateOnly(data.start)) ||
+          day.isAfter(dateOnly(data.end))) {
+        return false;
+      }
+      if (record.photos.isEmpty) return false;
+      if (record.type == CareType.diaper &&
+          const {'灰白', '红色', '黑色'}.contains(record.stoolColor)) {
+        return true;
+      }
+      if (record.type == CareType.skin &&
+          (record.skinStatus ?? '正常').trim() != '正常') {
+        return true;
+      }
+      return record.type == CareType.spitUp && record.spitAmount == '喷射性';
+    }).toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+
+    final photos = <ReportPhoto>[];
+    for (final record in hits) {
+      if (photos.length >= 6) break;
+      final photo = record.photos.first;
+      final contentType = photo.contentType ?? 'image/jpeg';
+      final label = _photoLabel(record);
+      final local = photo.localBytes;
+      if (local != null && local.isNotEmpty) {
+        photos.add(ReportPhoto(
+          label: label,
+          dataUrl: 'data:$contentType;base64,${base64Encode(local)}',
+        ));
+        continue;
+      }
+      final url = photo.url;
+      if (download == null || url == null || url.isEmpty) continue;
+      try {
+        final remote = await download(url)
+            .timeout(const Duration(seconds: 3));
+        if (remote.isEmpty) continue;
+        photos.add(ReportPhoto(
+          label: label,
+          dataUrl: 'data:$contentType;base64,${base64Encode(remote)}',
+        ));
+      } catch (_) {
+        // 网络超时或失败时跳过该图，不阻塞报告生成。
+      }
+    }
+    return photos;
+  }
+
+  String _photoLabel(CareRecord record) {
+    final what = switch (record.type) {
+      CareType.skin => (record.skinStatus ?? '皮肤异常').trim(),
+      CareType.spitUp => '喷射性吐奶',
+      _ => '便便${record.stoolColor ?? ''}',
+    };
+    return '$what · ${record.at.month}/${record.at.day}';
+  }
+
   Future<void> _export(_ExportKind kind, MedicalReportData data) async {
     setState(() => _busyKind = kind);
     try {
       if (kind == _ExportKind.html) {
-        final html = await VisitReportHtmlRenderer.render(data);
+        final store = StoreProvider.read(context);
+        Future<Uint8List> Function(String url)? download;
+        try {
+          download = store.api.downloadMediaBytes;
+        } on StateError {
+          download = null;
+        }
+        final photos = await _collectAbnormalPhotos(
+          data,
+          store.activeRecords,
+          download,
+        );
+        final html = await VisitReportHtmlRenderer.render(
+          data,
+          abnormalPhotos: photos,
+        );
         final res = await ReportDeliveryService.deliver(
           format: ReportExportFormat.html,
           bytes: Uint8List.fromList(utf8.encode(html)),
@@ -731,7 +830,7 @@ class _MiniReportThumb extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${data.baby.name} · 就医报告',
+                '${data.baby.name} · 健康报告',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -1010,6 +1109,19 @@ class _GrowthTrendRangeCard extends StatelessWidget {
 
 /// Visual paper-style medical visit report widget mirroring
 /// `assets/templates/visit_report.html` and the product prototype.
+String _healthDocTypeLabel(HealthDocType type) {
+  switch (type) {
+    case HealthDocType.vaccineBook:
+      return '疫苗本';
+    case HealthDocType.labReport:
+      return '化验单';
+    case HealthDocType.visitRecord:
+      return '就诊记录';
+    case HealthDocType.other:
+      return '其他';
+  }
+}
+
 class VisitReportDocument extends StatelessWidget {
   const VisitReportDocument({super.key, required this.data});
 
@@ -1372,6 +1484,14 @@ class VisitReportDocument extends StatelessWidget {
             ],
             _sectionHeader('皮肤观察与用药 / 吐奶'),
             ..._buildObservationRows(),
+            if (data.healthDocumentsInRange.isNotEmpty) ...[
+              _sectionHeader('健康档案索引'),
+              for (final doc in data.healthDocumentsInRange)
+                _docListRow(
+                  '${_healthDocTypeLabel(doc.docType)} · ${doc.title}',
+                  '${doc.documentDate.year}-${doc.documentDate.month.toString().padLeft(2, '0')}-${doc.documentDate.day.toString().padLeft(2, '0')}${(doc.organization ?? '').trim().isEmpty ? '' : ' · ${doc.organization!.trim()}'}',
+                ),
+            ],
             _sectionHeader('周期记录摘要'),
             ..._buildSummaryRows(),
             const SizedBox(height: 14),
@@ -1589,7 +1709,7 @@ class VisitReportDocument extends StatelessWidget {
       if (data.rashCount > 0) '红屁屁 ${data.rashCount} 次',
     ];
     return [
-      _docListRow('最近一次喂奶', latestText),
+      _docListRow('最近一次喂养', latestText),
       _docListRow(
         '周期排泄统计',
         '嘘嘘 ${data.totalPeeCount} 次 · 便便 ${data.totalPoopCount} 次',

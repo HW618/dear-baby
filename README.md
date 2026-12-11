@@ -11,12 +11,13 @@
 | 文档 / 资产 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | Agent 协作总则 | [AGENTS.md](AGENTS.md) | 跨机研发（服务端 / 客户端）、契约优先、质量门禁与联调规范 |
-| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 117 paths / 145 operations / 145 unique operationIds / 91 schemas |
+| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 128 paths / 159 operations / 159 unique operationIds / 105 schemas |
 | 数据库 DDL 与后端设计 | [docs/API-SPEC.md](docs/API-SPEC.md) | 33 张表、JSONB 契约、原子操作、Redis Key、RBAC 矩阵 |
-| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000008`） |
+| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000011`） |
 | 产品需求文档 | [docs/PRD.md](docs/PRD.md) | V1.0 移动端 + v3.1 管理后台与协同变更基线 |
+| 设计契约与原型同步 | [docs/design/README.md](docs/design/README.md) | 当前版本设计权威链、OpenDesign 事实源与 `make design-sync` / `make design-check` |
 | 技术架构定稿 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Go 单体服务（REST API + SSR）+ Flutter 架构图 |
-| 高保真交互原型 | [design/prototypes/index.html](design/prototypes/index.html) | 移动端（412×915）与管理后台（1440）可点击原型与截图 |
+| 高保真交互原型 | [design/prototypes/index.html](design/prototypes/index.html) | 移动端 V1.0 / V1.2、管理后台与官网可点击原型与截图 |
 
 ---
 
@@ -132,7 +133,7 @@ make server-build      # 编译 Go 单体二进制到 bin/dearbaby-server
 | `SMTP_PASSWORD` | 空 | **开启邮箱验证码或后台发测试邮件/重置通知时必填** | SMTP 密码。未配置时：发信接口与测试发送会失败并记 `failed` 日志，且后台不允许开启「邮箱验证」开关；默认关闭验证时可忽略 |
 | `SMS_ACCESS_KEY` | 空 | 预留变量，当前可忽略 | 当前未接入真实短信网关，短信发送会返回不可用且禁止开启「短信验证」开关 |
 | `BOOTSTRAP_ADMIN_NAME` | `周敏` | 仅首次初始化库前需要自定义超管姓名时 | 引导超管显示名称 |
-| `SERVER_VERSION` / `BUILD_TIME` / `LAST_DEPLOYER` | `v1.0.0` / `2026-12-08T20:00:00+08:00` / `dear-baby-ci` | CI/CD 构建注入版本卡信息时 | 仅用于后台「服务状态」页面展示 |
+| `SERVER_VERSION` / `BUILD_TIME` / `LAST_DEPLOYER` | `v1.2.1` / `2026-12-08T20:00:00+08:00` / `dear-baby-ci` | CI/CD 构建注入版本卡信息时 | 仅用于后台「服务状态」页面展示 |
 | `IOS_APP_ID` / `ANDROID_PACKAGE_NAME` / `ANDROID_SHA256_CERT_FINGERPRINTS` | `TEAMID.com.dearbaby.app` / `com.dearbaby.app` / 空 | 联调 iOS Universal Links / Android App Links 时 | 用于 `GET /.well-known/apple-app-site-association` 与 `GET /.well-known/assetlinks.json` |
 
 ---

@@ -1,14 +1,16 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
-import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/core/widgets/photo_attachment_picker.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
 import 'package:dear_baby/features/care/record_utils.dart';
 
@@ -38,10 +40,25 @@ class _DailySheetState extends State<DailySheet> {
   String _customSkinValue = '';
   bool _customSkinFormOpen = false;
   String? _skinInlineError;
-  final Set<String> _tags = {};
+  final Set<String> _symptoms = {};
+  late TextEditingController _illnessTemperature;
+  late TextEditingController _illnessNote;
+  bool _illnessVisited = false;
   String? _error;
+  late List<MediaAttachment> _photos;
 
   static const _fixedSkins = ['正常', '红疹', '干燥', '红屁屁'];
+  static const _presetSymptoms = [
+    '发烧',
+    '咳嗽',
+    '流鼻涕',
+    '鼻塞',
+    '腹泻',
+    '呕吐',
+    '皮疹',
+    '精神差',
+    '食欲差',
+  ];
 
   @override
   void initState() {
@@ -62,20 +79,26 @@ class _DailySheetState extends State<DailySheet> {
     _spitAmount = existing?.spitAmount ?? '少量';
     _mood = existing?.mood ?? '开心';
     _skin = existing?.skinStatus ?? '正常';
+    _photos = List<MediaAttachment>.from(existing?.photos ?? const []);
     _customSkin = TextEditingController();
+    _illnessTemperature = TextEditingController(
+      text: existing?.illnessTemperatureC == null
+          ? ''
+          : celsiusToInput(
+                  existing!.illnessTemperatureC!,
+                  _store.settings.temperatureUnit,
+                )
+              .toStringAsFixed(1),
+    );
+    _illnessNote =
+        TextEditingController(text: existing?.illnessNote ?? '');
+    _illnessVisited = existing?.illnessVisited ?? false;
+    if (existing != null) _symptoms.addAll(existing.illnessSymptoms);
     if (existing != null &&
         existing.skinStatus != null &&
         !_fixedSkins.contains(existing.skinStatus)) {
       _customSkinValue = existing.skinStatus!;
       _customSkin.text = existing.skinStatus!;
-    }
-    if (existing != null) {
-      _tags.addAll(existing.tags);
-    } else {
-      final defaultTag = careTypeLabel(_type);
-      if (defaultCareTags.contains(defaultTag) && defaultTag != '其他') {
-        _tags.add(defaultTag);
-      }
     }
   }
 
@@ -86,6 +109,8 @@ class _DailySheetState extends State<DailySheet> {
     _medicineName.dispose();
     _medicineDose.dispose();
     _customSkin.dispose();
+    _illnessTemperature.dispose();
+    _illnessNote.dispose();
     super.dispose();
   }
 
@@ -101,6 +126,8 @@ class _DailySheetState extends State<DailySheet> {
         return '记录情绪';
       case CareType.skin:
         return '记录皮肤';
+      case CareType.illness:
+        return '记录生病';
       default:
         return '记录日常状况';
     }
@@ -137,6 +164,31 @@ class _DailySheetState extends State<DailySheet> {
         _applyCustomSkin(raw);
       }
     }
+    if (_type == CareType.illness) {
+      if (_symptoms.isEmpty && _illnessTemperature.text.trim().isEmpty) {
+        error = '请至少选择一项症状或填写体温';
+      }
+      final rawTemp = _illnessTemperature.text.trim();
+      if (error == null && rawTemp.isNotEmpty) {
+        final value = double.tryParse(rawTemp);
+        if (value == null) {
+          error = '请输入有效体温';
+        } else {
+          final temp =
+              inputToCelsius(value, _store.settings.temperatureUnit);
+          if (temp < 34 || temp > 43) error = '体温超出合理范围（34–43℃）';
+        }
+      }
+      if (_symptoms.length > 10) {
+        error = '最多选择 10 个症状';
+      }
+      if (_symptoms.any((s) => s.length > 20)) {
+        error = '单个症状最多 20 字';
+      }
+      if (_illnessNote.text.trim().length > 500) {
+        error = '病情备注最多 500 字';
+      }
+    }
     if (_type == CareType.note) {
       final text = _note.text.trim();
       if (text.isEmpty) {
@@ -152,20 +204,26 @@ class _DailySheetState extends State<DailySheet> {
       return;
     }
 
-    final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
+    final recordIsPast = !isSameDate(_at, DateTime.now());
+    final isBackfill = widget.existing == null && recordIsPast;
     if (isBackfill) {
-      final confirmed = await confirmBackfillSave(context, _store.selectedDate);
+      final confirmed = await confirmBackfillSave(context, _at);
       if (!confirmed || !mounted) return;
     }
 
     final existing = widget.existing;
+    final backfillFlag = existing == null
+        ? recordIsPast
+        : (isSameDate(existing.at, _at)
+            ? existing.isBackfill
+            : recordIsPast);
     final record = CareRecord(
       id: existing?.id ?? const Uuid().v4(),
       type: _type,
       at: _at,
       recorder: existing?.recorder ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: existing?.isBackfill ?? !isSameDate(_store.selectedDate, DateTime.now()),
+      isBackfill: backfillFlag,
       createdAt: existing?.createdAt,
       temperatureC: _type == CareType.temperature ? celsius : null,
       medicineName:
@@ -176,8 +234,21 @@ class _DailySheetState extends State<DailySheet> {
       spitAmount: _type == CareType.spitUp ? _spitAmount : null,
       mood: _type == CareType.mood ? _mood : null,
       skinStatus: _type == CareType.skin ? _skin : null,
+      illnessSymptoms:
+          _type == CareType.illness ? _symptoms.toList() : const [],
+      illnessTemperatureC: _type == CareType.illness &&
+              _illnessTemperature.text.trim().isNotEmpty
+          ? inputToCelsius(double.parse(_illnessTemperature.text.trim()),
+              _store.settings.temperatureUnit)
+          : null,
+      illnessVisited: _type == CareType.illness && _illnessVisited,
+      illnessNote: _type == CareType.illness &&
+              _illnessNote.text.trim().isNotEmpty
+          ? _illnessNote.text.trim()
+          : null,
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
-      tags: _tags.toList(),
+      tags: existing?.tags ?? const [],
+      photos: _photos,
     );
     final ok = await saveCareRecordWithGuards(
       context,
@@ -186,13 +257,23 @@ class _DailySheetState extends State<DailySheet> {
       isEdit: existing != null,
     );
     if (!ok || !mounted) return;
+    for (final symptom in _symptoms) {
+      if (!_presetSymptoms.contains(symptom)) {
+        await _store.rememberCustomSymptom(symptom);
+      }
+    }
+    if (!mounted) return;
     Navigator.of(context).pop();
     showToast(
       context,
       saveSuccessMessage(
         _store,
         record.id,
-        existing == null ? '已记录日常状况' : '已更新记录',
+        existing != null
+            ? '已更新记录'
+            : isBackfill
+                ? '已补录到 ${formatMonthDay(_at)}'
+                : '已记录日常状况',
       ),
     );
   }
@@ -201,35 +282,54 @@ class _DailySheetState extends State<DailySheet> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final editing = widget.existing != null;
-    final isPast = !editing && !_store.selectedDateIsToday;
+    final isPast = !editing && !isSameDate(_at, DateTime.now());
     return SheetFrame(
       title: editing ? '编辑$_title' : (isPast ? '补录${careTypeLabel(_type)}' : _title),
       subtitle: isPast
-          ? '补录 ${formatMonthDay(_store.selectedDate)} · 保存后单独归档'
+          ? '补录 ${formatMonthDay(_at)} · 保存后单独归档'
           : '轻轻记下，家人都会看到',
       footer: SizedBox(
         width: double.infinity,
         child: FilledButton(
           onPressed: _save,
-          child: Text(editing ? '保存修改' : '保存记录'),
+          child: Text(editing ? '保存修改' : (isPast ? '保存补录' : '保存记录')),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (isPast) BackfillBanner(date: _store.selectedDate),
-          if (!editing) _typePicker(palette),
+          if (isPast) BackfillBanner(date: _at),
           _typeBody(palette),
           const SizedBox(height: 14),
           TimeQuickPicker(
             value: _at,
-            date: _store.selectedDate,
+            firstDate: dateOnly(_store.baby.birthday),
+            lastDate: dateOnly(DateTime.now()),
             isCustomSelected: _customTime,
             onCustomChanged: (value) => setState(() => _customTime = value),
             onChanged: (value) => setState(() => _at = value),
           ),
           const SizedBox(height: 14),
-          _tagSection(palette),
+          PhotoAttachmentPicker(
+            photos: _photos,
+            babyId: _store.baby.id,
+            category: 'status_note',
+            upload: ({
+              required String babyId,
+              required String category,
+              required Uint8List bytes,
+              required String contentType,
+            }) =>
+                _store.api.uploadCarePhoto(
+                  babyId: babyId,
+                  category: category,
+                  bytes: bytes,
+                  contentType: contentType,
+                ),
+            onPhotosChanged: (photos) {
+              if (mounted) setState(() => _photos = photos);
+            },
+          ),
           const SizedBox(height: 14),
           TextField(
             controller: _note,
@@ -242,48 +342,6 @@ class _DailySheetState extends State<DailySheet> {
             Text(_error!, style: TextStyle(color: palette.danger, fontSize: 12.5)),
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _typePicker(AppPalette palette) {
-    final types = [
-      CareType.temperature,
-      CareType.medicine,
-      CareType.spitUp,
-      CareType.mood,
-      CareType.skin,
-      CareType.note,
-    ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final type in types)
-              Padding(
-                padding: const EdgeInsets.only(right: 7),
-                child: TagPill(
-                  label: careTypeLabel(type),
-                  dense: true,
-                  isActive: _type == type,
-                  onTap: () => setState(() {
-                    _type = type;
-                    _error = null;
-                    _tags
-                      ..clear()
-                      ..addAll(
-                        defaultCareTags.contains(careTypeLabel(type)) &&
-                                careTypeLabel(type) != '其他'
-                            ? [careTypeLabel(type)]
-                            : const [],
-                      );
-                  }),
-                ),
-              ),
-          ],
-        ),
       ),
     );
   }
@@ -365,6 +423,8 @@ class _DailySheetState extends State<DailySheet> {
           _spitAmount,
           (value) => setState(() => _spitAmount = value),
         );
+      case CareType.illness:
+        return _illnessBody(palette);
       case CareType.mood:
         final moodOptions = [
           '开心',
@@ -521,6 +581,114 @@ class _DailySheetState extends State<DailySheet> {
     return inputToCelsius(value, _store.settings.temperatureUnit);
   }
 
+  Widget _illnessBody(AppPalette palette) {
+    final customSymptoms =
+        _store.settings.customSymptomsByBaby[_store.baby.id] ?? const <String>[];
+    final symptomOptions = <String>[
+      ..._presetSymptoms,
+      ...customSymptoms.where((s) => !_presetSymptoms.contains(s)),
+      ..._symptoms.where(
+        (s) => !_presetSymptoms.contains(s) && !customSymptoms.contains(s),
+      ),
+    ];
+    final unit =
+        _store.settings.temperatureUnit == TemperatureUnit.fahrenheit ? '℉' : '℃';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('症状（可多选，最多 10 个）',
+            style: TextStyle(fontSize: 12.5, color: palette.muted)),
+        const SizedBox(height: 7),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final symptom in symptomOptions)
+              TagPill(
+                label: symptom,
+                dense: true,
+                isActive: _symptoms.contains(symptom),
+                onTap: () => _toggleSymptom(symptom),
+              ),
+            TagPill(
+              label: '＋自定义',
+              dense: true,
+              onTap: _addCustomSymptom,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _illnessTemperature,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: '体温（可选）',
+            suffixText: unit,
+            hintText: unit == '℉' ? '98.6' : '37.0',
+          ),
+        ),
+        const SizedBox(height: 6),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('已就医'),
+          value: _illnessVisited,
+          onChanged: (value) => setState(() => _illnessVisited = value),
+        ),
+        TextField(
+          controller: _illnessNote,
+          maxLines: 2,
+          maxLength: 500,
+          decoration: const InputDecoration(
+            labelText: '病情备注（可选）',
+            hintText: '例如：夜里开始低烧，精神状态尚可',
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _toggleSymptom(String symptom) {
+    if (_symptoms.contains(symptom)) {
+      setState(() {
+        _symptoms.remove(symptom);
+        _error = null;
+      });
+      return;
+    }
+    if (_symptoms.length >= 10) {
+      showToast(context, '最多选择 10 个症状');
+      return;
+    }
+    setState(() {
+      _symptoms.add(symptom);
+      _error = null;
+    });
+  }
+
+  Future<void> _addCustomSymptom() async {
+    final name = await showTextInputDialog(
+      context,
+      title: '自定义症状',
+      hintText: '症状，最多 20 字',
+      maxLength: 20,
+    );
+    final value = name?.trim() ?? '';
+    if (value.isEmpty) return;
+    if (!mounted) return;
+    if (value.length > 20) {
+      showToast(context, '单个症状最多 20 字');
+      return;
+    }
+    if (!_symptoms.contains(value) && _symptoms.length >= 10) {
+      showToast(context, '最多选择 10 个症状');
+      return;
+    }
+    setState(() {
+      _symptoms.add(value);
+      _error = null;
+    });
+  }
+
   Widget _chipGroup(
     AppPalette palette,
     String label,
@@ -549,85 +717,4 @@ class _DailySheetState extends State<DailySheet> {
     );
   }
 
-  Widget _tagSection(AppPalette palette) {
-    final allTags = <String>{
-      ...defaultCareTags,
-      ..._store.settings.customTags,
-      ...?widget.existing?.tags,
-      ..._tags,
-    }.toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text(
-              '标签（最多 3 个）',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: palette.inkSoft,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${_tags.length}/3',
-              style: TextStyle(fontSize: 11.5, color: palette.muted2),
-            ),
-            const Spacer(),
-            TextButton(
-              onPressed: () => _addCustomTag(context),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle:
-                    const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-              ),
-              child: const Text('＋ 自定义标签'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 7,
-          runSpacing: 7,
-          children: [
-            for (final tag in allTags)
-              TagPill(
-                label: tag,
-                dense: true,
-                isActive: _tags.contains(tag),
-                onTap: () => setState(() {
-                  if (_tags.contains(tag)) {
-                    _tags.remove(tag);
-                  } else if (_tags.length >= 3) {
-                    showToast(context, '每条记录最多选择 3 个标签');
-                  } else {
-                    _tags.add(tag);
-                  }
-                }),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Future<void> _addCustomTag(BuildContext context) async {
-    final name = await showTextInputDialog(
-      context,
-      title: '新增全家共用标签',
-      hintText: '标签名，最多 8 字',
-      maxLength: 8,
-    );
-    if (name == null || name.isEmpty) return;
-    try {
-      await _store.addCustomTag(name);
-      if (mounted) setState(() => _tags.add(name));
-    } on ArgumentError catch (error) {
-      if (context.mounted) showToast(context, error.message.toString());
-    } on ApiException catch (error) {
-      if (context.mounted) showToast(context, error.message);
-    }
-  }
 }

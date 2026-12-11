@@ -1,4 +1,6 @@
+import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -71,7 +73,7 @@ void main() {
     expect(settings.temperatureUnit, TemperatureUnit.celsius);
     expect(settings.weightUnit, GrowthWeightUnit.kg);
     expect(settings.quickMain, ['diaper', 'feed', 'sleep']);
-    expect(settings.quickExtras, ['growth', 'temp', 'medicine', 'vaccine', 'skin']);
+    expect(settings.quickExtras, ['health', 'temp', 'medicine', 'skin', 'mood']);
     expect(settings.feedPreference, FeedPreference.choose);
     expect(settings.elderMode, isFalse);
   });
@@ -89,5 +91,60 @@ void main() {
     expect(restored.name, '小橙子');
     expect(restored.birthday, DateTime(2026, 8, 26));
     expect(restored.avatarPath, '/tmp/avatar.png');
+  });
+
+  test('CareRecord round-trips photo attachments', () {
+    final record = CareRecord(
+      id: 'r1',
+      type: CareType.diaper,
+      at: DateTime.utc(2026, 12, 10, 9),
+      recorder: '妈妈',
+      photos: const [
+        MediaAttachment(
+          storageObjectId: 'obj-1',
+          url: 'https://example.test/1.jpg',
+          contentType: 'image/jpeg',
+          sizeBytes: 1024,
+        ),
+      ],
+    );
+    final restored = CareRecord.fromJson(record.toJson());
+    expect(restored.photos, hasLength(1));
+    expect(restored.photos.first.storageObjectId, 'obj-1');
+    expect(restored.photos.first.url, 'https://example.test/1.jpg');
+  });
+
+  test('careCreatePayload includes photo_object_ids', () {
+    final record = CareRecord(
+      id: 'r2',
+      type: CareType.skin,
+      at: DateTime.utc(2026, 12, 10, 10),
+      recorder: '妈妈',
+      skinStatus: '红疹',
+      photos: const [MediaAttachment(storageObjectId: 'obj-9')],
+    );
+    final body = ApiMapper.careCreatePayload(record);
+    expect(body['photo_object_ids'], ['obj-9']);
+  });
+
+  test('voice result parses saved records and pending drafts', () {
+    final result = VoiceQuickRecordResult.fromJson({
+      'transcript': '奶粉120毫升',
+      'provider': 'builtin_rules',
+      'saved_records': [
+        {
+          'id': 'v1',
+          'category': 'feeding',
+          'sub_type': 'formula',
+          'start_time': '2026-12-10T09:00:00Z',
+          'status': 'completed',
+          'detail_payload': {'amount_ml': 120},
+          'tags': [],
+        }
+      ],
+      'pending_drafts': [],
+    });
+    expect(result.transcript, '奶粉120毫升');
+    expect(result.savedRecordIds, ['v1']);
   });
 }

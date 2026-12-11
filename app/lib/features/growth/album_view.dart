@@ -1,0 +1,2172 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
+
+import 'package:dear_baby/core/data/app_store.dart';
+import 'package:dear_baby/core/models/growth_album_models.dart';
+import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/store_provider.dart';
+import 'package:dear_baby/core/theme/app_theme.dart';
+import 'package:dear_baby/core/utils/cdn_image.dart';
+import 'package:dear_baby/core/utils/date_helpers.dart';
+import 'package:dear_baby/core/widgets/common.dart';
+
+/// A camera or gallery pick that has not been uploaded yet. The bytes stay on
+/// the device until the user confirms the preview or the edit sheet.
+class PendingAlbumMedia {
+  const PendingAlbumMedia({
+    required this.bytes,
+    required this.contentType,
+    required this.mediaType,
+    required this.takenAt,
+  });
+
+  final Uint8List bytes;
+  final String contentType;
+  final String mediaType;
+  final DateTime takenAt;
+
+  bool get isVideo => mediaType == 'video';
+}
+
+enum _PreviewAction { save, edit, retake, cancel }
+
+enum _LightboxActionType { edit, delete }
+
+class _LightboxAction {
+  const _LightboxAction(this.type, this.item);
+
+  final _LightboxActionType type;
+  final AlbumItem item;
+}
+
+String _guessMediaType(String name, {bool video = false}) {
+  if (video) return 'video';
+  final lower = name.toLowerCase();
+  return lower.endsWith('.mp4') || lower.endsWith('.mov') ? 'video' : 'image';
+}
+
+String _guessContentType(String name, {bool video = false}) {
+  final lower = name.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.mp4')) return 'video/mp4';
+  return video ? 'video/mp4' : 'image/jpeg';
+}
+
+/// Shows the local preview for one or more picks. Uploading starts only when
+/// the user taps "保存到相册" or confirms the edit sheet.
+Future<bool> showAlbumMediaDrafts(
+  BuildContext context,
+  List<PendingAlbumMedia> drafts, {
+  Future<PendingAlbumMedia?> Function()? onRetake,
+}) async {
+  if (drafts.isEmpty) return false;
+  final store = StoreProvider.read(context);
+  if (store.isDemoMode) {
+    showToast(context, '演示模式暂不支持上传相册，请连接服务器后使用');
+    return false;
+  }
+
+  var current = List<PendingAlbumMedia>.from(drafts);
+  while (true) {
+    if (!context.mounted) return false;
+    final action = await showModalBottomSheet<_PreviewAction>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _LocalMediaPreviewSheet(
+        media: current,
+        canRetake: current.length == 1 && onRetake != null,
+      ),
+    );
+    if (!context.mounted || action == null || action == _PreviewAction.cancel) {
+      return false;
+    }
+    if (action == _PreviewAction.retake) {
+      final next = await onRetake!();
+      if (next == null) return false;
+      current = [next];
+      continue;
+    }
+    if (action == _PreviewAction.edit) {
+      return openAlbumEditorForDraft(context, current.first);
+    }
+    return _uploadDrafts(context, store, current);
+  }
+}
+
+/// Opens the unified photo edit sheet for a not-yet-uploaded pick.
+Future<bool> openAlbumEditorForDraft(
+  BuildContext context,
+  PendingAlbumMedia draft,
+) async {
+  final store = StoreProvider.read(context);
+  await store.ensureMilestoneCatalogLoaded();
+  if (!context.mounted) return false;
+  final saved = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => AlbumEditSheet(
+      pending: draft,
+      milestones: StoreProvider.read(context)
+          .milestoneCatalog
+          .where((m) => !m.achieved)
+          .toList(growable: false),
+    ),
+  );
+  return saved == true;
+}
+
+Future<bool> _uploadDrafts(
+  BuildContext context,
+  AppStore store,
+  List<PendingAlbumMedia> drafts,
+) async {
+  final uploaded = <AlbumItem>[];
+  String? failure;
+  await _runBusy(context, () async {
+    for (final draft in drafts) {
+      try {
+        final item = await store.api.uploadAlbumItem(
+          babyId: store.baby.id,
+          bytes: draft.bytes,
+          contentType: draft.contentType,
+          mediaType: draft.mediaType,
+          takenAt: draft.takenAt,
+        );
+        uploaded.add(item);
+      } on ApiException catch (e) {
+        failure = e.code == 'FILE_TOO_LARGE'
+            ? '这张照片过大，请换一张'
+            : e.message;
+        break;
+      } catch (_) {
+        failure = '上传失败，请重试';
+        break;
+      }
+    }
+  });
+  if (uploaded.isNotEmpty) store.mergeAlbumItems(uploaded);
+  if (context.mounted) {
+    showToast(
+      context,
+      failure ??
+          (uploaded.length > 1
+              ? '已保存 ${uploaded.length} 张到相册'
+              : '已保存到相册'),
+    );
+  }
+  return uploaded.isNotEmpty;
+}
+
+Future<T> _runBusy<T>(BuildContext context, Future<T> Function() task) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _BusyDialog(),
+    ),
+  );
+  try {
+    return await task();
+  } finally {
+    if (navigator.canPop()) navigator.pop();
+  }
+}
+
+class _BusyDialog extends StatelessWidget {
+  const _BusyDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Dialog(
+      backgroundColor: palette.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.4),
+            ),
+            SizedBox(width: 14),
+            Text('正在上传…'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LocalMediaPreviewSheet extends StatelessWidget {
+  const _LocalMediaPreviewSheet({
+    required this.media,
+    required this.canRetake,
+  });
+
+  final List<PendingAlbumMedia> media;
+  final bool canRetake;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final single = media.length == 1;
+    final first = media.first;
+    return Container(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .9),
+      decoration: BoxDecoration(
+        color: palette.bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: palette.lineStrong,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          single ? '拍好了' : '已选择 ${media.length} 张',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            color: palette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          single
+                              ? '保存到相册，或先补标题、说明和里程碑'
+                              : '确认后将这 ${media.length} 张照片存入宝贝相册',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.5,
+                            color: palette.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () =>
+                        Navigator.of(context).pop(_PreviewAction.cancel),
+                    style: IconButton.styleFrom(
+                      backgroundColor: palette.coralSoft,
+                      foregroundColor: palette.coralInk,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    icon: const Icon(Icons.close_rounded, size: 22),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (single)
+                _singlePreview(first, palette)
+              else
+                _multiPreview(context, palette),
+              const SizedBox(height: 12),
+              if (single) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: _PreviewButton(
+                        label: '保存到相册',
+                        background: palette.coral,
+                        foreground: palette.onCoral,
+                        onTap: () =>
+                            Navigator.of(context).pop(_PreviewAction.save),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _PreviewButton(
+                        label: '编辑',
+                        background: palette.coralSoft,
+                        foreground: palette.coralInk,
+                        onTap: () =>
+                            Navigator.of(context).pop(_PreviewAction.edit),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    if (canRetake)
+                      Expanded(
+                        child: _PreviewButton(
+                          label: '重拍',
+                          background: palette.bgDeep,
+                          foreground: palette.muted,
+                          onTap: () =>
+                              Navigator.of(context).pop(_PreviewAction.retake),
+                        ),
+                      ),
+                    if (canRetake) const SizedBox(width: 8),
+                    Expanded(
+                      child: _PreviewButton(
+                        label: '取消',
+                        background: palette.bgDeep,
+                        foreground: palette.muted,
+                        onTap: () =>
+                            Navigator.of(context).pop(_PreviewAction.cancel),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.info_outline_rounded,
+                        size: 13, color: palette.muted2),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        '不进入编辑时，照片会原样保存到宝贝相册，之后仍可补写说明或里程碑。',
+                        style: TextStyle(
+                          fontSize: 10,
+                          height: 1.5,
+                          color: palette.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else
+                Row(
+                  children: [
+                    Expanded(
+                      child: _PreviewButton(
+                        label: '保存到相册',
+                        background: palette.coral,
+                        foreground: palette.onCoral,
+                        onTap: () =>
+                            Navigator.of(context).pop(_PreviewAction.save),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _PreviewButton(
+                        label: '取消',
+                        background: palette.bgDeep,
+                        foreground: palette.muted,
+                        onTap: () =>
+                            Navigator.of(context).pop(_PreviewAction.cancel),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _singlePreview(PendingAlbumMedia media, AppPalette palette) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        height: 280,
+        width: double.infinity,
+        color: palette.bgDeep,
+        child: media.isVideo
+            ? const _VideoTile()
+            : Image.memory(
+                media.bytes,
+                fit: BoxFit.contain,
+                cacheWidth: 1080,
+              ),
+      ),
+    );
+  }
+
+  Widget _multiPreview(BuildContext context, AppPalette palette) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: media.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisSpacing: 6,
+        crossAxisSpacing: 6,
+      ),
+      itemBuilder: (context, index) {
+        final item = media[index];
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            color: palette.bgDeep,
+            child: item.isVideo
+                ? const _VideoTile()
+                : Image.memory(item.bytes, fit: BoxFit.cover, cacheWidth: 320),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PreviewButton extends StatelessWidget {
+  const _PreviewButton({
+    required this.label,
+    required this.background,
+    required this.foreground,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color background;
+  final Color foreground;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        backgroundColor: background,
+        foregroundColor: foreground,
+        minimumSize: const Size(0, 48),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      child: Text(label,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+    );
+  }
+}
+
+/// Baby album grid: month groups, multi-select batch delete, full-screen
+/// lightbox and the unified photo edit sheet.
+class AlbumSegment extends StatefulWidget {
+  const AlbumSegment({
+    super.key,
+    required this.canEdit,
+    this.onChanged,
+  });
+
+  final bool canEdit;
+  final VoidCallback? onChanged;
+
+  @override
+  State<AlbumSegment> createState() => AlbumSegmentState();
+}
+
+class AlbumSegmentState extends State<AlbumSegment> {
+  final Set<String> _selected = {};
+  bool _loading = false;
+  bool _busy = false;
+  String? _error;
+  bool _selecting = false;
+
+  Future<void> load() async {
+    if (!mounted) return;
+    final store = StoreProvider.read(context);
+    setState(() {
+      _loading = !store.hasAlbumCache;
+      _error = null;
+    });
+    try {
+      await store.refreshGrowthCenter();
+      if (!mounted) return;
+      final empty = !store.hasAlbumCache;
+      setState(() {
+        _loading = false;
+        _error = empty ? _error : null;
+      });
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = store.hasAlbumCache ? null : e.message;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _error = store.hasAlbumCache ? null : '相册加载失败，请稍后重试';
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  /// Picks media into local drafts. Nothing is uploaded until the preview is
+  /// confirmed with 保存到相册 or the edit sheet is saved.
+  Future<void> pickLocal({required String source}) async {
+    if (!widget.canEdit) {
+      showToast(context, '当前身份为只读，无法上传照片');
+      return;
+    }
+    final store = StoreProvider.read(context);
+    if (store.isDemoMode) {
+      showToast(context, '演示模式暂不支持上传相册，请连接服务器后使用');
+      return;
+    }
+    final List<PendingAlbumMedia> drafts;
+    try {
+      if (source == 'gallery') {
+        final files = await ImagePicker().pickMultiImage(limit: 9);
+        drafts = await _toDrafts(files.take(9).toList(growable: false),
+            source: source);
+      } else {
+        final draft = await _pickOne(source);
+        drafts = draft == null ? const [] : [draft];
+      }
+    } catch (_) {
+      if (mounted) showToast(context, '无法打开相机或相册，请检查系统权限');
+      return;
+    }
+    if (drafts.isEmpty || !mounted) return;
+    final saved = await showAlbumMediaDrafts(
+      context,
+      drafts,
+      onRetake: source == 'gallery'
+          ? null
+          : () async {
+              try {
+                return await _pickOne(source);
+              } catch (_) {
+                if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+                return null;
+              }
+            },
+    );
+    if (saved) widget.onChanged?.call();
+  }
+
+  Future<List<PendingAlbumMedia>> _toDrafts(
+    List<XFile> files, {
+    required String source,
+  }) async {
+    final drafts = <PendingAlbumMedia>[];
+    for (final file in files) {
+      if (await file.length() > 50 * 1024 * 1024) {
+        if (mounted) showToast(context, '文件超过 50MB，请换一个');
+        continue;
+      }
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) continue;
+      final contentType =
+          file.mimeType ?? _guessContentType(file.name, video: source == 'video');
+      drafts.add(PendingAlbumMedia(
+        bytes: bytes,
+        contentType: contentType,
+        mediaType: contentType.startsWith('video/')
+            ? 'video'
+            : _guessMediaType(file.name),
+        takenAt: DateTime.now(),
+      ));
+    }
+    return drafts;
+  }
+
+  Future<PendingAlbumMedia?> _pickOne(String source) async {
+    final store = StoreProvider.read(context);
+    final picker = ImagePicker();
+    XFile? picked;
+    final isVideo = source == 'video';
+    await store.setPendingCameraAction(isVideo ? 'album_video' : 'album_photo');
+    try {
+      picked = isVideo
+          ? await picker.pickVideo(source: ImageSource.camera)
+          : await picker.pickImage(source: ImageSource.camera);
+      if (picked == null &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final lost = await picker.retrieveLostData();
+          if (!lost.isEmpty) picked = lost.file;
+        } catch (_) {}
+      }
+    } finally {
+      await store.clearPendingCameraAction();
+    }
+    if (picked == null) return null;
+    if (await picked.length() > 50 * 1024 * 1024) {
+      if (mounted) showToast(context, '文件超过 50MB，请换一个');
+      return null;
+    }
+    final bytes = await picked.readAsBytes();
+    if (bytes.isEmpty) return null;
+    final contentType = picked.mimeType ??
+        _guessContentType(picked.name, video: isVideo);
+    return PendingAlbumMedia(
+      bytes: bytes,
+      contentType: contentType,
+      mediaType: isVideo || contentType.startsWith('video/')
+          ? 'video'
+          : 'image',
+      takenAt: DateTime.now(),
+    );
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_selected.isEmpty) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除 ${_selected.length} 张照片？',
+      message: '家人也将看不到，且无法恢复。已关联的里程碑文字会保留。',
+      confirmText: '删除',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    final store = StoreProvider.read(context);
+    final toDelete = _selected.toList();
+    setState(() => _busy = true);
+    try {
+      final count = await store.api.batchDeleteAlbumItems(
+        store.baby.id,
+        toDelete,
+      );
+      if (!mounted) return;
+      _exitSelection();
+      store.removeAlbumItemsFromCache(toDelete);
+      widget.onChanged?.call();
+      if (mounted) showToast(context, '已删除 $count 张');
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openDetail(List<AlbumItem> items, int index) async {
+    final action = await showGeneralDialog<_LightboxAction>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭',
+      barrierColor: Colors.black.withValues(alpha: .95),
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (_, __, ___) => const SizedBox.shrink(),
+      transitionBuilder: (_, animation, __, ___) => FadeTransition(
+        opacity: animation,
+        child: _AlbumLightbox(
+          items: items,
+          initialIndex: index,
+          canEdit: widget.canEdit,
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action.type == _LightboxActionType.edit) {
+      await _edit(action.item);
+    } else {
+      await _deleteOne(action.item);
+    }
+  }
+
+  Future<void> _deleteOne(AlbumItem item) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除这张照片？',
+      message: '家人也将看不到，且无法恢复。已关联的里程碑文字会保留。',
+      confirmText: '删除',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    final store = StoreProvider.read(context);
+    try {
+      await store.api.deleteAlbumItem(store.baby.id, item.id);
+      store.removeAlbumItemsFromCache([item.id]);
+      widget.onChanged?.call();
+      if (mounted) showToast(context, '照片已删除');
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
+  }
+
+  Future<void> _edit(AlbumItem item) async {
+    final store = StoreProvider.read(context);
+    await store.ensureMilestoneCatalogLoaded();
+    if (!mounted) return;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => AlbumEditSheet(
+        item: item,
+        milestones: StoreProvider.read(context)
+            .milestoneCatalog
+            .where((m) => !m.achieved)
+            .toList(growable: false),
+      ),
+    );
+    if (saved == true) {
+      widget.onChanged?.call();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final items = StoreProvider.of(context).albumItems;
+    if (_loading && items.isEmpty) {
+      return const _AlbumSkeleton();
+    }
+    if (_error != null) {
+      return _AlbumState(
+        icon: Icons.wifi_off_rounded,
+        title: '网络不太稳定',
+        body: '相册没能加载出来，检查网络后再试一次。',
+        actionLabel: '重新加载',
+        onAction: load,
+      );
+    }
+    if (items.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: load,
+        color: palette.coral,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+          children: [
+            _AlbumState(
+              icon: Icons.image_outlined,
+              title: '相册还是空的',
+              body: '上传第一张照片，把每个月的样子留在这里。',
+              actionLabel: widget.canEdit ? '添加第一张照片' : null,
+              onAction: widget.canEdit
+                  ? () => pickLocal(source: 'gallery')
+                  : null,
+            ),
+          ],
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: load,
+          color: palette.coral,
+          child: _buildGroupedGrid(palette, items),
+        ),
+        if (_busy)
+          const Positioned.fill(
+            child: ColoredBox(
+              color: Colors.black26,
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildGroupedGrid(AppPalette palette, List<AlbumItem> items) {
+    final groups = <String, List<AlbumItem>>{};
+    for (final item in items) {
+      final key = '${item.takenAt.year}年${item.takenAt.month}月';
+      groups.putIfAbsent(key, () => []).add(item);
+    }
+    final keys = groups.keys.toList()
+      ..sort((a, b) => _monthKey(b).compareTo(_monthKey(a)));
+    final selectedCount = _selected.length;
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 10, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '共 ${items.length} 张 · 点击看大图',
+                    style: TextStyle(fontSize: 10.5, color: palette.muted),
+                  ),
+                ),
+                if (widget.canEdit)
+                  TextButton(
+                    onPressed: () {
+                      if (_selecting) {
+                        _exitSelection();
+                      } else {
+                        setState(() => _selecting = true);
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.coralInk,
+                      minimumSize: const Size(48, 40),
+                    ),
+                    child: Text(_selecting ? '取消' : '选择'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (_selecting)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                decoration: BoxDecoration(
+                  color: palette.card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: palette.line),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '已选择 $selectedCount 张',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: palette.muted,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          if (_selected.length == items.length) {
+                            _selected.clear();
+                          } else {
+                            _selected
+                              ..clear()
+                              ..addAll(items.map((i) => i.id));
+                          }
+                        });
+                      },
+                      style: TextButton.styleFrom(
+                        backgroundColor: palette.coralSoft,
+                        foregroundColor: palette.coralInk,
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      child: Text(
+                        selectedCount == items.length ? '取消全选' : '全选',
+                        style: const TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    TextButton(
+                      onPressed: selectedCount == 0 || _busy
+                          ? null
+                          : _deleteSelected,
+                      style: TextButton.styleFrom(
+                        backgroundColor: palette.coralSoft,
+                        foregroundColor: palette.coralInk,
+                        disabledForegroundColor: palette.muted,
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      child: Text(
+                        selectedCount == 0 ? '删除' : '删除 ($selectedCount)',
+                        style: const TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        for (final key in keys) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    key,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: palette.ink,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    '${groups[key]!.length} 张',
+                    style: TextStyle(fontSize: 10, color: palette.muted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 6,
+                crossAxisSpacing: 6,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final item = groups[key]![index];
+                  return _tile(palette, item);
+                },
+                childCount: groups[key]!.length,
+              ),
+            ),
+          ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 90)),
+      ],
+    );
+  }
+
+  static int _monthKey(String key) {
+    final match = RegExp(r'(\d+)年(\d+)月').firstMatch(key);
+    if (match == null) return 0;
+    return int.parse(match.group(1)!) * 100 + int.parse(match.group(2)!);
+  }
+
+  Widget _tile(AppPalette palette, AlbumItem item) {
+    final selected = _selected.contains(item.id);
+    return GestureDetector(
+      onTap: () {
+        if (_selecting) {
+          setState(() {
+            if (!_selected.remove(item.id)) _selected.add(item.id);
+          });
+        } else {
+          _openDetail(
+            StoreProvider.read(context).albumItems,
+            StoreProvider.read(context).albumItems.indexOf(item),
+          );
+        }
+      },
+      onLongPress: widget.canEdit && !_selecting
+          ? () => setState(() {
+                _selecting = true;
+                _selected.add(item.id);
+              })
+          : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (item.isVideo)
+                  Container(
+                    color: palette.bgDeep,
+                    child: const _VideoTile(iconSize: 30),
+                  )
+                else
+                  CdnThumbnail(
+                    url: item.url,
+                    logicalWidth: MediaQuery.sizeOf(context).width / 3,
+                    maxWidth: 640,
+                    fit: BoxFit.cover,
+                    cacheWidth: (MediaQuery.sizeOf(context).width /
+                            3 *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
+                    errorBuilder: (_, __, ___) => Container(
+                      color: palette.bgDeep,
+                      child: Icon(Icons.broken_image_outlined,
+                          color: palette.muted),
+                    ),
+                  ),
+                Positioned(
+                  left: 5,
+                  bottom: 5,
+                  right: 5,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: const Color(0x942B1A12),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        item.displayTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFFFFF9F2),
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (item.milestoneLinked && !_selecting)
+                  Positioned(
+                    top: 5,
+                    right: 5,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: palette.coral,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.check_rounded,
+                              size: 10, color: Colors.white),
+                          Text(
+                            '里程碑',
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
+                              color: palette.onCoral,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (selected)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: palette.coral, width: 3),
+                  ),
+                ),
+              ),
+            ),
+          if (_selecting)
+            Positioned(
+              top: 5,
+              right: 5,
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: selected
+                      ? palette.coral
+                      : const Color(0x382B1A12),
+                  border: Border.all(
+                    color: const Color(0xFFFFF9F2),
+                    width: 2.5,
+                  ),
+                ),
+                child: selected
+                    ? const Icon(Icons.check_rounded,
+                        size: 13, color: Colors.white)
+                    : null,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VideoTile extends StatelessWidget {
+  const _VideoTile({this.iconSize = 44});
+
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: const Color(0xFF2B1A12),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.play_circle_fill_rounded,
+              color: Colors.white, size: iconSize),
+          const SizedBox(height: 2),
+          const Text(
+            '视频',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AlbumState extends StatelessWidget {
+  const _AlbumState({
+    required this.icon,
+    required this.title,
+    required this.body,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final IconData icon;
+  final String title;
+  final String body;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 30),
+      decoration: BoxDecoration(
+        color: palette.cardSoft,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: palette.lineStrong),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: palette.bgDeep,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Icon(icon, size: 26, color: palette.muted),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: palette.ink,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            body,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11.5, height: 1.55, color: palette.muted),
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: onAction,
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.coral,
+                foregroundColor: palette.onCoral,
+                minimumSize: const Size(0, 48),
+              ),
+              child: Text(actionLabel!),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AlbumSkeleton extends StatelessWidget {
+  const _AlbumSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    Widget box(double height) => Container(
+          height: height,
+          decoration: BoxDecoration(
+            color: palette.bgDeep,
+            borderRadius: BorderRadius.circular(14),
+          ),
+        );
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+      children: [
+        for (var i = 0; i < 3; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                box(12),
+                const SizedBox(height: 8),
+                box(82),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _AlbumLightbox extends StatefulWidget {
+  const _AlbumLightbox({
+    required this.items,
+    required this.initialIndex,
+    required this.canEdit,
+  });
+
+  final List<AlbumItem> items;
+  final int initialIndex;
+  final bool canEdit;
+
+  @override
+  State<_AlbumLightbox> createState() => _AlbumLightboxState();
+}
+
+class _AlbumLightboxState extends State<_AlbumLightbox> {
+  late int _index = widget.initialIndex.clamp(0, widget.items.length - 1);
+  String? _cachedPath;
+  bool _cacheBusy = false;
+
+  AlbumItem get _item => widget.items[_index];
+
+  @override
+  void initState() {
+    super.initState();
+    _cachedPath =
+        StoreProvider.read(context).resolveCachedMediaPath(_item.url);
+  }
+
+  void _go(int delta) {
+    final next = _index + delta;
+    if (next < 0 || next >= widget.items.length) return;
+    setState(() {
+      _index = next;
+      _cachedPath =
+          StoreProvider.read(context).resolveCachedMediaPath(_item.url);
+    });
+  }
+
+  Future<void> _play() async {
+    final cached = _cachedPath;
+    if (cached != null) {
+      try {
+        if (await launchUrl(
+          Uri.file(cached),
+          mode: LaunchMode.externalApplication,
+        )) {
+          return;
+        }
+      } catch (_) {}
+    }
+    final uri = Uri.tryParse(_item.url);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) showToast(context, '无法打开视频链接');
+    }
+  }
+
+  Future<void> _cacheVideo() async {
+    if (_cacheBusy) return;
+    setState(() => _cacheBusy = true);
+    try {
+      final path = await StoreProvider.read(context).cacheVideo(_item);
+      if (!mounted) return;
+      setState(() => _cachedPath = path);
+      showToast(context, path == null ? '缓存失败，请稍后重试' : '视频已缓存到本机');
+    } catch (_) {
+      if (mounted) showToast(context, '缓存失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _cacheBusy = false);
+    }
+  }
+
+  Future<void> _removeCache() async {
+    if (_cacheBusy) return;
+    setState(() => _cacheBusy = true);
+    try {
+      await StoreProvider.read(context).removeCachedVideo(_item);
+      if (!mounted) return;
+      setState(() => _cachedPath = null);
+      showToast(context, '已移除本机缓存');
+    } finally {
+      if (mounted) setState(() => _cacheBusy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = _item;
+    final palette = AppPalette.of(context);
+    final hasDetail = item.displayTitle.isNotEmpty ||
+        (item.description ?? '').trim().isNotEmpty ||
+        (item.message ?? '').trim().isNotEmpty;
+    return Material(
+      color: const Color(0xF218110E),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '${_index + 1} / ${widget.items.length}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFFFF9F2),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0x24FFF9F2),
+                      foregroundColor: const Color(0xFFFFF9F2),
+                      minimumSize: const Size(44, 44),
+                    ),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: Center(
+                  child: item.isVideo
+                      ? GestureDetector(
+                          onTap: _play,
+                          child: Container(
+                            width: 220,
+                            height: 220,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF2B1A12),
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: const _VideoTile(iconSize: 64),
+                          ),
+                        )
+                      : InteractiveViewer(
+                          child: Image.network(
+                            item.url,
+                            fit: BoxFit.contain,
+                            cacheWidth: (MediaQuery.sizeOf(context).width *
+                                    MediaQuery.devicePixelRatioOf(context))
+                                .round(),
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.broken_image_outlined,
+                              color: Color(0xFFFFF9F2),
+                              size: 44,
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              if (hasDetail)
+                Container(
+                  width: double.infinity,
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * .34,
+                  ),
+                  margin: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0x14FFF9F2),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.displayTitle,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFFFFF9F2),
+                                ),
+                              ),
+                            ),
+                            if (item.milestoneLinked)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: palette.coral,
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  '里程碑',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                    color: palette.onCoral,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        if ((item.description ?? '').trim().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            item.description!.trim(),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              height: 1.6,
+                              color: Color(0xCCFFF9F2),
+                            ),
+                          ),
+                        ],
+                        if ((item.message ?? '').trim().isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0x29E9895B),
+                              borderRadius: const BorderRadius.only(
+                                topRight: Radius.circular(10),
+                                bottomRight: Radius.circular(10),
+                              ),
+                              border: Border(
+                                left: BorderSide(color: palette.coral, width: 3),
+                              ),
+                            ),
+                            child: Text(
+                              '「${item.message!.trim()}」',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                height: 1.6,
+                                color: Color(0xFFFFF9F2),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: _index == 0 ? null : () => _go(-1),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0x24FFF9F2),
+                      foregroundColor: const Color(0xFFFFF9F2),
+                      disabledForegroundColor: const Color(0x4DFFF9F2),
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.chevron_left_rounded),
+                  ),
+                  Expanded(
+                    child: Text(
+                      '${formatDateLabel(item.takenAt)} · ${item.displayTitle}',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xD1FFF9F2),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _index >= widget.items.length - 1
+                        ? null
+                        : () => _go(1),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0x24FFF9F2),
+                      foregroundColor: const Color(0xFFFFF9F2),
+                      disabledForegroundColor: const Color(0x4DFFF9F2),
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.chevron_right_rounded),
+                  ),
+                ],
+              ),
+              if (item.isVideo) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _LightboxButton(label: '在线播放', onTap: _play),
+                    if (_cachedPath == null)
+                      _LightboxButton(
+                        label: _cacheBusy ? '缓存中…' : '缓存到本机',
+                        onTap: _cacheBusy ? null : _cacheVideo,
+                      )
+                    else ...[
+                      const Text(
+                        '已缓存到本机',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFBFE6C8),
+                        ),
+                      ),
+                      _LightboxButton(
+                        label: '移除缓存',
+                        danger: true,
+                        onTap: _cacheBusy ? null : _removeCache,
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+              if (widget.canEdit) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _LightboxButton(
+                        label: '编辑照片',
+                        icon: Icons.edit_outlined,
+                        onTap: () => Navigator.of(context).pop(
+                          _LightboxAction(_LightboxActionType.edit, item),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _LightboxButton(
+                        label: '删除照片',
+                        icon: Icons.close_rounded,
+                        danger: true,
+                        onTap: () => Navigator.of(context).pop(
+                          _LightboxAction(_LightboxActionType.delete, item),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LightboxButton extends StatelessWidget {
+  const _LightboxButton({
+    required this.label,
+    this.icon,
+    this.onTap,
+    this.danger = false,
+  });
+
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onTap;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        backgroundColor:
+            danger ? const Color(0x47B94A3B) : const Color(0x24FFF9F2),
+        foregroundColor: const Color(0xFFFFF9F2),
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 17),
+            const SizedBox(width: 6),
+          ],
+          Text(label,
+              style:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Unified album edit sheet. Field order is fixed: preview → milestone →
+/// title → description → message, matching the V1.2 prototype.
+class AlbumEditSheet extends StatefulWidget {
+  const AlbumEditSheet({
+    super.key,
+    this.item,
+    this.pending,
+    required this.milestones,
+  }) : assert(item != null || pending != null);
+
+  final AlbumItem? item;
+  final PendingAlbumMedia? pending;
+  final List<MilestoneItem> milestones;
+
+  @override
+  State<AlbumEditSheet> createState() => _AlbumEditSheetState();
+}
+
+class _AlbumEditSheetState extends State<AlbumEditSheet> {
+  late final TextEditingController _title;
+  late final TextEditingController _description;
+  late final TextEditingController _message;
+  late final TextEditingController _customMilestone;
+  late DateTime _takenAt;
+  bool _milestoneOn = false;
+  String? _milestoneCode;
+  bool _showAllMilestones = false;
+  bool _busy = false;
+
+  AlbumItem? get _existing => widget.item;
+  PendingAlbumMedia? get _pending => widget.pending;
+
+  @override
+  void initState() {
+    super.initState();
+    final item = widget.item;
+    _title = TextEditingController(text: item?.title ?? '');
+    _description = TextEditingController(text: item?.description ?? '');
+    _message = TextEditingController(text: item?.message ?? '');
+    _customMilestone = TextEditingController();
+    _takenAt = item?.takenAt ?? widget.pending!.takenAt;
+    _milestoneOn = item?.milestoneLinked ?? false;
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    _message.dispose();
+    _customMilestone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final store = StoreProvider.of(context);
+    if (_description.text.trim().length > 500) {
+      showToast(context, '说明最多 500 字');
+      return;
+    }
+    if (_message.text.trim().length > 200) {
+      showToast(context, '写给宝宝的话最多 200 字');
+      return;
+    }
+    final custom = _customMilestone.text.trim();
+    final wantsMilestone = _milestoneOn;
+    final linked = _existing?.milestoneLinked ?? false;
+    MilestoneItem? milestone;
+    for (final m in widget.milestones) {
+      if (m.code == _milestoneCode) {
+        milestone = m;
+        break;
+      }
+    }
+    final milestoneKey = milestone?.title ?? custom;
+    if (wantsMilestone && !linked) {
+      if (milestoneKey.isEmpty) {
+        showToast(context, '请选择一个里程碑或填写自定义里程碑');
+        return;
+      }
+      if (custom.length > 20) {
+        showToast(context, '自定义里程碑最多 20 字');
+        return;
+      }
+    }
+    final typedTitle = _title.text.trim();
+    if (typedTitle.length > 40) {
+      showToast(context, '标题最多 40 字');
+      return;
+    }
+    final title =
+        typedTitle.isNotEmpty ? typedTitle : (wantsMilestone ? milestoneKey : '');
+    final finalTitle = title.isNotEmpty ? title : '新照片';
+
+    setState(() => _busy = true);
+    try {
+      var updated = _existing;
+      if (_existing == null) {
+        updated = await store.api.uploadAlbumItem(
+          babyId: store.baby.id,
+          bytes: _pending!.bytes,
+          contentType: _pending!.contentType,
+          mediaType: _pending!.mediaType,
+          takenAt: _takenAt,
+          title: finalTitle,
+          description: _description.text.trim(),
+          message: _message.text.trim(),
+        );
+        if (wantsMilestone && milestoneKey.isNotEmpty) {
+          final entry = await store.api.createDiaryEntry(
+            store.baby.id,
+            id: const Uuid().v4(),
+            entryType: DiaryEntryType.milestone,
+            catalogCode: milestone?.code,
+            entryDate: _takenAt,
+            title: milestoneKey,
+            content: _description.text.trim().isEmpty
+                ? _message.text.trim()
+                : _description.text.trim(),
+            albumRefs: [updated.id],
+          );
+          store.mergeDiaryEntries([entry]);
+          updated = updated.copyWith(milestoneLinked: true);
+        }
+      } else {
+        updated = await store.api.updateAlbumItem(
+          store.baby.id,
+          _existing!,
+          takenAt: _takenAt,
+          title: finalTitle,
+          description: _description.text.trim(),
+          message: _message.text.trim(),
+        );
+        if (wantsMilestone && !linked && milestoneKey.isNotEmpty) {
+          final entry = await store.api.createDiaryEntry(
+            store.baby.id,
+            id: const Uuid().v4(),
+            entryType: DiaryEntryType.milestone,
+            catalogCode: milestone?.code,
+            entryDate: _takenAt,
+            title: milestoneKey,
+            content: _description.text.trim().isEmpty
+                ? _message.text.trim()
+                : _description.text.trim(),
+            albumRefs: [updated.id],
+          );
+          store.mergeDiaryEntries([entry]);
+          updated = updated.copyWith(milestoneLinked: true);
+        } else if (!wantsMilestone && linked) {
+          final current = updated;
+          final linkedEntry = store.diaryEntries
+              .where((e) => e.albumRefs.contains(current.id))
+              .toList(growable: false);
+          for (final entry in linkedEntry) {
+            final refs =
+                entry.albumRefs.where((id) => id != current.id).toList();
+            final patched = await store.api.updateDiaryEntry(
+              store.baby.id,
+              entry.copyWith(albumRefs: refs),
+              albumRefs: refs,
+            );
+            store.mergeDiaryEntries([patched]);
+          }
+          updated = current.copyWith(milestoneLinked: false);
+        }
+      }
+      store.mergeAlbumItems([updated]);
+      if (!mounted) return;
+      Navigator.pop(context, true);
+      showToast(context,
+          wantsMilestone ? '已保存，并同步到里程碑' : '照片信息已保存');
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    } catch (_) {
+      if (mounted) showToast(context, '保存失败，请重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final visible = _showAllMilestones
+        ? widget.milestones
+        : widget.milestones.take(5).toList();
+    return Container(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .9),
+      decoration: BoxDecoration(
+        color: palette.bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '编辑这张照片',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            color: palette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '标题写地点或正在做什么，说明写经过，想说的话放在最后',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.5,
+                            color: palette.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    style: IconButton.styleFrom(
+                      backgroundColor: palette.coralSoft,
+                      foregroundColor: palette.coralInk,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    icon: const Icon(Icons.close_rounded, size: 22),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  8,
+                  16,
+                  12 + MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _preview(palette),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: palette.card,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: palette.line),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '设为里程碑',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: palette.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '勾选后再选事件与日期；不勾选则只保存在相册',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: palette.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: _milestoneOn,
+                                activeThumbColor: palette.coral,
+                                onChanged: (value) =>
+                                    setState(() => _milestoneOn = value),
+                              ),
+                            ],
+                          ),
+                          if (_milestoneOn) ...[
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final m in visible)
+                                  TagPill(
+                                    label: m.title,
+                                    dense: true,
+                                    softActive: true,
+                                    isActive: _milestoneCode == m.code,
+                                    onTap: () => setState(() {
+                                      _milestoneCode = m.code;
+                                      _customMilestone.clear();
+                                    }),
+                                  ),
+                              ],
+                            ),
+                            if (widget.milestones.length > 5) ...[
+                              const SizedBox(height: 8),
+                              TextButton(
+                                onPressed: () => setState(() =>
+                                    _showAllMilestones = !_showAllMilestones),
+                                style: TextButton.styleFrom(
+                                  backgroundColor: palette.bgDeep,
+                                  foregroundColor: palette.coralInk,
+                                  minimumSize: const Size(0, 36),
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 12),
+                                ),
+                                child: Text(
+                                  _showAllMilestones
+                                      ? '收起'
+                                      : '展开更多（${widget.milestones.length - 5}）',
+                                  style: const TextStyle(
+                                      fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            _LabeledField(
+                              label: '自定义里程碑（可选）',
+                              child: TextField(
+                                controller: _customMilestone,
+                                maxLength: 20,
+                                decoration: const InputDecoration(
+                                  hintText: '例如：第一次去海边',
+                                  counterText: '',
+                                ),
+                                onChanged: (_) =>
+                                    setState(() => _milestoneCode = null),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _LabeledField(
+                              label: '里程碑日期',
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: _pickDate,
+                                child: InputDecorator(
+                                  decoration: const InputDecoration(
+                                    suffixIcon:
+                                        Icon(Icons.calendar_today_outlined,
+                                            size: 18),
+                                  ),
+                                  child: Text(
+                                    '${_takenAt.year}/${twoDigits(_takenAt.month)}/${twoDigits(_takenAt.day)}',
+                                    style: TextStyle(
+                                        fontSize: 14, color: palette.ink),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _LabeledField(
+                      label: '标题',
+                      child: TextField(
+                        controller: _title,
+                        maxLength: 40,
+                        decoration: const InputDecoration(
+                          hintText: '记录地点，或宝宝正在做什么',
+                          counterText: '',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _LabeledField(
+                      label: '说明',
+                      child: TextField(
+                        controller: _description,
+                        maxLines: 4,
+                        maxLength: 500,
+                        decoration: const InputDecoration(
+                          hintText: '这张照片背后的经过，写清楚之后回看更方便',
+                          counterText: '',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _LabeledField(
+                      label: '写给宝宝的话（可选）',
+                      child: TextField(
+                        controller: _message,
+                        maxLines: 3,
+                        maxLength: 200,
+                        decoration: const InputDecoration(
+                          hintText: '多年以后再看到这张照片时，想对宝宝说的话',
+                          counterText: '',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              decoration: BoxDecoration(
+                color: palette.bg,
+                border: Border(top: BorderSide(color: palette.line)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed:
+                          _busy ? null : () => Navigator.of(context).pop(false),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        foregroundColor: palette.muted,
+                        side: BorderSide(color: palette.line),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: const Text('取消'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _busy ? null : _save,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: palette.coral,
+                        foregroundColor: palette.onCoral,
+                        minimumSize: const Size(0, 48),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: _busy
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('保存'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _preview(AppPalette palette) {
+    final item = _existing;
+    final pending = _pending;
+    final isVideo = item?.isVideo ?? pending!.isVideo;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        height: 190,
+        width: double.infinity,
+        color: palette.bgDeep,
+        child: isVideo
+            ? const _VideoTile()
+            : pending != null
+                ? Image.memory(pending.bytes, fit: BoxFit.contain, cacheWidth: 1080)
+                : CdnThumbnail(
+                    url: item!.url,
+                    logicalWidth: MediaQuery.sizeOf(context).width,
+                    maxWidth: 1080,
+                    quality: 85,
+                    fit: BoxFit.contain,
+                    cacheWidth: (MediaQuery.sizeOf(context).width *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
+                    errorBuilder: (_, __, ___) => Icon(
+                      Icons.broken_image_outlined,
+                      color: palette.muted,
+                    ),
+                  ),
+      ),
+    );
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _takenAt,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now(),
+    );
+    if (picked != null) {
+      setState(() => _takenAt = DateTime(
+            picked.year,
+            picked.month,
+            picked.day,
+            _takenAt.hour,
+            _takenAt.minute,
+          ));
+    }
+  }
+}
+
+class _LabeledField extends StatelessWidget {
+  const _LabeledField({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: palette.muted,
+          ),
+        ),
+        const SizedBox(height: 6),
+        child,
+      ],
+    );
+  }
+}

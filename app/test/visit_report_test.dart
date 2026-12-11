@@ -118,7 +118,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('就医数据导出'), findsOneWidget);
+    expect(find.text('健康数据导出'), findsOneWidget);
     expect(find.text('生长趋势范围'), findsOneWidget);
     expect(find.text('查看完整报告'), findsOneWidget);
     expect(find.text('保存报告长图 (PNG)'), findsOneWidget);
@@ -128,7 +128,7 @@ void main() {
     await tester.tap(find.text('查看完整报告'));
     await tester.pumpAndSettle();
 
-    expect(find.text('就医报告'), findsOneWidget);
+    expect(find.text('健康报告'), findsOneWidget);
     expect(find.text('每日奶量趋势'), findsWidgets);
     expect(find.text('体重变化趋势'), findsWidgets);
     expect(find.text('身高变化趋势'), findsWidgets);
@@ -150,6 +150,35 @@ void main() {
     expect(find.textContaining('当前为「只读」身份'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
+    store.dispose();
+  });
+
+  test('report renders abnormal record photos as data urls', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = AppStore();
+    await store.load();
+    final today = dateOnly(DateTime.now());
+    final data = MedicalReportData.fromStore(
+      store,
+      start: today.subtract(const Duration(days: 2)),
+      end: today,
+      rangeLabel: '近 3 天',
+    );
+
+    final template = await VisitReportHtmlRenderer.loadTemplate();
+    final html = VisitReportHtmlRenderer.renderWithTemplate(
+      template,
+      data,
+      abnormalPhotos: const [
+        ReportPhoto(
+          label: '红疹 · 12/10',
+          dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        ),
+      ],
+    );
+    expect(html, contains('data:image/png;base64'));
+    expect(html, contains('红疹 · 12/10'));
+    expect(html, isNot(contains('{{PHOTO_GRID_HTML}}')));
     store.dispose();
   });
 }

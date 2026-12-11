@@ -83,9 +83,9 @@ func (s *CareService) ListCareRecords(ctx context.Context, p domain.MemberPrinci
 	return items, nextCursor, stats, nil
 }
 
-func (s *CareService) RequestDiaperPhotoUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, contentType string, sizeBytes int64) (domain.ObjectUploadURLResponse, error) {
+func (s *CareService) RequestCarePhotoUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, category, contentType string, sizeBytes int64) (domain.ObjectUploadURLResponse, error) {
 	if p.Role == domain.MemberRoleViewer {
-		return domain.ObjectUploadURLResponse{}, domain.ErrForbidden("只读观察者不能上传尿布照片")
+		return domain.ObjectUploadURLResponse{}, domain.ErrForbidden("只读观察者不能上传记录照片")
 	}
 	if err := ensureStorageAvailable(s.storage); err != nil {
 		return domain.ObjectUploadURLResponse{}, err
@@ -93,21 +93,35 @@ func (s *CareService) RequestDiaperPhotoUploadURL(ctx context.Context, p domain.
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
+	if category == "" {
+		category = domain.CareCategoryDiaper
+	}
+	var purpose, scope string
+	switch category {
+	case domain.CareCategoryDiaper:
+		purpose, scope = domain.StoragePurposeDiaperPhoto, "diaper"
+	case domain.CareCategoryStatusNote:
+		purpose, scope = domain.StoragePurposeHealthPhoto, "health"
+	default:
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("category 仅支持 diaper 或 status_note")
+	}
 	if !domain.IsAllowedImageMIME(contentType) {
 		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
 	}
-	maxMB, ttlMin := s.careRepo.GetStorageLimits(ctx)
-	maxBytes := int64(maxMB) * 1024 * 1024
-	if sizeBytes < 1 || sizeBytes > maxBytes {
-		return domain.ObjectUploadURLResponse{}, domain.ErrValidation(fmt.Sprintf("照片大小须在 1B–%dMB 之间", maxMB))
+	_, ttlMin := s.careRepo.GetStorageLimits(ctx)
+	if sizeBytes < 1 || sizeBytes > domain.MaxCarePhotoBytes {
+		if sizeBytes > domain.MaxCarePhotoBytes {
+			return domain.ObjectUploadURLResponse{}, domain.ErrPayloadTooLarge("照片大小不能超过 1MB")
+		}
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("照片大小不能为空")
 	}
-	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "diaper", contentType)
+	objectKey := buildMediaObjectKey(p.FamilyID, babyID, scope, contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
 	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	objID, err := s.careRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, domain.StoragePurposeDiaperPhoto, contentType, sizeBytes, "care_record", nil)
+	objID, err := s.careRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, purpose, contentType, sizeBytes, "care_record", nil)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
@@ -117,6 +131,17 @@ func (s *CareService) RequestDiaperPhotoUploadURL(ctx context.Context, p domain.
 		UploadURL:        uploadURL,
 		ExpiresInSeconds: int(ttl.Seconds()),
 	}, nil
+}
+
+func carePhotoPurpose(category string) (string, bool) {
+	switch category {
+	case domain.CareCategoryDiaper:
+		return domain.StoragePurposeDiaperPhoto, true
+	case domain.CareCategoryStatusNote:
+		return domain.StoragePurposeHealthPhoto, true
+	default:
+		return "", false
+	}
 }
 
 func (s *CareService) CreateCareRecord(ctx context.Context, p domain.MemberPrincipal, babyID string, req domain.CreateCareRecordRequest) (domain.CareRecord, bool, error) {
@@ -223,14 +248,14 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 	}
 
 	if len(req.PhotoObjectIDs) > 0 {
-		if req.Category != domain.CareCategoryDiaper {
-			return domain.CareRecord{}, false, domain.ErrValidation("仅尿布记录支持上传照片附件")
+		purpose, ok := carePhotoPurpose(req.Category)
+		if !ok {
+			return domain.CareRecord{}, false, domain.ErrValidation("仅尿布或日常状况记录支持上传照片附件")
 		}
 		if len(req.PhotoObjectIDs) > 3 {
-			return domain.CareRecord{}, false, domain.ErrValidation("每条尿布记录最多上传 3 张照片")
+			return domain.CareRecord{}, false, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
-		maxMB, _ := s.careRepo.GetStorageLimits(ctx)
-		if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaperPhoto, int64(maxMB)*1024*1024, true, false, req.ID, req.PhotoObjectIDs); err != nil {
+		if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, req.ID, req.PhotoObjectIDs); err != nil {
 			return domain.CareRecord{}, false, err
 		}
 	}
@@ -368,15 +393,15 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 	}
 
 	if req.PhotoObjectIDs != nil {
-		if cur.Category != domain.CareCategoryDiaper && len(*req.PhotoObjectIDs) > 0 {
-			return domain.CareRecord{}, domain.ErrValidation("仅尿布记录支持上传照片附件")
+		purpose, ok := carePhotoPurpose(cur.Category)
+		if !ok && len(*req.PhotoObjectIDs) > 0 {
+			return domain.CareRecord{}, domain.ErrValidation("仅尿布或日常状况记录支持照片附件")
 		}
 		if len(*req.PhotoObjectIDs) > 3 {
-			return domain.CareRecord{}, domain.ErrValidation("每条尿布记录最多上传 3 张照片")
+			return domain.CareRecord{}, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
 		if len(*req.PhotoObjectIDs) > 0 {
-			maxMB, _ := s.careRepo.GetStorageLimits(ctx)
-			if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaperPhoto, int64(maxMB)*1024*1024, true, false, recordID, *req.PhotoObjectIDs); err != nil {
+			if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, recordID, *req.PhotoObjectIDs); err != nil {
 				return domain.CareRecord{}, err
 			}
 		}
@@ -569,7 +594,7 @@ func (s *CareService) GetMedicalReport(ctx context.Context, p domain.MemberPrinc
 	}
 	if s.growthRepo != nil {
 		if latest, gErr := s.growthRepo.GetLatestMeasurement(ctx, p.FamilyID, babyID); gErr == nil && latest != nil {
-			enrichMeasurementWithWHO(baby, latest)
+			enrichMeasurementWithWHO(newBabyGrowthContext(baby), latest)
 			report.LatestGrowth = &domain.MedicalGrowthSummary{
 				MeasuredAt:       latest.MeasuredAt,
 				WeightKg:         latest.WeightKg,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -7,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:dear_baby/core/data/app_store.dart';
+import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
@@ -104,6 +106,7 @@ class MedicalReportData {
     required this.totalPoopCount,
     required this.rashCount,
     required this.generatedAt,
+    this.healthDocuments = const [],
   });
 
   final BabyProfile baby;
@@ -130,6 +133,19 @@ class MedicalReportData {
   final int totalPoopCount;
   final int rashCount;
   final DateTime generatedAt;
+  final List<HealthDocument> healthDocuments;
+
+  List<HealthDocument> get healthDocumentsInRange {
+    final first = dateOnly(start);
+    final last = dateOnly(end);
+    final filtered = healthDocuments
+        .where((doc) =>
+            !dateOnly(doc.documentDate).isBefore(first) &&
+            !dateOnly(doc.documentDate).isAfter(last))
+        .toList()
+      ..sort((a, b) => b.documentDate.compareTo(a.documentDate));
+    return filtered;
+  }
 
   int get dayCount => dailyMilk.length;
 
@@ -166,6 +182,7 @@ class MedicalReportData {
     GrowthTrendRange weightRange = GrowthTrendRange.all,
     GrowthTrendRange heightRange = GrowthTrendRange.all,
     DateTime? now,
+    List<HealthDocument> healthDocuments = const [],
   }) {
     final first = dateOnly(start);
     final last = dateOnly(end);
@@ -364,8 +381,16 @@ class MedicalReportData {
       totalPoopCount: totalPoop,
       rashCount: rashCount,
       generatedAt: now ?? DateTime.now(),
+      healthDocuments: healthDocuments,
     );
   }
+}
+
+class ReportPhoto {
+  const ReportPhoto({required this.label, required this.dataUrl});
+
+  final String label;
+  final String dataUrl;
 }
 
 class VisitReportHtmlRenderer {
@@ -383,12 +408,28 @@ class VisitReportHtmlRenderer {
     }
   }
 
-  static Future<String> render(MedicalReportData data) async {
+  static Future<String> render(
+    MedicalReportData data, {
+    List<ReportPhoto> abnormalPhotos = const [],
+  }) async {
     final template = await loadTemplate();
-    return renderWithTemplate(template, data);
+    return renderWithTemplate(template, data, abnormalPhotos: abnormalPhotos);
   }
 
-  static String renderWithTemplate(String template, MedicalReportData data) {
+  static String renderWithTemplate(
+    String template,
+    MedicalReportData data, {
+    List<ReportPhoto> abnormalPhotos = const [],
+  }) {
+    final photoGridHtml = abnormalPhotos.isEmpty
+        ? ''
+        : '<section class="rd-section">'
+            '<h2>异常记录照片</h2>'
+            '<p class="note">仅收录便便颜色异常、皮肤异常或喷射性吐奶时拍摄的照片，供就诊时对照说明。</p>'
+            '<div class="photo-grid">'
+            '${abnormalPhotos.map((p) => '<figure><img src="${p.dataUrl}" alt=""><figcaption>${_htmlEsc(p.label)}</figcaption></figure>').join()}'
+            '</div>'
+            '</section>';
     final initial = data.baby.name.isEmpty
         ? '宝'
         : data.baby.name.substring(0, 1);
@@ -455,6 +496,7 @@ class VisitReportHtmlRenderer {
     final tempHtml = buildTempSectionHtml(data);
     final careObsHtml = buildCareObservationsHtml(data);
     final summaryHtml = buildSummaryListHtml(data);
+    final healthArchiveHtml = buildHealthArchiveHtml(data);
 
     return template
         .replaceAll('{{BABY_NAME}}', _htmlEsc(data.baby.name))
@@ -471,7 +513,9 @@ class VisitReportHtmlRenderer {
         .replaceAll('{{SLEEP_BARS_HTML}}', sleepBarsHtml)
         .replaceAll('{{TEMP_SECTION_HTML}}', tempHtml)
         .replaceAll('{{CARE_OBS_HTML}}', careObsHtml)
-        .replaceAll('{{SUMMARY_LIST_HTML}}', summaryHtml);
+        .replaceAll('{{PHOTO_GRID_HTML}}', photoGridHtml)
+        .replaceAll('{{SUMMARY_LIST_HTML}}', summaryHtml)
+        .replaceAll('{{HEALTH_ARCHIVE_HTML}}', healthArchiveHtml);
   }
 
   static String buildMilkChartSvg(MedicalReportData data) {
@@ -721,6 +765,36 @@ class VisitReportHtmlRenderer {
     return '<div class="rd-list">${rows.map((row) => '<div class="rd-list-row"><span>${_htmlEsc(row.$1)}</span><span>${_htmlEsc(row.$2)}</span></div>').join('')}</div>';
   }
 
+  static String buildHealthArchiveHtml(MedicalReportData data) {
+    final docs = data.healthDocumentsInRange;
+    if (docs.isEmpty) return '';
+    final rows = docs
+        .map((doc) => '<div class="rd-list-row">'
+            '<span>${_htmlEsc(_healthDocTypeLabel(doc.docType))} · ${_htmlEsc(doc.title)}</span>'
+            '<span>${_htmlEsc('${doc.documentDate.year}-${_two(doc.documentDate.month)}-${_two(doc.documentDate.day)}')}'
+            '${(doc.organization ?? '').trim().isEmpty ? '' : ' · ${_htmlEsc(doc.organization!.trim())}'}</span>'
+            '</div>')
+        .join();
+    return '<section class="rd-section"><h2>健康档案索引</h2>'
+        '<p class="note">仅列出报告周期内的档案元数据，文件内容请在 App「健康档案」中打开。</p>'
+        '<div class="rd-list">$rows</div></section>';
+  }
+
+  static String _healthDocTypeLabel(HealthDocType type) {
+    switch (type) {
+      case HealthDocType.vaccineBook:
+        return '疫苗本';
+      case HealthDocType.labReport:
+        return '化验单';
+      case HealthDocType.visitRecord:
+        return '就诊记录';
+      case HealthDocType.other:
+        return '其他';
+    }
+  }
+
+  static String _two(int value) => value.toString().padLeft(2, '0');
+
   static String buildSummaryListHtml(MedicalReportData data) {
     final latestFeedText = data.latestFeed == null
         ? '—'
@@ -733,7 +807,7 @@ class VisitReportHtmlRenderer {
       if (data.rashCount > 0) '红屁屁 ${data.rashCount} 次',
     ];
     final rows = <(String, String)>[
-      ('最近一次喂奶', latestFeedText),
+      ('最近一次喂养', latestFeedText),
       ('周期排泄统计', '嘘嘘 ${data.totalPeeCount} 次 · 便便 ${data.totalPoopCount} 次'),
       ('日均睡眠时长', '${(data.avgSleepMinutes / 60).toStringAsFixed(1)} h / 天'),
       ('需要留意的状况', abnormalText.isEmpty ? '暂未发现明显异常标注' : abnormalText.join('；')),
@@ -770,7 +844,7 @@ class VisitReportHtmlRenderer {
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>{{BABY_NAME}} · 就医记录报告</title>
+<title>{{BABY_NAME}} · 健康报告</title>
 <style>
 body{font-family:"PingFang SC","Noto Sans SC",sans-serif;background:#FFFDF9;color:#3E2C23;margin:0;padding:16px}
 .report-doc{max-width:680px;margin:0 auto}
@@ -799,6 +873,7 @@ body{font-family:"PingFang SC","Noto Sans SC",sans-serif;background:#FFFDF9;colo
 <section class="rd-section"><h2>体温记录与变化</h2>{{TEMP_SECTION_HTML}}</section>
 <section class="rd-section"><h2>皮肤观察与用药 / 吐奶</h2>{{CARE_OBS_HTML}}</section>
 <section class="rd-section"><h2>周期记录摘要</h2><div class="rd-list">{{SUMMARY_LIST_HTML}}</div></section>
+{{HEALTH_ARCHIVE_HTML}}
 <footer class="rd-footer">本报告由「亲亲宝贝」家庭记录自动汇总生成，仅供就诊沟通参考，不能替代医生诊断。</footer>
 </main>
 </body>
@@ -818,6 +893,11 @@ class VisitReportPdfEncoder {
     final rgba = byteData.buffer.asUint8List();
     final width = image.width;
     final height = image.height;
+    // Pixel conversion + zlib are CPU-bound; keep them off the UI isolate.
+    return Isolate.run(() => _encodeRgbaToPdf(rgba, width, height));
+  }
+
+  static Uint8List _encodeRgbaToPdf(Uint8List rgba, int width, int height) {
     // A4 page 595 x 842 pt with 24pt horizontal/vertical margins -> content ratio 547:794.
     const contentRatio = 794.0 / 547.0;
     final sliceHeight = math.max(1, (width * contentRatio).round());

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -7,6 +9,7 @@ import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/core/widgets/photo_attachment_picker.dart';
 import 'package:dear_baby/core/widgets/time_quick_picker.dart';
 import 'package:dear_baby/features/care/record_utils.dart';
 
@@ -33,6 +36,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
   final Set<String> _consistency = {'糊状/软便'};
   bool _rash = false;
   bool _barrierCream = false;
+  late List<MediaAttachment> _photos;
 
   static const _stoolColors = [
     ('金黄/土黄', '金黄', Color(0xFFE4B24A)),
@@ -74,6 +78,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
     _stoolColor = existing?.stoolColor ?? '金黄';
     _rash = existing?.rash ?? false;
     _barrierCream = existing?.barrierCream ?? false;
+    _photos = List<MediaAttachment>.from(existing?.photos ?? const []);
     if (existing != null && existing.stoolConsistency.isNotEmpty) {
       _consistency
         ..clear()
@@ -114,9 +119,10 @@ class _DiaperSheetState extends State<DiaperSheet> {
       return;
     }
     var forcedByLocalCheck = false;
-    final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
+    final recordIsPast = !isSameDate(_at, DateTime.now());
+    final isBackfill = widget.existing == null && recordIsPast;
     if (isBackfill) {
-      final confirmed = await confirmBackfillSave(context, _store.selectedDate);
+      final confirmed = await confirmBackfillSave(context, _at);
       if (!confirmed || !mounted) return;
     } else {
       final duplicate = _store.findRecentDuplicate(CareType.diaper, _at);
@@ -126,13 +132,18 @@ class _DiaperSheetState extends State<DiaperSheet> {
       }
     }
     final existing = widget.existing;
+    final backfillFlag = existing == null
+        ? recordIsPast
+        : (isSameDate(existing.at, _at)
+            ? existing.isBackfill
+            : recordIsPast);
     final record = CareRecord(
       id: existing?.id ?? const Uuid().v4(),
       type: CareType.diaper,
       at: _at,
       recorder: existing?.recorder ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: existing?.isBackfill ?? !isSameDate(_store.selectedDate, DateTime.now()),
+      isBackfill: backfillFlag,
       createdAt: existing?.createdAt,
       diaperKind: _kind,
       urineAmount: _needsPee ? _urineAmount : null,
@@ -144,6 +155,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
       barrierCream: _barrierCream,
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
       tags: existing?.tags ?? const [],
+      photos: _photos,
     );
     final ok = await saveCareRecordWithGuards(
       context,
@@ -159,7 +171,11 @@ class _DiaperSheetState extends State<DiaperSheet> {
       saveSuccessMessage(
         _store,
         record.id,
-        existing == null ? '已保存尿布记录' : '已更新尿布记录',
+        existing != null
+            ? '已更新尿布记录'
+            : isBackfill
+                ? '已补录到 ${formatMonthDay(_at)}'
+                : '已保存尿布记录',
       ),
     );
   }
@@ -168,11 +184,11 @@ class _DiaperSheetState extends State<DiaperSheet> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final editing = widget.existing != null;
-    final isPast = !editing && !_store.selectedDateIsToday;
+    final isPast = !editing && !isSameDate(_at, DateTime.now());
     return SheetFrame(
       title: editing ? '编辑尿布记录' : (isPast ? '补录尿布' : '记录尿布'),
       subtitle: isPast
-          ? '补录 ${formatMonthDay(_store.selectedDate)} · 颜色和性状会进入报告'
+          ? '补录 ${formatMonthDay(_at)} · 颜色和性状会进入报告'
           : '干爽、嘘嘘、便便都可以在这里记下',
       footer: SizedBox(
         width: double.infinity,
@@ -184,7 +200,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (isPast) BackfillBanner(date: _store.selectedDate),
+          if (isPast) BackfillBanner(date: _at),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -201,7 +217,8 @@ class _DiaperSheetState extends State<DiaperSheet> {
           const SizedBox(height: 14),
           TimeQuickPicker(
             value: _at,
-            date: _store.selectedDate,
+            firstDate: dateOnly(_store.baby.birthday),
+            lastDate: dateOnly(DateTime.now()),
             isCustomSelected: _customTime,
             onCustomChanged: (value) => setState(() => _customTime = value),
             onChanged: (value) => setState(() => _at = value),
@@ -239,7 +256,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  '尿色偏深，可适当增加喂奶或补水；若持续深黄请咨询医生。',
+                  '尿色偏深，可适当增加喂养或补水；若持续深黄请咨询医生。',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: palette.amberInk,
@@ -391,6 +408,27 @@ class _DiaperSheetState extends State<DiaperSheet> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+          PhotoAttachmentPicker(
+            photos: _photos,
+            babyId: _store.baby.id,
+            category: 'diaper',
+            upload: ({
+              required String babyId,
+              required String category,
+              required Uint8List bytes,
+              required String contentType,
+            }) =>
+                _store.api.uploadCarePhoto(
+                  babyId: babyId,
+                  category: category,
+                  bytes: bytes,
+                  contentType: contentType,
+                ),
+            onPhotosChanged: (photos) {
+              if (mounted) setState(() => _photos = photos);
+            },
           ),
           const SizedBox(height: 12),
           TextField(

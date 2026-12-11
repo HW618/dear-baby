@@ -368,8 +368,8 @@ class _LoginPageState extends State<LoginPage> {
                   const SizedBox(height: 8),
                   Text(
                     store.isOnlineMode
-                        ? '和家人一起照顾宝宝的每一天。喂奶、睡眠、疫苗和那些微小又重要的瞬间，都在这里。'
-                        : '和家人一起照顾${store.baby.name}的每一天。喂奶、睡眠、疫苗和那些微小又重要的瞬间，都在这里。',
+                        ? '和家人一起照顾宝宝的每一天。喂养、睡眠、疫苗和那些微小又重要的瞬间，都在这里。'
+                        : '和家人一起照顾${store.baby.name}的每一天。喂养、睡眠、疫苗和那些微小又重要的瞬间，都在这里。',
                     style: TextStyle(
                       fontSize: 14,
                       height: 1.7,
@@ -805,7 +805,7 @@ class _LoginPageState extends State<LoginPage> {
           height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? palette.card : Colors.transparent,
+            color: active ? palette.card : palette.card.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(13),
             boxShadow: active
                 ? [

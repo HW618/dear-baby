@@ -1,21 +1,27 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/api_repository.dart';
 import 'package:dear_baby/core/data/demo_data.dart';
+import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/notifications/reminder_service.dart';
 import 'package:dear_baby/core/storage/media_cache.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
 const _storageKey = 'dear_baby_state_v1';
+const _pendingCameraActionKey = 'dear_baby_pending_camera_action_v1';
 const _uuid = Uuid();
 
 /// Application state backed by [ApiRepository] + [SessionStorage] when running
@@ -25,19 +31,57 @@ class AppStore extends ChangeNotifier {
     ApiRepository? api,
     bool enableRemote = false,
     AvatarCacheManager? avatarCache,
+    MediaCacheManager? mediaCache,
   })  : _injectedApi = api,
         _enableRemote = enableRemote || api != null,
-        _avatarCache = avatarCache ?? AvatarCacheManager();
+        _avatarCache = avatarCache ?? AvatarCacheManager(),
+        _mediaCache = mediaCache ?? MediaCacheManager();
 
   final ApiRepository? _injectedApi;
   final bool _enableRemote;
   final AvatarCacheManager _avatarCache;
+  final MediaCacheManager _mediaCache;
+
+  /// Exposes the active repository to feature sheets. Throws when the store is
+  /// running in local-only mode (unit tests / demo data).
+  ApiRepository get api {
+    final repo = _api;
+    if (repo == null) {
+      throw StateError('ApiRepository 尚未初始化');
+    }
+    return repo;
+  }
+
+  Future<VoiceQuickRecordResult> voiceQuickRecord(Uint8List bytes) {
+    return api.voiceQuickRecord(
+      babyId: baby.id,
+      audioBytes: bytes,
+      contentType: 'audio/mp4',
+      asrProvider: settings.voiceAsrProvider,
+      clientRecordIds: List.generate(3, (_) => _uuid.v4()),
+    );
+  }
+
+  Future<VoiceQuickRecordResult> voiceQuickRecordText(String text) {
+    return api.voiceQuickRecordText(
+      babyId: baby.id,
+      transcript: text,
+      asrProvider: 'system',
+      clientRecordIds: List.generate(3, (_) => _uuid.v4()),
+    );
+  }
 
   ApiRepository? _api;
   SessionStorage? _session;
   SharedPreferences? _prefs;
   Timer? _ticker;
   int _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+
+  /// Ticks for live countdown widgets (active sleep, elapsed feed time).
+  /// Kept separate from [notifyListeners] so a running sleep does not rebuild
+  /// every page that depends on the store.
+  final ValueNotifier<DateTime> clockTick =
+      ValueNotifier<DateTime>(DateTime.now());
   DateTime? _lastResumeSyncAt;
   bool _loading = true;
   bool _syncing = false;
@@ -45,6 +89,13 @@ class AppStore extends ChangeNotifier {
   final Set<String> _hydratedDates = {};
   final Set<String> _pendingOfflineRecordIds = {};
   final List<String> _syncNotices = [];
+  final List<DiaryEntry> _diaryEntries = [];
+  final List<AlbumItem> _albumItems = [];
+  List<MilestoneItem> _milestoneCatalog = const [];
+  DateTime? _mediaURLsRefreshedAt;
+
+  /// Last successful Growth Center refresh, shown as "已缓存 · 更新于 HH:MM".
+  DateTime? growthCenterSyncedAt;
 
   bool loggedIn = false;
   bool mustChangePassword = false;
@@ -68,6 +119,30 @@ class AppStore extends ChangeNotifier {
   List<OfflineSyncConflict> get pendingDuplicateConflicts =>
       _session?.readOfflineConflicts() ?? const [];
   List<String> get syncNotices => List.unmodifiable(_syncNotices);
+
+  List<DiaryEntry> get diaryEntries => List.unmodifiable(_diaryEntries);
+  List<AlbumItem> get albumItems => List.unmodifiable(_albumItems);
+  List<MilestoneItem> get milestoneCatalog =>
+      List.unmodifiable(_milestoneCatalog);
+  bool get hasDiaryCache => _diaryEntries.isNotEmpty;
+  bool get hasAlbumCache => _albumItems.isNotEmpty;
+  bool get hasMilestoneCatalogCache => _milestoneCatalog.isNotEmpty;
+
+  Future<void> setPendingCameraAction(String action) async {
+    await _prefs?.setString(_pendingCameraActionKey, action);
+  }
+
+  Future<String?> consumePendingCameraAction() async {
+    final action = _prefs?.getString(_pendingCameraActionKey);
+    if (action != null) {
+      await _prefs?.remove(_pendingCameraActionKey);
+    }
+    return action;
+  }
+
+  Future<void> clearPendingCameraAction() async {
+    await _prefs?.remove(_pendingCameraActionKey);
+  }
   bool isRecordPendingSync(String recordId) =>
       _pendingOfflineRecordIds.contains(recordId);
 
@@ -91,6 +166,8 @@ class AppStore extends ChangeNotifier {
     if (_enableRemote) {
       _session = SessionStorage(_prefs!);
       _avatarCache.attachSession(_session!);
+      _mediaCache.attachSession(_session!);
+      _hydrateGrowthCaches();
       _api = _injectedApi ??
           ApiRepository.fromConfig(
             readTokens: () async => _session?.readTokens(),
@@ -126,23 +203,28 @@ class AppStore extends ChangeNotifier {
         if (baby.id.isEmpty) {
           baby = baby.copyWith(id: meta.babyId);
         }
-        _hydratedDates
-          ..clear()
-          ..addAll(_session?.readHydratedDates(baby.id) ?? const {});
+        // Deliberately start with an empty hydrated set. Presigned photo URLs
+        // expire, so each cold start re-reads viewed dates once on demand
+        // instead of trusting URLs persisted in the local snapshot.
+        _hydratedDates.clear();
       }
     }
 
     _loading = false;
     _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
     _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      final currentMinute = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+      final now = DateTime.now();
+      final currentMinute = now.millisecondsSinceEpoch ~/ 60000;
       final minuteChanged = currentMinute != _lastMinuteBucket;
       if (minuteChanged) {
         _lastMinuteBucket = currentMinute;
       }
-      if (activeSleepRecord != null ||
-          settings.themePreference == ThemePreference.scheduled ||
-          (loggedIn && minuteChanged)) {
+      // Live countdowns listen to this cheap notifier, so a running sleep no
+      // longer rebuilds every page attached to the store once per second.
+      if (activeSleepRecord != null || minuteChanged) {
+        clockTick.value = now;
+      }
+      if (minuteChanged) {
         notifyListeners();
       }
     });
@@ -191,7 +273,13 @@ class AppStore extends ChangeNotifier {
 
   Future<void> _clearAllLocalData() async {
     await _session?.clearSession();
+    await ReminderService.instance.cancelAll();
     await _avatarCache.clearAll();
+    await _mediaCache.clearAll();
+    _diaryEntries.clear();
+    _albumItems.clear();
+    _milestoneCatalog = const [];
+    _mediaURLsRefreshedAt = null;
     _customTagIds = {};
     _hydratedDates.clear();
     _pendingOfflineRecordIds.clear();
@@ -532,6 +620,15 @@ class AppStore extends ChangeNotifier {
 
   Future<void> _applyAuthSession(AuthSessionResult sess) async {
     await _session?.clearSession();
+    // Avatar files live in the same media directory and can be swept
+    // asynchronously; media metadata must be gone before new family data lands.
+    unawaited(_avatarCache.clearAll());
+    await _mediaCache.clearAll();
+    _diaryEntries.clear();
+    _albumItems.clear();
+    _milestoneCatalog = const [];
+    _mediaURLsRefreshedAt = null;
+    growthCenterSyncedAt = null;
     await _session?.writeTokens(sess.tokens);
     final selectedBaby = sess.babies.isNotEmpty
         ? sess.babies.first
@@ -657,6 +754,341 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  // ------------------------------------------------------------------ media & growth cache
+
+  String? resolveCachedMediaPath(String url) =>
+      _mediaCache.resolveCachedPath(baby.id, url);
+
+  Future<String?> cacheVideo(AlbumItem item) async {
+    final babyId = item.babyId.isNotEmpty ? item.babyId : baby.id;
+    final path = await _mediaCache.cacheMedia(
+      babyId,
+      item.url,
+      contentType: item.contentType,
+    );
+    if (path != null) notifyListeners();
+    return path;
+  }
+
+  Future<void> removeCachedVideo(AlbumItem item) async {
+    final babyId = item.babyId.isNotEmpty ? item.babyId : baby.id;
+    await _mediaCache.removeMedia(babyId, item.url);
+    notifyListeners();
+  }
+
+  /// Clears downloaded media files plus the growth metadata caches and sync
+  /// cursors, so the next refresh rebuilds them from the server.
+  Future<void> clearLocalCache() async {
+    await _mediaCache.clearAll();
+    _diaryEntries.clear();
+    _albumItems.clear();
+    _milestoneCatalog = const [];
+    _mediaURLsRefreshedAt = null;
+    growthCenterSyncedAt = null;
+    await _session?.writeDiaryCache(const []);
+    await _session?.writeMilestoneCatalogCache(const []);
+    await _session?.writeAlbumCache(const []);
+    await _session?.writeAlbumSyncCursor(null);
+    await _session?.writeGrowthSyncCursor(null);
+    notifyListeners();
+    // Metadata is cheap to rebuild; refresh so returning to the growth tab is
+    // not blank after a manual cache clear.
+    unawaited(refreshFromServer());
+  }
+
+  Future<int> mediaCacheBytes() => _mediaCache.totalBytes(baby.id);
+
+  void _hydrateGrowthCaches() {
+    final session = _session;
+    if (session == null) return;
+    _diaryEntries
+      ..clear()
+      ..addAll(session.readDiaryCache().map(DiaryEntry.fromJson));
+    _albumItems
+      ..clear()
+      ..addAll(session.readAlbumCache().map(AlbumItem.fromJson));
+    _milestoneCatalog = session
+        .readMilestoneCatalogCache()
+        .map(MilestoneItem.fromJson)
+        .toList();
+    _sortDiaryEntries();
+    _sortAlbumItems();
+  }
+
+  Future<void> _persistDiaryCache() async {
+    await _session?.writeDiaryCache(
+      _diaryEntries.map((e) => e.toJson()).toList(),
+    );
+  }
+
+  Future<void> _persistMilestoneCatalogCache() async {
+    await _session?.writeMilestoneCatalogCache(
+      _milestoneCatalog.map((m) => m.toJson()).toList(),
+    );
+  }
+
+  Future<void> _persistAlbumCache() async {
+    await _session?.writeAlbumCache(
+      _albumItems.map((e) => e.toJson()).toList(),
+    );
+  }
+
+  static int _compareDiary(DiaryEntry a, DiaryEntry b) {
+    final byDate = b.entryDate.compareTo(a.entryDate);
+    if (byDate != 0) return byDate;
+    final at = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final bt = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+    return bt.compareTo(at);
+  }
+
+  static int _compareAlbum(AlbumItem a, AlbumItem b) =>
+      b.takenAt.compareTo(a.takenAt);
+
+  void _sortDiaryEntries() => _diaryEntries.sort(_compareDiary);
+
+  void _sortAlbumItems() => _albumItems.sort(_compareAlbum);
+
+  /// Upserts diary entries into the local cache; tombstoned entries are removed.
+  void mergeDiaryEntries(Iterable<DiaryEntry> entries) {
+    final byId = <String, DiaryEntry>{for (final e in _diaryEntries) e.id: e};
+    var catalogDirty = false;
+    final catalog = List<MilestoneItem>.from(_milestoneCatalog);
+    for (final e in entries) {
+      if (e.isDeleted) {
+        byId.remove(e.id);
+        for (var i = 0; i < catalog.length; i++) {
+          if (catalog[i].achievedEntryId == e.id) {
+            catalog[i] = catalog[i].copyWith(
+              achieved: false,
+              clearAchievedEntryId: true,
+              clearAchievedDate: true,
+            );
+            catalogDirty = true;
+          }
+        }
+      } else {
+        byId[e.id] = e;
+        if (e.isMilestone && e.catalogCode != null) {
+          for (var i = 0; i < catalog.length; i++) {
+            if (catalog[i].code == e.catalogCode) {
+              catalog[i] = catalog[i].copyWith(
+                achieved: true,
+                achievedEntryId: e.id,
+                achievedDate: e.entryDate,
+              );
+              catalogDirty = true;
+            }
+          }
+        }
+      }
+    }
+    _diaryEntries
+      ..clear()
+      ..addAll(byId.values);
+    _sortDiaryEntries();
+    if (catalogDirty) {
+      _milestoneCatalog = catalog;
+      unawaited(_persistMilestoneCatalogCache());
+    }
+    unawaited(_persistDiaryCache());
+    notifyListeners();
+  }
+
+  /// Removes a deleted diary entry from the local cache immediately.
+  void removeDiaryEntryFromCache(String entryId) {
+    _diaryEntries.removeWhere((e) => e.id == entryId);
+    var catalogDirty = false;
+    final catalog = List<MilestoneItem>.from(_milestoneCatalog);
+    for (var i = 0; i < catalog.length; i++) {
+      if (catalog[i].achievedEntryId == entryId) {
+        catalog[i] = catalog[i].copyWith(
+          achieved: false,
+          clearAchievedEntryId: true,
+          clearAchievedDate: true,
+        );
+        catalogDirty = true;
+      }
+    }
+    if (catalogDirty) {
+      _milestoneCatalog = catalog;
+      unawaited(_persistMilestoneCatalogCache());
+    }
+    unawaited(_persistDiaryCache());
+    notifyListeners();
+  }
+
+  /// Removes deleted album items from the local cache immediately.
+  void removeAlbumItemsFromCache(Iterable<String> itemIds) {
+    final ids = itemIds.toSet();
+    if (ids.isEmpty) return;
+    _albumItems.removeWhere((a) => ids.contains(a.id));
+    unawaited(_persistAlbumCache());
+    notifyListeners();
+  }
+
+  /// Upserts album items into the local cache; tombstoned items are removed.
+  void mergeAlbumItems(Iterable<AlbumItem> items) {
+    final byId = <String, AlbumItem>{for (final a in _albumItems) a.id: a};
+    for (final a in items) {
+      if (a.isDeleted) {
+        byId.remove(a.id);
+      } else {
+        byId[a.id] = a;
+      }
+    }
+    _albumItems
+      ..clear()
+      ..addAll(byId.values);
+    _sortAlbumItems();
+    unawaited(_persistAlbumCache());
+    notifyListeners();
+  }
+
+  /// Loads and caches the milestone catalog with a single lightweight request.
+  Future<void> refreshMilestoneCatalog(ApiRepository api, String babyId) async {
+    _milestoneCatalog = await api.listMilestoneCatalog(babyId);
+    await _persistMilestoneCatalogCache();
+    notifyListeners();
+  }
+
+  Future<void> refreshMilestoneCatalogNow() async {
+    final api = _api;
+    if (api == null || !loggedIn || baby.id.isEmpty) return;
+    try {
+      await refreshMilestoneCatalog(api, baby.id);
+    } catch (_) {}
+  }
+
+  /// Ensures the milestone catalog is populated once when opening an editor.
+  Future<void> ensureMilestoneCatalogLoaded() async {
+    if (_milestoneCatalog.isNotEmpty) return;
+    await refreshMilestoneCatalogNow();
+  }
+
+  /// Syncs growth measurements, milestone diary, album and media URLs in
+  /// parallel when the user explicitly triggers a refresh in Growth Center.
+  Future<void> refreshGrowthCenter() async {
+    final api = _api;
+    if (api == null || !loggedIn || baby.id.isEmpty || _syncing) return;
+    _syncing = true;
+    notifyListeners();
+    try {
+      await flushOfflineQueue();
+      await Future.wait([
+        _syncGrowthLoop(api, baby.id),
+        _syncAlbumLoop(api, baby.id),
+        refreshMilestoneCatalog(api, baby.id),
+      ]);
+      // Bypass the 1-minute throttle on explicit manual refresh.
+      _mediaURLsRefreshedAt = null;
+      try {
+        await _refreshMediaURLs(api, baby.id);
+      } catch (_) {}
+      growthCenterSyncedAt = DateTime.now();
+      await save();
+    } finally {
+      _syncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _syncAlbumLoop(ApiRepository api, String babyId) async {
+    var cursor = _session?.readAlbumSyncCursor();
+    var pages = 0;
+    while (pages < 50) {
+      pages++;
+      final res = await api.syncAlbum(
+        babyId,
+        since: cursor?.since,
+        sinceId: cursor?.sinceId,
+        limit: cursor == null ? 200 : 100,
+      );
+      mergeAlbumItems(res.upsertedItems);
+      if (res.deletedItemIds.isNotEmpty) {
+        final deleted = res.deletedItemIds.toSet();
+        _albumItems.removeWhere((a) => deleted.contains(a.id));
+        _sortAlbumItems();
+      }
+      if (res.nextSince.isNotEmpty) {
+        cursor = SyncCursor(since: res.nextSince, sinceId: res.nextSinceId);
+        await _session?.writeAlbumSyncCursor(cursor);
+      }
+      if (!res.hasMore) break;
+    }
+    await _persistAlbumCache();
+    notifyListeners();
+  }
+
+  /// Re-signs cached media URLs in batches of up to 100. Throttled to once a
+  /// minute so ordinary refreshes do not re-sign unchanged URLs.
+  Future<void> _refreshMediaURLs(ApiRepository api, String babyId) async {
+    final now = DateTime.now();
+    final last = _mediaURLsRefreshedAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 60)) {
+      return;
+    }
+    final ids = <String>{};
+    for (final entry in _diaryEntries) {
+      for (final photo in entry.photos) {
+        if (photo.storageObjectId.isNotEmpty) ids.add(photo.storageObjectId);
+      }
+    }
+    for (final item in _albumItems) {
+      if (item.storageObjectId.isNotEmpty) ids.add(item.storageObjectId);
+    }
+    if (ids.isEmpty) return;
+    final idList = ids.toList();
+    final urls = <String, String>{};
+    var refreshed = false;
+    for (var i = 0; i < idList.length; i += 100) {
+      final chunk = idList.sublist(i, min(i + 100, idList.length));
+      try {
+        urls.addAll(await api.resolveMediaURLs(babyId, chunk));
+        refreshed = true;
+      } catch (_) {}
+    }
+    // Only throttle after a call actually succeeded; otherwise a transient
+    // failure would keep stale signed URLs for another full minute.
+    if (!refreshed) return;
+    _mediaURLsRefreshedAt = now;
+    if (urls.isEmpty) return;
+
+    var changed = false;
+    for (var i = 0; i < _diaryEntries.length; i++) {
+      final entry = _diaryEntries[i];
+      var entryChanged = false;
+      final photos = entry.photos.map((p) {
+        final next = urls[p.storageObjectId];
+        if (next == null || next == p.url) return p;
+        entryChanged = true;
+        return DiaryPhoto(
+          storageObjectId: p.storageObjectId,
+          contentType: p.contentType,
+          url: next,
+          sizeBytes: p.sizeBytes,
+          mediaType: p.mediaType,
+        );
+      }).toList();
+      if (entryChanged) {
+        _diaryEntries[i] = entry.copyWith(photos: photos);
+        changed = true;
+      }
+    }
+    for (var i = 0; i < _albumItems.length; i++) {
+      final item = _albumItems[i];
+      final next = urls[item.storageObjectId];
+      if (next != null && next != item.url) {
+        _albumItems[i] = item.copyWith(url: next);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await _persistDiaryCache();
+      await _persistAlbumCache();
+      notifyListeners();
+    }
+  }
+
   Future<void> refreshFromServer() async {
     final api = _api;
     if (api == null || !loggedIn || _syncing) return;
@@ -680,12 +1112,32 @@ class AppStore extends ChangeNotifier {
       }
 
       if (baby.id.isNotEmpty) {
+        await Future.wait([
+          () async {
+            try {
+              vaccines = await api.listVaccines(baby.id);
+            } catch (_) {}
+          }(),
+          _syncRecordsLoop(api, baby.id).then((_) => _refreshSelectedDate()),
+          () async {
+            try {
+              await _syncGrowthLoop(api, baby.id);
+            } catch (_) {}
+          }(),
+          () async {
+            try {
+              await _syncAlbumLoop(api, baby.id);
+            } catch (_) {}
+          }(),
+          if (_milestoneCatalog.isEmpty)
+            () async {
+              try {
+                await refreshMilestoneCatalog(api, baby.id);
+              } catch (_) {}
+            }(),
+        ]);
         try {
-          vaccines = await api.listVaccines(baby.id);
-        } catch (_) {}
-        await _syncRecordsLoop(api, baby.id);
-        try {
-          await _syncGrowthLoop(api, baby.id);
+          await _refreshMediaURLs(api, baby.id);
         } catch (_) {}
         unawaited(_syncBabyAvatar());
       }
@@ -768,7 +1220,7 @@ class AppStore extends ChangeNotifier {
         since: cursor?.since,
         sinceId: cursor?.sinceId,
         limit: cursor == null ? 500 : 200,
-        includeDiary: false,
+        includeDiary: true,
       );
       _mergeGrowthSyncResult(res);
       if (res.nextSince.isNotEmpty) {
@@ -777,6 +1229,7 @@ class AppStore extends ChangeNotifier {
       }
       if (!res.hasMore) break;
     }
+    growthCenterSyncedAt = DateTime.now();
   }
 
   void _mergeGrowthSyncResult(GrowthSyncResult res) {
@@ -794,6 +1247,25 @@ class AppStore extends ChangeNotifier {
       }
     }
     growthMeasurements = byId.values.toList();
+
+    final diaryById = <String, DiaryEntry>{
+      for (final e in _diaryEntries) e.id: e,
+    };
+    for (final delId in res.deletedDiaryEntryIds) {
+      diaryById.remove(delId);
+    }
+    for (final e in res.upsertedDiaryEntries) {
+      if (e.isDeleted) {
+        diaryById.remove(e.id);
+      } else {
+        diaryById[e.id] = e;
+      }
+    }
+    _diaryEntries
+      ..clear()
+      ..addAll(diaryById.values);
+    _sortDiaryEntries();
+    unawaited(_persistDiaryCache());
   }
 
   Future<void> flushOfflineQueue() async {
@@ -822,6 +1294,7 @@ class AppStore extends ChangeNotifier {
               force: item.force,
             );
             _upsertLocalRecord(saved);
+            await _deletePendingPhotoFiles(rec);
             break;
           case OfflineOpType.updateCare:
             final rec = CareRecord.fromJson(item.payload);
@@ -1055,6 +1528,60 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  Future<CareRecord> _withPersistedPhotoBytes(CareRecord record) async {
+    final pending = record.photos.where(
+      (p) => p.localBytes != null && p.url == null && p.localPath == null,
+    );
+    if (pending.isEmpty) return record;
+    Directory? dir;
+    try {
+      final root = await getApplicationDocumentsDirectory();
+      dir = Directory('${root.path}/pending_photos');
+      await dir.create(recursive: true);
+    } catch (_) {
+      // No plugin (tests) or no writable directory: the base64 fallback in
+      // MediaAttachment.toJson still keeps the preview after a restart.
+      dir = null;
+    }
+    final photos = <MediaAttachment>[];
+    for (final p in record.photos) {
+      if (p.localBytes == null || p.url != null || p.localPath != null) {
+        photos.add(p);
+        continue;
+      }
+      String? path;
+      if (dir != null) {
+        try {
+          final file = File('${dir.path}/${p.storageObjectId}.bin');
+          await file.writeAsBytes(p.localBytes!, flush: true);
+          path = file.path;
+        } catch (_) {
+          path = null;
+        }
+      }
+      photos.add(MediaAttachment(
+        storageObjectId: p.storageObjectId,
+        url: p.url,
+        contentType: p.contentType,
+        sizeBytes: p.sizeBytes,
+        localBytes: p.localBytes,
+        localPath: path,
+      ));
+    }
+    return record.copyWith(photos: photos);
+  }
+
+  Future<void> _deletePendingPhotoFiles(CareRecord record) async {
+    for (final p in record.photos) {
+      final path = p.localPath;
+      if (path == null) continue;
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+  }
+
   Future<void> _enqueueMutation(OfflineMutation mutation) async {
     final session = _session;
     if (session == null) return;
@@ -1108,6 +1635,20 @@ class AppStore extends ChangeNotifier {
         _hydratedDates.add(key);
         unawaited(_hydrateDate(next));
       }
+    }
+  }
+
+  Future<void> _refreshSelectedDate() async {
+    final api = _api;
+    if (api == null || baby.id.isEmpty) return;
+    try {
+      final items = await api.listCareRecordsForDate(baby.id, selectedDate);
+      for (final item in items) {
+        _upsertLocalRecord(item);
+      }
+      _hydratedDates.add(dateKey(selectedDate));
+    } catch (_) {
+      // Keep the local copy when the extra read fails; the next resume retries.
     }
   }
 
@@ -1190,6 +1731,17 @@ class AppStore extends ChangeNotifier {
   DateTime? get sleepStartedAt => activeSleepRecord?.at;
 
   CareRecord? lastFeedOn(DateTime date) => latestFeedOn(activeRecords, date);
+
+  /// Latest feeding before now, regardless of the selected calendar date.
+  CareRecord? get lastFeedOverall {
+    final now = DateTime.now();
+    final feeds = activeRecords
+        .where((record) =>
+            record.type == CareType.feeding && !record.at.isAfter(now))
+        .toList()
+      ..sort((a, b) => b.at.compareTo(a.at));
+    return feeds.isEmpty ? null : feeds.first;
+  }
 
   CareRecord? lastCompletedSleepEndingOn(DateTime date) =>
       latestCompletedSleepEndingOn(activeRecords, date);
@@ -1314,19 +1866,22 @@ class AppStore extends ChangeNotifier {
     bool force = false,
   }) async {
     var saved = record;
+    var createdOnServer = false;
     final api = _api;
     if (api != null && baby.id.isNotEmpty) {
       try {
         saved = await api.createCareRecord(baby.id, record, force: force);
+        createdOnServer = true;
       } on ApiException catch (e) {
         if (e.isNetworkError) {
+          final queued = await _withPersistedPhotoBytes(record);
           await _enqueueMutation(
             OfflineMutation(
               opId: _uuid.v4(),
               type: OfflineOpType.createCare,
               babyId: baby.id,
-              recordId: record.id,
-              payload: record.toJson(),
+              recordId: queued.id,
+              payload: queued.toJson(),
               createdAt: DateTime.now(),
               force: force,
             ),
@@ -1334,6 +1889,9 @@ class AppStore extends ChangeNotifier {
         } else {
           rethrow;
         }
+      }
+      if (createdOnServer) {
+        await _deletePendingPhotoFiles(record);
       }
     }
 
@@ -2105,6 +2663,51 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
+  Future<void> setRemindersEnabled(bool enabled) async {
+    settings = settings.copyWith(remindersEnabled: enabled);
+    await save();
+  }
+
+  Future<void> setVaccineReminders(bool enabled) async {
+    settings = settings.copyWith(vaccineReminders: enabled);
+    await save();
+  }
+
+  Future<void> setBreastSideReminders(bool enabled) async {
+    settings = settings.copyWith(breastSideReminders: enabled);
+    await save();
+  }
+
+  Future<void> setFoodObservationReminders(bool enabled) async {
+    settings = settings.copyWith(foodObservationReminders: enabled);
+    await save();
+  }
+
+  Future<void> setReminderIntervalSec(int seconds) async {
+    final normalized = const [3, 5, 8, 10].contains(seconds) ? seconds : 5;
+    if (settings.reminderIntervalSec == normalized) return;
+    settings = settings.copyWith(reminderIntervalSec: normalized);
+    await save();
+  }
+
+  Future<void> setVoicePrivacyAccepted(bool accepted) async {
+    settings = settings.copyWith(voicePrivacyAccepted: accepted);
+    await save();
+  }
+
+  Future<void> setVoiceAsrProvider(String provider) async {
+    final normalized = provider == 'server' ? 'server' : 'system';
+    if (settings.voiceAsrProvider == normalized) return;
+    settings = settings.copyWith(voiceAsrProvider: normalized);
+    await save();
+  }
+
+  Future<void> setHealthArchivePrivacySeen(bool seen) async {
+    if (settings.healthArchivePrivacySeen == seen) return;
+    settings = settings.copyWith(healthArchivePrivacySeen: seen);
+    await save();
+  }
+
   Future<void> setQuickActions({
     required List<String> main,
     required List<String> extras,
@@ -2164,16 +2767,39 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
+  /// 记住一条本机自定义症状候选（仅当前宝宝、最近 20 个、去重）。
+  /// 只写入本机偏好，不调用服务端接口。
+  Future<void> rememberCustomSymptom(String raw) async {
+    final symptom = raw.trim();
+    if (symptom.isEmpty || symptom.length > 20) {
+      throw ArgumentError('自定义症状需为 1–20 个字');
+    }
+    final babyId = baby.id;
+    final current =
+        settings.customSymptomsByBaby[babyId] ?? const <String>[];
+    final next = <String>[
+      symptom,
+      ...current.where((item) => item != symptom),
+    ].take(20).toList();
+    settings = settings.copyWith(
+      customSymptomsByBaby: {
+        ...settings.customSymptomsByBaby,
+        babyId: next,
+      },
+    );
+    await save();
+  }
+
   @override
   void dispose() {
     _ticker?.cancel();
+    clockTick.dispose();
     super.dispose();
   }
 }
 
 const List<String> defaultCareTags = [
   '随手记',
-  '吐奶',
   '体温',
   '吃药',
   '情绪',

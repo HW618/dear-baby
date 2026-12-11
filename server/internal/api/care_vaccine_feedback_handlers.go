@@ -17,6 +17,7 @@ type careVaccineFeedbackHandler struct {
 	voiceSvc    *service.VoiceService
 	vaccineSvc  *service.VaccineService
 	feedbackSvc *service.FeedbackService
+	healthSvc   *service.HealthDocumentService
 }
 
 func registerCareVaccineFeedbackRoutes(
@@ -27,8 +28,9 @@ func registerCareVaccineFeedbackRoutes(
 	voiceSvc *service.VoiceService,
 	vaccineSvc *service.VaccineService,
 	feedbackSvc *service.FeedbackService,
+	healthSvc *service.HealthDocumentService,
 ) {
-	h := &careVaccineFeedbackHandler{careSvc: careSvc, voiceSvc: voiceSvc, vaccineSvc: vaccineSvc, feedbackSvc: feedbackSvc}
+	h := &careVaccineFeedbackHandler{careSvc: careSvc, voiceSvc: voiceSvc, vaccineSvc: vaccineSvc, feedbackSvc: feedbackSvc, healthSvc: healthSvc}
 	auth := func(fn func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return requireMemberAuth(jwtSvc, authSvc, fn)
 	}
@@ -44,7 +46,7 @@ func registerCareVaccineFeedbackRoutes(
 	mux.HandleFunc("GET /api/v1/babies/{babyId}/sync", auth(h.syncCareRecords))
 	mux.HandleFunc("POST /api/v1/babies/{babyId}/sleep/start", auth(h.startSleep))
 	mux.HandleFunc("POST /api/v1/babies/{babyId}/sleep/stop", auth(h.stopSleep))
-	mux.HandleFunc("GET /api/v1/babies/{babyId}/medical-report", auth(h.getMedicalReport))
+	mux.HandleFunc("GET /api/v1/babies/{babyId}/health-report", auth(h.getHealthReport))
 
 	// Vaccines (3 ops)
 	mux.HandleFunc("GET /api/v1/babies/{babyId}/vaccines", auth(h.listVaccines))
@@ -203,12 +205,22 @@ func (h *careVaccineFeedbackHandler) stopSleep(w http.ResponseWriter, r *http.Re
 	})
 }
 
-func (h *careVaccineFeedbackHandler) getMedicalReport(w http.ResponseWriter, r *http.Request) {
+func (h *careVaccineFeedbackHandler) getHealthReport(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	res, err := h.careSvc.GetMedicalReport(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), q.Get("start_date"), q.Get("end_date"), q.Get("tz"))
+	member := memberFromCtx(r.Context())
+	babyID := r.PathValue("babyId")
+	res, err := h.careSvc.GetMedicalReport(r.Context(), member, babyID, q.Get("start_date"), q.Get("end_date"), q.Get("tz"))
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if res.HealthDocuments == nil {
+		res.HealthDocuments = []domain.HealthReportDocumentItem{}
+	}
+	if h.healthSvc != nil {
+		if index, idxErr := h.healthSvc.ReportIndex(r.Context(), member.FamilyID, babyID, res.StartDate, res.EndDate); idxErr == nil && index != nil {
+			res.HealthDocuments = index
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -321,12 +333,13 @@ func (h *careVaccineFeedbackHandler) postCarePhotoUploadURL(w http.ResponseWrite
 	var req struct {
 		ContentType string `json:"content_type"`
 		SizeBytes   int64  `json:"size_bytes"`
+		Category    string `json:"category"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	res, err := h.careSvc.RequestDiaperPhotoUploadURL(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.ContentType, req.SizeBytes)
+	res, err := h.careSvc.RequestCarePhotoUploadURL(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.Category, req.ContentType, req.SizeBytes)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -339,7 +352,7 @@ func (h *careVaccineFeedbackHandler) postVoiceRecords(w http.ResponseWriter, r *
 		writeError(w, domain.ErrValidation("语音快记服务尚未初始化"))
 		return
 	}
-	in := service.VoiceQuickRecordInput{AutoSave: true, TZ: domain.DefaultTimeZone}
+	in := service.VoiceQuickRecordInput{AutoSave: true, TZ: domain.DefaultTimeZone, ASRProvider: "system"}
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.HasPrefix(ct, "multipart/form-data") {
 		r.Body = http.MaxBytesReader(w, r.Body, domain.MaxVoiceAudioBytes+(2<<20))
@@ -359,6 +372,10 @@ func (h *careVaccineFeedbackHandler) postVoiceRecords(w http.ResponseWriter, r *
 			in.AudioContentType = hdr.Header.Get("Content-Type")
 		}
 		in.Transcript = r.FormValue("transcript")
+		in.ASRProvider = "server"
+		if v := strings.TrimSpace(r.FormValue("asr_provider")); v != "" {
+			in.ASRProvider = v
+		}
 		if tz := strings.TrimSpace(r.FormValue("tz")); tz != "" {
 			in.TZ = tz
 		}
@@ -374,6 +391,7 @@ func (h *careVaccineFeedbackHandler) postVoiceRecords(w http.ResponseWriter, r *
 	} else {
 		var req struct {
 			Transcript      string   `json:"transcript"`
+			ASRProvider     string   `json:"asr_provider"`
 			TZ              string   `json:"tz"`
 			AutoSave        *bool    `json:"auto_save"`
 			Force           bool     `json:"force"`
@@ -384,6 +402,9 @@ func (h *careVaccineFeedbackHandler) postVoiceRecords(w http.ResponseWriter, r *
 			return
 		}
 		in.Transcript = req.Transcript
+		if v := strings.TrimSpace(req.ASRProvider); v != "" {
+			in.ASRProvider = v
+		}
 		if strings.TrimSpace(req.TZ) != "" {
 			in.TZ = req.TZ
 		}

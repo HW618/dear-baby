@@ -1687,7 +1687,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
           <use href="#baby-hero-art"></use>
         </svg>
         <h1>把每一次成长，<br />轻轻记下。</h1>
-        <p>和家人一起照顾小橙子的每一天。喂奶、睡眠、疫苗和那些微小又重要的瞬间，都在这里。</p>
+        <p>和家人一起照顾小橙子的每一天。喂养、睡眠、疫苗和那些微小又重要的瞬间，都在这里。</p>
       </div>
       <div class="login-card">
         <button type="button" class="scan-invite-entry" id="scanInviteEntry">
@@ -1764,7 +1764,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
         <div class="live-grid">
           <button type="button" class="live-card feed" id="lastFeedCard">
             <span class="live-icon-lg"><svg class="od-icon" aria-hidden="true"><use href="#i-bottle"></use></svg></span>
-            <span class="live-label" id="lastFeedTitle">距上次喂奶</span>
+            <span class="live-label" id="lastFeedTitle">距上次喂养</span>
             <span class="live-value" id="feedAgo">2h15m</span>
             <span class="live-sub" id="lastFeedSub">上次 19:37 · 奶粉 120ml</span>
             <span class="live-chevron" aria-hidden="true"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></span>
@@ -2182,7 +2182,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
   const SKIN_OPTIONS = ['正常', '红疹', '干燥', '红屁屁'];
   const TEMPS = [36.5, 37.3, 38.0, 38.5];
   const QUICK_META = {
-    feed: { label: '喂奶', icon: 'bottle', cls: 'q-feed' },
+    feed: { label: '喂养', icon: 'bottle', cls: 'q-feed' },
     diaper: { label: '尿布', icon: 'droplet', cls: 'q-diaper' },
     sleep: { label: '睡眠', icon: 'sleep', cls: 'q-sleep' },
     temp: { label: '体温', icon: 'temp', cls: 'q-temp' },
@@ -2609,13 +2609,13 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const feedTitle = $('#lastFeedTitle');
     const feedSub = $('#lastFeedSub');
     if (isTodaySelected()) {
-      if (feedTitle) feedTitle.textContent = '距上次喂奶';
+      if (feedTitle) feedTitle.textContent = '距上次喂养';
       if (feedAgo) feedAgo.textContent = lf ? agoLabel(nowMs() - lf.at) : '—';
-      if (feedSub) feedSub.textContent = lf ? '上次 ' + fmtHM(lf.at) + ' · ' + feedSummary(lf) : '还没有喂奶记录';
+      if (feedSub) feedSub.textContent = lf ? '上次 ' + fmtHM(lf.at) + ' · ' + feedSummary(lf) : '还没有喂养记录';
     } else {
-      if (feedTitle) feedTitle.textContent = '该日最后一次喂奶';
+      if (feedTitle) feedTitle.textContent = '该日最后一次喂养';
       if (feedAgo) feedAgo.textContent = lf ? fmtHM(lf.at) : '—';
-      if (feedSub) feedSub.textContent = lf ? feedSummary(lf) : '该日没有喂奶记录';
+      if (feedSub) feedSub.textContent = lf ? feedSummary(lf) : '该日没有喂养记录';
     }
 
     const card = $('#sleepCard');
@@ -3214,9 +3214,9 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const r = lastFeedFor();
     if (!r) {
       openSheet({
-        title: '上次喂奶',
-        subtitle: isTodaySelected() ? '今天还没有喂奶记录' : selectedDateLabel() + ' 没有喂奶记录',
-        body: '<div class="empty-state"><svg viewBox="0 0 160 120" aria-hidden="true"><use href="#empty-art"></use></svg><strong>还没有喂奶记录</strong><span>用下方「喂奶」按钮记录第一笔。</span></div>'
+        title: '上次喂养',
+        subtitle: isTodaySelected() ? '今天还没有喂养记录' : selectedDateLabel() + ' 没有喂养记录',
+        body: '<div class="empty-state"><svg viewBox="0 0 160 120" aria-hidden="true"><use href="#empty-art"></use></svg><strong>还没有喂养记录</strong><span>用下方「喂养」按钮记录第一笔。</span></div>'
       });
       return;
     }
@@ -3238,7 +3238,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     if (r.tags && r.tags.length) rows.push(['标签', r.tags.join('、')]);
     const own = r.recorder === '妈妈';
     openSheet({
-      title: '上次喂奶',
+      title: '上次喂养',
       subtitle: isTodaySelected() ? '最近一次喂养的完整信息' : selectedDateLabel() + ' 最后一次喂养',
       body: '<div class="sheet-section" style="text-align:center"><span class="record-icon feed" style="margin:0 auto 8px;width:52px;height:52px;border-radius:18px">' + icon('bottle', 26) + '</span><h3 style="font-size:17px">' + esc(feedSummary(r)) + '</h3><p class="hint" style="margin-top:3px">' + fmtHM(r.at) + ' · ' + esc(r.recorder) + '记录</p></div>' +
         '<div class="info-list" style="margin-top:10px">' + rows.map((row) => '<div class="info-row"><span class="k">' + esc(row[0]) + '</span><span class="v">' + esc(row[1]) + '</span></div>').join('') + '</div>' +
@@ -3251,7 +3251,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
         if (del) del.addEventListener('click', () => {
           closeSheet();
           setTimeout(() => openConfirm({
-            title: '删除这条喂奶记录？', message: '删除后无法恢复，汇总和「上次喂奶」都会重新计算。', confirmText: '删除记录', danger: true,
+            title: '删除这条喂养记录？', message: '删除后无法恢复，汇总和「上次喂养」都会重新计算。', confirmText: '删除记录', danger: true,
             onConfirm() { deleteRecord(r.id); }
           }), 240);
         });
@@ -4009,8 +4009,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     const diffMin = last ? Math.floor((nowMs() - last.at) / 60000) : Infinity;
     if (last && diffMin >= 0 && diffMin < 5) {
       openConfirm({
-        title: '刚刚记录过一次喂奶',
-        message: '<strong>' + (diffMin <= 0 ? '刚刚【' + esc(last.recorder || '家人') + '】记录过一次喂奶' : diffMin + ' 分钟前【' + esc(last.recorder || '家人') + '】刚记录过一次喂奶') + '</strong>，是否仍要保存？避免重复记录，可以先确认一下。',
+        title: '刚刚记录过一次喂养',
+        message: '<strong>' + (diffMin <= 0 ? '刚刚【' + esc(last.recorder || '家人') + '】记录过一次喂养' : diffMin + ' 分钟前【' + esc(last.recorder || '家人') + '】刚记录过一次喂养') + '</strong>，是否仍要保存？避免重复记录，可以先确认一下。',
         confirmText: '仍要保存',
         cancelText: '取消',
         onConfirm() { commitFeeding(); }
@@ -5168,7 +5168,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       '<h3>皮肤观察</h3>' + (skinRecords.length
         ? '<div class="rd-list">' + skinRecords.map((r) => '<div class="rd-list-row"><span>' + cnDate(isoDate(r.at)) + ' · 皮肤</span><span>' + esc(r.text || '') + '</span></div>').join('') + '</div>'
         : '<p>本周期未记录皮肤状况。</p>') +
-      '<h3>近期记录摘要</h3><div class="rd-list"><div class="rd-list-row"><span>最近一次喂奶</span><span>' + (state.lastFeedAt ? '19:37 · 奶粉 120ml' : '—') + '</span></div><div class="rd-list-row"><span>今日排便</span><span>' + computeStats().poop + ' 次 · 金黄软便</span></div><div class="rd-list-row"><span>今日睡眠</span><span>' + (computeStats().sleepMin / 60).toFixed(1) + ' h</span></div><div class="rd-list-row"><span>异常情况</span><span>体温 37.3℃ · 精神好</span></div></div>' +
+      '<h3>近期记录摘要</h3><div class="rd-list"><div class="rd-list-row"><span>最近一次喂养</span><span>' + (state.lastFeedAt ? '19:37 · 奶粉 120ml' : '—') + '</span></div><div class="rd-list-row"><span>今日排便</span><span>' + computeStats().poop + ' 次 · 金黄软便</span></div><div class="rd-list-row"><span>今日睡眠</span><span>' + (computeStats().sleepMin / 60).toFixed(1) + ' h</span></div><div class="rd-list-row"><span>异常情况</span><span>体温 37.3℃ · 精神好</span></div></div>' +
       '<div class="rd-footer">本报告由「亲亲宝贝」家庭记录生成，仅供就诊沟通参考，不能替代医生诊断。数据范围：' + rangeLabel() + '。</div></div>';
   }
 
@@ -5222,8 +5222,8 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
       '<div class="setting-row"><div class="setting-copy"><strong>体温单位</strong><span>摄氏或华氏</span></div><div class="segmented unit-seg"><button type="button" data-temp-unit="C" class="' + (state.tempUnit === 'C' ? 'is-active' : '') + '">℃</button><button type="button" data-temp-unit="F" class="' + (state.tempUnit === 'F' ? 'is-active' : '') + '">℉</button></div></div>' +
       '</div></section>' +
       '<section class="settings-group"><h2>记录偏好</h2><div class="settings-card">' +
-      '<div class="setting-row"><div class="setting-copy"><strong>点击喂奶按钮后</strong><span>先选类型，或直接打开上次使用的类型</span></div><select class="select" id="feedPrefSelect"><option value="choose" ' + (state.feedPreference === 'choose' ? 'selected' : '') + '>先选类型（默认）</option><option value="last" ' + (state.feedPreference === 'last' ? 'selected' : '') + '>直接打开上次类型</option></select></div>' +
-      '</div><p class="feed-pref-note">仅保存在本机。选「直接打开」时，如果还没有喂奶记录会回到先选类型；上次是辅食但宝宝未满 6 个月时，会回退到奶粉。</p></section>' +
+      '<div class="setting-row"><div class="setting-copy"><strong>点击喂养按钮后</strong><span>先选类型，或直接打开上次使用的类型</span></div><select class="select" id="feedPrefSelect"><option value="choose" ' + (state.feedPreference === 'choose' ? 'selected' : '') + '>先选类型（默认）</option><option value="last" ' + (state.feedPreference === 'last' ? 'selected' : '') + '>直接打开上次类型</option></select></div>' +
+      '</div><p class="feed-pref-note">仅保存在本机。选「直接打开」时，如果还没有喂养记录会回到先选类型；上次是辅食但宝宝未满 6 个月时，会回退到奶粉。</p></section>' +
       '<section class="settings-group"><h2>快捷区动作</h2><div class="settings-card" style="padding:4px 0 6px">' +
       '<div class="quick-zone-head"><span>主按钮 · 3 个</span><span>长按拖动排序</span></div>' +
       '<div class="quick-slot-list" id="quickSlotList">' +
@@ -6283,7 +6283,7 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
     }
     if (e.target.id === 'feedPrefSelect') {
       state.feedPreference = e.target.value;
-      showToast(state.feedPreference === 'last' ? '喂奶按钮将直接打开上次类型' : '喂奶按钮将先让你选择类型');
+      showToast(state.feedPreference === 'last' ? '喂养按钮将直接打开上次类型' : '喂养按钮将先让你选择类型');
     }
   });
   $('#settingsScroll').addEventListener('click', (e) => {

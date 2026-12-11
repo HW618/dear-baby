@@ -378,6 +378,7 @@ func (r *FamilyRepo) DeleteOrDeactivateMember(ctx context.Context, familyID, tar
 			OR EXISTS (SELECT 1 FROM growth_measurements WHERE family_id = $1 AND creator_id = $2)
 			OR EXISTS (SELECT 1 FROM growth_diary_entries WHERE family_id = $1 AND creator_id = $2)
 			OR EXISTS (SELECT 1 FROM baby_album_items WHERE family_id = $1 AND uploader_id = $2)
+			OR EXISTS (SELECT 1 FROM health_documents WHERE family_id = $1 AND creator_id = $2)
 		)
 	`, familyID, targetMemberID).Scan(&hasRecords); err != nil {
 		return 0, false, err

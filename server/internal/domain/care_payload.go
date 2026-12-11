@@ -40,6 +40,10 @@ var allowedCareDetailKeys = map[string]struct{}{
 	"skin_status":         {},
 	"is_custom":           {},
 	"text":                {},
+	"symptoms":            {},
+	"temperature_c":       {},
+	"visited":             {},
+	"note":                {},
 }
 
 // ValidateAndNormalizeCarePayload strictly validates CareDetailPayload against
@@ -245,6 +249,46 @@ func ValidateAndNormalizeCarePayload(subType string, raw map[string]any, startTi
 		statusVal := strings.TrimSpace(out["skin_status"].(string))
 		out["skin_status"] = statusVal
 		out["is_custom"] = !IsFixedSkinStatus(statusVal)
+
+	case SubTypeIllness:
+		hasSymptom := false
+		if raw, ok := out["symptoms"]; ok {
+			items, ok := toStringSlice(raw)
+			if !ok || len(items) == 0 {
+				return nil, ErrValidation("symptoms must be a non-empty string array")
+			}
+			if len(items) > 10 {
+				return nil, ErrValidation("symptoms supports at most 10 items")
+			}
+			trimmed := make([]string, 0, len(items))
+			for _, item := range items {
+				s := strings.TrimSpace(item)
+				if n := utf8.RuneCountInString(s); n < 1 || n > 20 {
+					return nil, ErrValidation("each symptom must be 1–20 characters")
+				}
+				trimmed = append(trimmed, s)
+			}
+			out["symptoms"] = trimmed
+			hasSymptom = true
+		}
+		hasTemp := false
+		if raw, ok := out["temperature_c"]; ok {
+			f, ok := toFloat(raw)
+			if !ok || f < 34.0 || f > 43.0 {
+				return nil, ErrValidation("temperature_c must be between 34.0 and 43.0")
+			}
+			out["temperature_c"] = f
+			hasTemp = true
+		}
+		if !hasSymptom && !hasTemp {
+			return nil, ErrValidation("illness requires a non-empty symptoms list or temperature_c")
+		}
+		if err := optBool(out, "visited"); err != nil {
+			return nil, err
+		}
+		if err := optStrLen(out, "note", 500); err != nil {
+			return nil, err
+		}
 
 	case SubTypeOther:
 		if err := reqStrLen(out, "text", 1, 100); err != nil {

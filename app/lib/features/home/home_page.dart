@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -23,9 +25,12 @@ import 'package:dear_baby/features/care/growth_sheet.dart';
 import 'package:dear_baby/features/care/record_utils.dart';
 import 'package:dear_baby/features/care/sleep_sheet.dart';
 import 'package:dear_baby/features/care/status_page.dart';
+import 'package:dear_baby/features/care/voice_record_sheet.dart';
 import 'package:dear_baby/features/family/export_page.dart';
 import 'package:dear_baby/features/family/settings_page.dart';
 import 'package:dear_baby/features/family/family_page.dart';
+import 'package:dear_baby/features/growth/home_photo_preview.dart';
+import 'package:dear_baby/features/health/health_archive_page.dart';
 import 'package:dear_baby/features/vaccine/vaccine_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -44,7 +49,11 @@ class _HomePageState extends State<HomePage> {
   OverlayEntry? _quickEntry;
   String? _quickPanelActionId;
   Timer? _hintTimer;
-  Timer? _minuteTimer;
+  Timer? _reminderTimer;
+  int? _reminderTimerInterval;
+  int _reminderCursor = 0;
+  bool _reminderPointerDown = false;
+  bool _reminderMenuOpen = false;
   bool _stripHintVisible = false;
   bool _composerExpanded = false;
   bool _historyRecorderExpanded = false;
@@ -64,15 +73,12 @@ class _HomePageState extends State<HomePage> {
         setState(() => _composerExpanded = true);
       }
     });
-    _minuteTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
-    });
   }
 
   @override
   void dispose() {
     _hintTimer?.cancel();
-    _minuteTimer?.cancel();
+    _reminderTimer?.cancel();
     _quickEntry?.remove();
     _noteController.dispose();
     _noteFocus.dispose();
@@ -95,6 +101,9 @@ class _HomePageState extends State<HomePage> {
       _lastObservedDate = store.selectedDate;
       _historyRecorderExpanded = false;
     }
+    final activeReminders =
+        store.selectedDateIsToday ? store.activeHomeReminders : const <HomeReminder>[];
+    _syncReminderCarousel(store, activeReminders);
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -455,10 +464,45 @@ class _HomePageState extends State<HomePage> {
 
   // ------------------------------------------------------------------ banner
 
+  void _syncReminderCarousel(AppStore store, List<HomeReminder> items) {
+    final shouldRun = store.selectedDateIsToday &&
+        items.length >= 2 &&
+        !_reminderPointerDown &&
+        !_reminderMenuOpen;
+    if (!shouldRun) {
+      _reminderTimer?.cancel();
+      _reminderTimer = null;
+      _reminderTimerInterval = null;
+      return;
+    }
+    final interval = store.settings.reminderIntervalSec;
+    if (_reminderTimer != null &&
+        _reminderTimer!.isActive &&
+        _reminderTimerInterval == interval) {
+      return;
+    }
+    _reminderTimer?.cancel();
+    _reminderTimerInterval = interval;
+    _reminderTimer = Timer.periodic(Duration(seconds: interval), (_) {
+      if (!mounted) return;
+      final currentItems = _store.activeHomeReminders;
+      if (currentItems.length < 2 ||
+          !_store.selectedDateIsToday ||
+          _reminderPointerDown ||
+          _reminderMenuOpen) {
+        return;
+      }
+      setState(() {
+        _reminderCursor = (_reminderCursor + 1) % currentItems.length;
+      });
+    });
+  }
+
   Widget _banner(BuildContext context, AppStore store, AppPalette palette) {
     final items = store.activeHomeReminders;
     if (items.isEmpty) return const SizedBox.shrink();
-    final top = items.first;
+    final safeIndex = _reminderCursor % items.length;
+    final top = items[safeIndex];
     final remaining = items.length - 1;
     final stackCount = remaining.clamp(0, 2);
     final isVaccine = top.kind == 'vaccine';
@@ -468,195 +512,282 @@ class _HomePageState extends State<HomePage> {
         ? palette.amber.withValues(alpha: .32)
         : palette.sage.withValues(alpha: .32);
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        10,
-        16,
-        stackCount == 2 ? 12 : (stackCount == 1 ? 7 : 0),
-      ),
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.06),
-              end: Offset.zero,
-            ).animate(anim),
-            child: child,
+    return Listener(
+      onPointerDown: (_) {
+        _reminderPointerDown = true;
+        _syncReminderCarousel(store, items);
+      },
+      onPointerUp: (_) {
+        _reminderPointerDown = false;
+        _syncReminderCarousel(store, items);
+      },
+      onPointerCancel: (_) {
+        _reminderPointerDown = false;
+        _syncReminderCarousel(store, items);
+      },
+      child: GestureDetector(
+        onHorizontalDragEnd: items.length > 1
+            ? (details) {
+                final vx = details.primaryVelocity ?? 0;
+                if (vx.abs() < 120) return;
+                setState(() {
+                  _reminderCursor = vx < 0
+                      ? (safeIndex + 1) % items.length
+                      : (safeIndex - 1 + items.length) % items.length;
+                });
+              }
+            : null,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            10,
+            16,
+            stackCount == 2 ? 12 : (stackCount == 1 ? 7 : 0),
           ),
-        ),
-        child: Stack(
-          key: ValueKey('${top.id}:$stackCount'),
-          clipBehavior: Clip.none,
-          children: [
-            if (stackCount >= 2)
-              Positioned(
-                left: 16,
-                right: 16,
-                top: 10,
-                bottom: -10,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: background.withValues(alpha: .65),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: backBorderColor),
-                  ),
-                ),
-              ),
-            if (stackCount >= 1)
-              Positioned(
-                left: 8,
-                right: 8,
-                top: 5,
-                bottom: -5,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: background.withValues(alpha: .85),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: backBorderColor),
-                    boxShadow: [
-                      BoxShadow(
-                        color: palette.shadow,
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            Container(
-              decoration: BoxDecoration(
-                color: background,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: backBorderColor),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () {
-                        if (isVaccine) {
-                          _push(context, const VaccinePage());
-                        } else {
-                          _openObservationSheet(context, top.foodRecord);
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 11, 4, 11),
-                        child: Row(
-                          children: [
-                            SoftIcon(
-                              icon: isVaccine
-                                  ? Icons.shield_rounded
-                                  : Icons.restaurant_rounded,
-                              background: palette.card.withValues(alpha: .65),
-                              foreground: foreground,
-                              size: 36,
-                              iconSize: 19,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        top.title,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: foreground,
-                                        ),
-                                      ),
-                                      if (remaining > 0) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 1,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: palette.card
-                                                .withValues(alpha: .72),
-                                            borderRadius:
-                                                BorderRadius.circular(99),
-                                          ),
-                                          child: Text(
-                                            '还有 $remaining 条',
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: foreground,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 1),
-                                  Text(
-                                    top.copy,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: foreground,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  PopupMenuButton<bool>(
-                    tooltip: '关闭提醒',
-                    icon: Icon(Icons.close_rounded, size: 18, color: foreground),
-                    color: palette.card,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    onSelected: (forOneWeek) async {
-                      await store.dismissBanner(
-                        forOneWeek: forOneWeek,
-                        reminderId: top.id,
-                      );
-                      if (!context.mounted) return;
-                      if (forOneWeek) {
-                        showToast(context, '7 天内不再提醒');
-                      } else {
-                        showToast(
-                          context,
-                          remaining > 0
-                              ? '已关闭本条，自动显示下一条'
-                              : '本次提醒已全部关闭',
-                        );
-                      }
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem<bool>(
-                        value: false,
-                        child: Text('本次关闭'),
-                      ),
-                      PopupMenuItem<bool>(
-                        value: true,
-                        child: Text('7 天内不再提醒'),
-                      ),
-                    ],
-                  ),
-                ],
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.06),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: child,
               ),
             ),
-          ],
+            child: Stack(
+              key: ValueKey('${top.id}:$safeIndex:$stackCount'),
+              clipBehavior: Clip.none,
+              children: [
+                if (stackCount >= 2)
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    top: 10,
+                    bottom: -10,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: background.withValues(alpha: .65),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: backBorderColor),
+                      ),
+                    ),
+                  ),
+                if (stackCount >= 1)
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    top: 5,
+                    bottom: -5,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: background.withValues(alpha: .85),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: backBorderColor),
+                        boxShadow: [
+                          BoxShadow(
+                            color: palette.shadow,
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: background,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: backBorderColor),
+                  ),
+                  child: Stack(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onLongPress: () {},
+                              onTap: () {
+                                if (isVaccine) {
+                                  _push(context, const VaccinePage());
+                                } else {
+                                  _openObservationSheet(context, top.foodRecord);
+                                }
+                              },
+                              child: Padding(
+                                padding: EdgeInsets.fromLTRB(
+                                  12,
+                                  10,
+                                  4,
+                                  items.length > 1 ? 14 : 11,
+                                ),
+                                child: Row(
+                                  children: [
+                                    SoftIcon(
+                                      icon: isVaccine
+                                          ? Icons.shield_rounded
+                                          : Icons.restaurant_rounded,
+                                      background:
+                                          palette.card.withValues(alpha: .65),
+                                      foreground: foreground,
+                                      size: 36,
+                                      iconSize: 19,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Text(
+                                                top.title,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: foreground,
+                                                ),
+                                              ),
+                                              if (remaining > 0) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 1,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: palette.card
+                                                        .withValues(alpha: .72),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            99),
+                                                  ),
+                                                  child: Text(
+                                                    '还有 $remaining 条',
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: foreground,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            top.copy,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: foreground,
+                                              height: 1.4,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          PopupMenuButton<bool>(
+                            tooltip: '关闭提醒',
+                            icon: Icon(Icons.close_rounded,
+                                size: 18, color: foreground),
+                            color: palette.card,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            onOpened: () {
+                              _reminderMenuOpen = true;
+                              _syncReminderCarousel(store, items);
+                            },
+                            onCanceled: () {
+                              _reminderMenuOpen = false;
+                              _syncReminderCarousel(store, items);
+                            },
+                            onSelected: (forOneWeek) async {
+                              _reminderMenuOpen = false;
+                              _reminderCursor = safeIndex;
+                              await store.dismissBanner(
+                                forOneWeek: forOneWeek,
+                                reminderId: top.id,
+                              );
+                              if (!context.mounted) return;
+                              if (forOneWeek) {
+                                showToast(context, '7 天内不再提醒');
+                              } else {
+                                showToast(
+                                  context,
+                                  remaining > 0
+                                      ? '已关闭本条，自动显示下一条'
+                                      : '本次提醒已全部关闭',
+                                );
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem<bool>(
+                                value: false,
+                                child: Text('本次关闭'),
+                              ),
+                              PopupMenuItem<bool>(
+                                value: true,
+                                child: Text('7 天内不再提醒'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      if (items.length > 1)
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          bottom: 4,
+                          child: Row(
+                            children: [
+                              const Spacer(),
+                              for (var i = 0; i < items.length; i++)
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  margin:
+                                      const EdgeInsets.symmetric(horizontal: 2),
+                                  width: i == safeIndex ? 10 : 4,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: i == safeIndex
+                                        ? foreground
+                                        : foreground.withValues(alpha: .30),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${safeIndex + 1} / ${items.length}',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: foreground.withValues(alpha: .78),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -784,9 +915,21 @@ class _HomePageState extends State<HomePage> {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(
                 children: [
-                  Expanded(child: _feedLiveCard(context, store, palette)),
+                  Expanded(
+                    child: ValueListenableBuilder<DateTime>(
+                      valueListenable: store.clockTick,
+                      builder: (context, now, _) =>
+                          _feedLiveCard(context, store, palette, now),
+                    ),
+                  ),
                   const SizedBox(width: 9),
-                  Expanded(child: _sleepLiveCard(context, store, palette)),
+                  Expanded(
+                    child: ValueListenableBuilder<DateTime>(
+                      valueListenable: store.clockTick,
+                      builder: (context, now, _) =>
+                          _sleepLiveCard(context, store, palette, now),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -796,16 +939,16 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _feedLiveCard(BuildContext context, AppStore store, AppPalette palette) {
-    final last = store.lastFeedOn(store.selectedDate);
+  Widget _feedLiveCard(
+      BuildContext context, AppStore store, AppPalette palette, DateTime now) {
     final past = !store.selectedDateIsToday;
-    final now = DateTime.now();
+    final last = past ? store.lastFeedOn(store.selectedDate) : store.lastFeedOverall;
     final value = last == null
         ? '--'
         : past
             ? formatClock(last.at)
             : formatDurationHm(now.difference(last.at).inMinutes);
-    final label = past ? '该日最后一次喂奶' : '距上次喂奶';
+    final label = past ? '该日最后一次喂养' : '距上次喂养';
     final sub = last == null
         ? '还没有喂养记录'
         : past
@@ -863,12 +1006,13 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _sleepLiveCard(
-      BuildContext context, AppStore store, AppPalette palette) {
+  Widget _sleepLiveCard(BuildContext context, AppStore store, AppPalette palette,
+      DateTime now) {
     final past = !store.selectedDateIsToday;
     final active = store.activeSleepRecord;
-    final last = store.lastCompletedSleepEndingOn(store.selectedDate);
-    final now = DateTime.now();
+    final last = past
+        ? store.lastCompletedSleepEndingOn(store.selectedDate)
+        : store.lastCompletedSleepOverall();
 
     if (past) {
       final minutes = store.sleepMinutesOn(store.selectedDate);
@@ -1175,7 +1319,7 @@ class _HomePageState extends State<HomePage> {
               child: EmptyState(
                 icon: Icons.receipt_long_rounded,
                 title: '这一天还没有记录',
-                message: '从下方快捷区开始记录，或是使用「随手记」写一笔。',
+                message: '从下方快捷区开始记录，也可以拍照或语音快记。',
               ),
             )
           else
@@ -1533,11 +1677,27 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      recordSubline(record, store, includeTags: false),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.2, color: palette.muted),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            recordSubline(record, store, includeTags: false),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(fontSize: 11.2, color: palette.muted),
+                          ),
+                        ),
+                        if (record.photos.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: Icon(
+                              Icons.photo_camera_outlined,
+                              size: 13,
+                              color: palette.muted,
+                            ),
+                          ),
+                      ],
                     ),
                     if (record.tags.isNotEmpty) ...[
                       const SizedBox(height: 5),
@@ -1655,8 +1815,8 @@ class _HomePageState extends State<HomePage> {
     final itemWidth = ((width - 32 - 16) / 3).clamp(96.0, 140.0);
     final isToday = store.selectedDateIsToday;
     final showHistoryControls = !isToday;
-    final showRecorderArea =
-        isToday || (_historyRecorderExpanded && store.canRecord);
+    final showRecorderArea = store.canRecord &&
+        (isToday || _historyRecorderExpanded);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -1896,8 +2056,16 @@ class _HomePageState extends State<HomePage> {
 
   void _onQuickAction(
       BuildContext context, AppStore store, QuickAction action) {
+    if (action.id == 'health') {
+      _openHealthPanel(context, store);
+      return;
+    }
     if (action.id == 'vaccine') {
       _push(context, const VaccinePage());
+      return;
+    }
+    if (action.id == 'growth') {
+      _openGrowthSheet(context);
       return;
     }
     if (!store.canRecord) {
@@ -1910,12 +2078,159 @@ class _HomePageState extends State<HomePage> {
       case 'sleep':
         _showQuickPanel(context, store, action);
         break;
-      case 'growth':
-        _openGrowthSheet(context);
-        break;
       default:
         _openDaily(context, _typeForQuick(action.id));
     }
+  }
+
+  void _openHealthPanel(BuildContext context, AppStore store) {
+    final palette = AppPalette.of(context);
+    final entries = <({String id, String label, IconData icon, Color tone})>[
+      (
+        id: 'temp',
+        label: '体温',
+        icon: Icons.thermostat_rounded,
+        tone: palette.coral
+      ),
+      (
+        id: 'medicine',
+        label: '吃药',
+        icon: Icons.medication_rounded,
+        tone: palette.amber
+      ),
+      (
+        id: 'skin',
+        label: '皮肤',
+        icon: Icons.healing_rounded,
+        tone: palette.blue
+      ),
+      (
+        id: 'illness',
+        label: '生病',
+        icon: Icons.sick_rounded,
+        tone: palette.coralInk
+      ),
+      (
+        id: 'growth',
+        label: '成长',
+        icon: Icons.straighten_rounded,
+        tone: palette.sage
+      ),
+      (
+        id: 'vaccine',
+        label: '疫苗',
+        icon: Icons.vaccines_rounded,
+        tone: palette.sage
+      ),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.muted.withValues(alpha: .35),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '健康',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: palette.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '选择要记录或查看的项目',
+                  style: TextStyle(fontSize: 12, color: palette.muted),
+                ),
+                const SizedBox(height: 14),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.55,
+                  children: [
+                    for (final entry in entries)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          if (entry.id == 'vaccine') {
+                            _push(context, const VaccinePage());
+                            return;
+                          }
+                          if (!store.canRecord) {
+                            showToast(context, '当前身份为只读，无法新增记录');
+                            return;
+                          }
+                          switch (entry.id) {
+                            case 'growth':
+                              _openGrowthSheet(context);
+                              break;
+                            case 'illness':
+                              _openDaily(context, CareType.illness);
+                              break;
+                            case 'temp':
+                              _openDaily(context, CareType.temperature);
+                              break;
+                            case 'medicine':
+                              _openDaily(context, CareType.medicine);
+                              break;
+                            case 'skin':
+                              _openDaily(context, CareType.skin);
+                              break;
+                          }
+                        },
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: entry.tone.withValues(alpha: .10),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(entry.icon, color: entry.tone, size: 23),
+                              const SizedBox(height: 5),
+                              Text(
+                                entry.label,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.ink,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   CareType _typeForQuick(String id) {
@@ -2238,33 +2553,13 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
             child: Row(
               children: [
-                GestureDetector(
-                  onTap: () {
-                    setState(() => _composerExpanded = !_composerExpanded);
-                  },
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: palette.bgDeep,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Row(
-                      children: [
-                        Text(
-                          _composerTag,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: palette.coralInk,
-                          ),
-                        ),
-                        Icon(Icons.keyboard_arrow_down_rounded,
-                            size: 15, color: palette.coralInk),
-                      ],
-                    ),
+                if (store.canRecord)
+                  IconButton(
+                    onPressed: () => _pickHomePhoto(store),
+                    icon: Icon(Icons.photo_camera_outlined,
+                        size: 21, color: palette.coralInk),
+                    tooltip: '拍照记录',
                   ),
-                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
@@ -2274,7 +2569,9 @@ class _HomePageState extends State<HomePage> {
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _sendComposer(context, store),
                     decoration: InputDecoration(
-                      hintText: '说点什么…',
+                      hintText: _composerTag == '随手记'
+                          ? '说点什么…'
+                          : '$_composerTag · 说点什么…',
                       counterText: '',
                       isDense: true,
                       filled: true,
@@ -2294,10 +2591,11 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
                 IconButton(
-                  onPressed: () => showToast(context, '语音记事将在 V1.1 开放'),
+                  onPressed: () =>
+                      showAppSheet(context, const VoiceRecordSheet()),
                   icon: Icon(Icons.mic_none_rounded,
                       size: 21, color: palette.muted),
-                  tooltip: '语音记事（V1.1）',
+                  tooltip: '语音快记',
                 ),
                 SizedBox(
                   width: 42,
@@ -2570,6 +2868,67 @@ class _HomePageState extends State<HomePage> {
 
   String _newId() => const Uuid().v4();
 
+  static String _guessImageMime(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
+  Future<void> _pickHomePhoto(AppStore store) async {
+    if (!store.canRecord) {
+      showToast(context, '当前身份为只读，无法拍照记录');
+      return;
+    }
+    final picker = ImagePicker();
+    XFile? picked;
+    try {
+      await store.setPendingCameraAction('home_photo');
+      picked = await picker.pickImage(source: ImageSource.camera);
+      if (picked == null &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final lost = await picker.retrieveLostData();
+          if (!lost.isEmpty) {
+            picked = lost.file;
+          }
+        } catch (_) {}
+      }
+    } catch (_) {
+      await store.clearPendingCameraAction();
+      if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+      return;
+    }
+    await store.clearPendingCameraAction();
+    if (picked == null || !mounted) return;
+    try {
+      final length = await picked.length();
+      if (length > 50 * 1024 * 1024) {
+        if (mounted) showToast(context, '这张照片过大，请换一张');
+        return;
+      }
+      final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
+        if (mounted) showToast(context, '未能读取到拍摄的照片，请重试');
+        return;
+      }
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => HomePhotoPreviewSheet(
+          bytes: bytes,
+          contentType: picked!.mimeType ?? _guessImageMime(picked.name),
+        ),
+      );
+    } catch (_) {
+      if (mounted) showToast(context, '未能读取拍摄的照片，请重试');
+    }
+  }
+
   // ------------------------------------------------------------------- menus
 
   Future<void> _openMoreSheet(BuildContext context, AppStore store) async {
@@ -2606,21 +2965,32 @@ class _HomePageState extends State<HomePage> {
               context,
               icon: Icons.edit_note_rounded,
               title: '日常状况',
-              subtitle: '体温、吃药、吐奶、情绪与皮肤',
+              subtitle: '体温、吃药、皮肤与生病',
               onTap: () {
                 Navigator.of(context).pop();
-                _openDaily(context, CareType.temperature);
+                _openHealthPanel(context, store);
               },
             ),
             const SizedBox(height: 8),
             _sheetRow(
               context,
               icon: Icons.download_rounded,
-              title: '就医数据导出',
+              title: '健康数据导出',
               subtitle: '生成儿科医生看得懂的长图',
               onTap: () {
                 Navigator.of(context).pop();
                 _push(context, const ExportPage());
+              },
+            ),
+            const SizedBox(height: 8),
+            _sheetRow(
+              context,
+              icon: Icons.folder_shared_outlined,
+              title: '健康档案',
+              subtitle: '疫苗本、化验单与就诊记录',
+              onTap: () {
+                Navigator.of(context).pop();
+                _push(context, const HealthArchivePage());
               },
             ),
             const SizedBox(height: 8),

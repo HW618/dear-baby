@@ -1,7 +1,7 @@
 # 「亲亲宝贝（Qinqin Baby）」系统技术架构定稿
 
 > **文档状态**：技术选型已定稿（不急于编码，用于指导下一步接口设计与原型/脚手架搭建）  
-> **关联文档**：[PRD.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/PRD.md)（v2.1）、[FLUTTER-GO-FEASIBILITY.md](file:///home/jp3-wchajl/.t3/projects/dear-baby/docs/FLUTTER-GO-FEASIBILITY.md)
+> **关联文档**：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.1 + V1.2）、[FLUTTER-GO-FEASIBILITY.md](file:///Users/user/dear-baby/docs/FLUTTER-GO-FEASIBILITY.md)
 
 ---
 
@@ -9,7 +9,7 @@
 
 | 层级 | 选型方案 | 职责范围 |
 | :--- | :--- | :--- |
-| **移动端 App（V1.0）** | **Flutter（Dart）** | 覆盖 iOS 与 Android，负责「宝宝养成」「我的家」、奶瓶滑动控件、就医长图导出、本地离线队列与大字/夜间主题（微信小程序延后至后期接入同一 Go API） |
+| **移动端 App（V1.0）** | **Flutter（Dart）** | 覆盖 iOS 与 Android，负责「成长中心」「宝宝养成」「我的家」、奶瓶滑动控件、健康数据导出、本地离线队列与大字/夜间主题（微信小程序延后至后期接入同一 Go API） |
 | **后端 API 服务** | **Go（RESTful API + OpenAPI 3.0）** | 提供认证鉴权、6–20 位自定义家庭 ID、一次性邀请 Token、RBAC 权限守卫、5 分钟防重校验、增量数据同步、疫苗目录等接口 |
 | **网页端（H5 + 后台）** | **Go 原生服务端渲染（`templ` / `html/template` + HTMX + Tailwind）** | 1. **邀请链接 H5 落地页**：微信/浏览器秒开引导唤醒 App 与口令复制<br>2. **运营管理后台**：家庭概览、0~6 岁标准疫苗库维护、反馈处理 |
 | **数据与缓存** | **PostgreSQL + Redis** | PostgreSQL（含 `JSONB`）承载业务持久化与强事务；Redis 负责登录防爆破限流、验证码 TTL 与成员停用即时踢下线 |
@@ -54,9 +54,9 @@ flowchart TB
 ```text
 dear-baby/
 ├── docs/
-│   ├── PRD.md                     # 产品需求文档 (v2.1 定稿)
+│   ├── PRD.md                     # 产品需求文档 (v3.1 + V1.2 定稿)
 │   ├── ARCHITECTURE.md            # 本技术架构定稿文档
-│   └── API-SPEC.md                # (待生成) 数据库 DDL 与 API 接口契约
+│   └── API-SPEC.md                # 数据库 DDL 与 API 接口契约
 ├── api/
 │   └── openapi.yaml               # 前后端接口唯一契约 (生成 Flutter Dart Client)
 ├── server/                        # Go 后端 + Go SSR 网页端

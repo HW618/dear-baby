@@ -40,7 +40,7 @@ class StatusPage extends StatelessWidget {
       case StatusKind.pee:
         return '合并记录会同时计入嘘嘘和便便';
       case StatusKind.poop:
-        return '颜色和性状会进入就医报告';
+        return '颜色和性状会进入健康报告';
       case StatusKind.sleep:
         return '跨夜睡眠整段计入醒来日';
     }

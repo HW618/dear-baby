@@ -130,6 +130,18 @@ services:
           echo "Applying 000008_custom_family_code_and_site_settings.up.sql ..."
           psql -v ON_ERROR_STOP=1 -f "/migrations/000008_custom_family_code_and_site_settings.up.sql"
         fi
+        has_m9=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'admin_users' AND column_name = 'must_change_password');")
+        if [ "$$has_m9" != "t" ]; then
+          echo "Applying 000009_admin_account_lifecycle.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000009_admin_account_lifecycle.up.sql"
+        fi
+        # 000010 is a guarded data migration (only rewrites rows still holding the
+        # old default). Probe for those old defaults; unchanged rows are skipped.
+        has_m10=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM platform_settings WHERE key = 'site.hero_subtitle' AND value = to_jsonb('为家人设计的极简私密育儿记录：喂奶、尿布、睡眠、生长曲线与就医一页纸，全家实时同步。'::text)) OR EXISTS (SELECT 1 FROM vaccine_catalog WHERE code = 'rotavirus' AND note = '口服疫苗，注意与喂奶间隔');")
+        if [ "$$has_m10" = "t" ]; then
+          echo "Applying 000010_feeding_terminology.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000010_feeding_terminology.up.sql"
+        fi
         echo "Migrations up to date."
     restart: "no"
 

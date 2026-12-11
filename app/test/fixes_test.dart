@@ -1,3 +1,4 @@
+import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/store_provider.dart';
@@ -89,10 +90,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.close_rounded).last);
     await tester.pumpAndSettle();
 
-    // Tap last feed card -> opens "上次喂奶" drawer.
-    await tester.tap(find.text('距上次喂奶'));
+    // Tap last feed card -> opens "上次喂养" drawer.
+    await tester.tap(find.text('距上次喂养'));
     await tester.pumpAndSettle();
-    expect(find.text('上次喂奶'), findsOneWidget);
+    expect(find.text('上次喂养'), findsOneWidget);
     expect(find.text('最近一次喂养的完整信息'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -399,5 +400,31 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();
+  });
+
+  test('diaper record keeps photo attachments', () {
+    final record = CareRecord(
+      id: 'd1',
+      type: CareType.diaper,
+      at: DateTime.utc(2026, 12, 10, 8),
+      recorder: '妈妈',
+      diaperKind: DiaperKind.pee,
+      photos: const [MediaAttachment(storageObjectId: 'p1')],
+    );
+    expect(record.photos.single.storageObjectId, 'p1');
+  });
+
+  test('voice draft maps to a care record', () {
+    final record = ApiMapper.careRecordFromVoiceDraft({
+      'action': 'create_care',
+      'category': 'feeding',
+      'sub_type': 'formula',
+      'start_time': '2026-12-10T09:00:00Z',
+      'detail_payload': {'amount_ml': 120},
+      'summary': '奶粉 120ml',
+    });
+    expect(record, isNotNull);
+    expect(record!.type, CareType.feeding);
+    expect(record.amountMl, 120);
   });
 }

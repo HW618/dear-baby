@@ -14,7 +14,7 @@ OPENAPI_SPEC ?= api/openapi.yaml
 .PHONY: help infra-up infra-down infra-ps infra-logs docker-up docker-down \
         migrate-up migrate-down test-migrations \
         validate-openapi server-build server-run server-test server-vet server-fmt \
-        check-all
+        design-sync design-check check-all
 
 help: ## 显示可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -55,6 +55,12 @@ test-migrations: ## 在隔离临时 PG 容器中运行迁移与 28 组约束探�
 validate-openapi: ## 校验 api/openapi.yaml 契约完整性
 	python3 scripts/validate_openapi.py $(OPENAPI_SPEC)
 
+design-sync: ## 从 OpenDesign 源工程覆盖同步移动端原型到仓库
+	./scripts/sync_design_prototype.sh
+
+design-check: ## 校验设计契约、原型结构与仓库副本同步状态
+	python3 scripts/check_design_sync.py
+
 server-fmt: ## 格式化 Go 代码
 	cd server && gofmt -w .
 
@@ -74,4 +80,4 @@ server-run: ## 启动 Go 服务端 (加载当前环境 / .env)
 admin-reset-super: ## 应急重置超级管理员（EMAIL=...）
 	cd server && go run ./cmd/adminctl reset-super --email "$(EMAIL)"
 
-check-all: validate-openapi server-vet server-test ## 提交前综合检查 (OpenAPI + Go vet + Go test)
+check-all: validate-openapi design-check server-vet server-test ## 提交前综合检查 (OpenAPI + 设计同步 + Go vet + Go test)

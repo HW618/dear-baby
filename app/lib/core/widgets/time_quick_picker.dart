@@ -67,13 +67,16 @@ Future<bool> confirmBackfillSave(BuildContext context, DateTime selectedDate) {
   );
 }
 
-/// Shared quick time picker used by feeding / diaper / sleep / daily panels.
+/// Shared quick time picker used by feeding / diaper / sleep / daily / growth
+/// panels. The record date lives in [value]; the presets only adjust the time
+/// of day on [value]'s current calendar date.
 class TimeQuickPicker extends StatelessWidget {
   const TimeQuickPicker({
     super.key,
     required this.value,
     required this.onChanged,
-    required this.date,
+    required this.firstDate,
+    required this.lastDate,
     this.allowFuture = false,
     this.isCustomSelected = false,
     this.onCustomChanged,
@@ -81,51 +84,84 @@ class TimeQuickPicker extends StatelessWidget {
 
   final DateTime value;
   final ValueChanged<DateTime> onChanged;
-  final DateTime date;
+  final DateTime firstDate;
+  final DateTime lastDate;
   final bool allowFuture;
   final bool isCustomSelected;
   final ValueChanged<bool>? onCustomChanged;
 
   static const List<int> presets = [0, 5, 10, 15, 20, 30];
 
+  DateTime _clampFuture(BuildContext context, DateTime target) {
+    if (allowFuture || !isToday(target)) return target;
+    final now = DateTime.now();
+    if (!target.isAfter(now)) return target;
+    showToast(context, '不能晚于现在');
+    return DateTime(now.year, now.month, now.day, now.hour, now.minute);
+  }
+
+  Future<void> _pickDate(BuildContext context) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: value,
+      firstDate: firstDate,
+      lastDate: lastDate,
+      helpText: '选择记录日期',
+      cancelText: '取消',
+      confirmText: '确定',
+    );
+    if (picked == null) return;
+    if (!context.mounted) return;
+    final target = DateTime(
+      picked.year,
+      picked.month,
+      picked.day,
+      value.hour,
+      value.minute,
+    );
+    onCustomChanged?.call(true);
+    onChanged(_clampFuture(context, target));
+  }
+
+  Future<void> _pickTime(BuildContext context) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(value),
+      helpText: '选择记录时间',
+      cancelText: '取消',
+      confirmText: '确定',
+    );
+    if (picked == null) return;
+    if (!context.mounted) return;
+    final target = DateTime(
+      value.year,
+      value.month,
+      value.day,
+      picked.hour,
+      picked.minute,
+    );
+    onCustomChanged?.call(true);
+    onChanged(_clampFuture(context, target));
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final now = DateTime.now();
-    final base = DateTime(date.year, date.month, date.day, now.hour, now.minute);
+    final base = DateTime(
+      value.year,
+      value.month,
+      value.day,
+      now.hour,
+      now.minute,
+    );
 
     void setOffset(int minutes) {
-      var target = base.subtract(Duration(minutes: minutes));
-      if (!allowFuture && isToday(date) && target.isAfter(now)) {
-        target = DateTime(now.year, now.month, now.day, now.hour, now.minute);
-      }
-      onCustomChanged?.call(false);
-      onChanged(target);
-    }
-
-    Future<void> pickCustom() async {
-      final picked = await showTimePicker(
-        context: context,
-        initialTime: TimeOfDay.fromDateTime(value),
-        helpText: '选择记录时间',
-        cancelText: '取消',
-        confirmText: '确定',
+      final target = _clampFuture(
+        context,
+        base.subtract(Duration(minutes: minutes)),
       );
-      if (picked == null) return;
-      var target =
-          DateTime(date.year, date.month, date.day, picked.hour, picked.minute);
-      final currentNow = DateTime.now();
-      if (!allowFuture && isToday(date) && target.isAfter(currentNow)) {
-        target = DateTime(
-          currentNow.year,
-          currentNow.month,
-          currentNow.day,
-          currentNow.hour,
-          currentNow.minute,
-        );
-        if (context.mounted) showToast(context, '不能晚于现在');
-      }
-      onCustomChanged?.call(true);
+      onCustomChanged?.call(false);
       onChanged(target);
     }
 
@@ -156,13 +192,16 @@ class TimeQuickPicker extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Text(
-                '${value.month}月${value.day}日 ${formatClock(value)}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: palette.coralInk,
-                ),
+              TagPill(
+                label: '${value.month}月${value.day}日',
+                dense: true,
+                onTap: () => _pickDate(context),
+              ),
+              const SizedBox(width: 6),
+              TagPill(
+                label: formatClock(value),
+                dense: true,
+                onTap: () => _pickTime(context),
               ),
             ],
           ),
@@ -187,7 +226,7 @@ class TimeQuickPicker extends StatelessWidget {
                       : '自定义',
                   dense: true,
                   isActive: !matchedPreset || isCustomSelected,
-                  onTap: pickCustom,
+                  onTap: () => _pickTime(context),
                 ),
               ],
             ),

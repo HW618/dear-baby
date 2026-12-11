@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/theme/app_theme.dart';
 
-/// The ten action ids available to the home quick area.
+/// Action ids available to the home quick area. Growth and vaccine entries
+/// moved into the health panel in V1.2.1.
 class QuickAction {
   const QuickAction(this.id, this.label, this.icon, this.tone);
 
@@ -16,14 +17,12 @@ class QuickAction {
 
 const List<QuickAction> quickActionPool = [
   QuickAction('diaper', '尿布', Icons.baby_changing_station_rounded, 'blue'),
-  QuickAction('feed', '喂奶', Icons.local_drink_rounded, 'coral'),
+  QuickAction('feed', '喂养', Icons.local_drink_rounded, 'coral'),
   QuickAction('sleep', '睡眠', Icons.bedtime_rounded, 'sage'),
-  QuickAction('growth', '成长', Icons.straighten_rounded, 'sage'),
+  QuickAction('health', '健康', Icons.health_and_safety_rounded, 'sage'),
   QuickAction('temp', '体温', Icons.thermostat_rounded, 'coral'),
   QuickAction('medicine', '吃药', Icons.medication_rounded, 'amber'),
-  QuickAction('vaccine', '疫苗', Icons.vaccines_rounded, 'sage'),
   QuickAction('skin', '皮肤', Icons.healing_rounded, 'blue'),
-  QuickAction('spit', '吐奶', Icons.sick_rounded, 'amber'),
   QuickAction('mood', '情绪', Icons.sentiment_satisfied_alt_rounded, 'sage'),
 ];
 

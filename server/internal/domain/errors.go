@@ -64,6 +64,10 @@ func ErrUnprocessable(msg string) *AppError {
 	return NewAppError(http.StatusUnprocessableEntity, ErrCodeInvalidArgument, msg)
 }
 
+func ErrPayloadTooLarge(msg string) *AppError {
+	return NewAppError(http.StatusRequestEntityTooLarge, ErrCodeFileTooLarge, msg)
+}
+
 func ErrRateLimited(msg string, details ...map[string]any) *AppError {
 	return NewAppError(http.StatusTooManyRequests, ErrCodeRateLimited, msg, details...)
 }

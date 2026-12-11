@@ -11,6 +11,7 @@ import 'package:dear_baby/features/family/invite_share_dialog.dart';
 import 'package:dear_baby/features/family/members_page.dart';
 import 'package:dear_baby/features/family/profile_page.dart';
 import 'package:dear_baby/features/family/settings_page.dart';
+import 'package:dear_baby/features/health/health_archive_page.dart';
 
 class FamilyPage extends StatelessWidget {
   const FamilyPage({super.key});
@@ -203,10 +204,21 @@ class FamilyPage extends StatelessWidget {
               _menuRow(
                 context,
                 palette,
+                icon: Icons.folder_shared_outlined,
+                tone: palette.sageSoft,
+                ink: palette.sageInk,
+                title: '健康档案',
+                subtitle: '疫苗本、化验单与就诊记录',
+                onTap: () => _push(context, const HealthArchivePage()),
+              ),
+              const SizedBox(height: 8),
+              _menuRow(
+                context,
+                palette,
                 icon: Icons.download_rounded,
                 tone: palette.blueSoft,
                 ink: palette.blueInk,
-                title: '就医数据导出',
+                title: '健康数据导出',
                 subtitle: '生成儿科医生看得懂的记录长图',
                 onTap: () => _push(context, const ExportPage()),
               ),

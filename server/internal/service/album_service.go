@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,6 +35,72 @@ func (s *AlbumService) resolveAlbumURL(ctx context.Context, it *domain.BabyAlbum
 	}
 }
 
+// ResolveMediaURLs issues short-lived presigned GET URLs for diary and album media in the
+// caller's family. Invalid, deleted, foreign, or wrong-purpose object IDs are omitted.
+func (s *AlbumService) ResolveMediaURLs(ctx context.Context, p domain.MemberPrincipal, babyID string, objectIDs []string) (domain.BatchMediaURLsResponse, error) {
+	resp := domain.BatchMediaURLsResponse{Items: []domain.BatchMediaURLItem{}}
+	if err := ensureStorageAvailable(s.storage); err != nil {
+		return resp, err
+	}
+	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+		return resp, err
+	}
+	seen := make(map[string]struct{}, len(objectIDs))
+	ids := make([]string, 0, len(objectIDs))
+	for _, raw := range objectIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, err := uuid.Parse(id); err != nil {
+			// Invalid IDs are omitted (not rejected) so one stale cached ID
+			// never fails a whole batch refresh, matching the endpoint contract.
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return resp, domain.ErrValidation("storage_object_ids 不能为空")
+	}
+	if len(ids) > 100 {
+		return resp, domain.ErrValidation("storage_object_ids 最多 100 个")
+	}
+	metas, err := s.albumRepo.GetStorageObjectMetas(ctx, p.FamilyID, ids)
+	if err != nil {
+		return resp, err
+	}
+	ttl := resolvePresignedTTL(s.storage, 0)
+	for _, id := range ids {
+		meta, ok := metas[id]
+		if !ok {
+			continue
+		}
+		if meta.Status != "active" {
+			continue
+		}
+		if meta.Purpose != domain.StoragePurposeDiaryPhoto && meta.Purpose != domain.StoragePurposeBabyAlbum {
+			continue
+		}
+		if meta.Bucket == "" || meta.ObjectKey == "" {
+			continue
+		}
+		url, err := s.storage.PresignGetObject(ctx, meta.Bucket, meta.ObjectKey, 0)
+		if err != nil || url == "" {
+			continue
+		}
+		resp.Items = append(resp.Items, domain.BatchMediaURLItem{
+			StorageObjectID:  id,
+			URL:              url,
+			ExpiresInSeconds: int(ttl.Seconds()),
+		})
+	}
+	return resp, nil
+}
+
 func (s *AlbumService) RequestUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, contentType string, sizeBytes int64) (domain.ObjectUploadURLResponse, error) {
 	if p.Role == domain.MemberRoleViewer {
 		return domain.ObjectUploadURLResponse{}, domain.ErrForbidden("只读观察者不能上传宝贝相册")
@@ -51,13 +116,12 @@ func (s *AlbumService) RequestUploadURL(ctx context.Context, p domain.MemberPrin
 	if !isImg && !isVid {
 		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("相册仅支持 JPG / PNG / WebP 图片或 MP4 / MOV 视频")
 	}
-	maxMB, ttlMin := s.albumRepo.GetStorageLimits(ctx)
-	maxBytes := int64(maxMB) * 1024 * 1024
-	if isVid && int64(domain.MaxAlbumVideoBytes) > maxBytes {
-		maxBytes = domain.MaxAlbumVideoBytes
-	}
-	if sizeBytes < 1 || sizeBytes > maxBytes {
-		return domain.ObjectUploadURLResponse{}, domain.ErrValidation(fmt.Sprintf("文件大小须在 1B–%dMB 之间", maxBytes/(1024*1024)))
+	_, ttlMin := s.albumRepo.GetStorageLimits(ctx)
+	if sizeBytes < 1 || sizeBytes > domain.MaxMediaObjectBytes {
+		if sizeBytes > domain.MaxMediaObjectBytes {
+			return domain.ObjectUploadURLResponse{}, domain.ErrPayloadTooLarge("文件大小不能超过 50MB")
+		}
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("文件大小不能为空")
 	}
 
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "album", contentType)
@@ -76,6 +140,20 @@ func (s *AlbumService) RequestUploadURL(ctx context.Context, p domain.MemberPrin
 		UploadURL:        uploadURL,
 		ExpiresInSeconds: int(ttl.Seconds()),
 	}, nil
+}
+
+func normalizeAlbumField(value *string, max int, label string) (*string, bool, error) {
+	if value == nil {
+		return nil, false, nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
+		return nil, true, nil
+	}
+	if utf8.RuneCountInString(trimmed) > max {
+		return nil, false, domain.ErrValidation(label)
+	}
+	return &trimmed, false, nil
 }
 
 func (s *AlbumService) CreateAlbumItem(ctx context.Context, p domain.MemberPrincipal, babyID string, req domain.CreateAlbumItemRequest) (domain.BabyAlbumItem, bool, error) {
@@ -109,18 +187,26 @@ func (s *AlbumService) CreateAlbumItem(ctx context.Context, p domain.MemberPrinc
 	if req.Caption != nil && utf8.RuneCountInString(*req.Caption) > 200 {
 		return domain.BabyAlbumItem{}, false, domain.ErrValidation("配文最多 200 字")
 	}
+	title, _, err := normalizeAlbumField(req.Title, 40, "标题最多 40 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, false, err
+	}
+	description, _, err := normalizeAlbumField(req.Description, 500, "说明最多 500 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, false, err
+	}
+	message, _, err := normalizeAlbumField(req.Message, 200, "写给宝宝的话最多 200 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, false, err
+	}
+	req.Title, req.Description, req.Message = title, description, message
 	if len(req.Tags) > domain.MaxAlbumTags {
 		return domain.BabyAlbumItem{}, false, domain.ErrValidation("每张照片/视频最多 5 个标签")
 	}
 
-	maxMB, _ := s.albumRepo.GetStorageLimits(ctx)
-	maxBytes := int64(maxMB) * 1024 * 1024
-	if req.MediaType == "video" && int64(domain.MaxAlbumVideoBytes) > maxBytes {
-		maxBytes = domain.MaxAlbumVideoBytes
-	}
 	allowImg := req.MediaType == "image"
 	allowVid := req.MediaType == "video"
-	if err := validateOwnedActiveObjects(ctx, s.storage, s.albumRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeBabyAlbum, maxBytes, allowImg, allowVid, req.ID, []string{req.StorageObjectID}); err != nil {
+	if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.albumRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeBabyAlbum, domain.MaxMediaObjectBytes, allowImg, allowVid, req.ID, []string{req.StorageObjectID}); err != nil {
 		return domain.BabyAlbumItem{}, false, err
 	}
 
@@ -180,13 +266,97 @@ func (s *AlbumService) UpdateAlbumItem(ctx context.Context, p domain.MemberPrinc
 	if req.Tags != nil && len(*req.Tags) > domain.MaxAlbumTags {
 		return domain.BabyAlbumItem{}, domain.ErrValidation("每张照片/视频最多 5 个标签")
 	}
+	title, clearTitle, err := normalizeAlbumField(req.Title, 40, "标题最多 40 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, err
+	}
+	description, clearDescription, err := normalizeAlbumField(req.Description, 500, "说明最多 500 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, err
+	}
+	message, clearMessage, err := normalizeAlbumField(req.Message, 200, "写给宝宝的话最多 200 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, err
+	}
+	if req.ClearTitle {
+		title, clearTitle = nil, true
+	}
+	if req.ClearDescription {
+		description, clearDescription = nil, true
+	}
+	if req.ClearMessage {
+		message, clearMessage = nil, true
+	}
 
-	updated, err := s.albumRepo.UpdateAlbumItem(ctx, p.FamilyID, babyID, itemID, p.MemberID, req.TakenAt, req.Caption, req.Tags, req.IsFavorite, expectedVersion)
+	updated, err := s.albumRepo.UpdateAlbumItem(ctx, p.FamilyID, babyID, itemID, p.MemberID,
+		req.TakenAt, title, description, message, req.Caption, req.Tags, req.IsFavorite,
+		clearTitle, clearDescription, clearMessage, expectedVersion)
 	if err != nil {
 		return domain.BabyAlbumItem{}, err
 	}
 	s.resolveAlbumURL(ctx, &updated)
 	return updated, nil
+}
+
+func (s *AlbumService) BatchDeleteAlbumItems(ctx context.Context, p domain.MemberPrincipal, babyID string, itemIDs []string) (domain.BatchDeleteAlbumItemsResponse, error) {
+	if p.Role == domain.MemberRoleViewer {
+		return domain.BatchDeleteAlbumItemsResponse{}, domain.ErrForbidden("只读观察者不能删除宝贝相册")
+	}
+	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+		return domain.BatchDeleteAlbumItemsResponse{}, err
+	}
+	if len(itemIDs) < 1 || len(itemIDs) > 50 {
+		return domain.BatchDeleteAlbumItemsResponse{}, domain.ErrValidation("item_ids 须为 1–50 个 UUID")
+	}
+	unique := make([]string, 0, len(itemIDs))
+	seen := make(map[string]struct{}, len(itemIDs))
+	for _, id := range itemIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return domain.BatchDeleteAlbumItemsResponse{}, domain.ErrValidation("item_ids 须为合法 UUID")
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	metas, err := s.albumRepo.GetAlbumItemMetas(ctx, p.FamilyID, babyID, unique)
+	if err != nil {
+		return domain.BatchDeleteAlbumItemsResponse{}, err
+	}
+	var allowMutualEdit *bool
+	for _, id := range unique {
+		meta, ok := metas[id]
+		if !ok || meta.IsDeleted {
+			continue
+		}
+		if isFamilyAdminRole(p.Role) || meta.UploaderID == p.MemberID {
+			continue
+		}
+		if allowMutualEdit == nil {
+			fam, err := s.familyRepo.GetFamilyDetail(ctx, p.FamilyID, p.MemberID, time.Now().UTC())
+			if err != nil {
+				return domain.BatchDeleteAlbumItemsResponse{}, err
+			}
+			allow := fam.Family.AllowMutualEdit
+			allowMutualEdit = &allow
+		}
+		if !*allowMutualEdit {
+			return domain.BatchDeleteAlbumItemsResponse{}, domain.ErrForbidden("当前家庭协同设置仅允许编辑或删除自己上传的相册条目")
+		}
+	}
+	deleted, err := s.albumRepo.BatchSoftDeleteAlbumItems(ctx, p.FamilyID, babyID, unique, p.MemberID)
+	if err != nil {
+		return domain.BatchDeleteAlbumItemsResponse{}, err
+	}
+	if deleted == nil {
+		deleted = []string{}
+	}
+	return domain.BatchDeleteAlbumItemsResponse{
+		DeletedCount: len(deleted),
+		DeletedIDs:   deleted,
+		Message:      "已删除所选相册条目",
+	}, nil
 }
 
 func (s *AlbumService) DeleteAlbumItem(ctx context.Context, p domain.MemberPrincipal, babyID, itemID string) error {

@@ -1,6 +1,6 @@
 # 「亲亲宝贝」V1.0 产品原型
 
-基于 [PRD v3.1](../../docs/PRD.md) 与 [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) 产出的三套高保真、可点击原型，使用 OpenDesign 生成。
+基于 [PRD v3.1](../../docs/PRD.md)、[V1.2 设计契约](../../docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md) 与 [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) 产出的高保真、可点击原型，使用 OpenDesign 生成。设计契约入口与同步规则见 [`docs/design/README.md`](../../docs/design/README.md)。
 
 ## 入口
 
@@ -8,10 +8,19 @@
 | :--- | :--- | :--- |
 | 原型总览 | [`index.html`](index.html) | 三套原型的导航页与设计语言说明 |
 | 移动端 App | [`mobile/index.html`](mobile/index.html) | Android 优先，412×915 手机外框，桌面居中展示 |
+| 移动端 V1.2 记录增强与成长中心 | [`mobile-v12/index.html`](mobile-v12/index.html) | 语音快记与语音模型选择、拍照后直接存相册并可编辑、健康半屏入口面板（体温 / 吃药 / 皮肤 / 生病 / 成长 / 疫苗）、提醒轮播、相册批量删除、成长中心（里程碑 / 测量曲线 / 相册 + FAB）；设计说明见 [`mobile-v12/DESIGN.md`](mobile-v12/DESIGN.md)，V1.0 原型保持不变 |
 | 网页管理后台 | [`admin/index.html`](admin/index.html) | 桌面端，1440 宽优先，兼容 1280 |
 | 公网产品官网 | [`site/index.html`](site/index.html) | 面向访客的单功能聚焦官网：一屏一个功能，下滑切换下一项 |
 
 直接双击 `index.html` 即可在浏览器中打开，无需安装依赖或启动服务。三套原型均为单文件 HTML（内嵌 CSS/JS），图表用内联 SVG 绘制。关键界面截图见 [`screenshots/`](screenshots/)。
+
+## 设计契约与同步
+
+- **唯一编辑源**：外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v12`。
+- **仓库副本**：`design/prototypes/mobile-v12/`，只做覆盖式交付，不在此目录直接迭代。
+- **同步**：`make design-sync` 从 OpenDesign 覆盖 `index.html` 与 `DESIGN.md`。
+- **校验**：`make design-check` 校验 Tab 顺序、默认分段、图表优先、拍照入口、截图与副本一致性。
+- **变更顺序**：版本设计契约 → `mobile-v12/DESIGN.md` → OpenDesign 原型 → `make design-sync` → 截图 → `make design-check` → App 实现。
 
 ## 设计语言
 
@@ -23,7 +32,7 @@
 
 ## 覆盖范围
 
-移动端：登录/建家（身份输入 + 7 个预设，含月嫂；开放注册时显示「创建新家庭」，支持自定义 6–20 位家庭 ID 与冲突推荐）、聚焦首页（日历图标 + **条件通知栈（叠放卡片 + 「还有 N 条」，逐条关闭后自动显示下一条）** + 4 个放大状态卡 + 紧凑喂奶/睡眠双卡 + 时间轴 + 三个主快捷按钮 + 左滑扩展项 + 底部随手记）、4 个状态专项页（奶量/嘘嘘/便便/睡眠）、历史日期与补录（一个快捷按钮宽的「回到今天」）、上次喂奶/上次睡眠抽屉、喂养（亲喂计时 + 2.5D 奶瓶 + 左侧数字与瓶内刻度线 + 最近三次右列 + 键盘输入 + 10ml/5ml 步进 + 时间快捷 `现在/-5/-10/-15/-20/-30/自定义`）、尿布（色卡与异常提示）、家庭同步睡眠（睡着后快捷区「醒了」+ <5 分钟提示）、疫苗日历与疫苗详情（接种前/后注意事项 + 每种疫苗专属提醒）、全家共用自定义标签、日常状况（皮肤支持 20 字自定义）、宝宝头像上传（拍照/相册 + 512×512 居中裁剪 + 恢复默认）、我的家、成员与权限（自定义身份/月嫂）、就医长图导出（新增体重/身高双趋势图与独立范围）、个性化设置（大字/夜间/单位/记录偏好/快捷区动作）、**成长快捷入口（睡眠之后的首个左滑扩展项）→ 测量 Sheet（身高 + 体重、kg/斤本地切换、可选头围）→ 首页统一时间轴 → 完整生长曲线**。
+移动端：登录/建家（身份输入 + 7 个预设，含月嫂；开放注册时显示「创建新家庭」，支持自定义 6–20 位家庭 ID 与冲突推荐）、聚焦首页（日历图标 + **条件通知栈（叠放卡片 + 序号 / 指示点，默认 5 秒轮播，逐条关闭后自动顺延）** + 4 个放大状态卡 + 紧凑喂养/睡眠双卡 + 时间轴 + 三个主快捷按钮 + 左滑扩展项 + **底部拍照记录（保存到相册 / 编辑 / 重拍 / 取消）**）、4 个状态专项页（奶量/嘘嘘/便便/睡眠）、历史日期与补录（一个快捷按钮宽的「回到今天」）、上次喂养/上次睡眠抽屉、喂养（亲喂计时 + 2.5D 奶瓶 + 左侧数字与瓶内刻度线 + 最近三次右列 + 键盘输入 + 10ml/5ml 步进 + 时间快捷 `现在/-5/-10/-15/-20/-30/自定义`）、尿布（色卡与异常提示）、家庭同步睡眠（睡着后快捷区「醒了」+ <5 分钟提示）、疫苗日历与疫苗详情（接种前/后注意事项 + 每种疫苗专属提醒）、全家共用自定义标签、日常状况（皮肤支持 20 字自定义）、宝宝头像上传（拍照/相册 + 512×512 居中裁剪 + 恢复默认）、我的家、成员与权限（自定义身份/月嫂）、健康数据导出（新增体重/身高双趋势图与独立范围）、个性化设置（大字/夜间/单位/记录偏好/快捷区动作）、**成长中心（默认里程碑；单击编辑、长按管理；测量曲线首屏图表；宝贝相册批量删除）**、**健康快捷入口 → 半屏入口面板（体温 / 吃药 / 皮肤 / 生病 / 成长 / 疫苗）→ 对应记录或测量 Sheet（身高 + 体重、kg/斤本地切换、可选头围）→ 首页统一时间轴 → 完整生长曲线**。
 
 网页端（管理后台）：登录、平台概览（业务 KPI + 服务健康条）、服务状态、数据库、对象存储、邮件与短信、家庭管理与详情抽屉（含账号救援）、注册与准入、注册邀请、管理员账号与角色矩阵、疫苗库维护、反馈处理、成员邀请监控、操作日志（模块 / 风险筛选）、系统设置与邀请 H5 预览、**动态管理路径（默认 `/admin`，旧路径立即 404，`ADMIN_PATH` 仅初始化）**。
 
@@ -52,7 +61,7 @@
 | [`screenshots/mobile-growth-quick.png`](screenshots/mobile-growth-quick.png) | 首页左滑快捷条中的「成长」入口 |
 | [`screenshots/mobile-growth-sheet.png`](screenshots/mobile-growth-sheet.png) | 成长测量 Sheet：身高、体重、kg/斤与头围 |
 | [`screenshots/mobile-growth-curve.png`](screenshots/mobile-growth-curve.png) | 体重与身高双趋势曲线 |
-| [`screenshots/mobile-report-trends.png`](screenshots/mobile-report-trends.png) | 就医报告中的生长趋势 |
+| [`screenshots/mobile-report-trends.png`](screenshots/mobile-report-trends.png) | 健康报告中的生长趋势 |
 | [`screenshots/mobile-register-open.png`](screenshots/mobile-register-open.png) | 开放注册时的创建家庭入口 |
 | [`screenshots/mobile-family-id-conflict.png`](screenshots/mobile-family-id-conflict.png) | 自定义家庭 ID 冲突与推荐 |
 | [`screenshots/admin-site-path.png`](screenshots/admin-site-path.png) | 系统设置中的动态管理路径 |

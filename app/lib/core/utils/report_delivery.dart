@@ -37,8 +37,8 @@ class ReportDeliveryService {
     required Uint8List bytes,
     required String babyName,
     bool openShare = true,
-    String fileSuffix = '就医报告',
-    String shareTitle = '分享就医报告',
+    String fileSuffix = '健康报告',
+    String shareTitle = '分享健康报告',
   }) async {
     final override = overrideForTest;
     if (override != null) {
@@ -113,7 +113,7 @@ class ReportDeliveryService {
   static String _buildFileName(
     String babyName,
     ReportExportFormat format, {
-    String fileSuffix = '就医报告',
+    String fileSuffix = '健康报告',
   }) {
     final prefix = _sanitizeFilePart(babyName, fallback: 'baby');
     final suffix = _sanitizeFilePart(fileSuffix, fallback: 'export');

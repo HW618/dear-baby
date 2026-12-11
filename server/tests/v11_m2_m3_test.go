@@ -236,7 +236,7 @@ func TestV11_GrowthDiary_WHO_Milestones_Sync_MedicalReport(t *testing.T) {
 	}
 
 	// Medical Report includes latest_growth
-	mrRec := h.doReq("GET", "/api/v1/babies/"+babyA+"/medical-report?start_date=2026-12-01&end_date=2026-12-08", nil, map[string]string{"Authorization": "Bearer " + tokA})
+	mrRec := h.doReq("GET", "/api/v1/babies/"+babyA+"/health-report?start_date=2026-12-01&end_date=2026-12-08", nil, map[string]string{"Authorization": "Bearer " + tokA})
 	if mrRec.Code != 200 {
 		t.Fatalf("medical report failed: %d %s", mrRec.Code, mrRec.Body.String())
 	}
@@ -252,7 +252,7 @@ func TestV11_GrowthDiary_WHO_Milestones_Sync_MedicalReport(t *testing.T) {
 
 	// Review fix: surrounding whitespace in date query params must not be parsed as
 	// a zero time (which would generate hundreds of thousands of daily buckets).
-	mrSpace := h.doReq("GET", "/api/v1/babies/"+babyA+"/medical-report?start_date=%202026-12-01&end_date=2026-12-08%20", nil, map[string]string{"Authorization": "Bearer " + tokA})
+	mrSpace := h.doReq("GET", "/api/v1/babies/"+babyA+"/health-report?start_date=%202026-12-01&end_date=2026-12-08%20", nil, map[string]string{"Authorization": "Bearer " + tokA})
 	if mrSpace.Code != 200 {
 		t.Fatalf("medical report with whitespace dates failed: %d %s", mrSpace.Code, mrSpace.Body.String())
 	}
@@ -1115,8 +1115,8 @@ func TestOpenAPI_All138OperationsRouted(t *testing.T) {
 			}
 		}
 	}
-	if checked != 152 {
-		t.Fatalf("expected 152 OpenAPI operations checked, got %d", checked)
+	if checked != 160 {
+		t.Fatalf("expected 160 OpenAPI operations checked, got %d", checked)
 	}
 }
 
@@ -1214,9 +1214,9 @@ func TestBugfixes_V11M2M3_Regression(t *testing.T) {
 		t.Fatalf("expected 409 reusing already-bound storage object, got %d %s", dupObj.Code, dupObj.Body.String())
 	}
 
-	// 5. Migration version reflects 000007
-	if ver := h.pg.CurrentMigrationVersion(context.Background()); ver != "000007_admin_console_enhancements" {
-		t.Fatalf("expected migration version 000007_admin_console_enhancements, got %q", ver)
+	// 5. Migration version reflects 000012 (latest applied migration baseline)
+	if ver := h.pg.CurrentMigrationVersion(context.Background()); ver != "000012_album_diary_fields" {
+		t.Fatalf("expected migration version 000012_album_diary_fields, got %q", ver)
 	}
 
 	// 6. Email login failure rate-limit is isolated per email (does not trigger CAPTCHA for another family)

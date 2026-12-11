@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/notifications/reminder_service.dart';
+import 'package:dear_baby/core/notifications/reminder_sync.dart';
 import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -83,32 +85,217 @@ class SettingsPage extends StatelessWidget {
                           store.setElderMode,
                         ),
                         Divider(color: palette.line, height: 1),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              '夜间护眼模式',
-                              style: TextStyle(fontSize: 13.5, color: palette.ink),
-                            ),
+                        _switchRow(
+                          palette,
+                          '深色护眼主题',
+                          '开启深色模式，减少夜间亮度刺激',
+                          store.isDarkNow,
+                          (enabled) => store.setThemePreference(
+                            enabled ? ThemePreference.on : ThemePreference.off,
                           ),
                         ),
+                      ],
+                    ),
+                  ),
+                  _sectionTitle('本地提醒', palette),
+                  _card(
+                    palette,
+                    Column(
+                      children: [
+                        _switchRow(
+                          palette,
+                          '本地提醒',
+                          '仅本机生效，不同步其他成员',
+                          settings.remindersEnabled,
+                          (value) async {
+                            if (value) {
+                              final granted = await ReminderService.instance
+                                  .requestPermission();
+                              if (!granted) {
+                                if (context.mounted) {
+                                  showToast(context, '请在系统设置中允许通知');
+                                }
+                                return;
+                              }
+                            } else {
+                              await ReminderService.instance.cancelAll();
+                            }
+                            await store.setRemindersEnabled(value);
+                            if (value) {
+                              await syncVaccineReminders(store);
+                            }
+                          },
+                        ),
+                        if (settings.remindersEnabled) ...[
+                          Divider(color: palette.line, height: 1),
+                          _switchRow(
+                            palette,
+                            '疫苗提醒',
+                            '接种前 3 天与当天 09:00 提醒',
+                            settings.vaccineReminders,
+                            (value) async {
+                              await store.setVaccineReminders(value);
+                              if (value) {
+                                await syncVaccineReminders(store);
+                              } else {
+                                await cancelVaccineReminders(store);
+                              }
+                            },
+                          ),
+                          Divider(color: palette.line, height: 1),
+                          _switchRow(
+                            palette,
+                            '亲喂单边提醒',
+                            '单侧到设定时长后提醒，可继续',
+                            settings.breastSideReminders,
+                            (value) async {
+                              await store.setBreastSideReminders(value);
+                              if (!value) {
+                                await ReminderService.instance
+                                    .cancel(breastSideReminderId);
+                              }
+                            },
+                          ),
+                          Divider(color: palette.line, height: 1),
+                          _switchRow(
+                            palette,
+                            '辅食观察提醒',
+                            '首次尝试 72 小时后提醒观察过敏',
+                            settings.foodObservationReminders,
+                            (value) async {
+                              await store.setFoodObservationReminders(value);
+                              if (!value) {
+                                await ReminderService.instance
+                                    .cancel(foodObservationReminderId);
+                              }
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  _sectionTitle('提醒轮播', palette),
+                  _card(
+                    palette,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '多条提醒自动切换',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        color: palette.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '首页叠放多条通知时，每隔多久切到下一条',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: palette.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: palette.bgDeep,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                for (final sec in const [3, 5, 8, 10])
+                                  Expanded(
+                                    child: GestureDetector(
+                                      onTap: () async {
+                                        await store.setReminderIntervalSec(sec);
+                                        if (context.mounted) {
+                                          showToast(context, '提醒每 $sec 秒切换');
+                                        }
+                                      },
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 150),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: settings.reminderIntervalSec ==
+                                                  sec
+                                              ? palette.card
+                                              : palette.card.withValues(
+                                                  alpha: 0),
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                        ),
+                                        child: Text(
+                                          '$sec 秒',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight:
+                                                settings.reminderIntervalSec ==
+                                                        sec
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w400,
+                                            color:
+                                                settings.reminderIntervalSec ==
+                                                        sec
+                                                    ? palette.coralInk
+                                                    : palette.muted,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '默认 5 秒。手指按住卡片或展开关闭菜单时暂停轮播，离开后自动继续。',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: palette.muted2,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _sectionTitle('语音识别', palette),
+                  _card(
+                    palette,
+                    Column(
+                      children: [
                         for (final option in const [
-                          (ThemePreference.system, '跟随系统', '跟随手机深色模式'),
-                          (ThemePreference.scheduled, '夜间定时', '每天 19:00–07:00 自动开启'),
-                          (ThemePreference.on, '始终开启', '始终使用深色护眼主题'),
-                          (ThemePreference.off, '始终关闭', '始终使用奶油浅色主题'),
+                          ('system', '系统语音（默认）', '离线可用，响应更快'),
+                          ('server', '服务器语音', '识别更准，会上传语音片段'),
                         ])
                           _choiceRow(
                             context,
                             palette,
                             title: option.$2,
                             subtitle: option.$3,
-                            isActive: settings.themePreference == option.$1,
-                            onTap: () =>
-                                store.setThemePreference(option.$1),
+                            isActive:
+                                settings.voiceAsrProvider == option.$1,
+                            onTap: () => _chooseVoiceProvider(
+                                context, store, option.$1),
                           ),
-                        const SizedBox(height: 6),
                       ],
                     ),
                   ),
@@ -153,7 +340,7 @@ class SettingsPage extends StatelessWidget {
                           child: Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              '点击喂奶按钮后',
+                              '点击喂养按钮后',
                               style: TextStyle(fontSize: 13.5, color: palette.ink),
                             ),
                           ),
@@ -186,6 +373,8 @@ class SettingsPage extends StatelessWidget {
                   _QuickActionsEditor(store: store),
                   _sectionTitle('标签', palette),
                   _TagsEditor(store: store),
+                  _sectionTitle('存储', palette),
+                  _card(palette, _MediaCacheRow(store: store)),
                   _sectionTitle('账号', palette),
                   _card(
                     palette,
@@ -404,7 +593,7 @@ class SettingsPage extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: isActive == index
                             ? palette.card
-                            : Colors.transparent,
+                            : palette.card.withValues(alpha: 0),
                         borderRadius: BorderRadius.circular(9),
                       ),
                       child: Text(
@@ -546,6 +735,42 @@ class SettingsPage extends StatelessWidget {
 我们仅为家庭照护目的处理宝宝的小名、出生日期、性别、过敏原与成长记录。所有信息仅在家庭成员之间共享，不用于广告画像或对外提供。
 
 监护人有权查看、更正或删除宝宝信息；管理员可在「宝宝档案」中编辑，或移除成员以收回访问权限。若发现信息处理异常，请通过意见反馈联系我们。''';
+}
+
+Future<void> _chooseVoiceProvider(
+  BuildContext context,
+  AppStore store,
+  String provider,
+) async {
+  if (provider == 'server' && !store.settings.voicePrivacyAccepted) {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('服务器语音隐私说明'),
+        content: const Text('切换到服务器语音后，录音会上传用于本次转写，服务端不保存音频正文。'
+            '网络不可用时会回退到系统语音。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('暂不使用'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('同意并切换'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !context.mounted) return;
+    await store.setVoicePrivacyAccepted(true);
+  }
+  await store.setVoiceAsrProvider(provider);
+  if (context.mounted) {
+    showToast(
+      context,
+      provider == 'server' ? '已切换为服务器语音' : '已切换为系统语音',
+    );
+  }
 }
 
 class _QuickActionsEditor extends StatelessWidget {
@@ -1246,6 +1471,110 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
           child: const Text('提交'),
         ),
       ],
+    );
+  }
+}
+
+class _MediaCacheRow extends StatefulWidget {
+  const _MediaCacheRow({required this.store});
+
+  final AppStore store;
+
+  @override
+  State<_MediaCacheRow> createState() => _MediaCacheRowState();
+}
+
+class _MediaCacheRowState extends State<_MediaCacheRow> {
+  int _bytes = 0;
+  bool _loading = true;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  Future<void> _read() async {
+    final bytes = await widget.store.mediaCacheBytes();
+    if (!mounted) return;
+    setState(() {
+      _bytes = bytes;
+      _loading = false;
+    });
+  }
+
+  Future<void> _clear() async {
+    if (_busy || _loading) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '清理缓存？',
+      message: '将删除已下载的视频和本地缓存的日记、相册元数据，下次打开会重新同步。已保存的照片不会受影响。',
+      confirmText: '清理',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    final before = _bytes;
+    setState(() => _busy = true);
+    try {
+      await widget.store.clearLocalCache();
+      await _read();
+      if (mounted) {
+        final freed = _formatBytes(before);
+        showToast(context, before > 0 ? '已清理缓存，释放 $freed' : '缓存已清理');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final sizeText = _loading ? '统计中…' : '已缓存 ${_formatBytes(_bytes)}';
+    return InkWell(
+      onTap: _busy ? null : _clear,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        child: Row(
+          children: [
+            Icon(Icons.cleaning_services_outlined,
+                size: 19, color: palette.coralInk),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('清理缓存',
+                      style: TextStyle(fontSize: 13.5, color: palette.ink)),
+                  const SizedBox(height: 2),
+                  Text(
+                    _busy ? '正在清理…' : '$sizeText · 仅本机',
+                    style: TextStyle(fontSize: 11, color: palette.muted),
+                  ),
+                ],
+              ),
+            ),
+            if (_busy)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Icon(Icons.chevron_right_rounded,
+                  size: 18, color: palette.muted2),
+          ],
+        ),
+      ),
     );
   }
 }

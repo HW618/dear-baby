@@ -314,17 +314,18 @@ type VaccineCounts struct {
 
 // MedicalReportResponse matches components.schemas.MedicalReportResponse.
 type MedicalReportResponse struct {
-	Baby               BabyProfile           `json:"baby"`
-	StartDate          string                `json:"start_date"`
-	EndDate            string                `json:"end_date"`
-	GeneratedAt        time.Time             `json:"generated_at"`
-	RecorderNames      []string              `json:"recorder_names"`
-	DailyMilk          []DailyMilkItem       `json:"daily_milk"`
-	DailySleep         []DailySleepItem      `json:"daily_sleep"`
-	StoolColorSummary  []StoolColorItem      `json:"stool_color_summary"`
-	TemperatureRecords []TempReportItem      `json:"temperature_records"`
-	SkinRecords        []SkinReportItem      `json:"skin_records"`
-	LatestGrowth       *MedicalGrowthSummary `json:"latest_growth"`
+	Baby               BabyProfile                `json:"baby"`
+	StartDate          string                     `json:"start_date"`
+	EndDate            string                     `json:"end_date"`
+	GeneratedAt        time.Time                  `json:"generated_at"`
+	RecorderNames      []string                   `json:"recorder_names"`
+	DailyMilk          []DailyMilkItem            `json:"daily_milk"`
+	DailySleep         []DailySleepItem           `json:"daily_sleep"`
+	StoolColorSummary  []StoolColorItem           `json:"stool_color_summary"`
+	TemperatureRecords []TempReportItem           `json:"temperature_records"`
+	SkinRecords        []SkinReportItem           `json:"skin_records"`
+	LatestGrowth       *MedicalGrowthSummary      `json:"latest_growth"`
+	HealthDocuments    []HealthReportDocumentItem `json:"health_documents"`
 }
 
 type DailyMilkItem struct {
@@ -593,6 +594,8 @@ type StorageMetricsView struct {
 	DiaperPhotoFiles int   `json:"diaper_photo_files"`
 	DiaryPhotoFiles  int   `json:"diary_photo_files"`
 	AlbumFiles       int   `json:"album_files"`
+	HealthPhotoFiles int   `json:"health_photo_files"`
+	HealthDocFiles   int   `json:"health_document_files"`
 	OrphanCount      int   `json:"orphan_count"`
 	OrphanBytes      int64 `json:"orphan_bytes"`
 }
