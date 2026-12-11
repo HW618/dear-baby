@@ -790,3 +790,94 @@ DO $$ BEGIN
           'status_note','illness', now(), 'completed', '{"symptoms":["流鼻涕"]}');
   RAISE NOTICE 'PASS accepted illness care record';
 END $$;
+
+\echo 'T49 diary accepts 3 images + 1 video (000014)'
+DO $$
+DECLARE
+  e  UUID := 'f0000000-0000-0000-0000-000000000040';
+  i1 UUID := 'f0000000-0000-0000-0000-000000000041';
+  i2 UUID := 'f0000000-0000-0000-0000-000000000042';
+  i3 UUID := 'f0000000-0000-0000-0000-000000000043';
+  v1 UUID := 'f0000000-0000-0000-0000-000000000044';
+BEGIN
+  INSERT INTO growth_diary_entries (id, family_id, baby_id, creator_id, entry_type, entry_date, title)
+  VALUES (e,'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd',
+          'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','wish', current_date, '三图一视频');
+
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES (i1,'22222222-2222-2222-2222-222222222222','test/diary-media/img1','test-bucket','diary_photo','image/png',10),
+         (i2,'22222222-2222-2222-2222-222222222222','test/diary-media/img2','test-bucket','diary_photo','image/png',10),
+         (i3,'22222222-2222-2222-2222-222222222222','test/diary-media/img3','test-bucket','diary_photo','image/png',10),
+         (v1,'22222222-2222-2222-2222-222222222222','test/diary-media/vid1','test-bucket','diary_photo','video/mp4',10);
+
+  INSERT INTO diary_entry_photos (entry_id, storage_object_id, family_id, sort_order)
+  VALUES (e,i1,'22222222-2222-2222-2222-222222222222',0),
+         (e,i2,'22222222-2222-2222-2222-222222222222',1),
+         (e,i3,'22222222-2222-2222-2222-222222222222',2),
+         (e,v1,'22222222-2222-2222-2222-222222222222',3);
+
+  IF (SELECT count(*) FROM diary_entry_photos WHERE entry_id = e) <> 4 THEN
+    RAISE EXCEPTION 'FAILED: expected 4 diary media rows';
+  END IF;
+  RAISE NOTICE 'PASS diary accepted 3 images + 1 video';
+END $$;
+
+\echo 'T50 diary rejects a 4th image (000014)'
+DO $$
+DECLARE
+  e  UUID := 'f0000000-0000-0000-0000-000000000050';
+  i1 UUID := 'f0000000-0000-0000-0000-000000000051';
+  i2 UUID := 'f0000000-0000-0000-0000-000000000052';
+  i3 UUID := 'f0000000-0000-0000-0000-000000000053';
+  i4 UUID := 'f0000000-0000-0000-0000-000000000054';
+BEGIN
+  INSERT INTO growth_diary_entries (id, family_id, baby_id, creator_id, entry_type, entry_date, title)
+  VALUES (e,'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd',
+          'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','wish', current_date, '四张图片');
+
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES (i1,'22222222-2222-2222-2222-222222222222','test/diary-media/img4-1','test-bucket','diary_photo','image/png',10),
+         (i2,'22222222-2222-2222-2222-222222222222','test/diary-media/img4-2','test-bucket','diary_photo','image/png',10),
+         (i3,'22222222-2222-2222-2222-222222222222','test/diary-media/img4-3','test-bucket','diary_photo','image/png',10),
+         (i4,'22222222-2222-2222-2222-222222222222','test/diary-media/img4-4','test-bucket','diary_photo','image/png',10);
+
+  INSERT INTO diary_entry_photos (entry_id, storage_object_id, family_id, sort_order)
+  VALUES (e,i1,'22222222-2222-2222-2222-222222222222',0),
+         (e,i2,'22222222-2222-2222-2222-222222222222',1),
+         (e,i3,'22222222-2222-2222-2222-222222222222',2);
+
+  BEGIN
+    INSERT INTO diary_entry_photos (entry_id, storage_object_id, family_id, sort_order)
+    VALUES (e,i4,'22222222-2222-2222-2222-222222222222',3);
+    RAISE EXCEPTION 'FAILED: 4th diary image accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected 4th diary image';
+  END;
+END $$;
+
+\echo 'T51 diary rejects a 2nd video (000014)'
+DO $$
+DECLARE
+  e  UUID := 'f0000000-0000-0000-0000-000000000060';
+  v1 UUID := 'f0000000-0000-0000-0000-000000000061';
+  v2 UUID := 'f0000000-0000-0000-0000-000000000062';
+BEGIN
+  INSERT INTO growth_diary_entries (id, family_id, baby_id, creator_id, entry_type, entry_date, title)
+  VALUES (e,'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd',
+          'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','wish', current_date, '两段视频');
+
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES (v1,'22222222-2222-2222-2222-222222222222','test/diary-media/vid2-1','test-bucket','diary_photo','video/mp4',10),
+         (v2,'22222222-2222-2222-2222-222222222222','test/diary-media/vid2-2','test-bucket','diary_photo','video/mp4',10);
+
+  INSERT INTO diary_entry_photos (entry_id, storage_object_id, family_id, sort_order)
+  VALUES (e,v1,'22222222-2222-2222-2222-222222222222',0);
+
+  BEGIN
+    INSERT INTO diary_entry_photos (entry_id, storage_object_id, family_id, sort_order)
+    VALUES (e,v2,'22222222-2222-2222-2222-222222222222',1);
+    RAISE EXCEPTION 'FAILED: 2nd diary video accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected 2nd diary video';
+  END;
+END $$;

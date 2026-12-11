@@ -1825,8 +1825,8 @@ paths:
     post:
       operationId: createDiaryPhotoUploadURL
       tags: [GrowthDiary]
-      summary: 申请成长日记配图预签名上传 URL（V1.1/V1.2）
-      description: 成长日记配图保留原画质、不设产品级大小上限；服务端仅保留 50MB 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
+      summary: 申请成长日记图片/视频预签名上传 URL（V1.1/V1.2）
+      description: 为成长日记生成图片（JPG/PNG/WebP）与视频（MP4/MOV）的预签名上传 URL。媒体保留原画质、不转码、不设产品级大小上限；服务端仅保留 50MB 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
@@ -2268,6 +2268,38 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/media-urls:
+    post:
+      operationId: resolveBabyMediaURLs
+      tags: [BabyAlbum]
+      summary: 批量刷新宝宝媒体预签名访问 URL（V1.2）
+      description: 为当前家庭的成长日记媒体与相册媒体批量签发短时 GET URL。只返回同家庭、purpose 为 diary_photo 或 baby_album、status 为 active 的对象；非法、已删除或他家的 ID 直接省略。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchMediaURLsRequest"
+      responses:
+        "200":
+          description: 批量媒体 URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchMediaURLsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/babies/{babyId}/care-records/{recordId}:
     patch:
@@ -7002,6 +7034,37 @@ components:
         content_type: { type: string }
         size_bytes: { type: integer, format: int64 }
         url: { type: string }
+        media_type:
+          type: string
+          enum: [image, video]
+          description: 媒体类型；图片或视频
+
+    BatchMediaURLsRequest:
+      type: object
+      required: [storage_object_ids]
+      properties:
+        storage_object_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, format: uuid }
+
+    BatchMediaURLItem:
+      type: object
+      required: [storage_object_id, url, expires_in_seconds]
+      properties:
+        storage_object_id: { type: string, format: uuid }
+        url: { type: string }
+        expires_in_seconds: { type: integer }
+
+    BatchMediaURLsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BatchMediaURLItem"
 
     CarePhotoUploadURLRequest:
       type: object
@@ -7348,7 +7411,8 @@ components:
         content: { type: string, maxLength: 500, nullable: true }
         photo_object_ids:
           type: array
-          maxItems: 3
+          maxItems: 4
+          description: 最多 3 张图片 + 1 段视频（合计 ≤4），图片 JPG/PNG/WebP，视频 MP4/MOV
           items: { type: string, format: uuid }
         album_refs:
           type: array
@@ -7364,7 +7428,8 @@ components:
         content: { type: string, maxLength: 500, nullable: true }
         photo_object_ids:
           type: array
-          maxItems: 3
+          maxItems: 4
+          description: 最多 3 张图片 + 1 段视频（合计 ≤4），图片 JPG/PNG/WebP，视频 MP4/MOV
           items: { type: string, format: uuid }
         album_refs:
           type: array

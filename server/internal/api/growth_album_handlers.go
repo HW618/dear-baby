@@ -48,6 +48,7 @@ func registerGrowthAndAlbumRoutes(
 	mux.HandleFunc("DELETE /api/v1/babies/{babyId}/album/{itemId}", auth(h.deleteAlbum))
 	mux.HandleFunc("POST /api/v1/babies/{babyId}/album/batch-delete", auth(h.batchDeleteAlbum))
 	mux.HandleFunc("GET /api/v1/babies/{babyId}/album/sync", auth(h.syncAlbum))
+	mux.HandleFunc("POST /api/v1/babies/{babyId}/media-urls", auth(h.resolveMediaURLs))
 }
 
 func (h *growthAlbumHandler) listMeasurements(w http.ResponseWriter, r *http.Request) {
@@ -359,6 +360,20 @@ func (h *growthAlbumHandler) syncAlbum(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	res, err := h.albumSvc.SyncAlbumItems(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), q.Get("since"), q.Get("since_id"), limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *growthAlbumHandler) resolveMediaURLs(w http.ResponseWriter, r *http.Request) {
+	var req domain.BatchMediaURLsRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.albumSvc.ResolveMediaURLs(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.StorageObjectIDs)
 	if err != nil {
 		writeError(w, err)
 		return

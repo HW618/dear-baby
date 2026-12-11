@@ -886,12 +886,17 @@ class ApiMapper {
         : DiaryEntryType.milestone;
     final photos = ((json['photos'] as List?) ?? const [])
         .whereType<Map>()
-        .map((m) => DiaryPhoto(
-              storageObjectId: m['storage_object_id'] as String? ?? '',
-              contentType: m['content_type'] as String? ?? '',
-              url: m['url'] as String? ?? '',
-              sizeBytes: (m['size_bytes'] as num?)?.toInt(),
-            ))
+        .map((m) {
+          final contentType = m['content_type'] as String? ?? '';
+          return DiaryPhoto(
+            storageObjectId: m['storage_object_id'] as String? ?? '',
+            contentType: contentType,
+            url: m['url'] as String? ?? '',
+            sizeBytes: (m['size_bytes'] as num?)?.toInt(),
+            mediaType: m['media_type'] as String? ??
+                (contentType.startsWith('video/') ? 'video' : 'image'),
+          );
+        })
         .toList();
     return DiaryEntry(
       id: json['id'] as String,

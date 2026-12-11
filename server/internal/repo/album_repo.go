@@ -31,6 +31,35 @@ func (r *AlbumRepo) GetStorageObjectByID(ctx context.Context, objectID string) (
 	return getStorageObjectMetaByID(ctx, r.pg.Pool, objectID)
 }
 
+// GetStorageObjectMetas loads metadata for the given object IDs scoped to one family in a single query.
+// IDs that do not belong to the family (or do not exist) are absent from the result.
+func (r *AlbumRepo) GetStorageObjectMetas(ctx context.Context, familyID string, objectIDs []string) (map[string]StorageObjectMeta, error) {
+	out := make(map[string]StorageObjectMeta, len(objectIDs))
+	if len(objectIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pg.Pool.Query(ctx, `
+		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes
+		FROM storage_objects
+		WHERE family_id = $1 AND id = ANY($2::uuid[])
+	`, familyID, objectIDs)
+	if err != nil {
+		if IsInvalidTextRep(err) {
+			return out, domain.ErrValidation("文件对象 ID 须为合法 UUID")
+		}
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m StorageObjectMeta
+		if err := rows.Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes); err != nil {
+			return out, err
+		}
+		out[m.ID] = m
+	}
+	return out, rows.Err()
+}
+
 const albumSelectCols = `
 	ba.id, ba.baby_id, ba.uploader_id, u.username, ba.storage_object_id,
 	so.bucket, so.object_key, so.content_type, so.size_bytes,

@@ -66,6 +66,55 @@ class AlbumItem {
     return isVideo ? '宝宝视频' : '宝宝照片';
   }
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'babyId': babyId,
+        'uploaderId': uploaderId,
+        'uploaderName': uploaderName,
+        'storageObjectId': storageObjectId,
+        'mediaType': mediaType,
+        'contentType': contentType,
+        'sizeBytes': sizeBytes,
+        'url': url,
+        'takenAt': takenAt.toIso8601String(),
+        'ageLabel': ageLabel,
+        'title': title,
+        'description': description,
+        'message': message,
+        'caption': caption,
+        'tags': tags,
+        'isFavorite': isFavorite,
+        'milestoneLinked': milestoneLinked,
+        'version': version,
+        'isDeleted': isDeleted,
+        'updatedAt': updatedAt?.toIso8601String(),
+      };
+
+  factory AlbumItem.fromJson(Map<String, dynamic> json) => AlbumItem(
+        id: json['id'] as String? ?? '',
+        babyId: json['babyId'] as String? ?? '',
+        uploaderId: json['uploaderId'] as String? ?? '',
+        uploaderName: json['uploaderName'] as String? ?? '',
+        storageObjectId: json['storageObjectId'] as String? ?? '',
+        mediaType: json['mediaType'] as String? ?? 'image',
+        contentType: json['contentType'] as String? ?? '',
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
+        url: json['url'] as String? ?? '',
+        takenAt: DateTime.tryParse(json['takenAt'] as String? ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        ageLabel: json['ageLabel'] as String? ?? '',
+        title: json['title'] as String?,
+        description: json['description'] as String?,
+        message: json['message'] as String?,
+        caption: json['caption'] as String?,
+        tags: ((json['tags'] as List?) ?? const []).whereType<String>().toList(),
+        isFavorite: json['isFavorite'] as bool? ?? false,
+        milestoneLinked: json['milestoneLinked'] as bool? ?? false,
+        version: (json['version'] as num?)?.toInt() ?? 1,
+        isDeleted: json['isDeleted'] as bool? ?? false,
+        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? ''),
+      );
+
   AlbumItem copyWith({
     String? title,
     String? description,
@@ -75,6 +124,7 @@ class AlbumItem {
     bool? isFavorite,
     bool? milestoneLinked,
     int? version,
+    String? url,
   }) {
     return AlbumItem(
       id: id,
@@ -85,7 +135,7 @@ class AlbumItem {
       mediaType: mediaType,
       contentType: contentType,
       sizeBytes: sizeBytes,
-      url: url,
+      url: url ?? this.url,
       takenAt: takenAt,
       ageLabel: ageLabel,
       title: clearCopy ? null : (title ?? this.title),
@@ -139,6 +189,66 @@ class DiaryEntry {
   final DateTime? updatedAt;
 
   bool get isMilestone => entryType == DiaryEntryType.milestone;
+
+  DiaryEntry copyWith({List<DiaryPhoto>? photos}) => DiaryEntry(
+        id: id,
+        babyId: babyId,
+        creatorId: creatorId,
+        creatorName: creatorName,
+        entryType: entryType,
+        catalogCode: catalogCode,
+        entryDate: entryDate,
+        title: title,
+        content: content,
+        photos: photos ?? this.photos,
+        albumRefs: albumRefs,
+        version: version,
+        isDeleted: isDeleted,
+        updatedAt: updatedAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'babyId': babyId,
+        'creatorId': creatorId,
+        'creatorName': creatorName,
+        'entryType': entryType.name,
+        'catalogCode': catalogCode,
+        'entryDate': entryDate.toIso8601String(),
+        'title': title,
+        'content': content,
+        'photos': photos.map((p) => p.toJson()).toList(),
+        'albumRefs': albumRefs,
+        'version': version,
+        'isDeleted': isDeleted,
+        'updatedAt': updatedAt?.toIso8601String(),
+      };
+
+  factory DiaryEntry.fromJson(Map<String, dynamic> json) => DiaryEntry(
+        id: json['id'] as String? ?? '',
+        babyId: json['babyId'] as String? ?? '',
+        creatorId: json['creatorId'] as String? ?? '',
+        creatorName: json['creatorName'] as String? ?? '',
+        entryType: DiaryEntryType.values.firstWhere(
+          (e) => e.name == (json['entryType'] as String?),
+          orElse: () => DiaryEntryType.milestone,
+        ),
+        catalogCode: json['catalogCode'] as String?,
+        entryDate: DateTime.tryParse(json['entryDate'] as String? ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        title: json['title'] as String? ?? '',
+        content: json['content'] as String?,
+        photos: ((json['photos'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((m) => DiaryPhoto.fromJson(m.cast<String, dynamic>()))
+            .toList(),
+        albumRefs: ((json['albumRefs'] as List?) ?? const [])
+            .whereType<String>()
+            .toList(),
+        version: (json['version'] as num?)?.toInt() ?? 1,
+        isDeleted: json['isDeleted'] as bool? ?? false,
+        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? ''),
+      );
 }
 
 class DiaryPhoto {
@@ -147,12 +257,32 @@ class DiaryPhoto {
     required this.contentType,
     required this.url,
     this.sizeBytes,
+    this.mediaType = 'image',
   });
 
   final String storageObjectId;
   final String contentType;
   final String url;
   final int? sizeBytes;
+  final String mediaType;
+
+  bool get isVideo => mediaType == 'video';
+
+  Map<String, dynamic> toJson() => {
+        'storageObjectId': storageObjectId,
+        'contentType': contentType,
+        'url': url,
+        'sizeBytes': sizeBytes,
+        'mediaType': mediaType,
+      };
+
+  factory DiaryPhoto.fromJson(Map<String, dynamic> json) => DiaryPhoto(
+        storageObjectId: json['storageObjectId'] as String? ?? '',
+        contentType: json['contentType'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
+        mediaType: json['mediaType'] as String? ?? 'image',
+      );
 }
 
 /// A built-in milestone catalog entry with derived achievement state.

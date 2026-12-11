@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/models/growth_album_models.dart';
@@ -26,8 +27,6 @@ class AlbumSegment extends StatefulWidget {
 }
 
 class AlbumSegmentState extends State<AlbumSegment> {
-  List<AlbumItem> _items = const [];
-  List<MilestoneItem> _milestones = const [];
   final Set<String> _selected = {};
   bool _loading = true;
   bool _busy = false;
@@ -42,76 +41,48 @@ class AlbumSegmentState extends State<AlbumSegment> {
 
   Future<void> load() async {
     if (!mounted) return;
+    final store = StoreProvider.read(context);
     setState(() {
-      _loading = _items.isEmpty;
+      _loading = !store.hasAlbumCache;
       _error = null;
     });
-    final store = StoreProvider.of(context);
     try {
-      final results = await Future.wait([
-        store.api.listAlbum(store.baby.id),
-        store.api.listDiary(store.baby.id),
-      ]);
+      // Render the local cache first, then refresh the same store in place.
+      await store.refreshFromServer();
+      await store.refreshMilestoneCatalogNow();
       if (!mounted) return;
+      final empty = !store.hasAlbumCache;
       setState(() {
-        _items = results[0] as List<AlbumItem>;
-        _milestones = (results[1] as DiaryList).milestones;
         _loading = false;
+        _error = empty ? _error : null;
       });
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.message;
+          _error = store.hasAlbumCache ? null : e.message;
           _loading = false;
         });
       }
     } catch (_) {
       if (mounted) {
         setState(() {
-          _error = '相册加载失败，请稍后重试';
+          _error = store.hasAlbumCache ? null : '相册加载失败，请稍后重试';
           _loading = false;
         });
       }
     }
   }
 
-  Future<void> pickAndUpload() async {
+  Future<void> pickAndUpload({required String source}) async {
     if (!widget.canEdit) {
       showToast(context, '当前身份为只读，无法上传照片');
       return;
     }
-    final source = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('拍照'),
-              onTap: () => Navigator.pop(ctx, 'camera'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('从相册选择'),
-              onTap: () => Navigator.pop(ctx, 'gallery'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.videocam_outlined),
-              title: const Text('选择视频'),
-              onTap: () => Navigator.pop(ctx, 'video'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (source == null || !mounted) return;
-
     final picker = ImagePicker();
     final files = <XFile>[];
     try {
       if (source == 'video') {
-        final video = await picker.pickVideo(source: ImageSource.gallery);
+        final video = await picker.pickVideo(source: ImageSource.camera);
         if (video != null) files.add(video);
       } else if (source == 'camera') {
         final one = await picker.pickImage(
@@ -145,7 +116,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
           break;
         }
         final bytes = await file.readAsBytes();
-        final contentType = file.mimeType ?? _guessContentType(file.name);
+        final contentType = file.mimeType ?? _guessContentType(file.name, source);
         final isVideo = contentType.startsWith('video/');
         await store.api.uploadAlbumItem(
           babyId: store.baby.id,
@@ -179,12 +150,13 @@ class AlbumSegmentState extends State<AlbumSegment> {
     }
   }
 
-  static String _guessContentType(String name) {
+  static String _guessContentType(String name, String source) {
     final lower = name.toLowerCase();
     if (lower.endsWith('.png')) return 'image/png';
     if (lower.endsWith('.webp')) return 'image/webp';
     if (lower.endsWith('.mp4')) return 'video/mp4';
     if (lower.endsWith('.mov')) return 'video/quicktime';
+    if (source == 'video') return 'video/mp4';
     return 'image/jpeg';
   }
 
@@ -264,7 +236,10 @@ class AlbumSegmentState extends State<AlbumSegment> {
       backgroundColor: Colors.transparent,
       builder: (_) => AlbumEditSheet(
         item: item,
-        milestones: _milestones.where((m) => !m.achieved).toList(),
+        milestones: StoreProvider.read(context)
+            .milestoneCatalog
+            .where((m) => !m.achieved)
+            .toList(),
       ),
     );
     if (saved == true) {
@@ -276,7 +251,8 @@ class AlbumSegmentState extends State<AlbumSegment> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    if (_loading) {
+    final items = StoreProvider.of(context).albumItems;
+    if (_loading && items.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
@@ -300,7 +276,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
       children: [
         RefreshIndicator(
           onRefresh: load,
-          child: _items.isEmpty
+          child: items.isEmpty
               ? ListView(
                   children: [
                     SizedBox(
@@ -322,7 +298,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
                     ),
                   ],
                 )
-              : _buildGroupedGrid(palette),
+              : _buildGroupedGrid(palette, items),
         ),
         if (_selecting)
           Positioned(
@@ -335,16 +311,16 @@ class AlbumSegmentState extends State<AlbumSegment> {
                   TextButton(
                     onPressed: () {
                       setState(() {
-                        if (_selected.length == _items.length) {
+                        if (_selected.length == items.length) {
                           _selected.clear();
                         } else {
                           _selected
                             ..clear()
-                            ..addAll(_items.map((i) => i.id));
+                            ..addAll(items.map((i) => i.id));
                         }
                       });
                     },
-                    child: Text(_selected.length == _items.length ? '取消全选' : '全选'),
+                    child: Text(_selected.length == items.length ? '取消全选' : '全选'),
                   ),
                   const Spacer(),
                   FilledButton.icon(
@@ -364,9 +340,9 @@ class AlbumSegmentState extends State<AlbumSegment> {
     );
   }
 
-  Widget _buildGroupedGrid(AppPalette palette) {
+  Widget _buildGroupedGrid(AppPalette palette, List<AlbumItem> items) {
     final groups = <String, List<AlbumItem>>{};
-    for (final item in _items) {
+    for (final item in items) {
       final key = '${item.takenAt.year}年${item.takenAt.month}月';
       groups.putIfAbsent(key, () => []).add(item);
     }
@@ -380,11 +356,11 @@ class AlbumSegmentState extends State<AlbumSegment> {
             child: Row(
               children: [
                 Text(
-                  '共 ${_items.length} 张',
+                  '共 ${items.length} 张',
                   style: TextStyle(fontSize: 12, color: palette.muted),
                 ),
                 const Spacer(),
-                if (widget.canEdit && _items.isNotEmpty)
+                if (widget.canEdit && items.isNotEmpty)
                   TextButton(
                     onPressed: () {
                       if (_selecting) {
@@ -545,14 +521,83 @@ class AlbumSegmentState extends State<AlbumSegment> {
   }
 }
 
-class _AlbumDetailDialog extends StatelessWidget {
+class _AlbumDetailDialog extends StatefulWidget {
   const _AlbumDetailDialog({required this.item, required this.canEdit});
 
   final AlbumItem item;
   final bool canEdit;
 
   @override
+  State<_AlbumDetailDialog> createState() => _AlbumDetailDialogState();
+}
+
+class _AlbumDetailDialogState extends State<_AlbumDetailDialog> {
+  bool _busy = false;
+  String? _cachedPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _cachedPath =
+        StoreProvider.read(context).resolveCachedMediaPath(widget.item.url);
+  }
+
+  Future<void> _play() async {
+    // Prefer the cached file when present; fall back to the signed URL when
+    // the platform cannot open local files directly.
+    final cached = _cachedPath;
+    if (cached != null) {
+      try {
+        if (await launchUrl(
+          Uri.file(cached),
+          mode: LaunchMode.externalApplication,
+        )) {
+          return;
+        }
+      } catch (_) {}
+    }
+    final uri = Uri.tryParse(widget.item.url);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) showToast(context, '无法打开视频链接');
+    }
+  }
+
+  Future<void> _cacheVideo() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final path =
+          await StoreProvider.read(context).cacheVideo(widget.item);
+      if (!mounted) return;
+      setState(() => _cachedPath = path);
+      showToast(context, path == null ? '缓存失败，请稍后重试' : '视频已缓存到本机');
+    } catch (_) {
+      if (mounted) showToast(context, '缓存失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removeCache() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await StoreProvider.read(context).removeCachedVideo(widget.item);
+      if (!mounted) return;
+      setState(() => _cachedPath = null);
+      showToast(context, '已移除本机缓存');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
+    final canEdit = widget.canEdit;
     final palette = AppPalette.of(context);
     return Dialog(
       backgroundColor: palette.card,
@@ -638,6 +683,46 @@ class _AlbumDetailDialog extends StatelessWidget {
               ),
             ),
           ),
+          if (item.isVideo)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _play,
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: Text(_cachedPath == null ? '在线播放' : '播放视频'),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_cachedPath == null)
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _cacheVideo,
+                      icon: _busy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('缓存到本机'),
+                    )
+                  else
+                    Row(
+                      children: [
+                        Icon(Icons.check_circle_rounded,
+                            size: 18, color: palette.sage),
+                        const SizedBox(width: 6),
+                        const Expanded(child: Text('已缓存到本机')),
+                        TextButton(
+                          onPressed: _busy ? null : _removeCache,
+                          child: const Text('移除缓存'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
             child: Row(

@@ -137,6 +137,37 @@ func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
 	return "000001_init_schema"
 }
 
+// MarkAbandonedMediaUploadsOrphan flags media uploads that were never bound to
+// a record. Consumer flows create the object row with an empty ref_entity_id and
+// fill it in when the record is saved, so a media row that is still unbound
+// after the grace period will never be bound. Marking it orphan lets the
+// existing admin orphan cleanup reclaim the stored file.
+func (p *Postgres) MarkAbandonedMediaUploadsOrphan(ctx context.Context, grace time.Duration) (int64, error) {
+	if grace <= 0 {
+		grace = 24 * time.Hour
+	}
+	purposes := []string{
+		domain.StoragePurposeDiaperPhoto,
+		domain.StoragePurposeHealthPhoto,
+		domain.StoragePurposeDiaryPhoto,
+		domain.StoragePurposeBabyAlbum,
+		domain.StoragePurposeHealthDocument,
+		domain.StoragePurposeFeedbackScreenshot,
+	}
+	ct, err := p.Pool.Exec(ctx, `
+		UPDATE storage_objects
+		SET status = 'orphan'
+		WHERE status = 'active'
+		  AND ref_entity_id IS NULL
+		  AND purpose = ANY($1)
+		  AND created_at <= clock_timestamp() - ($2::double precision * interval '1 second')
+	`, purposes, grace.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	return ct.RowsAffected(), nil
+}
+
 // PgError helpers.
 func IsUniqueViolation(err error) (string, bool) {
 	var pgErr *pgconn.PgError

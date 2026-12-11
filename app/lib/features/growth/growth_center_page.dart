@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -10,10 +11,51 @@ import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
-import 'package:dear_baby/core/widgets/photo_attachment_picker.dart';
 import 'package:dear_baby/features/care/growth_curve_page.dart';
 import 'package:dear_baby/features/care/growth_sheet.dart';
 import 'package:dear_baby/features/growth/album_view.dart';
+
+class _DiaryVideoTile extends StatelessWidget {
+  const _DiaryVideoTile({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      color: const Color(0xFF2B1A12),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.play_circle_fill_rounded,
+              color: Colors.white, size: size * 0.34),
+          const SizedBox(height: 2),
+          Text(
+            '视频',
+            style: TextStyle(
+              fontSize: size * 0.14,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _diaryMediaSummary(List<DiaryPhoto> photos) {
+  final videos = photos.where((p) => p.isVideo).length;
+  final images = photos.length - videos;
+  final parts = <String>[
+    if (images > 0) '$images 图',
+    if (videos > 0) '$videos 视频',
+  ];
+  return parts.isEmpty ? '文字记录' : parts.join(' · ');
+}
 
 class GrowthCenterPage extends StatefulWidget {
   const GrowthCenterPage({super.key});
@@ -26,6 +68,7 @@ class _GrowthCenterPageState extends State<GrowthCenterPage> {
   int _segment = 0;
   final _albumKey = GlobalKey<AlbumSegmentState>();
   final _milestoneKey = GlobalKey<MilestoneSegmentState>();
+  final _fabKey = GlobalKey();
 
   @override
   void initState() {
@@ -66,6 +109,7 @@ class _GrowthCenterPageState extends State<GrowthCenterPage> {
       backgroundColor: palette.bg,
       floatingActionButton: store.canRecord
           ? FloatingActionButton(
+              key: _fabKey,
               backgroundColor: palette.coral,
               foregroundColor: Colors.white,
               onPressed: _onAdd,
@@ -115,9 +159,63 @@ class _GrowthCenterPageState extends State<GrowthCenterPage> {
         );
         break;
       case 2:
-        _albumKey.currentState?.pickAndUpload();
+        _openAlbumAddMenu();
         break;
     }
+  }
+
+  Future<void> _openAlbumAddMenu() async {
+    final fabBox = _fabKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlayBox =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (fabBox == null || overlayBox == null) return;
+    final fabTopLeft = fabBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(
+          fabTopLeft.dx,
+          fabTopLeft.dy,
+          fabBox.size.width,
+          fabBox.size.height,
+        ),
+        Offset.zero & overlayBox.size,
+      ),
+      items: const [
+        PopupMenuItem<String>(
+          value: 'camera',
+          child: Row(
+            children: [
+              Icon(Icons.photo_camera_outlined, size: 20),
+              SizedBox(width: 10),
+              Text('拍照'),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'video',
+          child: Row(
+            children: [
+              Icon(Icons.videocam_outlined, size: 20),
+              SizedBox(width: 10),
+              Text('拍视频'),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'gallery',
+          child: Row(
+            children: [
+              Icon(Icons.photo_library_outlined, size: 20),
+              SizedBox(width: 10),
+              Text('从相册上传'),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (choice == null || !mounted) return;
+    await _albumKey.currentState?.pickAndUpload(source: choice);
   }
 
   Widget _header(BuildContext context, AppStore store, AppPalette palette) {
@@ -215,7 +313,6 @@ class MilestoneSegment extends StatefulWidget {
 }
 
 class MilestoneSegmentState extends State<MilestoneSegment> {
-  DiaryList _data = const DiaryList();
   String _filter = 'all';
   bool _loading = true;
   String? _error;
@@ -228,30 +325,29 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
 
   Future<void> load() async {
     if (!mounted) return;
+    final store = StoreProvider.read(context);
     setState(() {
-      _loading = _data.entries.isEmpty;
+      _loading = !store.hasDiaryCache;
       _error = null;
     });
     try {
-      final data = await StoreProvider.of(context)
-          .api
-          .listDiary(StoreProvider.of(context).baby.id);
+      // Cache-first: the build below already renders store.diaryEntries, so
+      // refreshing the store in place fills the list without a re-list flash.
+      await store.refreshFromServer();
+      await store.refreshMilestoneCatalogNow();
       if (!mounted) return;
-      setState(() {
-        _data = data;
-        _loading = false;
-      });
+      setState(() => _loading = false);
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.message;
+          _error = store.hasDiaryCache ? null : e.message;
           _loading = false;
         });
       }
     } catch (_) {
       if (mounted) {
         setState(() {
-          _error = '日记加载失败，请稍后重试';
+          _error = store.hasDiaryCache ? null : '日记加载失败，请稍后重试';
           _loading = false;
         });
       }
@@ -263,7 +359,9 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DiaryEditorSheet(milestones: _data.milestones),
+      builder: (_) => DiaryEditorSheet(
+        milestones: StoreProvider.read(context).milestoneCatalog,
+      ),
     );
     if (saved == true) await load();
   }
@@ -274,7 +372,7 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => DiaryEditorSheet(
-        milestones: _data.milestones,
+        milestones: StoreProvider.read(context).milestoneCatalog,
         existing: entry,
       ),
     );
@@ -329,24 +427,25 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
     }
   }
 
-  List<DiaryEntry> get _visible {
+  List<DiaryEntry> _visible(List<DiaryEntry> entries) {
     switch (_filter) {
       case 'milestone':
-        return _data.entries.where((e) => e.isMilestone).toList();
+        return entries.where((e) => e.isMilestone).toList();
       case 'wish':
-        return _data.entries.where((e) => !e.isMilestone).toList();
+        return entries.where((e) => !e.isMilestone).toList();
       default:
-        return _data.entries;
+        return entries;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    if (_loading) {
+    final entries = _visible(StoreProvider.of(context).diaryEntries);
+    if (_loading && entries.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null) {
+    if (_error != null && entries.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -358,7 +457,6 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
         ),
       );
     }
-    final entries = _visible;
     return RefreshIndicator(
       onRefresh: load,
       child: ListView(
@@ -413,7 +511,7 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
   }
 
   Widget _card(AppPalette palette, DiaryEntry entry) {
-    final photos = entry.photos.take(3).toList();
+    final photos = entry.photos.take(4).toList();
     return GestureDetector(
       onTap: () => _openEdit(entry),
       onLongPress: () => _manage(entry),
@@ -487,25 +585,32 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
                       padding: const EdgeInsets.only(right: 6),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: Image.network(
-                          photo.url,
-                          width: 64,
-                          height: 64,
-                          fit: BoxFit.cover,
-                          cacheWidth:
-                              (64 * MediaQuery.devicePixelRatioOf(context))
-                                  .round(),
-                          errorBuilder: (_, __, ___) => Container(
-                            width: 64,
-                            height: 64,
-                            color: palette.bgDeep,
-                            child: Icon(Icons.image_outlined,
-                                color: palette.muted),
-                          ),
-                        ),
+                        child: photo.isVideo
+                            ? const _DiaryVideoTile(size: 64)
+                            : Image.network(
+                                photo.url,
+                                width: 64,
+                                height: 64,
+                                fit: BoxFit.cover,
+                                cacheWidth: (64 *
+                                        MediaQuery.devicePixelRatioOf(context))
+                                    .round(),
+                                errorBuilder: (_, __, ___) => Container(
+                                  width: 64,
+                                  height: 64,
+                                  color: palette.bgDeep,
+                                  child: Icon(Icons.image_outlined,
+                                      color: palette.muted),
+                                ),
+                              ),
                       ),
                     ),
                 ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _diaryMediaSummary(entry.photos),
+                style: TextStyle(fontSize: 11, color: palette.muted),
               ),
             ],
           ],
@@ -556,6 +661,7 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
               contentType: p.contentType,
               sizeBytes: p.sizeBytes,
               url: p.url,
+              mediaType: p.mediaType,
             ))
         .toList();
   }
@@ -568,36 +674,118 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
     super.dispose();
   }
 
-  Future<void> _addPhotos() async {
+  int get _imageCount => _photos.where((p) => !p.isVideo).length;
+  int get _videoCount => _photos.where((p) => p.isVideo).length;
+  bool get _imageFull => _imageCount >= 3;
+  bool get _videoFull => _videoCount >= 1;
+  bool get _mediaFull => _photos.length >= 4;
+
+  String _guessImageContentType(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
+  Future<MediaAttachment?> _uploadMedia(XFile file, String contentType) async {
     final store = StoreProvider.of(context);
+    final isVideo = contentType.startsWith('video/');
+    if (await file.length() > 50 * 1024 * 1024) {
+      if (mounted) {
+        showToast(context, isVideo ? '视频超过 50MB，请换一个' : '文件超过 50MB，请换一个');
+      }
+      return null;
+    }
+    final bytes = await file.readAsBytes();
     try {
-      final uploaded = await pickAndUploadCarePhotos(
-        context: context,
+      final objectId = await store.api.uploadDiaryPhoto(
         babyId: store.baby.id,
-        category: 'diary',
-        remaining: 3 - _photos.length,
-        upload: ({
-          required babyId,
-          required category,
-          required bytes,
-          required contentType,
-        }) async {
-          final objectId = await store.api.uploadDiaryPhoto(
-            babyId: babyId,
-            bytes: bytes,
-            contentType: contentType,
-          );
-          return MediaAttachment(
-            storageObjectId: objectId,
-            contentType: contentType,
-            sizeBytes: bytes.length,
-          );
-        },
+        bytes: bytes,
+        contentType: contentType,
       );
-      if (!mounted) return;
-      setState(() => _photos = [..._photos, ...uploaded]);
-    } on CarePhotoException catch (e) {
-      if (mounted) showToast(context, e.message);
+      return MediaAttachment(
+        storageObjectId: objectId,
+        contentType: contentType,
+        sizeBytes: bytes.length,
+        // Images use the local bytes for their in-sheet preview; videos render
+        // a poster tile instead, so do not keep a 50MB buffer alive.
+        localBytes: isVideo ? null : bytes,
+        mediaType: isVideo ? 'video' : 'image',
+      );
+    } on ApiException catch (e) {
+      if (mounted) {
+        showToast(
+          context,
+          e.code == 'FILE_TOO_LARGE'
+              ? (isVideo ? '视频超过 50MB，请换一个' : '文件超过 50MB，请换一个')
+              : e.message,
+        );
+      }
+      return null;
+    } catch (_) {
+      if (mounted) showToast(context, isVideo ? '视频上传失败，请重试' : '照片上传失败，请重试');
+      return null;
+    }
+  }
+
+  Future<void> _pickCamera() async {
+    if (_imageFull || _mediaFull) return;
+    try {
+      final file = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 82,
+        maxWidth: 1600,
+      );
+      if (file == null) return;
+      final att = await _uploadMedia(
+        file,
+        file.mimeType ?? _guessImageContentType(file.name),
+      );
+      if (att != null && mounted) setState(() => _photos = [..._photos, att]);
+    } catch (_) {
+      if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+    }
+  }
+
+  Future<void> _pickVideo() async {
+    if (_videoFull || _mediaFull) return;
+    try {
+      final file = await ImagePicker().pickVideo(source: ImageSource.camera);
+      if (file == null) return;
+      final contentType = file.mimeType ??
+          (file.name.toLowerCase().endsWith('.mov')
+              ? 'video/quicktime'
+              : 'video/mp4');
+      final att = await _uploadMedia(file, contentType);
+      if (att != null && mounted) setState(() => _photos = [..._photos, att]);
+    } catch (_) {
+      if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+    }
+  }
+
+  Future<void> _pickFromAlbum() async {
+    final remaining = 3 - _imageCount;
+    if (remaining <= 0 || _mediaFull) return;
+    try {
+      final files = await ImagePicker().pickMultiImage(
+        limit: remaining,
+        imageQuality: 82,
+        maxWidth: 1600,
+      );
+      if (files.isEmpty || !mounted) return;
+      final added = <MediaAttachment>[];
+      for (final file in files.take(remaining)) {
+        final att = await _uploadMedia(
+          file,
+          file.mimeType ?? _guessImageContentType(file.name),
+        );
+        if (att != null) added.add(att);
+      }
+      if (added.isNotEmpty && mounted) {
+        setState(() => _photos = [..._photos, ...added]);
+      }
+    } catch (_) {
+      if (mounted) showToast(context, '无法打开相册，请检查系统权限');
     }
   }
 
@@ -799,12 +987,56 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
                     icon: const Icon(Icons.event_rounded, size: 18),
                     label: Text(formatDateLabel(_date)),
                   ),
-                  const Spacer(),
-                  TextButton.icon(
-                    onPressed: _photos.length >= 3 ? null : _addPhotos,
-                    icon: const Icon(Icons.add_photo_alternate_outlined,
-                        size: 18),
-                    label: Text('配图 ${_photos.length}/3'),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '图片 $_imageCount/3 · 视频 $_videoCount/1',
+                style: TextStyle(fontSize: 12, color: palette.muted),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed:
+                          _imageFull || _mediaFull ? null : _pickCamera,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                      label: const Text('拍照', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed:
+                          _videoFull || _mediaFull ? null : _pickVideo,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.videocam_outlined, size: 18),
+                      label: const Text('拍视频',
+                          style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed:
+                          _imageFull || _mediaFull ? null : _pickFromAlbum,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.photo_library_outlined, size: 18),
+                      label: const Text('从相册上传',
+                          style: TextStyle(fontSize: 12.5)),
+                    ),
                   ),
                 ],
               ),
@@ -867,6 +1099,7 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
   }
 
   Widget _photoThumb(MediaAttachment photo, AppPalette palette) {
+    if (photo.isVideo) return const _DiaryVideoTile(size: 68);
     final url = photo.url ?? '';
     final cacheWidth = (68 * MediaQuery.devicePixelRatioOf(context)).round();
     if (url.isNotEmpty) {

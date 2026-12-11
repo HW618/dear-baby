@@ -117,9 +117,10 @@ class _DiaperSheetState extends State<DiaperSheet> {
       return;
     }
     var forcedByLocalCheck = false;
-    final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
+    final recordIsPast = !isSameDate(_at, DateTime.now());
+    final isBackfill = widget.existing == null && recordIsPast;
     if (isBackfill) {
-      final confirmed = await confirmBackfillSave(context, _store.selectedDate);
+      final confirmed = await confirmBackfillSave(context, _at);
       if (!confirmed || !mounted) return;
     } else {
       final duplicate = _store.findRecentDuplicate(CareType.diaper, _at);
@@ -129,13 +130,18 @@ class _DiaperSheetState extends State<DiaperSheet> {
       }
     }
     final existing = widget.existing;
+    final backfillFlag = existing == null
+        ? recordIsPast
+        : (isSameDate(existing.at, _at)
+            ? existing.isBackfill
+            : recordIsPast);
     final record = CareRecord(
       id: existing?.id ?? const Uuid().v4(),
       type: CareType.diaper,
       at: _at,
       recorder: existing?.recorder ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: existing?.isBackfill ?? !isSameDate(_store.selectedDate, DateTime.now()),
+      isBackfill: backfillFlag,
       createdAt: existing?.createdAt,
       diaperKind: _kind,
       urineAmount: _needsPee ? _urineAmount : null,
@@ -163,7 +169,11 @@ class _DiaperSheetState extends State<DiaperSheet> {
       saveSuccessMessage(
         _store,
         record.id,
-        existing == null ? '已保存尿布记录' : '已更新尿布记录',
+        existing != null
+            ? '已更新尿布记录'
+            : isBackfill
+                ? '已补录到 ${formatMonthDay(_at)}'
+                : '已保存尿布记录',
       ),
     );
   }
@@ -172,11 +182,11 @@ class _DiaperSheetState extends State<DiaperSheet> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final editing = widget.existing != null;
-    final isPast = !editing && !_store.selectedDateIsToday;
+    final isPast = !editing && !isSameDate(_at, DateTime.now());
     return SheetFrame(
       title: editing ? '编辑尿布记录' : (isPast ? '补录尿布' : '记录尿布'),
       subtitle: isPast
-          ? '补录 ${formatMonthDay(_store.selectedDate)} · 颜色和性状会进入报告'
+          ? '补录 ${formatMonthDay(_at)} · 颜色和性状会进入报告'
           : '干爽、嘘嘘、便便都可以在这里记下',
       footer: SizedBox(
         width: double.infinity,
@@ -188,7 +198,7 @@ class _DiaperSheetState extends State<DiaperSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (isPast) BackfillBanner(date: _store.selectedDate),
+          if (isPast) BackfillBanner(date: _at),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -205,7 +215,8 @@ class _DiaperSheetState extends State<DiaperSheet> {
           const SizedBox(height: 14),
           TimeQuickPicker(
             value: _at,
-            date: _store.selectedDate,
+            firstDate: dateOnly(_store.baby.birthday),
+            lastDate: dateOnly(DateTime.now()),
             isCustomSelected: _customTime,
             onCustomChanged: (value) => setState(() => _customTime = value),
             onChanged: (value) => setState(() => _at = value),

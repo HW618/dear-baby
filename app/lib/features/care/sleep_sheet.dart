@@ -184,9 +184,10 @@ class _SleepSheetState extends State<SleepSheet> {
       setState(() => _error = error);
       return;
     }
-    final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
+    final isBackfill =
+        widget.existing == null && !isSameDate(_end, DateTime.now());
     if (isBackfill) {
-      final confirmed = await confirmBackfillSave(context, _store.selectedDate);
+      final confirmed = await confirmBackfillSave(context, _end);
       if (!confirmed || !mounted) return;
     }
     if (minutes < 5) {
@@ -232,7 +233,11 @@ class _SleepSheetState extends State<SleepSheet> {
       saveSuccessMessage(
         _store,
         record.id,
-        existing == null ? '已补录睡眠' : '已更新睡眠记录',
+        existing != null
+            ? '已更新睡眠记录'
+            : isBackfill
+                ? '已补录到 ${formatMonthDay(_end)}'
+                : '已补录睡眠',
       ),
     );
   }
@@ -246,11 +251,11 @@ class _SleepSheetState extends State<SleepSheet> {
         : DateTime.now().difference(active.at);
     final backfillMinutes = _end.difference(_start).inMinutes;
     final editing = widget.existing != null;
-    final isPast = !editing && !_store.selectedDateIsToday;
+    final isPast = !editing && !isSameDate(_end, DateTime.now());
     return SheetFrame(
       title: editing ? '编辑睡眠记录' : (isPast ? '补录睡眠' : '睡眠记录'),
       subtitle: isPast
-          ? '补录 ${formatMonthDay(_store.selectedDate)} 的睡眠区间'
+          ? '补录 ${formatMonthDay(_end)} 的睡眠区间'
           : '实时睡眠全家庭同步；跨夜睡眠整段计入醒来日',
       footer: SizedBox(
         width: double.infinity,
@@ -262,7 +267,7 @@ class _SleepSheetState extends State<SleepSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (isPast) BackfillBanner(date: _store.selectedDate),
+          if (isPast) BackfillBanner(date: _end),
           if (!editing && !isPast) ...[
             if (active != null)
               Container(

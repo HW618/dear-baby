@@ -287,6 +287,8 @@ class SettingsPage extends StatelessWidget {
                   _QuickActionsEditor(store: store),
                   _sectionTitle('标签', palette),
                   _TagsEditor(store: store),
+                  _sectionTitle('存储', palette),
+                  _card(palette, _MediaCacheRow(store: store)),
                   _sectionTitle('账号', palette),
                   _card(
                     palette,
@@ -1383,6 +1385,110 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
           child: const Text('提交'),
         ),
       ],
+    );
+  }
+}
+
+class _MediaCacheRow extends StatefulWidget {
+  const _MediaCacheRow({required this.store});
+
+  final AppStore store;
+
+  @override
+  State<_MediaCacheRow> createState() => _MediaCacheRowState();
+}
+
+class _MediaCacheRowState extends State<_MediaCacheRow> {
+  int _bytes = 0;
+  bool _loading = true;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  Future<void> _read() async {
+    final bytes = await widget.store.mediaCacheBytes();
+    if (!mounted) return;
+    setState(() {
+      _bytes = bytes;
+      _loading = false;
+    });
+  }
+
+  Future<void> _clear() async {
+    if (_busy || _loading) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '清理缓存？',
+      message: '将删除已下载的视频和本地缓存的日记、相册元数据，下次打开会重新同步。已保存的照片不会受影响。',
+      confirmText: '清理',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    final before = _bytes;
+    setState(() => _busy = true);
+    try {
+      await widget.store.clearLocalCache();
+      await _read();
+      if (mounted) {
+        final freed = _formatBytes(before);
+        showToast(context, before > 0 ? '已清理缓存，释放 $freed' : '缓存已清理');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final sizeText = _loading ? '统计中…' : '已缓存 ${_formatBytes(_bytes)}';
+    return InkWell(
+      onTap: _busy ? null : _clear,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        child: Row(
+          children: [
+            Icon(Icons.cleaning_services_outlined,
+                size: 19, color: palette.coralInk),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('清理缓存',
+                      style: TextStyle(fontSize: 13.5, color: palette.ink)),
+                  const SizedBox(height: 2),
+                  Text(
+                    _busy ? '正在清理…' : '$sizeText · 仅本机',
+                    style: TextStyle(fontSize: 11, color: palette.muted),
+                  ),
+                ],
+              ),
+            ),
+            if (_busy)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Icon(Icons.chevron_right_rounded,
+                  size: 18, color: palette.muted2),
+          ],
+        ),
+      ),
     );
   }
 }

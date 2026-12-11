@@ -63,7 +63,7 @@
 | | `feedback_screenshots` | 反馈截图与 `storage_objects` 的关联表（最多 4 张，校验同家庭） |
 | **V1.1 成长与扩展** | `growth_measurements` | 身高/体重/头围测量（`version` 乐观锁 + 家庭/宝宝维度同步索引 + 生理上下界校验） |
 | | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录与成长日记（里程碑/家人寄语） |
-| | `diary_entry_photos` | 成长日记配图关联表（最多 3 张，组合外键校验同家庭） |
+| | `diary_entry_photos` | 成长日记媒体关联表（最多 3 张图片 + 1 段视频，合计 ≤4；组合外键校验同家庭） |
 | | `diary_entry_album_refs`（V1.2.1 规划） | 成长日记关联相册条目表（最多 3 条，同宝宝同家庭且活跃） |
 | | `voice_parse_logs` | V1.1 语音快记解析日志（不保存音频正文） |
 | **M2 / M3 / V1.2** | `member_oauth_bindings` | 微信等第三方账号绑定关系（预留） |
@@ -189,7 +189,7 @@ LIMIT 1;
   - `status='active'`。
 - 反馈截图改为 `feedback_screenshots(ticket_id, storage_object_id, family_id, sort_order)` 关联表，最多 4 张；上传先调用 `POST /api/v1/feedback/screenshot-upload-url` 获取 `storage_object_id`，提交反馈时只传 ID。
 - 护理记录照片用途与记录类别严格匹配：`category='diaper'` 只能绑定 `purpose='diaper_photo'` 的对象；`category='status_note'` 只能绑定 `purpose='health_photo'` 的对象。上传接口的 `category` 缺省为 `diaper`，用于兼容旧客户端。护理照片由客户端静默压缩至 ≤1MB（服务端按用途校验 ≤1MB，超限返回 `413 FILE_TOO_LARGE`）。
-- 相册照片/视频（`purpose='baby_album'`）与成长日记配图（`purpose='diary_photo'`）保留原画质、不设产品级大小上限，服务端仅保留 **50MB** 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
+- 相册照片/视频（`purpose='baby_album'`）与成长日记图片/视频（`purpose='diary_photo'`）保留原画质、不转码、不设产品级大小上限，服务端仅保留 **50MB** 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。日记媒体通过 `MediaAttachment.media_type`（`image` / `video`）区分类型。
 - 健康档案文件使用 `purpose='health_document'`，一份文档最多 12 张图片（JPG/PNG/WebP，单张默认 ≤5MB，受后台 `max_file_size_mb` 约束）或 1 个 PDF（固定 ≤20MB），两者不可混用（混用返回 `422`），超限返回 `413 FILE_TOO_LARGE`。
 - 这样即使客户端伪造 `object_key`/`object_id`，也无法把其他家庭的对象绑定到当前家庭（阻断 IDOR）。
 
@@ -314,7 +314,7 @@ LIMIT 1;
 | :--- | :--- | :--- |
 | **V1.1 成长日记** | `growth_measurements` | 身高/体重/头围测量（`version` 乐观锁 + `(family_id, baby_id, updated_at, id)` 同步索引 + 生理上下界校验） |
 | **V1.1 成长日记** | `milestone_catalog` & `growth_diary_entries` | 0~6 岁参考里程碑目录（16 项内置种子）+ 里程碑/家人寄语日记（`(baby_id, catalog_code)` 活跃唯一） |
-| **V1.1 成长日记** | `diary_entry_photos` | 日记配图关联表（最多 3 张，组合外键 + 触发器校验 `purpose='diary_photo'`） |
+| **V1.1 成长日记** | `diary_entry_photos` | 日记媒体关联表（最多 3 张图片 + 1 段视频，合计 ≤4；组合外键 + 触发器校验 `purpose='diary_photo'` 与图片/视频配额） |
 | **V1.1 语音快记** | `voice_parse_logs` | 脱敏语音/智能文本解析调用日志，配合 `platform_settings`（`voice.enabled`、`voice.daily_quota_per_family`） |
 | **M2 尿布拍照 / V1.2 日常状况拍照** | `care_record_photos` | 仅允许绑定 `category IN ('diaper', 'status_note')` 的活跃护理记录（最多 3 张）；`diaper` 记录必须使用 `purpose='diaper_photo'`，`status_note` 记录必须使用 `purpose='health_photo'`，由触发器校验 |
 | **M3 多宝宝** | `babies` 扩展字段 | 新增 `is_default`（部分唯一索引保证每家庭至多一个活跃默认宝宝）、`is_archived`、`display_order` |
@@ -341,7 +341,7 @@ LIMIT 1;
 | :--- | :--- | :--- |
 | **里程碑目录完成态** | `MilestoneCatalogItem` 新增只读派生字段 `achieved`（`boolean`）与 `achieved_entry_id`（`uuid \| null`） | 按同家庭、同宝宝、`entry_type='milestone'`、`catalog_code` 匹配且 `is_deleted=FALSE` 计算；软删除日记后自动恢复 `achieved=false` |
 | **相册三层信息** | `BabyAlbumItem` / `CreateAlbumItemRequest` / `UpdateAlbumItemRequest` 新增 `title`（≤40）、`description`（≤500）、`message`（≤200）；`BabyAlbumItem` 新增只读 `milestone_linked`（`boolean`） | 保留 `caption`（`deprecated`）兼容老客户端；`milestone_linked` 由活跃日记 `album_refs` 派生 |
-| **日记关联相册** | `GrowthDiaryEntry` / `CreateDiaryEntryRequest` / `UpdateDiaryEntryRequest` 新增 `album_refs[]`（最多 3 个 UUID） | 服务端校验所引相册同宝宝、同家庭、未删除；相册保存本体，日记通过 `album_refs` 引用 |
+| **日记关联相册** | `GrowthDiaryEntry` / `CreateDiaryEntryRequest` / `UpdateDiaryEntryRequest` 新增 `album_refs[]`（最多 3 个 UUID）；`photo_object_ids[]` 最多 4 项，即最多 3 张图片 + 1 段视频（图片 JPG/PNG/WebP，视频 MP4/MOV）；`MediaAttachment` 新增可选 `media_type`（`image` / `video`） | 服务端校验所引相册同宝宝、同家庭、未删除；相册保存本体，日记通过 `album_refs` 引用；日记媒体按 content type 统计图片 ≤3、视频 ≤1、合计 ≤4，均使用 `purpose='diary_photo'` |
 | **删除与关联保留** | 1. 删除相册（单删或 `POST /api/v1/babies/{babyId}/album/batch-delete`，1–50 个 ID 幂等）<br>2. 删除日记（`DELETE /api/v1/babies/{babyId}/diary/{entryId}?delete_linked_photos=false\|true`） | 1. 删除相册时保留 `growth_diary_entries` 文字，自动移除 `album_refs` 对被删条目的引用并刷新日记 `updated_at` 供同步<br>2. 删除日记默认保留相册照片本体并清除关联；仅当用户二次确认传 `delete_linked_photos=true` 时连带软删除关联相册条目 |
 
 ### 9.2 首页跨天统计与健康入口子类型
@@ -349,19 +349,28 @@ LIMIT 1;
 - **跨天统计**：`GET /api/v1/babies/{babyId}/home-summary` 当 `is_today=true` 时，`last_feed` 与 `last_completed_sleep` 跨天取当前时间之前最近一条有效记录，不受所选日期限制；历史日期则仅统计该日历日。客户端实时双卡不得仅过滤当天记录。
 - **吐奶下线与生病新增**：`CareSubType.spit_up` 标记 `deprecated`（仅历史展示与编辑）；`status_note` 新增 `CareSubType.illness`（字段契约见 §3）。
 
-### 9.3 语音识别双模式（`asr_provider`）
+### 9.3 成长中心与相册本地缓存 / 增量同步（Increment D）
+
+- **同步来源**：成长日记以 `GET /api/v1/babies/{babyId}/growth/sync?include_diary=true` 为唯一增量来源；相册以 `GET /api/v1/babies/{babyId}/album/sync` 为增量来源。两者均按 `(updated_at, id)` 元组游标分页（`since` / `since_id`），游标持久化在客户端本地。
+- **缓存优先渲染**：App 在本地存储缓存日记条目与相册条目的元数据（不含二进制），冷启动先渲染缓存，再发起增量同步刷新；服务端返回 `is_deleted=true` 的墓碑用于本地删除。
+- **预签名 URL 刷新**：预签名 GET URL 短时有效，同步完成后 App 收集缓存中的 `storage_object_id`，以 ≤100 个为一批调用 `POST /api/v1/babies/{babyId}/media-urls`，按 `storage_object_id` 回填缓存中的 `url`，不重新拉取列表。
+- **视频按需缓存**：视频二进制仅在用户显式选择“缓存到本机”时下载；缓存文件在本地建立索引，可单独移除或整体清理。图片不批量下载，使用网络加载与 Flutter 内存缓存。
+- **家庭隔离清理**：登出与切换家庭时清除本地媒体文件、家庭范围内的元数据与同步游标；设置页提供“清理缓存”入口。
+- **批量刷新安全边界**：`/media-urls` 只返回调用者同家庭、purpose 为 `diary_photo` 或 `baby_album`、status 为 `active` 的对象；非法、已删除、他家的 ID 一律省略，绝不泄露对象是否存在。
+
+### 9.4 语音识别双模式（`asr_provider`）
 
 - 请求参数新增 `asr_provider: system | server`（默认 `system`）：
   - `system` 模式：客户端完成本地/系统转写，通过 `application/json` 上传 `transcript`（≤500 字），不上传音频；
   - `server` 模式：客户端通过 `multipart/form-data` 上传 `audio`（≤10MB）；若服务端未开启（`403`）、ASR 不可用（`503`）或超时，客户端自动回退 `system` 模式。
 - 响应 `VoiceQuickRecordResponse.provider` 明确返回 `system_asr` 或 `server_asr` 供客户端标注来源。
 
-### 9.4 健康报告接口直接重命名
+### 9.5 健康报告接口直接重命名
 
 - 原 `GET /api/v1/babies/{babyId}/medical-report`（`getBabiesBabyIdMedicalReport`）直接更名为 `GET /api/v1/babies/{babyId}/health-report`（`getBabiesBabyIdHealthReport`），**不保留旧路径别名**。
 - 响应 `HealthReportResponse` 保留全部统计结构，并在 V1.2.2 末尾新增可选 `health_documents` 索引数组（仅返回 `id`、`doc_type`、`title`、`organization`、`document_date`、`file_count`，不嵌文件内容）。
 
-### 9.5 健康档案（V1.2.2：`health_documents` & `health_document_files`）
+### 9.6 健康档案（V1.2.2：`health_documents` & `health_document_files`）
 
 - **接口集合（6 个操作）**：
   - `POST /api/v1/babies/{babyId}/health-documents/upload-url`（用途 `health_document`，图片 JPG/PNG/WebP 默认 ≤5MB、PDF 固定 ≤20MB，超限 `413 FILE_TOO_LARGE`）

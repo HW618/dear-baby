@@ -7,7 +7,12 @@ import 'package:dear_baby/core/network/api_client.dart';
 const _authTokensKey = 'dear_baby_auth_tokens_v1';
 const _authMetaKey = 'dear_baby_auth_meta_v1';
 const _syncCursorKey = 'dear_baby_sync_cursor_v1';
-const _growthSyncCursorKey = 'dear_baby_growth_sync_cursor_v1';
+const _growthSyncCursorKey = 'dear_baby_growth_sync_cursor_v2';
+const _legacyGrowthSyncCursorKey = 'dear_baby_growth_sync_cursor_v1';
+const _diaryCacheKey = 'dear_baby_diary_cache_v1';
+const _albumCacheKey = 'dear_baby_album_cache_v1';
+const _albumSyncCursorKey = 'dear_baby_album_sync_cursor_v1';
+const _mediaFilesIndexKey = 'dear_baby_media_files_v1';
 const _offlineQueueKey = 'dear_baby_offline_queue_v1';
 const _offlineConflictsKey = 'dear_baby_offline_conflicts_v1';
 const _customTagIdsKey = 'dear_baby_custom_tag_ids_v1';
@@ -378,11 +383,104 @@ class SessionStorage {
     await _prefs.setString(_avatarCacheIndexKey, jsonEncode(encoded));
   }
 
+  List<Map<String, dynamic>> readDiaryCache() {
+    return _readJsonMapList(_diaryCacheKey);
+  }
+
+  Future<void> writeDiaryCache(List<Map<String, dynamic>> entries) async {
+    await _prefs.setString(_diaryCacheKey, jsonEncode(entries));
+  }
+
+  List<Map<String, dynamic>> readAlbumCache() {
+    return _readJsonMapList(_albumCacheKey);
+  }
+
+  Future<void> writeAlbumCache(List<Map<String, dynamic>> items) async {
+    await _prefs.setString(_albumCacheKey, jsonEncode(items));
+  }
+
+  SyncCursor? readAlbumSyncCursor() {
+    final raw = _prefs.getString(_albumSyncCursorKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final c =
+          SyncCursor.fromJson((jsonDecode(raw) as Map).cast<String, dynamic>());
+      return c.since.isEmpty ? null : c;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeAlbumSyncCursor(SyncCursor? cursor) async {
+    if (cursor == null) {
+      await _prefs.remove(_albumSyncCursorKey);
+      return;
+    }
+    await _prefs.setString(_albumSyncCursorKey, jsonEncode(cursor.toJson()));
+  }
+
+  List<Map<String, dynamic>> _readJsonMapList(String key) {
+    final raw = _prefs.getString(key);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return (jsonDecode(raw) as List)
+          .whereType<Map>()
+          .map((m) => m.cast<String, dynamic>())
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Map<String, ({String babyId, String localPath, int bytes})>
+      readMediaCacheIndex() {
+    final raw = _prefs.getString(_mediaFilesIndexKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final result = <String, ({String babyId, String localPath, int bytes})>{};
+      for (final entry in decoded.entries) {
+        final v = entry.value;
+        if (v is Map) {
+          final babyId = v['babyId'] as String? ?? '';
+          final localPath = v['localPath'] as String? ?? '';
+          final bytes = (v['bytes'] as num?)?.toInt() ?? 0;
+          if (babyId.isNotEmpty && localPath.isNotEmpty) {
+            result[entry.key] =
+                (babyId: babyId, localPath: localPath, bytes: bytes);
+          }
+        }
+      }
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> writeMediaCacheIndex(
+    Map<String, ({String babyId, String localPath, int bytes})> index,
+  ) async {
+    final encoded = <String, dynamic>{
+      for (final entry in index.entries)
+        entry.key: {
+          'babyId': entry.value.babyId,
+          'localPath': entry.value.localPath,
+          'bytes': entry.value.bytes,
+        },
+    };
+    await _prefs.setString(_mediaFilesIndexKey, jsonEncode(encoded));
+  }
+
   Future<void> clearSession() async {
     await _prefs.remove(_authTokensKey);
     await _prefs.remove(_authMetaKey);
     await _prefs.remove(_syncCursorKey);
     await _prefs.remove(_growthSyncCursorKey);
+    await _prefs.remove(_legacyGrowthSyncCursorKey);
+    await _prefs.remove(_diaryCacheKey);
+    await _prefs.remove(_albumCacheKey);
+    await _prefs.remove(_albumSyncCursorKey);
+    await _prefs.remove(_mediaFilesIndexKey);
     await _prefs.remove(_offlineQueueKey);
     await _prefs.remove(_offlineConflictsKey);
     await _prefs.remove(_customTagIdsKey);

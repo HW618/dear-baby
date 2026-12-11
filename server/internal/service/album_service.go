@@ -35,6 +35,72 @@ func (s *AlbumService) resolveAlbumURL(ctx context.Context, it *domain.BabyAlbum
 	}
 }
 
+// ResolveMediaURLs issues short-lived presigned GET URLs for diary and album media in the
+// caller's family. Invalid, deleted, foreign, or wrong-purpose object IDs are omitted.
+func (s *AlbumService) ResolveMediaURLs(ctx context.Context, p domain.MemberPrincipal, babyID string, objectIDs []string) (domain.BatchMediaURLsResponse, error) {
+	resp := domain.BatchMediaURLsResponse{Items: []domain.BatchMediaURLItem{}}
+	if err := ensureStorageAvailable(s.storage); err != nil {
+		return resp, err
+	}
+	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
+		return resp, err
+	}
+	seen := make(map[string]struct{}, len(objectIDs))
+	ids := make([]string, 0, len(objectIDs))
+	for _, raw := range objectIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, err := uuid.Parse(id); err != nil {
+			// Invalid IDs are omitted (not rejected) so one stale cached ID
+			// never fails a whole batch refresh, matching the endpoint contract.
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return resp, domain.ErrValidation("storage_object_ids 不能为空")
+	}
+	if len(ids) > 100 {
+		return resp, domain.ErrValidation("storage_object_ids 最多 100 个")
+	}
+	metas, err := s.albumRepo.GetStorageObjectMetas(ctx, p.FamilyID, ids)
+	if err != nil {
+		return resp, err
+	}
+	ttl := resolvePresignedTTL(s.storage, 0)
+	for _, id := range ids {
+		meta, ok := metas[id]
+		if !ok {
+			continue
+		}
+		if meta.Status != "active" {
+			continue
+		}
+		if meta.Purpose != domain.StoragePurposeDiaryPhoto && meta.Purpose != domain.StoragePurposeBabyAlbum {
+			continue
+		}
+		if meta.Bucket == "" || meta.ObjectKey == "" {
+			continue
+		}
+		url, err := s.storage.PresignGetObject(ctx, meta.Bucket, meta.ObjectKey, 0)
+		if err != nil || url == "" {
+			continue
+		}
+		resp.Items = append(resp.Items, domain.BatchMediaURLItem{
+			StorageObjectID:  id,
+			URL:              url,
+			ExpiresInSeconds: int(ttl.Seconds()),
+		})
+	}
+	return resp, nil
+}
+
 func (s *AlbumService) RequestUploadURL(ctx context.Context, p domain.MemberPrincipal, babyID, contentType string, sizeBytes int64) (domain.ObjectUploadURLResponse, error) {
 	if p.Role == domain.MemberRoleViewer {
 		return domain.ObjectUploadURLResponse{}, domain.ErrForbidden("只读观察者不能上传宝贝相册")
@@ -140,7 +206,7 @@ func (s *AlbumService) CreateAlbumItem(ctx context.Context, p domain.MemberPrinc
 
 	allowImg := req.MediaType == "image"
 	allowVid := req.MediaType == "video"
-	if err := validateOwnedActiveObjects(ctx, s.storage, s.albumRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeBabyAlbum, domain.MaxMediaObjectBytes, allowImg, allowVid, req.ID, []string{req.StorageObjectID}); err != nil {
+	if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.albumRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeBabyAlbum, domain.MaxMediaObjectBytes, allowImg, allowVid, req.ID, []string{req.StorageObjectID}); err != nil {
 		return domain.BabyAlbumItem{}, false, err
 	}
 

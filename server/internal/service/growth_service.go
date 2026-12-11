@@ -366,15 +366,15 @@ func (s *GrowthService) RequestDiaryPhotoUploadURL(ctx context.Context, p domain
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	if !domain.IsAllowedImageMIME(contentType) {
-		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
+	if !domain.IsAllowedImageMIME(contentType) && !domain.IsAllowedAlbumVideoMIME(contentType) {
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 图片或 MP4 / MOV 视频")
 	}
 	_, ttlMin := s.growthRepo.GetStorageLimits(ctx)
 	if sizeBytes < 1 || sizeBytes > domain.MaxMediaObjectBytes {
 		if sizeBytes > domain.MaxMediaObjectBytes {
-			return domain.ObjectUploadURLResponse{}, domain.ErrPayloadTooLarge("图片大小不能超过 50MB")
+			return domain.ObjectUploadURLResponse{}, domain.ErrPayloadTooLarge("文件大小不能超过 50MB")
 		}
-		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("图片大小不能为空")
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("文件大小不能为空")
 	}
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "diary", contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
@@ -462,12 +462,16 @@ func (s *GrowthService) CreateDiaryEntry(ctx context.Context, p domain.MemberPri
 	if req.Content != nil && utf8.RuneCountInString(*req.Content) > 500 {
 		return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("日记正文最多 500 字")
 	}
-	if len(req.PhotoObjectIDs) > 3 {
-		return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("每条日记最多附带 3 张配图")
+	if len(req.PhotoObjectIDs) > 4 {
+		return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 	}
 	if len(req.PhotoObjectIDs) > 0 {
-		if err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, false, req.ID, req.PhotoObjectIDs); err != nil {
+		imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, req.ID, req.PhotoObjectIDs)
+		if err != nil {
 			return domain.GrowthDiaryEntry{}, false, err
+		}
+		if imgN > 3 || vidN > 1 {
+			return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 		}
 	}
 	if req.AlbumRefs == nil {
@@ -520,12 +524,16 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 		return domain.GrowthDiaryEntry{}, domain.ErrValidation("日记正文最多 500 字")
 	}
 	if req.PhotoObjectIDs != nil {
-		if len(*req.PhotoObjectIDs) > 3 {
-			return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张配图")
+		if len(*req.PhotoObjectIDs) > 4 {
+			return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 		}
 		if len(*req.PhotoObjectIDs) > 0 {
-			if err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, false, entryID, *req.PhotoObjectIDs); err != nil {
+			imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, entryID, *req.PhotoObjectIDs)
+			if err != nil {
 				return domain.GrowthDiaryEntry{}, err
+			}
+			if imgN > 3 || vidN > 1 {
+				return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 			}
 		}
 	}

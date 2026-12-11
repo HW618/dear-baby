@@ -1625,6 +1625,12 @@ html.elder .quick-btn { min-height: 74px; font-size: 15.5px; }
 .photo-tile-retry { padding: 3px 9px; border-radius: 999px; background: #FFF9F2; color: #3E2C23; font-size: 10px; font-weight: 800; min-height: 24px; }
 .photo-add-tile { aspect-ratio: 1 / 1; border-radius: 14px; border: 1.5px dashed var(--line-strong); background: var(--bg-deep); color: var(--muted-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; font-weight: 700; min-height: 48px; }
 .photo-add-tile .od-icon { --od-icon-size: 20px; color: var(--coral-ink); }
+.photo-tile.is-video { background: #2B1A12; }
+.photo-tile-video { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #FFF9F2; font-size: 10.5px; font-weight: 700; }
+.photo-tile-video .od-icon { --od-icon-size: 22px; }
+.gc-thumb.is-video { display: grid; place-items: center; background: #2B1A12; color: #FFF9F2; position: relative; }
+.gc-thumb.is-video .od-icon { --od-icon-size: 20px; }
+.gc-thumb.is-video small { position: absolute; bottom: 3px; font-size: 8px; font-weight: 700; }
 .photo-spinner { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(255, 249, 242, .35); border-top-color: #FFF9F2; animation: v12-spin 700ms linear infinite; }
 @keyframes v12-spin { to { transform: rotate(360deg); } }
 
@@ -1815,10 +1821,23 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
 .lightbox-badge { font-size: 9px; font-weight: 800; padding: 2px 7px; border-radius: 999px; background: var(--coral); color: #FFF9F2; }
 .lightbox-badge[hidden] { display: none !important; }
 .lightbox-actions .is-danger { background: rgba(185, 74, 59, .28); }
+.lightbox-cache { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.lightbox-cache[hidden] { display: none !important; }
+.lightbox-cache-btn { min-height: 44px; padding: 0 14px; border-radius: 12px; background: rgba(255, 249, 242, .14); color: #FFF9F2; font-size: 12px; font-weight: 700; }
+.lightbox-cache-btn.is-danger { background: rgba(185, 74, 59, .28); }
+.lightbox-cache-state { font-size: 11.5px; font-weight: 700; color: #BFE6C8; }
 .gc-fab { position: absolute; right: 16px; bottom: 16px; z-index: 6; width: 56px; height: 56px; border-radius: 50%; background: var(--coral); color: #FFF9F2; display: grid; place-items: center; box-shadow: 0 14px 30px rgba(233, 137, 91, .42); }
 .gc-fab .od-icon { --od-icon-size: 24px; }
 .gc-fab:active { transform: scale(.95); }
 .gc-fab[hidden] { display: none !important; }
+.gc-add-scrim { position: absolute; inset: 0; z-index: 5; background: transparent; }
+.gc-add-scrim[hidden] { display: none !important; }
+.gc-add-menu { position: absolute; right: 16px; bottom: 80px; z-index: 7; display: none; flex-direction: column; gap: 3px; padding: 6px; min-width: 166px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-float); }
+.gc-add-menu.is-open { display: flex; }
+.gc-add-menu[hidden] { display: none !important; }
+.gc-add-menu button { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 13px; font-weight: 700; color: var(--ink); text-align: left; }
+.gc-add-menu button:active { background: var(--bg-deep); }
+.gc-add-menu .od-icon { --od-icon-size: 18px; color: var(--coral-ink); }
 
 .gc-state { padding: 30px 18px; text-align: center; border: 1px dashed var(--line-strong); border-radius: 20px; background: var(--card-soft); }
 .gc-state .gs-icon { width: 54px; height: 54px; margin: 0 auto 10px; border-radius: 18px; display: grid; place-items: center; background: var(--bg-deep); color: var(--muted-ink); }
@@ -1898,6 +1917,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   <symbol id="i-mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m5 7 7 6 7-6"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.5-4.5 2.8-6.5 7-6.5s6.5 2 7 6.5"/></symbol>
   <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z"/><circle cx="12" cy="13.5" r="3.2"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="12" height="11" rx="2.5"/><path d="m15.5 10.5 5-2.5v8l-5-2.5"/></symbol>
   <symbol id="i-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM18 11h2.5M11 11v2.5M11 18v2.5M15.5 11H18"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4.5 17 4.5-4.5 3.5 3 2.5-2.5 4.5 4.5"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="11.5" r="4"/><path d="m11.5 14.5 7-7M16 8l2 2M14 10l2 2"/></symbol>
@@ -2200,6 +2220,12 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
       <div id="gcBody"></div>
     </div>
     <button type="button" class="gc-fab" id="gcFab" aria-label="新增当前分段"><svg class="od-icon" aria-hidden="true"><use href="#i-plus"></use></svg></button>
+    <div class="gc-add-scrim" id="gcAddScrim" hidden></div>
+    <div class="gc-add-menu" id="gcAddMenu" hidden>
+      <button type="button" data-gc-add="camera"><svg class="od-icon" aria-hidden="true"><use href="#i-camera"></use></svg><span>拍照</span></button>
+      <button type="button" data-gc-add="video"><svg class="od-icon" aria-hidden="true"><use href="#i-video"></use></svg><span>拍视频</span></button>
+      <button type="button" data-gc-add="gallery"><svg class="od-icon" aria-hidden="true"><use href="#i-image"></use></svg><span>从相册上传</span></button>
+    </div>
   </section>
 
   <!-- DAILY STATUS -->
@@ -2398,6 +2424,12 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
             <button type="button" class="lightbox-nav" id="lightboxPrev" aria-label="上一张"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
             <span class="lightbox-caption" id="lightboxCaption">记录照片</span>
             <button type="button" class="lightbox-nav" id="lightboxNext" aria-label="下一张"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+          </div>
+          <div class="lightbox-cache" id="lightboxCacheRow" hidden>
+            <button type="button" class="lightbox-cache-btn" id="lightboxOnlinePlay">在线播放</button>
+            <button type="button" class="lightbox-cache-btn" id="lightboxCacheBtn">缓存到本机</button>
+            <span class="lightbox-cache-state" id="lightboxCacheState" hidden>已缓存到本机</span>
+            <button type="button" class="lightbox-cache-btn is-danger" id="lightboxCacheRemove" hidden>移除缓存</button>
           </div>
           <div class="lightbox-actions" id="lightboxActions" hidden>
             <button type="button" id="lightboxEdit"><svg class="od-icon" aria-hidden="true"><use href="#i-note"></use></svg>编辑照片</button>
@@ -2671,6 +2703,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     })(),
     albumSelectMode: false,
     albumSelected: [],
+    cachedVideoIds: [],
     sleeping: true,
     sleepStartedAt: at(21, 10),
     sleepOwner: '妈妈',
@@ -2722,6 +2755,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     voicePrivacyAccepted: null,
     voiceAdminEnabled: true,
     voiceQuotaRemaining: 100,
+    customSymptoms: [],
     remindersConfig: {
       enabled: false,
       permission: 'prompt',
@@ -2755,7 +2789,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   const photoById = (id) => GC_PHOTOS.find((p) => p.id === id) || GC_PHOTOS[0];
   const albumPhoto = (item) => (item && item.photo) || photoById(item && item.photoId);
   state.diary = [
-    { id: 'd1', kind: 'milestone', milestone: '第一次翻身', title: '第一次翻身', at: at(10, 20), recorder: '妈妈', body: '趴在床上突然自己翻了过去，愣了两秒才反应过来，全家都在鼓掌。', photos: [photoById('gcph1'), photoById('gcph2')] },
+    { id: 'd1', kind: 'milestone', milestone: '第一次翻身', title: '第一次翻身', at: at(10, 20), recorder: '妈妈', body: '趴在床上突然自己翻了过去，愣了两秒才反应过来，全家都在鼓掌。', photos: [photoById('gcph1'), { ...photoById('gcph2'), kind: 'video', label: '翻身视频' }] },
     { id: 'd2', kind: 'note', title: '奶奶的寄语', at: at(19, 10, -3), recorder: '奶奶', body: '今天你抓着我的手指不放，奶奶心里软软的。慢慢长大，不着急。', photos: [] },
     { id: 'd3', kind: 'milestone', milestone: '第一次伸手抓握', title: '第一次伸手抓握', at: at(15, 40, -11), recorder: '爸爸', body: '把摇铃放到面前，伸手够了两下就抓住了，还晃了晃。', photos: [photoById('gcph3')] },
     { id: 'd4', kind: 'note', title: '爸爸的寄语', at: at(21, 5, -18), recorder: '爸爸', body: '今天加班回来晚了，你已经睡着。看着你的小拳头，觉得再累也值。', photos: [photoById('gcph8')] },
@@ -3019,6 +3053,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     tabbar.hidden = !tabbed || overlayOpen;
     const gcFabEl = $('#gcFab');
     if (gcFabEl) gcFabEl.hidden = !(state.screen === 'growth-center' && !overlayOpen && gcEditable());
+    if (!(state.screen === 'growth-center' && !overlayOpen && gcEditable())) closeGcAddMenu();
     $$('.tab-btn').forEach((btn) => {
       const active = btn.dataset.tab === state.screen;
       btn.classList.toggle('is-active', active);
@@ -3031,6 +3066,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     closeQuickBubble();
     closeModal();
     closeSheet();
+    closeGcAddMenu();
     state.screen = name;
     $$('.screen').forEach((screen) => { screen.hidden = screen.dataset.screen !== name; });
     syncTabbar();
@@ -4936,6 +4972,19 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
 
     const actions = $('#lightboxActions');
     if (actions) actions.hidden = !(albumItem && gcEditable());
+
+    const isVideo = !!(item && item.kind === 'video');
+    const cacheRow = $('#lightboxCacheRow');
+    if (cacheRow) cacheRow.hidden = !isVideo;
+    if (isVideo) {
+      const cached = !!(albumItem && state.cachedVideoIds.includes(albumItem.id));
+      const cacheBtn = $('#lightboxCacheBtn');
+      const cacheState = $('#lightboxCacheState');
+      const removeBtn = $('#lightboxCacheRemove');
+      if (cacheBtn) cacheBtn.hidden = cached;
+      if (cacheState) cacheState.hidden = !cached;
+      if (removeBtn) removeBtn.hidden = !cached;
+    }
   }
 
   function openLightbox(photos, index, albumIds) {
@@ -4956,40 +5005,48 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     syncTabbar();
   }
 
-  function createPhotoPickerState(initialPhotos) {
+  function createPhotoPickerState(initialPhotos, limit) {
+    const max = Number.isFinite(limit) ? limit : 3;
     return {
-      items: (Array.isArray(initialPhotos) ? initialPhotos : []).slice(0, 3).map((p) => ({
+      items: (Array.isArray(initialPhotos) ? initialPhotos : []).slice(0, max).map((p) => ({
         id: p.id || ('ph-' + Math.random().toString(36).slice(2, 8)),
         label: p.label || '记录照片',
         url: p.url,
+        kind: p.kind === 'video' ? 'video' : 'image',
         status: 'done'
       }))
     };
   }
 
-  function photoPickerSectionHTML(idPrefix, note) {
+  function photoPickerSectionHTML(idPrefix, note, opts) {
+    const media = !!(opts && opts.media);
+    const countText = media ? '图片 0/3 · 视频 0/1' : '0 / 3 张';
     return '<div class="photo-sec" id="' + idPrefix + 'PhotoSec">' +
-      '<div class="photo-sec-head"><h3>照片附件</h3><span class="photo-sec-count" id="' + idPrefix + 'PhotoCount">0 / 3 张</span></div>' +
+      '<div class="photo-sec-head"><h3>' + (media ? '图片与视频附件' : '照片附件') + '</h3><span class="photo-sec-count" id="' + idPrefix + 'PhotoCount">' + countText + '</span></div>' +
       (note ? '<p class="photo-sec-note">' + icon('info') + '<span>' + note + '</span></p>' : '') +
       '<div class="photo-picker-grid" id="' + idPrefix + 'PhotoGrid"></div>' +
       '<div class="inline-error" id="' + idPrefix + 'PhotoError" style="margin-top:8px" hidden></div>' +
       '</div>';
   }
 
-  function mountPhotoPicker(idPrefix, pickerState, samplePool) {
+  function mountPhotoPicker(idPrefix, pickerState, samplePool, opts) {
+    const media = !!(opts && opts.media);
     const grid = $('#' + idPrefix + 'PhotoGrid');
     const countEl = $('#' + idPrefix + 'PhotoCount');
     const errEl = $('#' + idPrefix + 'PhotoError');
     if (!grid) return;
+    const imageCount = () => pickerState.items.filter((x) => x.kind !== 'video').length;
+    const videoCount = () => pickerState.items.filter((x) => x.kind === 'video').length;
+    const atLimit = () => media ? (imageCount() >= 3 && videoCount() >= 1) : pickerState.items.length >= 3;
 
     const draw = () => {
       const len = pickerState.items.length;
-      if (countEl) countEl.textContent = len + ' / 3 张';
+      if (countEl) countEl.textContent = media ? ('图片 ' + imageCount() + '/3 · 视频 ' + videoCount() + '/1') : (len + ' / 3 张');
       const failedCount = pickerState.items.filter((x) => x.status === 'failed').length;
       if (errEl) {
         if (failedCount > 0) {
           errEl.hidden = false;
-          errEl.innerHTML = icon('alert') + '<span>有 ' + failedCount + ' 张照片上传失败，请点击重试或移除</span>';
+          errEl.innerHTML = icon('alert') + '<span>有 ' + failedCount + ' 个附件上传失败，请点击重试或移除</span>';
         } else {
           errEl.hidden = true;
         }
@@ -5001,24 +5058,33 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         } else if (item.status === 'failed') {
           overlay = '<div class="photo-tile-state is-failed"><span>上传失败</span><button type="button" class="photo-tile-retry" data-photo-retry="' + idx + '">重试</button></div>';
         }
-        return '<div class="photo-tile">' +
-          '<img src="' + esc(item.url) + '" alt="' + esc(item.label) + '" />' +
+        const body = item.kind === 'video'
+          ? '<div class="photo-tile-video">' + icon('play') + '<span>视频</span></div>'
+          : '<img src="' + esc(item.url) + '" alt="' + esc(item.label) + '" />';
+        return '<div class="photo-tile' + (item.kind === 'video' ? ' is-video' : '') + '">' +
+          body +
           overlay +
-          '<button type="button" class="photo-tile-del" data-photo-del="' + idx + '" aria-label="删除第 ' + (idx + 1) + ' 张照片">' + icon('close') + '</button>' +
+          '<button type="button" class="photo-tile-del" data-photo-del="' + idx + '" aria-label="删除第 ' + (idx + 1) + ' 个附件">' + icon('close') + '</button>' +
           '</div>';
       }).join('');
-      const addTile = len < 3
-        ? '<button type="button" class="photo-add-tile" data-photo-add><svg class="od-icon" aria-hidden="true"><use href="#i-camera"></use></svg><span>添加照片</span></button>'
+      const addTile = !atLimit()
+        ? '<button type="button" class="photo-add-tile" data-photo-add><svg class="od-icon" aria-hidden="true"><use href="#i-' + (media ? 'video' : 'camera') + '"></use></svg><span>' + (media ? '添加媒体' : '添加照片') + '</span></button>'
         : '';
       grid.innerHTML = tiles + addTile;
     };
 
-    const startUpload = (sample, shouldFail) => {
-      if (pickerState.items.length >= 3) { showToast('最多添加 3 张照片'); return; }
+    const startUpload = (sample, shouldFail, kind) => {
+      const isVideo = kind === 'video';
+      if (isVideo ? videoCount() >= 1 : imageCount() >= 3) {
+        showToast(isVideo ? '每篇日记最多 1 段视频' : '最多添加 3 张图片');
+        return;
+      }
+      if (media && pickerState.items.length >= 4) { showToast('最多 3 张图片 + 1 段视频'); return; }
       const item = {
         id: 'ph-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
-        label: sample.label,
+        label: isVideo ? '刚拍的视频' : sample.label,
         url: sample.url,
+        kind: isVideo ? 'video' : 'image',
         status: 'uploading'
       };
       pickerState.items.push(item);
@@ -5027,27 +5093,33 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         if (!pickerState.items.includes(item)) return;
         item.status = shouldFail ? 'failed' : 'done';
         draw();
-        if (shouldFail) showToast('照片上传失败，请重试');
+        if (shouldFail) showToast(isVideo ? '视频上传失败，请重试' : '照片上传失败，请重试');
       }, 750);
     };
 
     const openSourceModal = () => {
       const pool = samplePool && samplePool.length ? samplePool : SAMPLE_PHOTOS;
       const nextSample = pool[pickerState.items.length % pool.length];
-      openModal({
-        title: '添加照片附件',
-        body: '<p class="modal-message">每条记录最多可附 3 张照片，保存后可在时间轴与详情九宫格中查看。</p>' +
-          '<div class="proto-nav-list" style="margin-top:6px">' +
-          '<button type="button" class="proto-nav-item" id="srcCameraBtn"><span class="pi-icon">' + icon('camera') + '</span><span class="pi-copy"><strong>拍照</strong><span>调用相机现场拍摄</span></span>' + icon('chevron-right') + '</button>' +
+      const srcItems = media
+        ? '<button type="button" class="proto-nav-item" id="srcCameraBtn"><span class="pi-icon">' + icon('camera') + '</span><span class="pi-copy"><strong>拍照</strong><span>调用相机现场拍摄</span></span>' + icon('chevron-right') + '</button>' +
+          '<button type="button" class="proto-nav-item" id="srcVideoBtn"><span class="pi-icon">' + icon('video') + '</span><span class="pi-copy"><strong>拍视频</strong><span>调用相机录制一段视频</span></span>' + icon('chevron-right') + '</button>' +
+          '<button type="button" class="proto-nav-item" id="srcAlbumBtn"><span class="pi-icon">' + icon('image') + '</span><span class="pi-copy"><strong>从相册上传</strong><span>挑选图片，最多补齐到 3 张</span></span>' + icon('chevron-right') + '</button>'
+        : '<button type="button" class="proto-nav-item" id="srcCameraBtn"><span class="pi-icon">' + icon('camera') + '</span><span class="pi-copy"><strong>拍照</strong><span>调用相机现场拍摄</span></span>' + icon('chevron-right') + '</button>' +
           '<button type="button" class="proto-nav-item" id="srcAlbumBtn"><span class="pi-icon">' + icon('image') + '</span><span class="pi-copy"><strong>从相册选择</strong><span>从手机相册挑选照片</span></span>' + icon('chevron-right') + '</button>' +
-          '<button type="button" class="proto-nav-item" id="srcFailBtn"><span class="pi-icon" style="background:var(--danger-soft);color:var(--danger)">' + icon('alert') + '</span><span class="pi-copy"><strong>模拟上传失败（演示）</strong><span>用于验证上传失败与重试状态</span></span>' + icon('chevron-right') + '</button>' +
-          '</div>',
+          '<button type="button" class="proto-nav-item" id="srcFailBtn"><span class="pi-icon" style="background:var(--danger-soft);color:var(--danger)">' + icon('alert') + '</span><span class="pi-copy"><strong>模拟上传失败（演示）</strong><span>用于验证上传失败与重试状态</span></span>' + icon('chevron-right') + '</button>';
+      openModal({
+        title: media ? '添加图片或视频附件' : '添加照片附件',
+        body: '<p class="modal-message">' + (media ? '每篇日记最多 3 张图片 + 1 段视频（合计 ≤4）；视频保留原画质、不转码，统一 50MB 技术保护阈值。' : '每条记录最多可附 3 张照片，保存后可在时间轴与详情九宫格中查看。') + '</p>' +
+          '<div class="proto-nav-list" style="margin-top:6px">' + srcItems + '</div>',
         footer: '<button type="button" class="btn btn-ghost" id="srcCancelBtn">取消</button>',
         onMount() {
           $('#srcCancelBtn').addEventListener('click', closeModal);
-          $('#srcCameraBtn').addEventListener('click', () => { closeModal(); startUpload(nextSample, false); });
-          $('#srcAlbumBtn').addEventListener('click', () => { closeModal(); startUpload(pool[(pickerState.items.length + 1) % pool.length], false); });
-          $('#srcFailBtn').addEventListener('click', () => { closeModal(); startUpload(nextSample, true); });
+          $('#srcCameraBtn').addEventListener('click', () => { closeModal(); startUpload(nextSample, false, 'image'); });
+          $('#srcAlbumBtn').addEventListener('click', () => { closeModal(); startUpload(pool[(pickerState.items.length + 1) % pool.length], false, 'image'); });
+          const videoBtn = $('#srcVideoBtn');
+          if (videoBtn) videoBtn.addEventListener('click', () => { closeModal(); startUpload({ url: makeCameraShot('视频', '#EAF2F6', '#A9C4D4') }, false, 'video'); });
+          const failBtn = $('#srcFailBtn');
+          if (failBtn) failBtn.addEventListener('click', () => { closeModal(); startUpload(nextSample, true, 'image'); });
         }
       });
     };
@@ -5072,7 +5144,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
           if (!pickerState.items.includes(item)) return;
           item.status = 'done';
           draw();
-          showToast('照片已重新上传');
+          showToast(item.kind === 'video' ? '视频已重新上传' : '照片已重新上传');
         }, 700);
       }
     });
@@ -5308,6 +5380,12 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   function openGenericSheet(kind, editId, presetTag) {
     const editing = editId ? state.records.find((r) => r.id === editId) : null;
     const titleMap = { temp: '记录体温', medicine: '记录吃药', mood: '记录情绪', skin: '记录皮肤', spit: '记录吐奶', illness: '记录生病', note: '随手记' };
+    let genericAt = editing ? editing.at : selectedTimeNow();
+    const genericIso = () => isoDate(new Date(genericAt));
+    const genericIsToday = () => genericIso() === todayISO();
+    const genericDateLabel = () => cnDate(genericIso());
+    const genericBannerHTML = () => '<div class="backfill-banner" id="genericBackfillBanner"' + ((editing || genericIsToday()) ? ' hidden' : '') + '>' + icon('clock') + '<span>补录 ' + genericDateLabel() + ' · 保存后会单独归档，不计入今天</span></div>';
+    const genericTimeControlHTML = '<div class="sheet-section" style="margin-top:10px"><div class="row-space"><h3>记录时间</h3><div class="choice-row" style="gap:6px;margin-top:0"><button type="button" class="chip" id="genericDatePill">' + genericDateLabel() + '</button><button type="button" class="chip" id="genericTimePill">' + fmtHM(genericAt) + '</button></div></div></div>';
     let body = '';
     if (kind === 'temp') {
       const value = editing && editing.type === 'temp' ? editing.value : 37.3;
@@ -5345,10 +5423,14 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         choices.map((c) => '<button type="button" class="chip ' + (picked === c ? 'is-active' : '') + '" data-spit="' + c + '">' + c + '</button>').join('') + '</div></div>' +
         '<label class="field" style="margin-top:10px"><span class="field-label">备注（可选）</span><input class="input" id="genericNote" type="text" maxlength="60" placeholder="例如：拍嗝后吐了一点" value="' + esc(editing && editing.note ? editing.note : '') + '" /></label>';
     } else if (kind === 'illness') {
-      const symptoms = ['发热', '咳嗽', '流涕', '腹泻', '呕吐', '皮疹'];
+      const presetSymptoms = ['发烧', '咳嗽', '流鼻涕', '鼻塞', '腹泻', '呕吐', '皮疹', '精神差', '食欲差'];
       const picked = editing && editing.illnessSymptoms ? editing.illnessSymptoms.slice() : (presetTag ? [presetTag] : []);
-      body = '<div class="sheet-section"><h3>症状</h3><div class="choice-row" style="margin-top:7px">' +
-        symptoms.map((s) => '<button type="button" class="chip ' + (picked.includes(s) ? 'is-active' : '') + '" data-illness-symptom="' + s + '">' + s + '</button>').join('') +
+      const candidates = (state.customSymptoms || []).filter((s) => !presetSymptoms.includes(s));
+      const allSymptoms = presetSymptoms.concat(candidates.filter((s) => !presetSymptoms.includes(s)));
+      picked.forEach((s) => { if (!allSymptoms.includes(s)) allSymptoms.push(s); });
+      body = '<div class="sheet-section"><h3>症状（可多选，最多 10 个）</h3><div class="choice-row" style="margin-top:7px">' +
+        allSymptoms.map((s) => '<button type="button" class="chip ' + (picked.includes(s) ? 'is-active' : '') + '" data-illness-symptom="' + s + '">' + s + '</button>').join('') +
+        '<button type="button" class="chip" data-illness-symptom-custom>＋自定义</button>' +
         '</div>' +
         '<label class="field" style="margin-top:10px"><span class="field-label">体温（可选）</span><input class="input" id="illnessTemp" type="number" inputmode="decimal" step="0.1" min="34" max="43" placeholder="例如：38.2" value="' + (editing && Number.isFinite(editing.illnessTemp) ? editing.illnessTemp : '') + '" /></label>' +
         '<label class="field" style="margin-top:10px"><span class="field-label">是否就医</span><select class="select" id="illnessVisit"><option value="no" ' + (!(editing && editing.visited) ? 'selected' : '') + '>未就医</option><option value="yes" ' + (editing && editing.visited ? 'selected' : '') + '>已就医</option></select></label>' +
@@ -5360,7 +5442,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         '<label class="field" style="margin-top:10px"><span class="field-label">记录内容</span><textarea class="textarea" id="noteText" placeholder="写点什么…">' + esc(editing && editing.text ? editing.text : '') + '</textarea></label>';
     }
     const genericPhotoPicker = createPhotoPickerState(editing && editing.photos);
-    body = backfillBanner() + body + photoPickerSectionHTML('generic') + '<div class="inline-error" id="genericError" style="margin-top:10px" hidden></div>';
+    body = genericBannerHTML() + genericTimeControlHTML + body + photoPickerSectionHTML('generic') + '<div class="inline-error" id="genericError" style="margin-top:10px" hidden></div>';
     const plainTitle = titleMap[kind].replace('记录', '');
     openSheet({
       title: editing ? '编辑' + plainTitle + '记录' : isTodaySelected() ? titleMap[kind] : '补录' + plainTitle,
@@ -5376,6 +5458,120 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         let spitValue = kind === 'spit' ? (editing && editing.text ? editing.text : '少量') : null;
         let noteTag = kind === 'note' ? (editing && editing.tag ? editing.tag : (presetTag || '其他')) : null;
         let illnessSymptoms = kind === 'illness' ? (editing && editing.illnessSymptoms ? editing.illnessSymptoms.slice() : (presetTag ? [presetTag] : [])) : [];
+        const genericDateInputMin = (() => { const m = /(\d{4})年(\d{1,2})月(\d{1,2})日/.exec(state.baby.birthday || ''); return m ? m[1] + '-' + pad(Number(m[2])) + '-' + pad(Number(m[3])) : ''; })();
+        const paintGenericTime = () => {
+          const d = new Date(genericAt);
+          const datePill = $('#genericDatePill');
+          const timePill = $('#genericTimePill');
+          if (datePill) datePill.textContent = (d.getMonth() + 1) + '月' + d.getDate() + '日';
+          if (timePill) timePill.textContent = fmtHM(genericAt);
+          const banner = $('#genericBackfillBanner');
+          if (banner) {
+            banner.hidden = editing || genericIsToday();
+            const span = banner.querySelector('span');
+            if (span) span.textContent = '补录 ' + genericDateLabel() + ' · 保存后会单独归档，不计入今天';
+          }
+        };
+        const clampGenericTime = () => {
+          if (genericIsToday() && genericAt > nowMs()) {
+            genericAt = Math.floor(nowMs() / 60000) * 60000;
+            showToast('不能晚于现在');
+          }
+        };
+        const openGenericDatePicker = () => {
+          const current = new Date(genericAt);
+          const value = current.getFullYear() + '-' + pad(current.getMonth() + 1) + '-' + pad(current.getDate());
+          openModal({
+            title: '选择记录日期',
+            body: '<p class="modal-message">可选范围：宝宝生日至今天，不能选择未来日期。</p><label class="field" style="margin-top:12px"><span class="field-label">日期</span><input class="input" id="genericDateInput" type="date" min="' + genericDateInputMin + '" max="' + todayISO() + '" value="' + value + '" /></label><div class="inline-error" id="genericDateError" style="margin-top:10px" hidden></div>',
+            footer: '<button type="button" class="btn btn-ghost" id="genericDateCancel">取消</button><button type="button" class="btn btn-primary" id="genericDateSave">确定</button>',
+            onMount() {
+              const input = $('#genericDateInput');
+              const error = $('#genericDateError');
+              const fail = (msg) => { if (error) { error.hidden = false; error.innerHTML = icon('alert') + '<span>' + esc(msg) + '</span>'; } showToast(msg); };
+              const save = () => {
+                const raw = input ? input.value : '';
+                const picked = raw ? new Date(raw + 'T00:00:00') : null;
+                if (!picked || Number.isNaN(picked.getTime())) { fail('请选择有效日期'); return; }
+                picked.setHours(current.getHours(), current.getMinutes(), 0, 0);
+                genericAt = picked.getTime();
+                clampGenericTime();
+                closeModal();
+                paintGenericTime();
+              };
+              $('#genericDateCancel').addEventListener('click', closeModal);
+              $('#genericDateSave').addEventListener('click', save);
+              if (input) input.addEventListener('input', () => { if (error) error.hidden = true; });
+            }
+          });
+        };
+        const openGenericTimePicker = () => {
+          const current = new Date(genericAt);
+          const value = pad(current.getHours()) + ':' + pad(current.getMinutes());
+          openModal({
+            title: '选择记录时间',
+            body: '<p class="modal-message">保留当前记录日期 ' + genericDateLabel() + '。' + (genericIsToday() ? '不能晚于现在。' : '') + '</p><label class="field" style="margin-top:12px"><span class="field-label">时间</span><input class="input" id="genericTimeInput" type="time" step="60" value="' + value + '" /></label><div class="inline-error" id="genericTimeError" style="margin-top:10px" hidden></div>',
+            footer: '<button type="button" class="btn btn-ghost" id="genericTimeCancel">取消</button><button type="button" class="btn btn-primary" id="genericTimeSave">确定</button>',
+            onMount() {
+              const input = $('#genericTimeInput');
+              const error = $('#genericTimeError');
+              const fail = () => { if (error) { error.hidden = false; error.innerHTML = icon('alert') + '<span>请输入有效时间</span>'; } showToast('请输入有效时间'); };
+              const save = () => {
+                const parsed = parseHM(input ? input.value : '');
+                if (!parsed) { fail(); return; }
+                const next = new Date(genericAt);
+                next.setHours(parsed.hour, parsed.minute, 0, 0);
+                genericAt = next.getTime();
+                clampGenericTime();
+                closeModal();
+                paintGenericTime();
+              };
+              $('#genericTimeCancel').addEventListener('click', closeModal);
+              $('#genericTimeSave').addEventListener('click', save);
+              if (input) input.addEventListener('input', () => { if (error) error.hidden = true; });
+            }
+          });
+        };
+        const genericDatePill = $('#genericDatePill');
+        const genericTimePill = $('#genericTimePill');
+        if (genericDatePill) genericDatePill.addEventListener('click', openGenericDatePicker);
+        if (genericTimePill) genericTimePill.addEventListener('click', openGenericTimePicker);
+        const openCustomSymptomModal = () => {
+          openModal({
+            title: '自定义症状',
+            body: '<label class="field"><span class="field-label">症状</span><input class="input" id="customSymptomInput" type="text" maxlength="20" placeholder="最多 20 字" /></label><div class="inline-error" id="customSymptomError" style="margin-top:10px" hidden></div>',
+            footer: '<button type="button" class="btn btn-ghost" id="customSymptomCancel">取消</button><button type="button" class="btn btn-primary" id="customSymptomSave">添加</button>',
+            autoFocusInput: true,
+            onMount() {
+              const input = $('#customSymptomInput');
+              const error = $('#customSymptomError');
+              const fail = (msg) => { if (error) { error.hidden = false; error.innerHTML = icon('alert') + '<span>' + esc(msg) + '</span>'; } showToast(msg); };
+              const save = () => {
+                const value = input ? input.value.trim() : '';
+                if (!value) { fail('请输入症状'); return; }
+                if (value.length > 20) { fail('单个症状最多 20 字'); return; }
+                if (!illnessSymptoms.includes(value) && illnessSymptoms.length >= 10) { fail('最多选择 10 个症状'); return; }
+                if (!illnessSymptoms.includes(value)) illnessSymptoms.push(value);
+                state.customSymptoms = [value, ...(state.customSymptoms || []).filter((s) => s !== value)].slice(0, 20);
+                const customChip = $('[data-illness-symptom-custom]');
+                const exists = Array.from(document.querySelectorAll('[data-illness-symptom]')).some((b) => b.dataset.illnessSymptom === value);
+                if (customChip && !exists) {
+                  const chip = document.createElement('button');
+                  chip.type = 'button';
+                  chip.className = 'chip';
+                  chip.dataset.illnessSymptom = value;
+                  chip.textContent = value;
+                  customChip.parentNode.insertBefore(chip, customChip);
+                }
+                $$('[data-illness-symptom]').forEach((b) => b.classList.toggle('is-active', illnessSymptoms.includes(b.dataset.illnessSymptom)));
+                closeModal();
+              };
+              $('#customSymptomCancel').addEventListener('click', closeModal);
+              $('#customSymptomSave').addEventListener('click', save);
+              if (input) input.addEventListener('input', () => { if (error) error.hidden = true; });
+            }
+          });
+        };
         const wrap = $('#sheetBody');
         const paintSkin = () => {
           $$('[data-skin]').forEach((b) => b.classList.toggle('is-active', b.dataset.skin === skinValue));
@@ -5434,10 +5630,12 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
           if (skin) { skinValue = skin.dataset.skin; paintSkin(); hideSkinForm(); }
           const spit = e.target.closest('[data-spit]');
           if (spit) { spitValue = spit.dataset.spit; $$('[data-spit]').forEach((b) => b.classList.toggle('is-active', b === spit)); }
+          if (e.target.closest('[data-illness-symptom-custom]')) { openCustomSymptomModal(); return; }
           const symptom = e.target.closest('[data-illness-symptom]');
           if (symptom) {
             const value = symptom.dataset.illnessSymptom;
             if (illnessSymptoms.includes(value)) illnessSymptoms = illnessSymptoms.filter((x) => x !== value);
+            else if (illnessSymptoms.length >= 10) { showToast('最多选择 10 个症状'); return; }
             else illnessSymptoms.push(value);
             $$('[data-illness-symptom]').forEach((b) => b.classList.toggle('is-active', illnessSymptoms.includes(b.dataset.illnessSymptom)));
           }
@@ -5472,46 +5670,46 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
             const parts = illnessSymptoms.slice();
             if (Number.isFinite(temp)) parts.push(temp.toFixed(1) + '℃');
             if (visited) parts.push('已就医');
-            const record = { type: 'note', tag: '生病', text: parts.join(' · '), illnessSymptoms, illnessTemp: Number.isFinite(temp) ? temp : null, visited, at: editing ? editing.at : selectedTimeNow(), recorder: '妈妈', note, photos };
+            const record = { type: 'note', tag: '生病', text: parts.join(' · '), illnessSymptoms, illnessTemp: Number.isFinite(temp) ? temp : null, visited, at: genericAt, recorder: '妈妈', note, photos };
             if (editing) { Object.assign(editing, record); renderHome(); refreshDataScreens(); closeSheet(); showToast('生病记录已更新'); }
-            else { addRecord(record); closeSheet(); refreshDataScreens(); showToast('已记录生病情况'); }
+            else { addRecord(record); closeSheet(); refreshDataScreens(); showToast(genericIsToday() ? '已记录生病情况' : '已补录到 ' + genericDateLabel()); }
             return;
           }
           if (kind === 'temp') {
             if (!Number.isFinite(tempValue) || tempValue < 34 || tempValue > 43) return fail('请输入 34–43℃ 之间的体温');
-            const record = { type: 'temp', value: Math.round(tempValue * 10) / 10, at: editing ? editing.at : selectedTimeNow(), recorder: '妈妈', note, photos };
+            const record = { type: 'temp', value: Math.round(tempValue * 10) / 10, at: genericAt, recorder: '妈妈', note, photos };
             if (editing) { Object.assign(editing, record); renderHome(); refreshDataScreens(); closeSheet(); showToast('体温记录已更新'); }
-            else { addRecord(record); closeSheet(); showToast('已记录体温 ' + formatTemp(record.value)); }
+            else { addRecord(record); closeSheet(); showToast(genericIsToday() ? '已记录体温 ' + formatTemp(record.value) : '已补录到 ' + genericDateLabel()); }
             return;
           }
           if (kind === 'medicine') {
             const name = $('#medicineName').value.trim();
             const dose = $('#medicineDose').value.trim();
             if (!name) return fail('请填写药名');
-            const record = { type: 'note', tag: '吃药', text: name + (dose ? ' · ' + dose : ''), dose, at: editing ? editing.at : selectedTimeNow(), recorder: '妈妈', note, photos };
+            const record = { type: 'note', tag: '吃药', text: name + (dose ? ' · ' + dose : ''), dose, at: genericAt, recorder: '妈妈', note, photos };
             if (editing) { Object.assign(editing, record); renderHome(); refreshDataScreens(); closeSheet(); showToast('吃药记录已更新'); }
-            else { addRecord(record); closeSheet(); showToast('已记录吃药'); }
+            else { addRecord(record); closeSheet(); showToast(genericIsToday() ? '已记录吃药' : '已补录到 ' + genericDateLabel()); }
             return;
           }
           if (kind === 'mood' || kind === 'skin' || kind === 'spit') {
             const value = kind === 'mood' ? moodValue : kind === 'skin' ? skinValue : spitValue;
             const tag = kind === 'mood' ? '情绪' : kind === 'skin' ? '皮肤' : '吐奶';
-            const record = { type: 'note', tag, text: value, at: editing ? editing.at : selectedTimeNow(), recorder: '妈妈', note, photos };
+            const record = { type: 'note', tag, text: value, at: genericAt, recorder: '妈妈', note, photos };
             if (editing) { Object.assign(editing, record); renderHome(); refreshDataScreens(); closeSheet(); showToast('记录已更新'); }
-            else { addRecord(record); closeSheet(); showToast('已记录' + tag); }
+            else { addRecord(record); closeSheet(); showToast(genericIsToday() ? '已记录' + tag : '已补录到 ' + genericDateLabel()); }
             return;
           }
           const text = $('#noteText').value.trim();
           if (!text) return fail('写点什么再保存吧');
-          const record = { type: 'note', tag: noteTag || '其他', text, at: editing ? editing.at : selectedTimeNow(), recorder: '妈妈', note: '', photos };
+          const record = { type: 'note', tag: noteTag || '其他', text, at: genericAt, recorder: '妈妈', note: '', photos };
           if (editing) { Object.assign(editing, record); renderHome(); refreshDataScreens(); closeSheet(); showToast('记录已更新'); }
-          else { addRecord(record); closeSheet(); showToast(isTodaySelected() ? '已记录' : '已补录到 ' + selectedDateLabel()); }
+          else { addRecord(record); closeSheet(); showToast(genericIsToday() ? '已记录' : '已补录到 ' + genericDateLabel()); }
         };
         $('#saveGenericBtn').addEventListener('click', () => {
-          if (!editing && !isTodaySelected()) {
+          if (!editing && !genericIsToday()) {
             openConfirm({
               title: '这是补录，不是今天',
-              message: '将保存到 <strong>' + selectedDateLabel() + '</strong>，不会计入今天的汇总。确认保存？',
+              message: '将保存到 <strong>' + genericDateLabel() + '</strong>，不会计入今天的汇总。确认保存？',
               confirmText: '确认保存',
               cancelText: '取消',
               onConfirm: doSave
@@ -6147,10 +6345,18 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
       const isMilestone = d.kind === 'milestone';
       const headInner = '<span class="gc-card-date">' + gcDateLabel(d.at) + ' ' + fmtHM(d.at) + '</span>' +
         (isMilestone ? '<span class="badge badge-coral">里程碑</span><span class="badge badge-sage">已完成</span>' : '<span class="badge badge-blue">家人寄语</span>');
-      const thumbs = d.photos && d.photos.length
-        ? '<div class="gc-thumbs">' + d.photos.slice(0, 3).map((p) => '<span class="gc-thumb"><img src="' + p.url + '" alt="' + esc(p.label || '日记配图') + '" /></span>').join('') + '</div>'
+      const mediaItems = (d.photos || []);
+      const videoN = mediaItems.filter((p) => p.kind === 'video').length;
+      const imageN = mediaItems.length - videoN;
+      const thumbs = mediaItems.length
+        ? '<div class="gc-thumbs">' + mediaItems.slice(0, 4).map((p) => (p.kind === 'video'
+          ? '<span class="gc-thumb is-video" aria-label="' + esc(p.label || '日记视频') + '">' + icon('play') + '<small>视频</small></span>'
+          : '<span class="gc-thumb"><img src="' + p.url + '" alt="' + esc(p.label || '日记配图') + '" /></span>')).join('') + '</div>'
         : '';
-      const foot = '<div class="gc-card-foot"><span>' + (isMilestone ? esc((MILESTONE_STAGES[d.milestone] || '成长') + ' · ') : '') + esc(d.recorder || '家人') + '记录</span><span>' + (d.photos && d.photos.length ? '已配图 ' + d.photos.length + ' 张' : '文字记录') + '</span></div>';
+      const mediaFoot = mediaItems.length
+        ? [imageN ? imageN + ' 图' : '', videoN ? videoN + ' 视频' : ''].filter(Boolean).join(' · ')
+        : '文字记录';
+      const foot = '<div class="gc-card-foot"><span>' + (isMilestone ? esc((MILESTONE_STAGES[d.milestone] || '成长') + ' · ') : '') + esc(d.recorder || '家人') + '记录</span><span>' + mediaFoot + '</span></div>';
       const inner = '<div class="gc-card-top">' + headInner + '</div><h3>' + esc(d.title) + '</h3>' + (d.body ? '<p>' + esc(d.body) + '</p>' : '') + thumbs + foot;
       html += '<article class="gc-entry' + (isMilestone ? '' : ' is-note') + '">' +
         (editable
@@ -6239,6 +6445,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
 
   function setGcSegment(seg) {
     if (!['measure', 'diary', 'album'].includes(seg)) return;
+    closeGcAddMenu();
     state.growthCenter.segment = seg;
     renderGrowthCenter();
     const scroller = $('#gcScroll');
@@ -6271,13 +6478,56 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     }, 900);
   }
 
+  function closeGcAddMenu() {
+    const menu = $('#gcAddMenu');
+    const scrim = $('#gcAddScrim');
+    if (menu) { menu.classList.remove('is-open'); menu.hidden = true; }
+    if (scrim) scrim.hidden = true;
+  }
+
+  function addAlbumPhotosSimulated(count) {
+    if (!gcEditable()) { showToast('只读成员只能浏览相册'); return; }
+    state.growthCenter.phase.album = 'ready';
+    const usedIds = state.album.map((a) => a.photoId || (a.photo && a.photo.id));
+    const pool = GC_PHOTOS.filter((p) => !usedIds.includes(p.id));
+    const picked = (pool.length ? pool : GC_PHOTOS).slice(0, count);
+    picked.forEach((p, i) => {
+      state.album.push({ id: 'a' + Date.now() + '-' + i, photoId: p.id, at: at(nowDate().getHours(), nowDate().getMinutes(), -i), tag: (p.label.split(' · ')[0] || '新照片').slice(0, 6), favorite: false });
+    });
+    if (state.screen !== 'growth-center') navigate('growth-center');
+    setGcSegment('album');
+    showToast('已添加 ' + picked.length + ' 张照片到宝贝相册');
+  }
+
+  function addAlbumVideoSimulated() {
+    if (!gcEditable()) { showToast('只读成员只能浏览相册'); return; }
+    state.growthCenter.phase.album = 'ready';
+    const now = Date.now();
+    state.album.push({
+      id: 'a' + now,
+      photo: { id: 'v' + now, label: '刚拍的视频', url: makeCameraShot('视频', '#EAF2F6', '#A9C4D4') },
+      at: nowMs(),
+      tag: '新视频',
+      favorite: false
+    });
+    if (state.screen !== 'growth-center') navigate('growth-center');
+    setGcSegment('album');
+    showToast('已添加 1 段视频到宝贝相册');
+  }
+
   function openGcAddMenu() {
     if (!gcEditable()) { showToast('只读成员只能浏览成长中心'); return; }
     const seg = state.growthCenter.segment;
     state.growthCenter.phase[seg] = 'ready';
     if (seg === 'measure') { openGrowthSheet(); return; }
     if (seg === 'diary') { openDiarySheet(); return; }
-    openAlbumAddSheet();
+    const menu = $('#gcAddMenu');
+    const scrim = $('#gcAddScrim');
+    if (!menu) return;
+    const open = !menu.classList.contains('is-open');
+    menu.classList.toggle('is-open', open);
+    menu.hidden = !open;
+    if (scrim) scrim.hidden = !open;
   }
 
   function diaryLinkedAlbumIds(entry) {
@@ -6381,7 +6631,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     let catalogExpanded = false;
     const albumRefId = opts.albumId || (editing && Array.isArray(editing.albumRefs) ? editing.albumRefs[0] : '') || '';
     const initialPhotos = editing ? editing.photos : (opts.photo ? [opts.photo] : []);
-    const pickerState = createPhotoPickerState(initialPhotos);
+    const pickerState = createPhotoPickerState(initialPhotos, 4);
     const usedMilestones = () => state.diary.filter((d) => d.kind === 'milestone' && d.milestone && (!editing || d.id !== editing.id)).map((d) => d.milestone);
 
     const catalogList = () => {
@@ -6402,7 +6652,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         '<input class="input" id="gcDiaryTitle" maxlength="' + (kind === 'milestone' ? 20 : 40) + '" placeholder="' + (kind === 'milestone' ? '例如：第一次翻身' : '想对宝宝说的话') + '" value="' + esc(draft.title) + '" /></label>' +
         '<label class="field"><span class="field-label">记录日期</span><input class="input" id="gcDiaryDate" type="date" value="' + (editing ? isoDate(editing.at) : isoDate(opts.at || nowMs())) + '" /></label>' +
         '<label class="field"><span class="field-label">记录内容</span><textarea class="textarea" id="gcDiaryBody" maxlength="500" placeholder="' + (kind === 'milestone' ? '当时发生了什么？谁在场？' : '写给未来的宝宝…') + '">' + esc(draft.body) + '</textarea></label>' +
-        photoPickerSectionHTML('gcDiary') +
+        photoPickerSectionHTML('gcDiary', '', { media: true }) +
         '<div class="inline-error" id="gcDiaryError" style="margin-top:2px" hidden></div>' +
         '</div>';
       return html;
@@ -6432,7 +6682,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     };
 
     function mountFields() {
-      mountPhotoPicker('gcDiary', pickerState, GC_PHOTOS);
+      mountPhotoPicker('gcDiary', pickerState, GC_PHOTOS, { media: true });
       const titleEl = $('#gcDiaryTitle');
       const bodyEl = $('#gcDiaryBody');
       if (titleEl) titleEl.addEventListener('input', () => { draft.title = titleEl.value; });
@@ -6513,7 +6763,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
           }
           const dateValue = dateEl && dateEl.value ? dateEl.value : todayISO();
           const atMs = new Date(dateValue + 'T12:00:00').getTime();
-          const photos = pickerState.items.map((p) => ({ id: p.id, label: p.label, url: p.url }));
+          const photos = pickerState.items.map((p) => ({ id: p.id, label: p.label, url: p.url, kind: p.kind }));
           if (editing) {
             editing.kind = kind;
             editing.title = title;
@@ -6898,6 +7148,8 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
       '<div class="quick-zone-note">前 3 个固定在首页快捷区。更换主按钮时，被换下的动作会自动移入左滑区并保持勾选；同一个动作不会同时出现在两处。</div>' +
       '<div class="row-space" style="padding:8px 12px 2px"><span class="hint">已启用 ' + (state.quickActions.length + state.quickExtras.length) + ' 个动作</span><button type="button" class="text-btn" id="resetQuick" style="min-height:36px;font-size:10px">恢复默认</button></div>' +
       '</div></section>' +
+      '<section class="settings-group"><h2>存储</h2><div class="settings-card">' +
+      '<button type="button" class="setting-row" id="clearCacheBtn" style="width:100%;text-align:left;border-bottom:0"><div class="setting-copy"><strong>清理缓存</strong><span>已缓存 ' + (state.cachedVideoIds.length ? '12.4 MB' : '0 MB') + ' · 清除已下载视频与本地元数据</span></div>' + icon('chevron-right', 18) + '</button></div></section>' +
       '<section class="settings-group"><h2>账号</h2><div class="settings-card">' +
       '<button type="button" class="setting-row" id="changePasswordBtn" style="width:100%;text-align:left"><div class="setting-copy"><strong>修改密码</strong><span>建议定期更换登录密码</span></div>' + icon('chevron-right', 18) + '</button>' +
       '<button type="button" class="setting-row" id="logoutBtn" style="width:100%;text-align:left;border-bottom:0"><div class="setting-copy"><strong class="danger-text">退出登录</strong><span>退出后需要重新验证身份</span></div>' + icon('chevron-right', 18) + '</button></div></section>' +
@@ -8020,7 +8272,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
 
   function openMoreMenu() {
     const items = [
-      ['daily', 'heart', '日常状况', '体温、吃药、皮肤、生病与情绪'],
+      ['daily', 'heart', '日常状况', '体温、吃药、皮肤与生病'],
       ['vaccine', 'shield', '疫苗接种', '查看倒计时与接种记录'],
       ['profile', 'baby', '宝宝档案', '生日、过敏原与喂养方式'],
       ['members', 'users', '成员与权限', '邀请家人、重置密码'],
@@ -8035,7 +8287,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         $$('[data-more]').forEach((b) => b.addEventListener('click', () => {
           const name = b.dataset.more;
           closeSheet();
-          setTimeout(() => { if (name === 'daily') openDailyStatusPanel(); else navigate(name); }, 30);
+          setTimeout(() => { if (name === 'daily') openHealthMenu(); else navigate(name); }, 30);
         }));
       }
     });
@@ -8162,6 +8414,20 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   if (gcRefreshBtn) gcRefreshBtn.addEventListener('click', gcRefresh);
   const gcFabBtn = $('#gcFab');
   if (gcFabBtn) gcFabBtn.addEventListener('click', openGcAddMenu);
+  const gcAddScrim = $('#gcAddScrim');
+  if (gcAddScrim) gcAddScrim.addEventListener('click', closeGcAddMenu);
+  const gcAddMenu = $('#gcAddMenu');
+  if (gcAddMenu) {
+    gcAddMenu.addEventListener('click', (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('[data-gc-add]') : null;
+      if (!btn) return;
+      const kind = btn.dataset.gcAdd;
+      closeGcAddMenu();
+      if (kind === 'camera') { openCameraRecordSheet({ title: '添加到宝贝相册' }); return; }
+      if (kind === 'video') { addAlbumVideoSimulated(); return; }
+      addAlbumPhotosSimulated(3);
+    });
+  }
   const gcAvatarBtn = $('#gcAvatarBtn');
   if (gcAvatarBtn) gcAvatarBtn.addEventListener('click', openAvatarSheet);
   const gcScrollEl = $('#gcScroll');
@@ -8336,6 +8602,21 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     const albumId = lightboxAlbumIds ? lightboxAlbumIds[lightboxIndex] : null;
     return albumId ? state.album.find((a) => a.id === albumId) : null;
   };
+  $('#lightboxOnlinePlay').addEventListener('click', () => { showToast('原型模拟：已在后台播放在线视频'); });
+  $('#lightboxCacheBtn').addEventListener('click', () => {
+    const item = lightboxAlbumItem();
+    if (!item) return;
+    if (!state.cachedVideoIds.includes(item.id)) state.cachedVideoIds.push(item.id);
+    renderLightbox();
+    showToast('视频已缓存到本机');
+  });
+  $('#lightboxCacheRemove').addEventListener('click', () => {
+    const item = lightboxAlbumItem();
+    if (!item) return;
+    state.cachedVideoIds = state.cachedVideoIds.filter((id) => id !== item.id);
+    renderLightbox();
+    showToast('已移除本机缓存');
+  });
   $('#lightboxEdit').addEventListener('click', () => {
     const item = lightboxAlbumItem();
     if (!item) return;
@@ -8637,6 +8918,13 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     const quick = e.target.closest('[data-quick-pick]');
     if (quick) { toggleQuickPick(quick.dataset.quickPick); return; }
     if (e.target.closest('#resetQuick')) { state.quickActions = ['diaper', 'feed', 'sleep']; renderQuickActions(); renderSettings(); showToast('已恢复默认快捷按钮'); return; }
+    if (e.target.closest('#clearCacheBtn')) {
+      openConfirm({
+        title: '清理缓存？', message: '将删除已下载的视频、本地缓存的日记与相册元数据和同步游标，下次打开会重新同步。', confirmText: '清理', danger: true,
+        onConfirm() { state.cachedVideoIds = []; renderSettings(); showToast('已清理缓存，释放 12.4 MB'); }
+      });
+      return;
+    }
     if (e.target.closest('#changePasswordBtn')) { openPasswordModal(); return; }
     if (e.target.closest('#logoutBtn')) {
       openConfirm({

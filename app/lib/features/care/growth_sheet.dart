@@ -127,9 +127,10 @@ class _GrowthSheetState extends State<GrowthSheet> {
     }
 
     final existing = widget.existing;
-    final isBackfill = existing == null && !store.selectedDateIsToday;
+    final isBackfill =
+        existing == null && !isSameDate(_measuredAt, DateTime.now());
     if (isBackfill) {
-      final confirmed = await confirmBackfillSave(context, store.selectedDate);
+      final confirmed = await confirmBackfillSave(context, _measuredAt);
       if (!confirmed || !mounted) return;
     }
 
@@ -182,7 +183,7 @@ class _GrowthSheetState extends State<GrowthSheet> {
           existing != null
               ? '成长测量已更新'
               : isBackfill
-                  ? '已补录 ${formatMonthDay(store.selectedDate)} 的成长测量'
+                  ? '已补录到 ${formatMonthDay(_measuredAt)}'
                   : '已记录成长测量',
         ),
       );
@@ -222,14 +223,15 @@ class _GrowthSheetState extends State<GrowthSheet> {
         ? '${latestHeight!.heightCm!.toStringAsFixed(1)}cm'
         : '—';
     final lastDate = latestWeight?.measuredAt ?? latestHeight?.measuredAt;
+    final isPast = existing == null && !isSameDate(_measuredAt, DateTime.now());
 
     return SheetFrame(
       title: existing != null ? '编辑成长测量' : '记录成长',
       subtitle: existing != null
-          ? '修改后仍保留在原来的记录日期'
-          : store.selectedDateIsToday
-              ? '身高、体重与可选的更多测量'
-              : '补录 ${formatMonthDay(store.selectedDate)} 的测量',
+          ? '修改后按所选记录日期归档'
+          : isPast
+              ? '补录 ${formatMonthDay(_measuredAt)} 的测量'
+              : '身高、体重与可选的更多测量',
       footer: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -275,7 +277,7 @@ class _GrowthSheetState extends State<GrowthSheet> {
                         color: Colors.white,
                       ),
                     )
-                  : const Text('保存测量'),
+                  : Text(isPast ? '保存补录' : '保存测量'),
             ),
           ),
         ],
@@ -283,8 +285,7 @@ class _GrowthSheetState extends State<GrowthSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (existing == null && !store.selectedDateIsToday)
-            BackfillBanner(date: store.selectedDate),
+          if (isPast) BackfillBanner(date: _measuredAt),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
@@ -458,8 +459,9 @@ class _GrowthSheetState extends State<GrowthSheet> {
           ),
           const SizedBox(height: 12),
           TimeQuickPicker(
-            date: existing?.measuredAt ?? store.selectedDate,
             value: _measuredAt,
+            firstDate: dateOnly(store.baby.birthday),
+            lastDate: dateOnly(DateTime.now()),
             isCustomSelected: _customTime,
             onCustomChanged: (v) => setState(() => _customTime = v),
             onChanged: (next) => setState(() => _measuredAt = next),

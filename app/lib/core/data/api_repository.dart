@@ -59,6 +59,8 @@ class GrowthSyncResult {
     required this.hasMore,
     required this.upsertedMeasurements,
     required this.deletedMeasurementIds,
+    this.upsertedDiaryEntries = const [],
+    this.deletedDiaryEntryIds = const [],
   });
 
   final String nextSince;
@@ -66,6 +68,24 @@ class GrowthSyncResult {
   final bool hasMore;
   final List<GrowthMeasurement> upsertedMeasurements;
   final List<String> deletedMeasurementIds;
+  final List<DiaryEntry> upsertedDiaryEntries;
+  final List<String> deletedDiaryEntryIds;
+}
+
+class AlbumSyncResult {
+  AlbumSyncResult({
+    this.nextSince = '',
+    this.nextSinceId = '',
+    this.hasMore = false,
+    this.upsertedItems = const [],
+    this.deletedItemIds = const [],
+  });
+
+  final String nextSince;
+  final String nextSinceId;
+  final bool hasMore;
+  final List<AlbumItem> upsertedItems;
+  final List<String> deletedItemIds;
 }
 
 class ApiRepository {
@@ -800,13 +820,69 @@ class ApiRepository {
     final deleted = ((json['deleted_measurement_ids'] as List?) ?? const [])
         .whereType<String>()
         .toList();
+    final diaryUpserts = ((json['upserted_diary_entries'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => ApiMapper.diaryEntryFromApi(m.cast<String, dynamic>()))
+        .toList();
+    final diaryDeletes = ((json['deleted_diary_entry_ids'] as List?) ?? const [])
+        .whereType<String>()
+        .toList();
     return GrowthSyncResult(
       nextSince: json['next_since'] as String? ?? '',
       nextSinceId: json['next_since_id'] as String? ?? '',
       hasMore: json['has_more'] as bool? ?? false,
       upsertedMeasurements: upserted,
       deletedMeasurementIds: deleted,
+      upsertedDiaryEntries: diaryUpserts,
+      deletedDiaryEntryIds: diaryDeletes,
     );
+  }
+
+  Future<AlbumSyncResult> syncAlbum(
+    String babyId, {
+    String? since,
+    String? sinceId,
+    int limit = 100,
+  }) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/album/sync',
+      query: {
+        'limit': limit,
+        if (since != null && since.isNotEmpty) 'since': since,
+        if (sinceId != null && sinceId.isNotEmpty) 'since_id': sinceId,
+      },
+    );
+    return AlbumSyncResult(
+      nextSince: json['next_since'] as String? ?? '',
+      nextSinceId: json['next_since_id'] as String? ?? '',
+      hasMore: json['has_more'] as bool? ?? false,
+      upsertedItems: ((json['upserted_items'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => ApiMapper.albumItemFromApi(m.cast<String, dynamic>()))
+          .toList(),
+      deletedItemIds: ((json['deleted_item_ids'] as List?) ?? const [])
+          .whereType<String>()
+          .toList(),
+    );
+  }
+
+  /// Refreshes short-lived presigned GET URLs for cached media in one batch.
+  Future<Map<String, String>> resolveMediaURLs(
+    String babyId,
+    List<String> objectIds,
+  ) async {
+    if (objectIds.isEmpty) return const {};
+    final json = await client.postJson(
+      '/api/v1/babies/$babyId/media-urls',
+      body: {'storage_object_ids': objectIds},
+    );
+    final out = <String, String>{};
+    for (final raw in ((json['items'] as List?) ?? const []).whereType<Map>()) {
+      final id = raw['storage_object_id'] as String? ?? '';
+      final url = raw['url'] as String? ?? '';
+      if (id.isNotEmpty && url.isNotEmpty) out[id] = url;
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ Growth center

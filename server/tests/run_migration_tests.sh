@@ -61,7 +61,7 @@ apply test 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000007_admin_console_enhancements.up.sql 000008_custom_family_code_and_site_settings.up.sql \
   000009_admin_account_lifecycle.up.sql 000010_feeding_terminology.up.sql \
   000011_health_photos_and_archive.up.sql 000012_album_diary_fields.up.sql \
-  000013_care_records_family_dedup.up.sql
+  000013_care_records_family_dedup.up.sql 000014_diary_media_limits.up.sql
 
 echo "== running constraint probes =="
 OUT="$(docker exec "$CONTAINER" psql -U postgres -d test -f /tests/constraints_test.sql 2>&1)"
@@ -81,7 +81,7 @@ apply rollback 000001_init_schema.up.sql 000002_seed_defaults.up.sql \
   000007_admin_console_enhancements.up.sql 000008_custom_family_code_and_site_settings.up.sql \
   000009_admin_account_lifecycle.up.sql 000010_feeding_terminology.up.sql \
   000011_health_photos_and_archive.up.sql 000012_album_diary_fields.up.sql \
-  000013_care_records_family_dedup.up.sql
+  000013_care_records_family_dedup.up.sql 000014_diary_media_limits.up.sql
 echo "== seeding a health upload before 000011 rollback =="
 docker exec "$CONTAINER" psql -U postgres -d rollback -q -v ON_ERROR_STOP=1 -c \
   "INSERT INTO families (id, family_code, name, super_admin_email)
@@ -89,7 +89,7 @@ docker exec "$CONTAINER" psql -U postgres -d rollback -q -v ON_ERROR_STOP=1 -c \
 docker exec "$CONTAINER" psql -U postgres -d rollback -q -v ON_ERROR_STOP=1 -c \
   "INSERT INTO storage_objects (family_id, object_key, bucket, purpose, content_type, size_bytes)
    VALUES ('11111111-1111-1111-1111-111111111111','test/rollback-health-photo','test-bucket','health_photo','image/jpeg',10);" >/dev/null
-apply rollback 000012_album_diary_fields.down.sql 000013_care_records_family_dedup.down.sql
+apply rollback 000014_diary_media_limits.down.sql 000012_album_diary_fields.down.sql 000013_care_records_family_dedup.down.sql
 apply rollback 000011_health_photos_and_archive.down.sql
 apply rollback 000010_feeding_terminology.down.sql
 
@@ -217,6 +217,7 @@ apply rollback 000003_tenant_integrity_and_sync.up.sql \
   000010_feeding_terminology.up.sql \
   000011_health_photos_and_archive.up.sql \
   000012_album_diary_fields.up.sql \
-  000013_care_records_family_dedup.up.sql
+  000013_care_records_family_dedup.up.sql \
+  000014_diary_media_limits.up.sql
 
 echo "all migration tests passed"

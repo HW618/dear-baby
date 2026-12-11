@@ -137,36 +137,46 @@ func validateOwnedActiveObjects(
 	allowImage, allowVideo bool,
 	currentEntityID string,
 	objectIDs []string,
-) error {
+) (imageCount, videoCount int, err error) {
 	seen := make(map[string]struct{}, len(objectIDs))
 	for _, id := range objectIDs {
 		if _, err := uuid.Parse(id); err != nil {
-			return domain.ErrValidation("附件对象 ID 须为合法 UUID")
+			return 0, 0, domain.ErrValidation("附件对象 ID 须为合法 UUID")
 		}
 		if _, dup := seen[id]; dup {
-			return domain.ErrValidation("附件对象 ID 不能重复")
+			return 0, 0, domain.ErrValidation("附件对象 ID 不能重复")
 		}
 		seen[id] = struct{}{}
 		meta, err := lookup(ctx, id)
 		if err != nil {
-			return err
+			return 0, 0, err
 		}
 		if meta.FamilyID != familyID {
-			return domain.ErrForbidden("无权绑定其他家庭的存储对象")
+			return 0, 0, domain.ErrForbidden("无权绑定其他家庭的存储对象")
 		}
 		if meta.Purpose != expectedPurpose || meta.Status != domain.StorageStatusActive {
-			return domain.ErrUnprocessable("存储对象用途或状态不符合要求")
+			return 0, 0, domain.ErrUnprocessable("存储对象用途或状态不符合要求")
 		}
 		if meta.RefEntityID != nil && *meta.RefEntityID != "" && *meta.RefEntityID != currentEntityID {
-			return domain.ErrConflict(domain.ErrCodeConflict, "该存储对象已被其他记录占用，请重新上传")
+			return 0, 0, domain.ErrConflict(domain.ErrCodeConflict, "该存储对象已被其他记录占用，请重新上传")
 		}
 		metaCT := strings.TrimSpace(strings.Split(meta.ContentType, ";")[0])
 		if metaCT != "" && !isAllowedMediaMIME(metaCT, allowImage, allowVideo) {
-			return domain.ErrValidation("文件 MIME 类型与目标媒体类型不匹配")
+			return 0, 0, domain.ErrValidation("文件 MIME 类型与目标媒体类型不匹配")
 		}
-		if _, _, err := verifyUploadedMediaObject(ctx, storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes, allowImage, allowVideo); err != nil {
-			return err
+		_, verifiedCT, err := verifyUploadedMediaObject(ctx, storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes, allowImage, allowVideo)
+		if err != nil {
+			return 0, 0, err
+		}
+		ct := strings.TrimSpace(strings.Split(verifiedCT, ";")[0])
+		if ct == "" {
+			ct = metaCT
+		}
+		if strings.HasPrefix(ct, "video/") {
+			videoCount++
+		} else {
+			imageCount++
 		}
 	}
-	return nil
+	return imageCount, videoCount, nil
 }

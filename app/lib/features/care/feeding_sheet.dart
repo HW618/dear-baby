@@ -630,9 +630,10 @@ class _FeedingSheetState extends State<FeedingSheet> {
       return;
     }
     var forcedByLocalCheck = false;
-    final isBackfill = widget.existing == null && !_store.selectedDateIsToday;
+    final recordIsPast = !isSameDate(_at, DateTime.now());
+    final isBackfill = widget.existing == null && recordIsPast;
     if (isBackfill) {
-      final confirmed = await confirmBackfillSave(context, _store.selectedDate);
+      final confirmed = await confirmBackfillSave(context, _at);
       if (!confirmed || !mounted) return;
     } else {
       final duplicate = _store.findRecentDuplicate(CareType.feeding, _at);
@@ -643,6 +644,11 @@ class _FeedingSheetState extends State<FeedingSheet> {
     }
 
     final existing = widget.existing;
+    final backfillFlag = existing == null
+        ? recordIsPast
+        : (isSameDate(existing.at, _at)
+            ? existing.isBackfill
+            : recordIsPast);
     final unitValue = _amountMl;
     final record = CareRecord(
       id: existing?.id ?? const Uuid().v4(),
@@ -650,7 +656,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
       at: _at,
       recorder: existing?.recorder ?? _store.currentMemberName,
       version: existing?.version ?? 1,
-      isBackfill: existing?.isBackfill ?? !isSameDate(_store.selectedDate, DateTime.now()),
+      isBackfill: backfillFlag,
       createdAt: existing?.createdAt,
       feedingMethod: _method,
       amountMl: _method == FeedingMethod.formula || _method == FeedingMethod.bottle
@@ -710,7 +716,11 @@ class _FeedingSheetState extends State<FeedingSheet> {
       saveSuccessMessage(
         _store,
         record.id,
-        existing == null ? '已保存喂养记录' : '已更新喂养记录',
+        existing != null
+            ? '已更新喂养记录'
+            : isBackfill
+                ? '已补录到 ${formatMonthDay(_at)}'
+                : '已保存喂养记录',
       ),
     );
   }
@@ -720,25 +730,29 @@ class _FeedingSheetState extends State<FeedingSheet> {
     final palette = AppPalette.of(context);
     final unit = _store.settings.volumeUnit;
     final editing = widget.existing != null;
-    final isPast = !editing && !_store.selectedDateIsToday;
+    final isPast = !editing && !isSameDate(_at, DateTime.now());
     return SheetFrame(
       title: editing ? '编辑喂养记录' : (isPast ? '补录喂养' : '记录喂养'),
       subtitle: editing
-          ? '修改后会影响${_store.selectedDateIsToday ? '今日' : formatMonthDay(_store.selectedDate)}汇总'
-          : (isPast ? '补录 ${formatMonthDay(_store.selectedDate)} 的喂养' : '记录一笔，家人都会看到'),
+          ? '修改后会影响${isToday(_at) ? '今日' : formatMonthDay(_at)}汇总'
+          : (isPast
+              ? '补录 ${formatMonthDay(_at)} 的喂养'
+              : '记录一笔，家人都会看到'),
       scrollPhysics:
           _draggingBottle ? const NeverScrollableScrollPhysics() : null,
       footer: SizedBox(
         width: double.infinity,
         child: FilledButton(
           onPressed: _save,
-          child: Text(editing ? '保存修改' : (isPast ? '保存补录' : '保存喂养记录')),
+          child: Text(editing
+              ? '保存修改'
+              : (isPast ? '保存补录' : '保存喂养记录')),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (isPast) BackfillBanner(date: _store.selectedDate),
+          if (isPast) BackfillBanner(date: _at),
           _methodTabs(palette),
           if (!_store.solidsVisible && !_store.settings.foodHintSeen) ...[
             const SizedBox(height: 7),
@@ -757,7 +771,8 @@ class _FeedingSheetState extends State<FeedingSheet> {
           const SizedBox(height: 16),
           TimeQuickPicker(
             value: _at,
-            date: _store.selectedDate,
+            firstDate: dateOnly(_store.baby.birthday),
+            lastDate: dateOnly(DateTime.now()),
             isCustomSelected: _customTime,
             onCustomChanged: (value) => setState(() => _customTime = value),
             onChanged: (value) => setState(() => _at = value),

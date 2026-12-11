@@ -2803,7 +2803,7 @@ class _HomePageState extends State<HomePage> {
               subtitle: '体温、吃药、皮肤与生病',
               onTap: () {
                 Navigator.of(context).pop();
-                _openDaily(context, CareType.temperature);
+                _openHealthPanel(context, store);
               },
             ),
             const SizedBox(height: 8),

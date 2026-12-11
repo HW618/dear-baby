@@ -10,6 +10,7 @@ type MediaAttachment struct {
 	ContentType     string `json:"content_type"`
 	SizeBytes       int64  `json:"size_bytes"`
 	URL             string `json:"url"`
+	MediaType       string `json:"media_type,omitempty"`
 }
 
 // ObjectUploadURLResponse is returned by presigned upload URL endpoints.
@@ -349,6 +350,23 @@ type BatchDeleteAlbumItemsResponse struct {
 	DeletedCount int      `json:"deleted_count"`
 	DeletedIDs   []string `json:"deleted_ids"`
 	Message      string   `json:"message"`
+}
+
+// BatchMediaURLsRequest represents POST /babies/{babyId}/media-urls.
+type BatchMediaURLsRequest struct {
+	StorageObjectIDs []string `json:"storage_object_ids"`
+}
+
+// BatchMediaURLItem is one resolved presigned media URL.
+type BatchMediaURLItem struct {
+	StorageObjectID  string `json:"storage_object_id"`
+	URL              string `json:"url"`
+	ExpiresInSeconds int    `json:"expires_in_seconds"`
+}
+
+// BatchMediaURLsResponse is returned by POST /babies/{babyId}/media-urls.
+type BatchMediaURLsResponse struct {
+	Items []BatchMediaURLItem `json:"items"`
 }
 
 // AlbumSyncResponse is returned by GET /babies/{babyId}/album/sync.

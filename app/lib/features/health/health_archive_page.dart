@@ -90,14 +90,14 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
     } on ApiException catch (e) {
       if (mounted && seq == _loadSeq) {
         setState(() {
-          _error = e.message;
+          _error = _docs.isEmpty ? e.message : null;
           _loading = false;
         });
       }
     } catch (_) {
       if (mounted && seq == _loadSeq) {
         setState(() {
-          _error = '健康档案加载失败，请稍后重试';
+          _error = _docs.isEmpty ? '健康档案加载失败，请稍后重试' : null;
           _loading = false;
         });
       }
@@ -566,6 +566,9 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
         .toList();
     _pdfFile =
         (existing?.files ?? const []).where((f) => f.isPdf).firstOrNull;
+    // Keep the existing PDF in the save payload; otherwise editing any field of
+    // a PDF-only document fails the "请添加图片或 PDF" check and cannot be saved.
+    _pdfObjectId = _pdfFile?.storageObjectId;
   }
 
   @override
@@ -620,6 +623,11 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
       allowedExtensions: ['pdf'],
     );
     if (file == null) return;
+    final knownLength = file.lengthSync() ?? await file.length();
+    if (knownLength != null && knownLength > 20 * 1024 * 1024) {
+      if (mounted) showToast(context, 'PDF 不能超过 20MB');
+      return;
+    }
     final bytes = await file.readAsBytes();
     if (bytes.length > 20 * 1024 * 1024) {
       if (mounted) showToast(context, 'PDF 不能超过 20MB');

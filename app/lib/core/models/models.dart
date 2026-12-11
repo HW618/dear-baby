@@ -34,6 +34,7 @@ class MediaAttachment {
     this.sizeBytes,
     this.localBytes,
     this.localPath,
+    this.mediaType,
   });
 
   final String storageObjectId;
@@ -41,17 +42,25 @@ class MediaAttachment {
   final String? contentType;
   final int? sizeBytes;
 
+  /// 媒体类型；图片或视频。
+  final String? mediaType;
+
   /// 仅用于保存前的本地预览，不写入本地快照。
   final Uint8List? localBytes;
 
   /// 上传完成前的本地落盘路径，用于重启后恢复预览。
   final String? localPath;
 
+  bool get isVideo =>
+      mediaType == 'video' ||
+      (contentType?.startsWith('video/') ?? false);
+
   Map<String, dynamic> toJson() => {
         'storage_object_id': storageObjectId,
         if (url != null) 'url': url,
         if (contentType != null) 'content_type': contentType,
         if (sizeBytes != null) 'size_bytes': sizeBytes,
+        if (mediaType != null) 'media_type': mediaType,
         if (localPath != null) 'local_path': localPath,
         if (url == null && localPath == null && localBytes != null)
           'local_bytes': base64Encode(localBytes!),
@@ -64,6 +73,7 @@ class MediaAttachment {
       url: json['url'] as String?,
       contentType: json['content_type'] as String?,
       sizeBytes: (json['size_bytes'] as num?)?.toInt(),
+      mediaType: json['media_type'] as String?,
       localPath: json['local_path'] as String?,
       localBytes: rawBytes == null ? null : base64Decode(rawBytes),
     );
@@ -729,6 +739,7 @@ class AppSettings {
     this.quickStripHintSeen = false,
     this.foodHintSeen = false,
     this.customTags = const [],
+    this.customSymptomsByBaby = const {},
     this.nightStartHour = 19,
     this.nightEndHour = 7,
     this.breastSideLimitMin = 15,
@@ -756,6 +767,9 @@ class AppSettings {
   final bool quickStripHintSeen;
   final bool foodHintSeen;
   final List<String> customTags;
+
+  /// 本机自定义症状候选词库，按 `baby.id` 隔离，仅保留最近 20 个；不同步。
+  final Map<String, List<String>> customSymptomsByBaby;
   final int nightStartHour;
   final int nightEndHour;
 
@@ -795,6 +809,7 @@ class AppSettings {
     bool? quickStripHintSeen,
     bool? foodHintSeen,
     List<String>? customTags,
+    Map<String, List<String>>? customSymptomsByBaby,
     int? nightStartHour,
     int? nightEndHour,
     int? breastSideLimitMin,
@@ -823,6 +838,8 @@ class AppSettings {
       quickStripHintSeen: quickStripHintSeen ?? this.quickStripHintSeen,
       foodHintSeen: foodHintSeen ?? this.foodHintSeen,
       customTags: customTags ?? this.customTags,
+      customSymptomsByBaby:
+          customSymptomsByBaby ?? this.customSymptomsByBaby,
       nightStartHour: nightStartHour ?? this.nightStartHour,
       nightEndHour: nightEndHour ?? this.nightEndHour,
       breastSideLimitMin: breastSideLimitMin ?? this.breastSideLimitMin,
@@ -855,6 +872,7 @@ class AppSettings {
         'quickStripHintSeen': quickStripHintSeen,
         'foodHintSeen': foodHintSeen,
         'customTags': customTags,
+        'customSymptomsByBaby': customSymptomsByBaby,
         'nightStartHour': nightStartHour,
         'nightEndHour': nightEndHour,
         'breastSideLimitMin': breastSideLimitMin,
@@ -871,6 +889,16 @@ class AppSettings {
     final rawLimit = (json['breastSideLimitMin'] as num?)?.toInt();
     final sideLimit =
         rawLimit != null && rawLimit >= 0 && rawLimit <= 60 ? rawLimit : 15;
+    final rawCustomSymptoms = json['customSymptomsByBaby'];
+    final customSymptomsByBaby = rawCustomSymptoms is Map
+        ? <String, List<String>>{
+            for (final entry in rawCustomSymptoms.entries)
+              entry.key.toString(): (entry.value as List?)
+                      ?.whereType<String>()
+                      .toList() ??
+                  const <String>[],
+          }
+        : const <String, List<String>>{};
     return AppSettings(
         themePreference:
             _enumByName(ThemePreference.values, json['themePreference']) ??
@@ -902,6 +930,7 @@ class AppSettings {
         customTags:
             (json['customTags'] as List?)?.whereType<String>().toList() ??
                 const [],
+        customSymptomsByBaby: customSymptomsByBaby,
         nightStartHour: (json['nightStartHour'] as num?)?.toInt() ?? 19,
         nightEndHour: (json['nightEndHour'] as num?)?.toInt() ?? 7,
         breastSideLimitMin: sideLimit,

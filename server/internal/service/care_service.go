@@ -255,7 +255,7 @@ func (s *CareService) createCareRecordWithSource(ctx context.Context, p domain.M
 		if len(req.PhotoObjectIDs) > 3 {
 			return domain.CareRecord{}, false, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
-		if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, req.ID, req.PhotoObjectIDs); err != nil {
+		if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, req.ID, req.PhotoObjectIDs); err != nil {
 			return domain.CareRecord{}, false, err
 		}
 	}
@@ -401,7 +401,7 @@ func (s *CareService) UpdateCareRecord(ctx context.Context, p domain.MemberPrinc
 			return domain.CareRecord{}, domain.ErrValidation("每条记录最多上传 3 张照片")
 		}
 		if len(*req.PhotoObjectIDs) > 0 {
-			if err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, recordID, *req.PhotoObjectIDs); err != nil {
+			if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.careRepo.GetStorageObjectByID, p.FamilyID, purpose, domain.MaxCarePhotoBytes, true, false, recordID, *req.PhotoObjectIDs); err != nil {
 				return domain.CareRecord{}, err
 			}
 		}
