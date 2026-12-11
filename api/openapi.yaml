@@ -1971,7 +1971,7 @@ paths:
           schema: { type: string, format: uuid }
         - name: delete_linked_photos
           in: query
-          description: 是否同时软删除该日记条目通过 album_refs 关联的相册照片（默认 false 保留照片）
+          description: 是否同时软删除该日记条目通过 album_refs 关联的相册照片（默认 false 保留照片）；非布尔值返回 400
           schema: { type: boolean, default: false }
       responses:
         "200":
@@ -1980,6 +1980,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -2097,6 +2099,8 @@ paths:
                     items:
                       $ref: "#/components/schemas/BabyAlbumItem"
                   next_cursor: { type: string, nullable: true }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
