@@ -3,13 +3,14 @@ info:
   title: 亲亲宝贝（Qinqin Baby / dear-baby）API 契约
   version: 3.0.0
   description: |
-    「亲亲宝贝（Qinqin Baby）」V1.0 移动端（Flutter iOS/Android）与管理后台（v3.0）统一 RESTful OpenAPI 3.0 契约。
+    「亲亲宝贝（Qinqin Baby）」V1.0–V1.2 移动端（Flutter iOS/Android）与管理后台（v3.0）统一 RESTful OpenAPI 3.0 契约。
     - 技术栈：Go Backend + PostgreSQL 16.2 + Redis 7.2 + S3/MinIO
     - 规范说明：
       1. 所有业务主键与记录幂等键均采用 UUID。
       2. 护理记录体积统一按 `ml`、体温统一按 `℃` 落库，客户端按本机偏好（ml/oz、℃/℉）展示与换算。
       3. 跨夜睡眠整段归属到醒来时间（`end_time`）所在的家庭日历日。
       4. 敏感凭据（密码、访问密钥、Token）永不在响应中回显明文（一次性临时密码/重置链接仅在生成当次响应返回）。
+      5. 照片与档案上传按用途分级限额：护理照片（`diaper_photo` / `health_photo`）≤1MB；相册与日记配图保留原画质，仅设 50MB 技术保护阈值（超限返回 `413 FILE_TOO_LARGE`）；健康档案图片 ≤5MB、PDF ≤20MB。
 servers:
   - url: https://api.dearbaby.app
     description: 生产环境
@@ -36,15 +37,17 @@ tags:
   - name: Vaccines
     description: 宝宝 0~6 岁疫苗计划、接种登记、预约、跳过与自定义疫苗
   - name: Exports
-    description: 就医长图报告数据聚合（3~14天）
+    description: 健康报告数据聚合（1~14天，移动端推荐 3~14 天）
   - name: Feedback
     description: 用户端问题反馈提交与回复查看
   - name: VoiceQuickRecord
-    description: V1.1 AI 语音快记与智能文本解析
+    description: V1.1/V1.2 AI 语音快记与智能文本解析（支持 system / server 双 ASR 模式）
   - name: GrowthDiary
-    description: V1.1 成长日记（WHO 生长曲线、里程碑目录与记录、家人寄语及日记同步）
+    description: V1.1/V1.2 成长日记（WHO 生长曲线、里程碑目录与记录、家人寄语及日记同步）
   - name: BabyAlbum
-    description: M3 宝贝相册（照片/视频上传、分页浏览、收藏与同步）
+    description: V1.2/M3 宝贝相册（照片/视频上传、分页浏览、批量删除、收藏与同步）
+  - name: HealthDocuments
+    description: V1.2.2 宝宝健康档案（疫苗本、化验单、就诊记录文档库与增量同步）
   - name: AdminAuth
     description: 管理后台员工登录、验证码与平台概览
   - name: AdminInfra
@@ -1079,7 +1082,8 @@ paths:
                     type: array
                     items:
                       type: string
-                    example: ["随手记", "吐奶", "体温", "吃药", "情绪", "皮肤", "其他"]
+                    description: V1.2 活跃预设标签（6项）；「吐奶」已从前端预设入口下线，但仍在数据库保留字中受保护且历史记录保留展示与编辑
+                    example: ["随手记", "体温", "吃药", "情绪", "皮肤", "其他"]
                   custom_tags:
                     type: array
                     items:
@@ -1403,7 +1407,10 @@ paths:
       operationId: getBabiesBabyIdHomeSummary
       tags: [CareRecords]
       summary: 聚焦首页聚合数据
-      description: 返回指定日历日（默认今天）的状态 4 卡、状态双卡（上次喂养/睡眠）、条件横幅（疫苗3天倒计时/逾期、72h新辅食过敏观察）与最近时间轴记录。
+      description: |
+        返回指定日历日（默认今天）的状态 4 卡、状态双卡（上次喂养/睡眠）、条件横幅（疫苗3天倒计时/逾期、72h新辅食过敏观察）与最近时间轴记录。
+        - 当 `date` 为今天（`is_today=true`）时，`last_feed` 与 `last_completed_sleep` 跨天取当前时间之前全量历史中最近一条有效记录，不受当天日期限制。
+        - 当 `date` 为历史日期时，返回该日最后一次喂养与该日睡眠统计。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: date
@@ -1504,7 +1511,7 @@ paths:
           返回 `409 Conflict`（`code=DUPLICATE_WITHIN_5_MINUTES`），`details.previous_record` 与
           `details.minutes_ago` 供客户端弹确认框。
         - `start_time` / `end_time` 不得早于宝宝出生日期，且允许最多 5 分钟客户端时钟偏差容差。
-        - `tags` 仅允许 7 个预设标签或本家庭已创建的自定义标签，且不得重复。
+        - `tags` 仅允许预设标签（V1.2 活跃 6 项，及历史兼容「吐奶」）或本家庭已创建的自定义标签，且不得重复。
           `details.minutes_ago` 供前端确认弹窗；用户点「仍要保存」后传 `force=true` 重新提交。
         - `family_id` 永远从 JWT 派生，客户端不得传入。若同 `id` 已存在且属于当前家庭，按幂等重放返回 `200`；
           若 `id` 已被其他家庭占用，返回 `409 Conflict`（`code=RECORD_ID_CONFLICT`），不得回显其他家庭数据。
@@ -1560,7 +1567,10 @@ paths:
     post:
       operationId: createCarePhotoUploadURL
       tags: [CareRecords]
-      summary: 申请尿布记录拍照预签名上传 URL（M2）
+      summary: 申请尿布或日常状况记录拍照预签名上传 URL（M2/V1.2）
+      description: |
+        - `category=diaper` 使用 `diaper_photo` 存储用途；`category=status_note` 使用 `health_photo` 存储用途；缺省为 `diaper`。
+        - 护理照片由客户端静默压缩至 ≤1MB 后上传（服务端按用途校验 ≤1MB，超限返回 `413 FILE_TOO_LARGE`）。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
@@ -1568,7 +1578,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ObjectUploadURLRequest"
+              $ref: "#/components/schemas/CarePhotoUploadURLRequest"
       responses:
         "200":
           description: 预签名上传信息
@@ -1576,12 +1586,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ObjectUploadURLResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1589,7 +1603,11 @@ paths:
     post:
       operationId: parseAndCreateVoiceCareRecord
       tags: [VoiceQuickRecord]
-      summary: V1.1 AI 语音/智能文本快记解析与落库
+      summary: V1.1/V1.2 AI 语音/智能文本快记解析与落库
+      description: |
+        支持两种识别模式（通过 `asr_provider` 指定，默认 `system`）：
+        - `asr_provider=system`：客户端完成本地/系统语音识别后，通过 `application/json` 仅提交 `transcript`（≤500 字），不上传音频。
+        - `asr_provider=server`：客户端通过 `multipart/form-data` 上传音频文件 `audio`（≤10MB），由服务端转写并解析；若服务器不可用（`503`），客户端自动回退 `system` 模式。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
@@ -1607,12 +1625,26 @@ paths:
                   format: binary
                 transcript:
                   type: string
+                  maxLength: 500
+                asr_provider:
+                  type: string
+                  enum: [system, server]
+                  default: server
                 tz:
                   type: string
+                  default: Asia/Shanghai
                 auto_save:
                   type: boolean
+                  default: true
                 force:
                   type: boolean
+                  default: false
+                client_record_ids:
+                  type: array
+                  maxItems: 3
+                  items:
+                    type: string
+                    format: uuid
       responses:
         "200":
           description: 解析完成（已自动落库或返回 needs_confirmation 预览草稿）
@@ -1628,6 +1660,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1791,7 +1825,8 @@ paths:
     post:
       operationId: createDiaryPhotoUploadURL
       tags: [GrowthDiary]
-      summary: 申请成长日记配图预签名上传 URL（V1.1）
+      summary: 申请成长日记图片/视频预签名上传 URL（V1.1/V1.2）
+      description: 为成长日记生成图片（JPG/PNG/WebP）与视频（MP4/MOV）的预签名上传 URL。媒体保留原画质、不转码、不设产品级大小上限；服务端仅保留 50MB 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
@@ -1807,12 +1842,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ObjectUploadURLResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1919,13 +1958,21 @@ paths:
     delete:
       operationId: deleteDiaryEntry
       tags: [GrowthDiary]
-      summary: 软删除成长日记条目（V1.1）
+      summary: 软删除成长日记条目（V1.1/V1.2）
+      description: |
+        - 默认（`delete_linked_photos=false`）：仅软删除日记条目并清除与相册条目的 `album_refs` 关联，相册照片本体保留且 `milestone_linked` 恢复为 `false`。
+        - 当用户在二次确认选择同时删除关联相册照片时传 `delete_linked_photos=true`，同时软删除关联相册条目并标记对应存储对象为 `orphan`。
+        - 删除里程碑条目后，内置目录对应项的 `achieved` 恢复为 `false`。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: entryId
           in: path
           required: true
           schema: { type: string, format: uuid }
+        - name: delete_linked_photos
+          in: query
+          description: 是否同时软删除该日记条目通过 album_refs 关联的相册照片（默认 false 保留照片）；非布尔值返回 400
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: 已删除
@@ -1933,6 +1980,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1983,7 +2032,8 @@ paths:
     post:
       operationId: createAlbumUploadURL
       tags: [BabyAlbum]
-      summary: 申请宝贝相册照片/视频预签名上传 URL（M3）
+      summary: 申请宝贝相册照片/视频预签名上传 URL（M3/V1.2）
+      description: 相册照片与视频保留原画质、不设产品级大小上限；服务端仅保留 50MB 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
@@ -1999,12 +2049,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ObjectUploadURLResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -2045,6 +2099,8 @@ paths:
                     items:
                       $ref: "#/components/schemas/BabyAlbumItem"
                   next_cursor: { type: string, nullable: true }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -2125,7 +2181,8 @@ paths:
     delete:
       operationId: deleteAlbumItem
       tags: [BabyAlbum]
-      summary: 软删除宝贝相册条目并标记底层对象待清理（M3）
+      summary: 软删除宝贝相册条目并标记底层对象待清理（M3/V1.2）
+      description: 软删除相册条目后同步移除成长日记 `album_refs` 中对该条目的引用，日记文字内容保留。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: itemId
@@ -2139,6 +2196,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/album/batch-delete:
+    post:
+      operationId: batchDeleteAlbumItems
+      tags: [BabyAlbum]
+      summary: 批量软删除宝贝相册条目（1~50条，幂等）（V1.2）
+      description: |
+        批量软删除相册条目（`item_ids` 1–50 个 UUID，幂等处理已删除/不存在 ID），
+        标记底层存储对象为 `orphan`，并同步清除成长日记 `album_refs` 对这些条目的引用（保留日记文字并触发同步）。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDeleteAlbumItemsRequest"
+      responses:
+        "200":
+          description: 批量删除完成
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDeleteAlbumItemsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -2177,6 +2268,38 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/media-urls:
+    post:
+      operationId: resolveBabyMediaURLs
+      tags: [BabyAlbum]
+      summary: 批量刷新宝宝媒体预签名访问 URL（V1.2）
+      description: 为当前家庭的成长日记媒体与相册媒体批量签发短时 GET URL。只返回同家庭、purpose 为 diary_photo 或 baby_album、status 为 active 的对象；非法、已删除或他家的 ID 直接省略。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchMediaURLsRequest"
+      responses:
+        "200":
+          description: 批量媒体 URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchMediaURLsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/babies/{babyId}/care-records/{recordId}:
     patch:
@@ -2560,14 +2683,17 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
 
   # ===========================================================================
-  # Medical Report Export & User Feedback (App)
+  # Health Report Export, Health Archive & User Feedback (App)
   # ===========================================================================
-  /api/v1/babies/{babyId}/medical-report:
+  /api/v1/babies/{babyId}/health-report:
     get:
-      operationId: getBabiesBabyIdMedicalReport
+      operationId: getBabiesBabyIdHealthReport
       tags: [Exports]
-      summary: 获取就医报告长图渲染数据（1~14个自然日，移动端推荐 3~14 天）
-      description: 按 `tz` 时区计算含首尾日历范围，支持 1~14 个自然日且 `end_date` 不得晚于今天；移动端界面默认推荐导出 3~14 天。
+      summary: 获取健康报告长图渲染数据（1~14个自然日，移动端推荐 3~14 天）
+      description: |
+        按 `tz` 时区计算含首尾日历范围，支持 1~14 个自然日且 `end_date` 不得晚于今天；移动端界面默认推荐导出 3~14 天。
+        - V1.2.1 起由原 `/medical-report` 直接更名为 `/health-report`，不保留旧路径别名。
+        - V1.2.2 起末尾附带周期内健康档案索引（`health_documents`，仅元数据不含文件内容）。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: start_date
@@ -2589,13 +2715,238 @@ paths:
             default: Asia/Shanghai
       responses:
         "200":
-          description: 聚合报告数据，由客户端本地渲染为高清长图保存相册
+          description: 聚合健康报告数据，由客户端本地渲染为高清长图 / PDF / HTML
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/MedicalReportResponse"
+                $ref: "#/components/schemas/HealthReportResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/babies/{babyId}/health-documents/upload-url:
+    post:
+      operationId: createHealthDocumentUploadURL
+      tags: [HealthDocuments]
+      summary: 申请健康档案图片或 PDF 预签名上传 URL（V1.2.2）
+      description: |
+        支持 `image/jpeg`、`image/png`、`image/webp`（默认 ≤5MB，受后台存储配置约束）或 `application/pdf`（固定 ≤20MB），超限返回 `413 FILE_TOO_LARGE`。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HealthDocumentUploadURLRequest"
+      responses:
+        "200":
+          description: 预签名上传信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectUploadURLResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/health-documents:
+    get:
+      operationId: listHealthDocuments
+      tags: [HealthDocuments]
+      summary: 分页浏览宝宝健康档案（按日期倒序，支持类型筛选与标题/医院检索）（V1.2.2）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: doc_type
+          in: query
+          schema:
+            type: string
+            enum: [all, vaccine_book, lab_report, visit_record, other]
+            default: all
+        - name: q
+          in: query
+          description: 标题或医院/机构关键词搜索
+          schema:
+            type: string
+            maxLength: 80
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 健康档案列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthDocumentListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createHealthDocument
+      tags: [HealthDocuments]
+      summary: 创建宝宝健康档案条目（客户端 UUID 幂等）（V1.2.2）
+      description: |
+        - 每份文档最多绑定 12 张图片或 1 个 PDF，图片与 PDF 不可混用（混用返回 `422`）。
+        - 单家庭最多 1000 份活跃健康档案，超出返回 `409 Conflict`（`code=HEALTH_ARCHIVE_LIMIT_REACHED`）。
+        - 同 `id` 属于当前家庭走幂等重放返回 `200`；被其他家庭占用返回 `409 RECORD_ID_CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateHealthDocumentRequest"
+      responses:
+        "200":
+          description: 同 `id` 幂等重放
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthDocument"
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthDocument"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 幂等键冲突（`RECORD_ID_CONFLICT`）或达到家庭档案上限 1000 份（`HEALTH_ARCHIVE_LIMIT_REACHED`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: 图片与 PDF 混用、附件数量超限或存储对象无效/跨家庭
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/health-documents/{documentId}:
+    patch:
+      operationId: updateHealthDocument
+      tags: [HealthDocuments]
+      summary: 编辑健康档案元数据或替换附件列表（支持 If-Match）（V1.2.2）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: documentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateHealthDocumentRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthDocument"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          description: 图片与 PDF 混用、附件数量超限或存储对象无效/跨家庭
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: deleteHealthDocument
+      tags: [HealthDocuments]
+      summary: 软删除健康档案条目并标记附件对象待清理（V1.2.2）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: documentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/babies/{babyId}/health-documents/sync:
+    get:
+      operationId: syncHealthDocuments
+      tags: [HealthDocuments]
+      summary: 宝宝健康档案增量同步（(updated_at, id) 游标）（V1.2.2）
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
+        - name: since
+          in: query
+          schema: { type: string, format: date-time }
+        - name: since_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        "200":
+          description: 健康档案增量同步结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthDocumentSyncResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -5284,6 +5635,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
+    PayloadTooLarge:
+      description: 上传文件超出该用途允许的体积限制（`code=FILE_TOO_LARGE`）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
     ErrorResponse:
@@ -5567,6 +5924,7 @@ components:
 
     CareSubType:
       type: string
+      description: 护理记录子类型；`spit_up` 已下线（deprecated），仅保留历史记录展示与编辑兼容
       enum:
         - formula
         - breast_direct
@@ -5583,6 +5941,7 @@ components:
         - spit_up
         - mood
         - skin
+        - illness
         - other
 
     CareDetailPayload:
@@ -5590,6 +5949,7 @@ components:
       description: |
         按 `sub_type` 取用的差异化字段超集。服务端按 `x-subtype-required` 做条件必填校验，
         并按字段级 `enum` / 范围校验；未知字段默认拒绝（`additionalProperties: false`）。
+        - `illness` 需至少填写 `symptoms`（非空）或 `temperature_c` 之一。
       additionalProperties: false
       x-subtype-required:
         formula: [amount_ml]
@@ -5607,6 +5967,7 @@ components:
         spit_up: [severity]
         mood: [mood]
         skin: [skin_status]
+        illness: []
         other: [text]
       properties:
         amount_ml: { type: integer, minimum: 0, maximum: 500 }
@@ -5641,10 +6002,34 @@ components:
         site: { type: string, enum: [axillary, oral, rectal, ear, forehead] }
         medicine_name: { type: string, maxLength: 30 }
         dose: { type: string, maxLength: 30 }
-        severity: { type: string, enum: [small, large, projectile] }
+        severity:
+          type: string
+          deprecated: true
+          description: 历史 `spit_up` 吐奶严重度字段（已下线，仅兼容历史记录）
+          enum: [small, large, projectile]
         mood: { type: string, enum: [happy, fussy, crying, sleepy] }
         skin_status: { type: string, maxLength: 20 }
         is_custom: { type: boolean }
+        symptoms:
+          type: array
+          maxItems: 10
+          description: 生病症状列表（如 发热、咳嗽、流涕、腹泻、呕吐、皮疹）
+          items:
+            type: string
+            minLength: 1
+            maxLength: 20
+        temperature_c:
+          type: number
+          minimum: 34
+          maximum: 43
+          description: 生病伴随体温（℃）
+        visited:
+          type: boolean
+          description: 生病是否已就医
+        note:
+          type: string
+          maxLength: 500
+          description: 生病补充说明（可与顶层 CareRecord.note 同步）
         text: { type: string, maxLength: 100 }
 
     CareRecord:
@@ -5739,7 +6124,7 @@ components:
           type: array
           maxItems: 3
           items: { type: string, format: uuid }
-          description: M2 仅尿布记录支持附带最多 3 张照片对象 ID
+          description: M2/V1.2：尿布或日常状况记录可附带最多 3 张照片对象 ID
 
     UpdateCareRecordRequest:
       type: object
@@ -5766,6 +6151,7 @@ components:
           type: array
           maxItems: 3
           items: { type: string, format: uuid }
+          description: M2/V1.2：尿布或日常状况记录可附带最多 3 张照片对象 ID
 
     DayCareStats:
       type: object
@@ -5880,7 +6266,18 @@ components:
       properties:
         action: { type: string, enum: [unbook, skip, restore] }
 
-    MedicalReportResponse:
+    HealthReportDocumentItem:
+      type: object
+      required: [id, doc_type, title, document_date, file_count]
+      properties:
+        id: { type: string, format: uuid }
+        doc_type: { type: string, enum: [vaccine_book, lab_report, visit_record, other] }
+        title: { type: string }
+        organization: { type: string, nullable: true }
+        document_date: { type: string, format: date }
+        file_count: { type: integer }
+
+    HealthReportResponse:
       type: object
       required:
         - baby
@@ -5949,7 +6346,12 @@ components:
         latest_growth:
           nullable: true
           allOf:
-            - $ref: "#/components/schemas/MedicalGrowthSummary"
+            - $ref: "#/components/schemas/HealthGrowthSummary"
+        health_documents:
+          type: array
+          description: V1.2.2 报告周期内关联健康档案索引（仅元数据，不含文件内容）
+          items:
+            $ref: "#/components/schemas/HealthReportDocumentItem"
 
     FeedbackTicket:
       type: object
@@ -6228,6 +6630,8 @@ components:
             diaper_photo_files: { type: integer }
             diary_photo_files: { type: integer }
             album_files: { type: integer }
+            health_photo_files: { type: integer }
+            health_document_files: { type: integer }
             orphan_count: { type: integer }
             orphan_bytes: { type: integer, format: int64 }
 
@@ -6630,6 +7034,49 @@ components:
         content_type: { type: string }
         size_bytes: { type: integer, format: int64 }
         url: { type: string }
+        media_type:
+          type: string
+          enum: [image, video]
+          description: 媒体类型；图片或视频
+
+    BatchMediaURLsRequest:
+      type: object
+      required: [storage_object_ids]
+      properties:
+        storage_object_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, format: uuid }
+
+    BatchMediaURLItem:
+      type: object
+      required: [storage_object_id, url, expires_in_seconds]
+      properties:
+        storage_object_id: { type: string, format: uuid }
+        url: { type: string }
+        expires_in_seconds: { type: integer }
+
+    BatchMediaURLsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BatchMediaURLItem"
+
+    CarePhotoUploadURLRequest:
+      type: object
+      required: [content_type, size_bytes]
+      properties:
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64, minimum: 1 }
+        category:
+          type: string
+          enum: [diaper, status_note]
+          default: diaper
+          description: 记录类别；diaper 使用 diaper_photo 用途，status_note 使用 health_photo 用途
 
     ObjectUploadURLRequest:
       type: object
@@ -6720,6 +7167,11 @@ components:
       required: [transcript]
       properties:
         transcript: { type: string, minLength: 1, maxLength: 500 }
+        asr_provider:
+          type: string
+          enum: [system, server]
+          default: system
+          description: 语音识别模式；system 模式上传 transcript（不传音频），server 模式需通过 multipart 上传 audio
         tz: { type: string, default: Asia/Shanghai }
         auto_save: { type: boolean, default: true }
         force: { type: boolean, default: false }
@@ -6753,7 +7205,10 @@ components:
       required: [transcript, provider, status, saved_records, pending_drafts]
       properties:
         transcript: { type: string }
-        provider: { type: string }
+        provider:
+          type: string
+          enum: [system_asr, server_asr]
+          description: 实际生效的识别来源（system_asr=系统语音/文本，server_asr=服务器语音）
         status: { type: string, enum: [saved, needs_confirmation, partial] }
         saved_records:
           type: array
@@ -6848,7 +7303,7 @@ components:
           items:
             $ref: "#/components/schemas/BabyCurvePoint"
 
-    MedicalGrowthSummary:
+    HealthGrowthSummary:
       type: object
       required: [measured_at]
       properties:
@@ -6862,7 +7317,7 @@ components:
 
     MilestoneCatalogItem:
       type: object
-      required: [id, code, title, stage_label, min_month, max_month, sort_order, is_enabled]
+      required: [id, code, title, stage_label, min_month, max_month, sort_order, is_enabled, achieved]
       properties:
         id: { type: string, format: uuid }
         code: { type: string }
@@ -6873,8 +7328,12 @@ components:
         description: { type: string, nullable: true }
         sort_order: { type: integer }
         is_enabled: { type: boolean }
-        achieved_entry_id: { type: string, format: uuid, nullable: true }
-        achieved_date: { type: string, format: date, nullable: true }
+        achieved:
+          type: boolean
+          readOnly: true
+          description: 只读派生字段：按同宝宝同家庭 entry_type=milestone 且 is_deleted=false 的有效日记计算
+        achieved_entry_id: { type: string, format: uuid, nullable: true, readOnly: true }
+        achieved_date: { type: string, format: date, nullable: true, readOnly: true }
 
     CreateMilestoneCatalogRequest:
       type: object
@@ -6902,7 +7361,7 @@ components:
 
     GrowthDiaryEntry:
       type: object
-      required: [id, baby_id, creator_id, creator_name, entry_type, entry_date, title, photos, version, is_deleted, updated_at]
+      required: [id, baby_id, creator_id, creator_name, entry_type, entry_date, title, photos, album_refs, version, is_deleted, updated_at]
       properties:
         id: { type: string, format: uuid }
         baby_id: { type: string, format: uuid }
@@ -6917,6 +7376,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MediaAttachment"
+        album_refs:
+          type: array
+          maxItems: 3
+          description: 关联的宝贝相册条目 ID 列表（最多 3 个，同宝宝同家庭且未删除）
+          items: { type: string, format: uuid }
         version: { type: integer, format: int64 }
         is_deleted: { type: boolean }
         updated_at: { type: string, format: date-time }
@@ -6947,7 +7411,13 @@ components:
         content: { type: string, maxLength: 500, nullable: true }
         photo_object_ids:
           type: array
+          maxItems: 4
+          description: 最多 3 张图片 + 1 段视频（合计 ≤4），图片 JPG/PNG/WebP，视频 MP4/MOV
+          items: { type: string, format: uuid }
+        album_refs:
+          type: array
           maxItems: 3
+          description: 关联的宝贝相册条目 ID 列表（最多 3 个，同宝宝同家庭且未删除）
           items: { type: string, format: uuid }
 
     UpdateDiaryEntryRequest:
@@ -6958,7 +7428,14 @@ components:
         content: { type: string, maxLength: 500, nullable: true }
         photo_object_ids:
           type: array
+          maxItems: 4
+          description: 最多 3 张图片 + 1 段视频（合计 ≤4），图片 JPG/PNG/WebP，视频 MP4/MOV
+          items: { type: string, format: uuid }
+        album_refs:
+          type: array
           maxItems: 3
+          nullable: true
+          description: 替换关联相册条目 ID 列表；传空数组 `[]` 清空关联
           items: { type: string, format: uuid }
 
     GrowthSyncResponse:
@@ -6986,7 +7463,7 @@ components:
 
     BabyAlbumItem:
       type: object
-      required: [id, baby_id, uploader_id, uploader_name, storage_object_id, media_type, content_type, size_bytes, url, taken_at, age_label_at_taken, tags, is_favorite, version, is_deleted, updated_at]
+      required: [id, baby_id, uploader_id, uploader_name, storage_object_id, media_type, content_type, size_bytes, url, taken_at, age_label_at_taken, tags, is_favorite, milestone_linked, version, is_deleted, updated_at]
       properties:
         id: { type: string, format: uuid }
         baby_id: { type: string, format: uuid }
@@ -6999,7 +7476,10 @@ components:
         url: { type: string }
         taken_at: { type: string, format: date-time }
         age_label_at_taken: { type: string }
-        caption: { type: string, nullable: true }
+        title: { type: string, maxLength: 40, nullable: true, description: 地点或宝宝正在做什么 }
+        description: { type: string, maxLength: 500, nullable: true, description: 照片背后的经过 }
+        message: { type: string, maxLength: 200, nullable: true, description: 写给宝宝的话 }
+        caption: { type: string, maxLength: 200, nullable: true, deprecated: true, description: 历史配文兼容字段 }
         tags:
           type: array
           maxItems: 5
@@ -7008,6 +7488,10 @@ components:
         height: { type: integer, nullable: true }
         duration_sec: { type: integer, nullable: true }
         is_favorite: { type: boolean }
+        milestone_linked:
+          type: boolean
+          readOnly: true
+          description: 只读派生字段：是否被至少一条活跃成长日记的 album_refs 引用
         version: { type: integer, format: int64 }
         is_deleted: { type: boolean }
         updated_at: { type: string, format: date-time }
@@ -7020,7 +7504,10 @@ components:
         storage_object_id: { type: string, format: uuid }
         media_type: { type: string, enum: [image, video] }
         taken_at: { type: string, format: date-time }
-        caption: { type: string, maxLength: 200, nullable: true }
+        title: { type: string, maxLength: 40, nullable: true }
+        description: { type: string, maxLength: 500, nullable: true }
+        message: { type: string, maxLength: 200, nullable: true }
+        caption: { type: string, maxLength: 200, nullable: true, deprecated: true }
         tags:
           type: array
           maxItems: 5
@@ -7034,12 +7521,35 @@ components:
       type: object
       properties:
         taken_at: { type: string, format: date-time }
-        caption: { type: string, maxLength: 200, nullable: true }
+        title: { type: string, maxLength: 40, nullable: true }
+        description: { type: string, maxLength: 500, nullable: true }
+        message: { type: string, maxLength: 200, nullable: true }
+        caption: { type: string, maxLength: 200, nullable: true, deprecated: true }
         tags:
           type: array
           maxItems: 5
           items: { type: string }
         is_favorite: { type: boolean }
+
+    BatchDeleteAlbumItemsRequest:
+      type: object
+      required: [item_ids]
+      properties:
+        item_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { type: string, format: uuid }
+
+    BatchDeleteAlbumItemsResponse:
+      type: object
+      required: [deleted_count, deleted_ids, message]
+      properties:
+        deleted_count: { type: integer }
+        deleted_ids:
+          type: array
+          items: { type: string, format: uuid }
+        message: { type: string }
 
     AlbumSyncResponse:
       type: object
@@ -7054,6 +7564,110 @@ components:
           items:
             $ref: "#/components/schemas/BabyAlbumItem"
         deleted_item_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    HealthDocumentUploadURLRequest:
+      type: object
+      required: [content_type, size_bytes]
+      properties:
+        content_type:
+          type: string
+          enum: [image/jpeg, image/png, image/webp, application/pdf]
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+
+    HealthDocumentFile:
+      type: object
+      required: [storage_object_id, content_type, size_bytes, url, media_kind, sort_order]
+      properties:
+        storage_object_id: { type: string, format: uuid }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        url: { type: string }
+        media_kind: { type: string, enum: [image, pdf] }
+        sort_order: { type: integer, minimum: 0, maximum: 11 }
+
+    HealthDocument:
+      type: object
+      required: [id, baby_id, creator_id, creator_name, doc_type, title, document_date, files, version, is_deleted, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        baby_id: { type: string, format: uuid }
+        creator_id: { type: string, format: uuid }
+        creator_name: { type: string }
+        updated_by_id: { type: string, format: uuid, nullable: true }
+        doc_type: { type: string, enum: [vaccine_book, lab_report, visit_record, other] }
+        title: { type: string }
+        organization: { type: string, nullable: true }
+        document_date: { type: string, format: date }
+        note: { type: string, nullable: true }
+        files:
+          type: array
+          maxItems: 12
+          items:
+            $ref: "#/components/schemas/HealthDocumentFile"
+        version: { type: integer, format: int64 }
+        is_deleted: { type: boolean }
+        updated_at: { type: string, format: date-time }
+
+    CreateHealthDocumentRequest:
+      type: object
+      required: [id, doc_type, title, document_date, file_object_ids]
+      properties:
+        id: { type: string, format: uuid }
+        doc_type: { type: string, enum: [vaccine_book, lab_report, visit_record, other] }
+        title: { type: string, minLength: 1, maxLength: 80 }
+        organization: { type: string, maxLength: 80, nullable: true }
+        document_date: { type: string, format: date }
+        note: { type: string, maxLength: 500, nullable: true }
+        file_object_ids:
+          type: array
+          minItems: 1
+          maxItems: 12
+          description: 1–12 张图片（image/jpeg|png|webp）或 1 个 PDF（application/pdf），两者不可混用
+          items: { type: string, format: uuid }
+
+    UpdateHealthDocumentRequest:
+      type: object
+      properties:
+        doc_type: { type: string, enum: [vaccine_book, lab_report, visit_record, other] }
+        title: { type: string, minLength: 1, maxLength: 80 }
+        organization: { type: string, maxLength: 80, nullable: true }
+        document_date: { type: string, format: date }
+        note: { type: string, maxLength: 500, nullable: true }
+        file_object_ids:
+          type: array
+          minItems: 1
+          maxItems: 12
+          description: 替换整组附件；1–12 张图片或 1 个 PDF，两者不可混用
+          items: { type: string, format: uuid }
+
+    HealthDocumentListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthDocument"
+        next_cursor: { type: string, nullable: true }
+
+    HealthDocumentSyncResponse:
+      type: object
+      required: [server_time, next_since, next_since_id, has_more, upserted_documents, deleted_document_ids]
+      properties:
+        server_time: { type: string, format: date-time }
+        next_since: { type: string, format: date-time }
+        next_since_id: { type: string, format: uuid }
+        has_more: { type: boolean }
+        upserted_documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthDocument"
+        deleted_document_ids:
           type: array
           items: { type: string, format: uuid }
 

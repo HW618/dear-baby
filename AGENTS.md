@@ -24,11 +24,12 @@
 
 当代码、注释、个人记忆与设计文档冲突时，严格按以下优先级裁决，**绝不静默偏离**：
 
-1. **[api/openapi.yaml](api/openapi.yaml)** — HTTP 接口、字段名、类型、枚举、错误码、`operationId` 的唯一契约（当前基线：85 paths / 102 operations / 56 schemas）。
+1. **[api/openapi.yaml](api/openapi.yaml)** — HTTP 接口、字段名、类型、枚举、错误码、`operationId` 的唯一契约（当前基线：128 paths / 159 operations / 105 schemas）。
 2. **[server/migrations/](server/migrations/)** — 数据库 25 张表、约束、索引、触发器与种子数据的唯一结构基准（`000001`–`000004`）。
 3. **[docs/API-SPEC.md](docs/API-SPEC.md)** — `detail_payload` JSONB 契约、原子 SQL 语义、Redis Key 规范、RBAC 权限矩阵与安全边界。
 4. **[docs/PRD.md](docs/PRD.md)** — V1.0 移动端 + v3.0 管理后台产品逻辑与交互细节。
-5. **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** & **[design/prototypes/](design/prototypes/)** — 系统拓扑、目录分层与视觉/交互高保真参考。
+5. **[docs/design/README.md](docs/design/README.md)** — 当前版本界面与交互设计的唯一入口；版本设计契约见 [docs/superpowers/specs/](docs/superpowers/specs/)，原型事实源与同步规则见该文件。
+6. **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** & **[design/prototypes/](design/prototypes/)** — 系统拓扑、目录分层与视觉/交互高保真参考。
 
 ---
 
@@ -57,6 +58,16 @@
 3. **运行契约校验**：必须执行 `make validate-openapi`（即 `python3 scripts/validate_openapi.py api/openapi.yaml`）并确认退出码为 `0`。
 4. **独立提交或明确标注**：契约变更使用 `feat(contract): ...` 或 `fix(api): ...` 提交并推送到远端分支，通知另一端拉取后再实现或重新生成 `app/lib/generated/`。
 
+### 4.5 设计契约与原型同步
+
+界面与交互变更必须遵循「设计契约 → 原型 → App」的顺序，禁止先改原型或 App 再补文档。
+
+1. **唯一入口**：`docs/design/README.md` 定义当前版本的权威链、原型事实源与同步命令。
+2. **事实源**：当前 V1.2.1 原型以外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v12` 为唯一编辑源；仓库 `design/prototypes/mobile-v12/` 是覆盖式交付副本，禁止在副本上直接迭代。
+3. **同步**：修改设计文件或原型后，运行 `make design-sync` 覆盖仓库副本，再运行 `make design-check`；两项都必须通过。
+4. **契约先行**：Tab 顺序、默认落地页、分段顺序、首页拍照入口等交互约定，先写入 `docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md` 与 `DESIGN.md`，再实现。
+5. **一致性**：设计契约、原型副本、截图与 App 实现应在同一变更单元内保持一致；仅改一端视为未完成。
+
 ---
 
 ## 5. 不可妥协的跨端业务与工程不变量
@@ -79,7 +90,7 @@
 6. **增量同步游标**：服务端 `updated_at` 使用 `clock_timestamp()`，同步接口按 `(updated_at, id)` 元组游标分页返回（含 `is_deleted = true` 墓碑记录）。
 7. **功能边界隔离（V1.0）**：
    - 皮肤自定义状态（最多 20 字）仅存该条记录 `detail_payload`，**不进入 `family_custom_tags`**；
-   - `family_custom_tags` 全家共用、最长 8 字、每家庭最多 20 个、不与 7 个预设标签重名、每条记录最多 3 个标签；
+   - `family_custom_tags` 全家共用、最长 8 字、每家庭最多 20 个、不与预设标签重名（V1.2 活跃 6 个，含已下线「吐奶」保留字）、每条记录最多 3 个标签；
    - `families` 主表不加付费套餐字段；
    - 本地偏好（长辈大字模式、夜间模式、`ml/oz`、`℃/℉`、快捷区排列、点击喂养偏好、横幅 7 天静默）**仅存客户端本机，不同步他人**。
 
@@ -119,6 +130,7 @@ Agent 在声明任何任务完成前，**必须实际运行对应命令并观察
 | 修改 `server/migrations/` 或数据库逻辑 | `make test-migrations`（需 Docker，完整跑通 28 组约束探针 + 回滚重放） |
 | 修改 `server/` Go 代码 | `make server-vet && make server-test && make server-build` |
 | 修改 `app/` Flutter 代码（在客户端 PC） | `cd app && flutter analyze && flutter test` |
+| 修改 `design/prototypes/` 或设计契约 | `make design-sync && make design-check` |
 | 涉及契约或跨模块收尾 | `make check-all` |
 
 ---

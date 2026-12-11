@@ -239,7 +239,7 @@ class ProfilePage extends StatelessWidget {
                                 ),
                               ),
                               icon: const Icon(Icons.download_rounded, size: 17),
-                              label: const Text('导出就医报告'),
+                              label: const Text('导出健康报告'),
                             ),
                           ),
                       ],

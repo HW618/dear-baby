@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,6 +16,7 @@ type GrowthService struct {
 	babyRepo   *repo.BabyRepo
 	careRepo   *repo.CareRepo
 	familyRepo *repo.FamilyRepo
+	albumRepo  *repo.AlbumRepo
 	storage    *repo.Storage
 }
 
@@ -25,6 +25,7 @@ func NewGrowthService(
 	babyRepo *repo.BabyRepo,
 	careRepo *repo.CareRepo,
 	familyRepo *repo.FamilyRepo,
+	albumRepo *repo.AlbumRepo,
 	storage *repo.Storage,
 ) *GrowthService {
 	return &GrowthService{
@@ -32,6 +33,7 @@ func NewGrowthService(
 		babyRepo:   babyRepo,
 		careRepo:   careRepo,
 		familyRepo: familyRepo,
+		albumRepo:  albumRepo,
 		storage:    storage,
 	}
 }
@@ -48,24 +50,36 @@ func parseBabyDatesForGrowth(b domain.BabyProfile) (time.Time, *time.Time) {
 	return bday, exp
 }
 
-func enrichMeasurementWithWHO(b domain.BabyProfile, m *domain.GrowthMeasurement) {
+// babyGrowthContext caches the per-baby inputs shared by every measurement in
+// one response, so enrichment does not re-parse the timezone per row.
+type babyGrowthContext struct {
+	birthday time.Time
+	expected *time.Time
+	gender   string
+}
+
+func newBabyGrowthContext(b domain.BabyProfile) babyGrowthContext {
 	bday, exp := parseBabyDatesForGrowth(b)
-	ageM, _ := domain.CalcGrowthAgeMonths(bday, exp, m.MeasuredAt, false)
-	m.AgeMonths = ageM
 	gender := b.Gender
 	if gender != "boy" && gender != "girl" {
 		gender = "boy"
 	}
+	return babyGrowthContext{birthday: bday, expected: exp, gender: gender}
+}
+
+func enrichMeasurementWithWHO(ctx babyGrowthContext, m *domain.GrowthMeasurement) {
+	ageM, _ := domain.CalcGrowthAgeMonths(ctx.birthday, ctx.expected, m.MeasuredAt, false)
+	m.AgeMonths = ageM
 	if m.WeightKg != nil {
-		_, pct := domain.EvaluateWHOGrowth("weight", gender, ageM, *m.WeightKg)
+		_, pct := domain.EvaluateWHOGrowth("weight", ctx.gender, ageM, *m.WeightKg)
 		m.WeightPercentile = pct
 	}
 	if m.HeightCm != nil {
-		_, pct := domain.EvaluateWHOGrowth("height", gender, ageM, *m.HeightCm)
+		_, pct := domain.EvaluateWHOGrowth("height", ctx.gender, ageM, *m.HeightCm)
 		m.HeightPercentile = pct
 	}
 	if m.HeadCm != nil {
-		_, pct := domain.EvaluateWHOGrowth("head", gender, ageM, *m.HeadCm)
+		_, pct := domain.EvaluateWHOGrowth("head", ctx.gender, ageM, *m.HeadCm)
 		m.HeadPercentile = pct
 	}
 }
@@ -93,8 +107,9 @@ func (s *GrowthService) ListMeasurements(ctx context.Context, p domain.MemberPri
 	if err != nil {
 		return nil, err
 	}
+	ctxGrowth := newBabyGrowthContext(baby)
 	for i := range items {
-		enrichMeasurementWithWHO(baby, &items[i])
+		enrichMeasurementWithWHO(ctxGrowth, &items[i])
 	}
 	return items, nil
 }
@@ -137,7 +152,7 @@ func (s *GrowthService) CreateMeasurement(ctx context.Context, p domain.MemberPr
 		return domain.GrowthMeasurement{}, false, domain.ErrConflict(domain.ErrCodeRecordIDConflict, "记录 ID 冲突")
 	}
 	if existing != nil {
-		enrichMeasurementWithWHO(baby, existing)
+		enrichMeasurementWithWHO(newBabyGrowthContext(baby), existing)
 		return *existing, true, nil
 	}
 
@@ -155,7 +170,7 @@ func (s *GrowthService) CreateMeasurement(ctx context.Context, p domain.MemberPr
 	if err != nil {
 		return domain.GrowthMeasurement{}, false, err
 	}
-	enrichMeasurementWithWHO(baby, &created)
+	enrichMeasurementWithWHO(newBabyGrowthContext(baby), &created)
 	return created, false, nil
 }
 
@@ -213,7 +228,7 @@ func (s *GrowthService) UpdateMeasurement(ctx context.Context, p domain.MemberPr
 	if err != nil {
 		return domain.GrowthMeasurement{}, err
 	}
-	enrichMeasurementWithWHO(baby, &updated)
+	enrichMeasurementWithWHO(newBabyGrowthContext(baby), &updated)
 	return updated, nil
 }
 
@@ -351,13 +366,15 @@ func (s *GrowthService) RequestDiaryPhotoUploadURL(ctx context.Context, p domain
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	if !domain.IsAllowedImageMIME(contentType) {
-		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 格式图片")
+	if !domain.IsAllowedImageMIME(contentType) && !domain.IsAllowedAlbumVideoMIME(contentType) {
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("仅支持 JPG / PNG / WebP 图片或 MP4 / MOV 视频")
 	}
-	maxMB, ttlMin := s.growthRepo.GetStorageLimits(ctx)
-	maxBytes := int64(maxMB) * 1024 * 1024
-	if sizeBytes < 1 || sizeBytes > maxBytes {
-		return domain.ObjectUploadURLResponse{}, domain.ErrValidation(fmt.Sprintf("图片大小须在 1B–%dMB 之间", maxMB))
+	_, ttlMin := s.growthRepo.GetStorageLimits(ctx)
+	if sizeBytes < 1 || sizeBytes > domain.MaxMediaObjectBytes {
+		if sizeBytes > domain.MaxMediaObjectBytes {
+			return domain.ObjectUploadURLResponse{}, domain.ErrPayloadTooLarge("文件大小不能超过 50MB")
+		}
+		return domain.ObjectUploadURLResponse{}, domain.ErrValidation("文件大小不能为空")
 	}
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "diary", contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
@@ -445,14 +462,23 @@ func (s *GrowthService) CreateDiaryEntry(ctx context.Context, p domain.MemberPri
 	if req.Content != nil && utf8.RuneCountInString(*req.Content) > 500 {
 		return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("日记正文最多 500 字")
 	}
-	if len(req.PhotoObjectIDs) > 3 {
-		return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("每条日记最多附带 3 张配图")
+	if len(req.PhotoObjectIDs) > 4 {
+		return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 	}
 	if len(req.PhotoObjectIDs) > 0 {
-		maxMB, _ := s.growthRepo.GetStorageLimits(ctx)
-		if err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, int64(maxMB)*1024*1024, true, false, req.ID, req.PhotoObjectIDs); err != nil {
+		imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, req.ID, req.PhotoObjectIDs)
+		if err != nil {
 			return domain.GrowthDiaryEntry{}, false, err
 		}
+		if imgN > 3 || vidN > 1 {
+			return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
+		}
+	}
+	if req.AlbumRefs == nil {
+		req.AlbumRefs = []string{}
+	}
+	if err := s.growthRepo.ValidateDiaryAlbumRefs(ctx, p.FamilyID, babyID, "", req.AlbumRefs); err != nil {
+		return domain.GrowthDiaryEntry{}, false, err
 	}
 
 	created, err := s.growthRepo.CreateDiaryEntry(ctx, p.FamilyID, babyID, p.MemberID, entryDate, req)
@@ -498,18 +524,26 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 		return domain.GrowthDiaryEntry{}, domain.ErrValidation("日记正文最多 500 字")
 	}
 	if req.PhotoObjectIDs != nil {
-		if len(*req.PhotoObjectIDs) > 3 {
-			return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张配图")
+		if len(*req.PhotoObjectIDs) > 4 {
+			return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 		}
 		if len(*req.PhotoObjectIDs) > 0 {
-			maxMB, _ := s.growthRepo.GetStorageLimits(ctx)
-			if err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, int64(maxMB)*1024*1024, true, false, entryID, *req.PhotoObjectIDs); err != nil {
+			imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, entryID, *req.PhotoObjectIDs)
+			if err != nil {
 				return domain.GrowthDiaryEntry{}, err
+			}
+			if imgN > 3 || vidN > 1 {
+				return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 			}
 		}
 	}
+	if req.AlbumRefs != nil {
+		if err := s.growthRepo.ValidateDiaryAlbumRefs(ctx, p.FamilyID, babyID, entryID, *req.AlbumRefs); err != nil {
+			return domain.GrowthDiaryEntry{}, err
+		}
+	}
 
-	updated, err := s.growthRepo.UpdateDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, parsedDate, req.Title, req.Content, req.PhotoObjectIDs, expectedVersion)
+	updated, err := s.growthRepo.UpdateDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, parsedDate, req.Title, req.Content, req.PhotoObjectIDs, req.AlbumRefs, expectedVersion)
 	if err != nil {
 		return domain.GrowthDiaryEntry{}, err
 	}
@@ -517,7 +551,7 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 	return updated, nil
 }
 
-func (s *GrowthService) DeleteDiaryEntry(ctx context.Context, p domain.MemberPrincipal, babyID, entryID string) error {
+func (s *GrowthService) DeleteDiaryEntry(ctx context.Context, p domain.MemberPrincipal, babyID, entryID string, deleteLinkedPhotos bool) error {
 	if p.Role == domain.MemberRoleViewer {
 		return domain.ErrForbidden("只读观察者不能删除成长日记")
 	}
@@ -531,7 +565,46 @@ func (s *GrowthService) DeleteDiaryEntry(ctx context.Context, p domain.MemberPri
 	if err := s.checkGrowthEditPermission(ctx, p, cur.CreatorID); err != nil {
 		return err
 	}
-	return s.growthRepo.SoftDeleteDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID)
+	if deleteLinkedPhotos && len(cur.AlbumRefs) > 0 {
+		// Linked album items may have been uploaded by other members; apply the
+		// same ownership rules as the album delete endpoints before removing them.
+		if err := s.checkAlbumDeletePermission(ctx, p, babyID, cur.AlbumRefs); err != nil {
+			return err
+		}
+	}
+	return s.growthRepo.SoftDeleteDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, deleteLinkedPhotos)
+}
+
+// checkAlbumDeletePermission lets admins delete any album item, uploads of the
+// caller always, and everyone else only when the family allows mutual edits.
+func (s *GrowthService) checkAlbumDeletePermission(ctx context.Context, p domain.MemberPrincipal, babyID string, itemIDs []string) error {
+	if isFamilyAdminRole(p.Role) {
+		return nil
+	}
+	metas, err := s.albumRepo.GetAlbumItemMetas(ctx, p.FamilyID, babyID, itemIDs)
+	if err != nil {
+		return err
+	}
+	needFamilySetting := false
+	for _, id := range itemIDs {
+		meta, ok := metas[id]
+		if !ok || meta.IsDeleted || meta.UploaderID == p.MemberID {
+			continue
+		}
+		needFamilySetting = true
+		break
+	}
+	if !needFamilySetting {
+		return nil
+	}
+	fam, err := s.familyRepo.GetFamilyDetail(ctx, p.FamilyID, p.MemberID, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if fam.Family.AllowMutualEdit {
+		return nil
+	}
+	return domain.ErrForbidden("当前家庭协同设置仅允许编辑或删除自己上传的相册条目")
 }
 
 func (s *GrowthService) SyncGrowth(ctx context.Context, p domain.MemberPrincipal, babyID, sinceStr, sinceIDStr string, limit int, includeDiary bool) (domain.GrowthSyncResponse, error) {
@@ -562,8 +635,9 @@ func (s *GrowthService) SyncGrowth(ctx context.Context, p domain.MemberPrincipal
 	if err != nil {
 		return res, err
 	}
+	ctxGrowth := newBabyGrowthContext(baby)
 	for i := range res.UpsertedMeasurements {
-		enrichMeasurementWithWHO(baby, &res.UpsertedMeasurements[i])
+		enrichMeasurementWithWHO(ctxGrowth, &res.UpsertedMeasurements[i])
 	}
 	for i := range res.UpsertedDiaryEntries {
 		resolveMediaAttachmentURLs(ctx, s.storage, res.UpsertedDiaryEntries[i].Photos)

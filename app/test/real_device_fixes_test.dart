@@ -182,4 +182,16 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();
   });
+
+  test('status note preserves health photo attachments', () {
+    final record = CareRecord(
+      id: 's1',
+      type: CareType.skin,
+      at: DateTime.utc(2026, 12, 10, 11),
+      recorder: '妈妈',
+      skinStatus: '红疹',
+      photos: const [MediaAttachment(storageObjectId: 'h1')],
+    );
+    expect(record.photos.single.storageObjectId, 'h1');
+  });
 }

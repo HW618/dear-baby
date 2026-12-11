@@ -45,6 +45,11 @@ func NewCronScheduler(pg *repo.Postgres, storage *repo.Storage) *CronScheduler {
 	}
 }
 
+// abandonedMediaUploadGrace is how long a media object may stay unbound before
+// the orphan scan claims it. Binding happens in the same session as the upload,
+// so a full day leaves ample room for interrupted edits.
+const abandonedMediaUploadGrace = 24 * time.Hour
+
 func (c *CronScheduler) Start(ctx context.Context) {
 	c.runMaintenancePass(ctx)
 	c.wg.Add(1)
@@ -128,6 +133,12 @@ func (c *CronScheduler) runRetentionPass(ctx context.Context) {
 	}
 }
 
+// RunMaintenanceOnce executes a single maintenance pass. Exposed so tests and
+// manual ops can run the scan without waiting for the 15-minute ticker.
+func (c *CronScheduler) RunMaintenanceOnce(ctx context.Context) {
+	c.runMaintenancePass(ctx)
+}
+
 func (c *CronScheduler) Stop() {
 	close(c.stopCh)
 	c.wg.Wait()
@@ -169,8 +180,9 @@ func (c *CronScheduler) runMaintenancePass(ctx context.Context) {
 		durDB = 1
 	}
 
-	// 3. Orphan scan count check
+	// 3. Orphan scan: claim abandoned media uploads, then count the backlog.
 	t2 := time.Now()
+	flagged, errFlag := c.pg.MarkAbandonedMediaUploadsOrphan(ctx, abandonedMediaUploadGrace)
 	var orphanCnt int
 	errOrphan := c.pg.Pool.QueryRow(ctx, `SELECT count(*)::int FROM storage_objects WHERE status = 'orphan'`).Scan(&orphanCnt)
 	durOrphan := int(time.Since(t2).Milliseconds())
@@ -208,7 +220,7 @@ func (c *CronScheduler) runMaintenancePass(ctx context.Context) {
 			c.jobs[i].LastRunAt = &now
 			c.jobs[i].NextRunAt = &nextDay
 			c.jobs[i].DurationMs = &durOrphan
-			if errOrphan != nil {
+			if errOrphan != nil || errFlag != nil {
 				c.jobs[i].Status = "warning"
 			} else {
 				c.jobs[i].Status = "ok"
@@ -221,5 +233,5 @@ func (c *CronScheduler) runMaintenancePass(ctx context.Context) {
 			c.jobs[i].Status = "ok"
 		}
 	}
-	slog.Debug("cron maintenance pass completed", "orphan_objects", orphanCnt)
+	slog.Debug("cron maintenance pass completed", "orphan_objects", orphanCnt, "newly_orphaned_uploads", flagged)
 }

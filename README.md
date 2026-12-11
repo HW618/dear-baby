@@ -11,12 +11,13 @@
 | 文档 / 资产 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | Agent 协作总则 | [AGENTS.md](AGENTS.md) | 跨机研发（服务端 / 客户端）、契约优先、质量门禁与联调规范 |
-| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 117 paths / 145 operations / 145 unique operationIds / 91 schemas |
+| OpenAPI 契约（唯一接口基准） | [api/openapi.yaml](api/openapi.yaml) | 128 paths / 159 operations / 159 unique operationIds / 105 schemas |
 | 数据库 DDL 与后端设计 | [docs/API-SPEC.md](docs/API-SPEC.md) | 33 张表、JSONB 契约、原子操作、Redis Key、RBAC 矩阵 |
-| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000010`） |
+| 数据库迁移脚本 | [server/migrations/](server/migrations/) | PostgreSQL 16.2 迁移与约束探针（`000001`–`000011`） |
 | 产品需求文档 | [docs/PRD.md](docs/PRD.md) | V1.0 移动端 + v3.1 管理后台与协同变更基线 |
+| 设计契约与原型同步 | [docs/design/README.md](docs/design/README.md) | 当前版本设计权威链、OpenDesign 事实源与 `make design-sync` / `make design-check` |
 | 技术架构定稿 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Go 单体服务（REST API + SSR）+ Flutter 架构图 |
-| 高保真交互原型 | [design/prototypes/index.html](design/prototypes/index.html) | 移动端（412×915）与管理后台（1440）可点击原型与截图 |
+| 高保真交互原型 | [design/prototypes/index.html](design/prototypes/index.html) | 移动端 V1.0 / V1.2、管理后台与官网可点击原型与截图 |
 
 ---
 

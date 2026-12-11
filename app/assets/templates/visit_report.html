@@ -292,6 +292,29 @@
         padding: 6px 4px;
       }
     }
+
+    .photo-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .photo-grid figure {
+      margin: 0;
+      background: #fffdf9;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .photo-grid img {
+      width: 100%;
+      height: 96px;
+      object-fit: cover;
+      display: block;
+    }
+    .photo-grid figcaption {
+      font-size: 10px;
+      color: #6f5a4b;
+      padding: 4px 6px;
+    }
   </style>
 </head>
 <body>
@@ -342,12 +365,16 @@
       {{CARE_OBS_HTML}}
     </section>
 
+    {{PHOTO_GRID_HTML}}
+
     <section class="rd-section">
       <h2>周期记录摘要</h2>
       <div class="rd-list">
         {{SUMMARY_LIST_HTML}}
       </div>
     </section>
+
+    {{HEALTH_ARCHIVE_HTML}}
 
     <footer class="rd-footer">
       本报告由「亲亲宝贝」家庭记录自动汇总生成，仅供就诊沟通参考，不能替代医生诊断。统计范围：{{RANGE_LABEL}}（{{DATE_SPAN}}）。

@@ -1077,7 +1077,8 @@
         `<div class="stat-mini"><strong>${m.uploads_24h_ok}</strong><span>24h 上传</span></div>` +
         `<div class="stat-mini"><strong>${m.avatar_files}</strong><span>头像文件</span></div>` +
         `<div class="stat-mini"><strong>${(m.diaper_photo_files || 0) + (m.diary_photo_files || 0)}</strong><span>尿布 / 日记图</span></div>` +
-        `<div class="stat-mini"><strong>${m.album_files || 0}</strong><span>宝贝相册</span></div>`;
+        `<div class="stat-mini"><strong>${m.album_files || 0}</strong><span>宝贝相册</span></div>` +
+        `<div class="stat-mini"><strong>${(m.health_photo_files || 0) + (m.health_document_files || 0)}</strong><span>健康照片 / 档案</span></div>`;
       const pct = m.quota_bytes ? Math.min(100, (m.used_bytes / m.quota_bytes) * 100) : 0;
       $('#storageUsageBar').style.width = `${pct.toFixed(1)}%`;
       $('#storageMetricsMeter').innerHTML = `<span>容量占用 ${pct.toFixed(2)}%</span><span>孤儿文件 ${m.orphan_count} 个</span>`;

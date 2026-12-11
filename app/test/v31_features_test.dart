@@ -140,11 +140,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Quick strip has 成长 right after 睡眠 (visible by scrolling quick strip right)
+    // V1.2.1: 成长 moved into the health entry panel.
     await tester.drag(find.byType(ListView).last, const Offset(-200, 0));
     await tester.pumpAndSettle();
-    expect(find.text('成长'), findsOneWidget);
+    expect(find.text('健康'), findsOneWidget);
 
+    await tester.tap(find.text('健康'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('成长'));
     await tester.pumpAndSettle();
 
@@ -172,7 +174,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(store.activeGrowthMeasurements.length, beforeCount + 1);
-    final saved = store.activeGrowthMeasurements.last;
+    final saved = store.activeGrowthMeasurements
+        .firstWhere((g) => (g.weightKg ?? 0) > 6.0);
     expect(saved.weightKg, closeTo(6.10, 0.01));
     expect(saved.heightCm, 60.8);
 
@@ -180,6 +183,10 @@ void main() {
     expect(find.textContaining('成长 · 60.8cm / 12.20斤'), findsOneWidget);
 
     // Open GrowthSheet again and tap 查看完整生长曲线 -> navigates to GrowthCurvePage
+    await tester.drag(find.byType(ListView).last, const Offset(-200, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('健康'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('成长'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('查看完整生长曲线'));

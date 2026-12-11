@@ -203,7 +203,7 @@ func bindCarePhotosTx(ctx context.Context, tx pgx.Tx, familyID, recordID string,
 			INSERT INTO care_record_photos (record_id, storage_object_id, family_id, sort_order)
 			VALUES ($1, $2, $3, $4)
 		`, recordID, oid, familyID, i); err != nil {
-			return domain.ErrUnprocessable("尿布照片绑定失败，请确认记录类型与图片归属")
+			return domain.ErrUnprocessable("记录照片绑定失败，请确认记录类型与图片归属")
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE storage_objects SET ref_entity_type = 'care_record', ref_entity_id = $1

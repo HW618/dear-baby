@@ -374,12 +374,15 @@ func (r *AdminInfraRepo) GetStorageConfigAndMetrics(ctx context.Context, envAcce
 			COALESCE(COUNT(*) FILTER (WHERE status = 'active' AND purpose = 'diaper_photo'), 0)::int,
 			COALESCE(COUNT(*) FILTER (WHERE status = 'active' AND purpose = 'diary_photo'), 0)::int,
 			COALESCE(COUNT(*) FILTER (WHERE status = 'active' AND purpose = 'baby_album'), 0)::int,
+			COALESCE(COUNT(*) FILTER (WHERE status = 'active' AND purpose = 'health_photo'), 0)::int,
+			COALESCE(COUNT(*) FILTER (WHERE status = 'active' AND purpose = 'health_document'), 0)::int,
 			COALESCE(COUNT(*) FILTER (WHERE status = 'orphan'), 0)::int,
 			COALESCE(SUM(size_bytes) FILTER (WHERE status = 'orphan'), 0)::bigint
 		FROM storage_objects
 	`, now.Add(-24*time.Hour)).Scan(
 		&m.UsedBytes, &m.TotalFiles, &m.Uploads24hOK,
 		&m.AvatarFiles, &m.ExportFiles, &m.DiaperPhotoFiles, &m.DiaryPhotoFiles, &m.AlbumFiles,
+		&m.HealthPhotoFiles, &m.HealthDocFiles,
 		&m.OrphanCount, &m.OrphanBytes,
 	)
 

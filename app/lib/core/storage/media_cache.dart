@@ -192,3 +192,171 @@ class AvatarCacheManager {
     return dir;
   }
 }
+
+/// Caches explicitly downloaded media (videos) on disk. Keyed by the stable
+/// object path so a refreshed presigned URL resolves to the same cached file.
+class MediaCacheManager {
+  MediaCacheManager({
+    SessionStorage? session,
+    AvatarBytesDownloader? downloader,
+    CacheDirProvider? dirProvider,
+  })  : _session = session,
+        _downloader = downloader,
+        _dirProvider = dirProvider;
+
+  SessionStorage? _session;
+  final AvatarBytesDownloader? _downloader;
+  final CacheDirProvider? _dirProvider;
+  final Map<String, ({String babyId, String localPath, int bytes})> _index = {};
+
+  void attachSession(SessionStorage session) {
+    _session = session;
+    _index
+      ..clear()
+      ..addAll(session.readMediaCacheIndex());
+  }
+
+  static String? _keyForUrl(String? url) => AvatarCacheManager.stableKeyForUrl(url);
+
+  /// Resolves the cached file path for [url] if a file was downloaded for its
+  /// stable object path and still exists on disk.
+  String? resolveCachedPath(String babyId, String? url) {
+    if (babyId.isEmpty || url == null || url.trim().isEmpty) return null;
+    final key = _keyForUrl(url);
+    if (key == null) return null;
+    final entry = _index[key];
+    if (entry == null || entry.babyId != babyId) return null;
+    if (!File(entry.localPath).existsSync()) return null;
+    return entry.localPath;
+  }
+
+  /// Downloads [url] and stores it under the media cache directory. Returns the
+  /// local path, or null when the download failed or produced no bytes.
+  Future<String?> cacheMedia(
+    String babyId,
+    String url, {
+    String? contentType,
+  }) async {
+    if (babyId.isEmpty || url.trim().isEmpty) return null;
+    final key = _keyForUrl(url);
+    if (key == null) return null;
+
+    final existing = _index[key];
+    if (existing != null &&
+        existing.babyId == babyId &&
+        await File(existing.localPath).exists()) {
+      return existing.localPath;
+    }
+
+    final bytes = await _download(url);
+    if (bytes == null || bytes.isEmpty) return null;
+
+    final dir = await _mediaCacheDir();
+    final safeBabyId = babyId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final ext = _extensionFor(contentType, url);
+    final target = File('${dir.path}/media_${safeBabyId}_$key$ext');
+    await target.writeAsBytes(bytes, flush: true);
+
+    _index[key] =
+        (babyId: babyId, localPath: target.path, bytes: bytes.length);
+    await _session?.writeMediaCacheIndex(_index);
+    return target.path;
+  }
+
+  Future<void> removeMedia(String babyId, String? url) async {
+    final key = _keyForUrl(url);
+    if (key == null) return;
+    final entry = _index[key];
+    if (entry == null || entry.babyId != babyId) return;
+    _index.remove(key);
+    final file = File(entry.localPath);
+    if (await file.exists()) {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+    await _session?.writeMediaCacheIndex(_index);
+  }
+
+  /// Deletes only indexed media files and empties the index. Avatar files are
+  /// untouched.
+  Future<void> clearAll() async {
+    for (final entry in _index.values) {
+      final file = File(entry.localPath);
+      if (await file.exists()) {
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+    }
+    _index.clear();
+    await _session?.writeMediaCacheIndex(_index);
+  }
+
+  Future<int> totalBytes(String babyId) async {
+    var total = 0;
+    for (final entry in _index.values) {
+      if (entry.babyId != babyId) continue;
+      if (await File(entry.localPath).exists()) {
+        total += entry.bytes;
+      }
+    }
+    return total;
+  }
+
+  static String _extensionFor(String? contentType, String url) {
+    final ct = (contentType ?? '').toLowerCase();
+    if (ct.contains('mp4')) return '.mp4';
+    if (ct.contains('mov') || ct.contains('quicktime')) return '.mov';
+    if (ct.contains('webm')) return '.webm';
+    if (ct.contains('png')) return '.png';
+    if (ct.contains('webp')) return '.webp';
+    if (ct.contains('jpeg') || ct.contains('jpg')) return '.jpg';
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    for (final ext in const ['.mp4', '.mov', '.webm', '.png', '.webp', '.jpg']) {
+      if (path.endsWith(ext)) return ext;
+    }
+    return '.bin';
+  }
+
+  Future<Uint8List?> _download(String url) async {
+    if (_downloader != null) {
+      return _downloader(url);
+    }
+    try {
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 60),
+          responseType: ResponseType.bytes,
+        ),
+      );
+      final resp = await dio.get<List<int>>(url);
+      final data = resp.data;
+      if (data == null || data.isEmpty) return null;
+      return Uint8List.fromList(data);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Directory> _mediaCacheDir({bool create = true}) async {
+    Directory base;
+    if (_dirProvider != null) {
+      base = await _dirProvider();
+    } else {
+      try {
+        base = await getApplicationSupportDirectory();
+      } on MissingPluginException {
+        base = Directory.systemTemp;
+      } catch (_) {
+        base = Directory.systemTemp;
+      }
+    }
+    final dir = Directory('${base.path}/dear_baby_media_cache');
+    if (create && !await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+}

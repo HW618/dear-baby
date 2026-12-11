@@ -281,6 +281,29 @@ class ApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> postMultipart(
+    String path, {
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+    Map<String, String> fields = const {},
+  }) async {
+    final form = FormData.fromMap({
+      ...fields,
+      'audio': MultipartFile.fromBytes(
+        bytes,
+        filename: filename,
+        contentType: DioMediaType.parse(contentType),
+      ),
+    });
+    try {
+      final resp = await _dio.post<dynamic>(path, data: form);
+      return _asMap(resp.data);
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
   Map<String, dynamic> _asMap(dynamic data) {
     if (data is Map<String, dynamic>) return data;
     if (data is Map) return data.cast<String, dynamic>();

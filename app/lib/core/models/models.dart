@@ -1,7 +1,8 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// Health record categories supported by the V1.0 client.
-enum CareType { feeding, diaper, sleep, temperature, medicine, spitUp, mood, skin, note }
+enum CareType { feeding, diaper, sleep, temperature, medicine, spitUp, mood, skin, illness, note }
 
 enum FeedingMethod { formula, breast, bottle, solids }
 
@@ -25,6 +26,60 @@ enum GrowthTrendRange { all, days90, days30 }
 
 /// One care record. Feeding, diaper, sleep and daily-condition records share
 /// this container so the local store can persist a single JSON list.
+class MediaAttachment {
+  const MediaAttachment({
+    required this.storageObjectId,
+    this.url,
+    this.contentType,
+    this.sizeBytes,
+    this.localBytes,
+    this.localPath,
+    this.mediaType,
+  });
+
+  final String storageObjectId;
+  final String? url;
+  final String? contentType;
+  final int? sizeBytes;
+
+  /// 媒体类型；图片或视频。
+  final String? mediaType;
+
+  /// 仅用于保存前的本地预览，不写入本地快照。
+  final Uint8List? localBytes;
+
+  /// 上传完成前的本地落盘路径，用于重启后恢复预览。
+  final String? localPath;
+
+  bool get isVideo =>
+      mediaType == 'video' ||
+      (contentType?.startsWith('video/') ?? false);
+
+  Map<String, dynamic> toJson() => {
+        'storage_object_id': storageObjectId,
+        if (url != null) 'url': url,
+        if (contentType != null) 'content_type': contentType,
+        if (sizeBytes != null) 'size_bytes': sizeBytes,
+        if (mediaType != null) 'media_type': mediaType,
+        if (localPath != null) 'local_path': localPath,
+        if (url == null && localPath == null && localBytes != null)
+          'local_bytes': base64Encode(localBytes!),
+      };
+
+  static MediaAttachment fromJson(Map<String, dynamic> json) {
+    final rawBytes = json['local_bytes'] as String?;
+    return MediaAttachment(
+      storageObjectId: json['storage_object_id'] as String? ?? '',
+      url: json['url'] as String?,
+      contentType: json['content_type'] as String?,
+      sizeBytes: (json['size_bytes'] as num?)?.toInt(),
+      mediaType: json['media_type'] as String?,
+      localPath: json['local_path'] as String?,
+      localBytes: rawBytes == null ? null : base64Decode(rawBytes),
+    );
+  }
+}
+
 class CareRecord {
   CareRecord({
     required this.id,
@@ -61,9 +116,14 @@ class CareRecord {
     this.spitAmount,
     this.mood,
     this.skinStatus,
+    this.illnessSymptoms = const [],
+    this.illnessTemperatureC,
+    this.illnessVisited = false,
+    this.illnessNote,
     this.note,
     this.tags = const [],
     this.sleepKind,
+    this.photos = const [],
   }) : createdAt = createdAt ?? at;
 
   final String id;
@@ -109,10 +169,17 @@ class CareRecord {
   final String? mood;
   final String? skinStatus;
 
+  // Illness (status_note/illness)
+  final List<String> illnessSymptoms;
+  final double? illnessTemperatureC;
+  final bool illnessVisited;
+  final String? illnessNote;
+
   // Shared
   final String? note;
   final List<String> tags;
   final String? sleepKind;
+  final List<MediaAttachment> photos;
 
   bool get isSleepInProgress =>
       type == CareType.sleep && endAt == null && !isDeleted;
@@ -154,9 +221,14 @@ class CareRecord {
     String? spitAmount,
     String? mood,
     String? skinStatus,
+    List<String>? illnessSymptoms,
+    double? illnessTemperatureC,
+    bool? illnessVisited,
+    String? illnessNote,
     String? note,
     List<String>? tags,
     String? sleepKind,
+    List<MediaAttachment>? photos,
   }) {
     return CareRecord(
       id: id,
@@ -193,9 +265,14 @@ class CareRecord {
       spitAmount: spitAmount ?? this.spitAmount,
       mood: mood ?? this.mood,
       skinStatus: skinStatus ?? this.skinStatus,
+      illnessSymptoms: illnessSymptoms ?? this.illnessSymptoms,
+      illnessTemperatureC: illnessTemperatureC ?? this.illnessTemperatureC,
+      illnessVisited: illnessVisited ?? this.illnessVisited,
+      illnessNote: illnessNote ?? this.illnessNote,
       note: note ?? this.note,
       tags: tags ?? this.tags,
       sleepKind: sleepKind ?? this.sleepKind,
+      photos: photos ?? this.photos,
     );
   }
 
@@ -234,9 +311,14 @@ class CareRecord {
         'spitAmount': spitAmount,
         'mood': mood,
         'skinStatus': skinStatus,
+        'illnessSymptoms': illnessSymptoms,
+        'illnessTemperatureC': illnessTemperatureC,
+        'illnessVisited': illnessVisited,
+        'illnessNote': illnessNote,
         'note': note,
         'tags': tags,
         'sleepKind': sleepKind,
+        'photos': photos.map((p) => p.toJson()).toList(),
       };
 
   static CareRecord fromJson(Map<String, dynamic> json) {
@@ -278,9 +360,20 @@ class CareRecord {
       spitAmount: json['spitAmount'] as String?,
       mood: json['mood'] as String?,
       skinStatus: json['skinStatus'] as String?,
+      illnessSymptoms:
+          (json['illnessSymptoms'] as List?)?.whereType<String>().toList() ??
+              const [],
+      illnessTemperatureC: (json['illnessTemperatureC'] as num?)?.toDouble(),
+      illnessVisited: json['illnessVisited'] as bool? ?? false,
+      illnessNote: json['illnessNote'] as String?,
       note: json['note'] as String?,
       tags: (json['tags'] as List?)?.whereType<String>().toList() ?? const [],
       sleepKind: json['sleepKind'] as String?,
+      photos: (json['photos'] as List?)
+              ?.whereType<Map>()
+              .map((p) => MediaAttachment.fromJson(p.cast<String, dynamic>()))
+              .toList() ??
+          const [],
     );
   }
 }
@@ -637,7 +730,7 @@ class AppSettings {
     this.temperatureUnit = TemperatureUnit.celsius,
     this.weightUnit = GrowthWeightUnit.kg,
     this.quickMain = const ['diaper', 'feed', 'sleep'],
-    this.quickExtras = const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
+    this.quickExtras = const ['health', 'temp', 'medicine', 'skin', 'mood'],
     this.feedPreference = FeedPreference.choose,
     this.lastFeedingMethod,
     this.bannerMutedUntil,
@@ -646,9 +739,18 @@ class AppSettings {
     this.quickStripHintSeen = false,
     this.foodHintSeen = false,
     this.customTags = const [],
+    this.customSymptomsByBaby = const {},
     this.nightStartHour = 19,
     this.nightEndHour = 7,
     this.breastSideLimitMin = 15,
+    this.remindersEnabled = false,
+    this.vaccineReminders = false,
+    this.breastSideReminders = false,
+    this.foodObservationReminders = false,
+    this.voicePrivacyAccepted = false,
+    this.voiceAsrProvider = 'system',
+    this.healthArchivePrivacySeen = false,
+    this.reminderIntervalSec = 5,
   });
 
   final ThemePreference themePreference;
@@ -666,12 +768,33 @@ class AppSettings {
   final bool quickStripHintSeen;
   final bool foodHintSeen;
   final List<String> customTags;
+
+  /// 本机自定义症状候选词库，按 `baby.id` 隔离，仅保留最近 20 个；不同步。
+  final Map<String, List<String>> customSymptomsByBaby;
   final int nightStartHour;
   final int nightEndHour;
 
   /// Per-device local reminder threshold (in minutes) for a single breast
   /// side during live breastfeeding timing. `0` disables the reminder.
   final int breastSideLimitMin;
+
+  /// 本机通知总开关与分项开关（不同步其他成员）。
+  final bool remindersEnabled;
+  final bool vaccineReminders;
+  final bool breastSideReminders;
+  final bool foodObservationReminders;
+
+  /// 本机一次性语音隐私说明确认状态。
+  final bool voicePrivacyAccepted;
+
+  /// 语音识别模式：`system`（默认，本机转写）或 `server`（上传音频转写）。
+  final String voiceAsrProvider;
+
+  /// 健康档案首次进入的隐私提示是否已确认。
+  final bool healthArchivePrivacySeen;
+
+  /// 首页通知叠放自动翻页间隔（秒），可选 3 / 5 / 8 / 10，默认 5。
+  final int reminderIntervalSec;
 
   AppSettings copyWith({
     ThemePreference? themePreference,
@@ -690,9 +813,18 @@ class AppSettings {
     bool? quickStripHintSeen,
     bool? foodHintSeen,
     List<String>? customTags,
+    Map<String, List<String>>? customSymptomsByBaby,
     int? nightStartHour,
     int? nightEndHour,
     int? breastSideLimitMin,
+    bool? remindersEnabled,
+    bool? vaccineReminders,
+    bool? breastSideReminders,
+    bool? foodObservationReminders,
+    bool? voicePrivacyAccepted,
+    String? voiceAsrProvider,
+    bool? healthArchivePrivacySeen,
+    int? reminderIntervalSec,
   }) {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
@@ -711,9 +843,22 @@ class AppSettings {
       quickStripHintSeen: quickStripHintSeen ?? this.quickStripHintSeen,
       foodHintSeen: foodHintSeen ?? this.foodHintSeen,
       customTags: customTags ?? this.customTags,
+      customSymptomsByBaby:
+          customSymptomsByBaby ?? this.customSymptomsByBaby,
       nightStartHour: nightStartHour ?? this.nightStartHour,
       nightEndHour: nightEndHour ?? this.nightEndHour,
       breastSideLimitMin: breastSideLimitMin ?? this.breastSideLimitMin,
+      remindersEnabled: remindersEnabled ?? this.remindersEnabled,
+      vaccineReminders: vaccineReminders ?? this.vaccineReminders,
+      breastSideReminders: breastSideReminders ?? this.breastSideReminders,
+      foodObservationReminders:
+          foodObservationReminders ?? this.foodObservationReminders,
+      voicePrivacyAccepted:
+          voicePrivacyAccepted ?? this.voicePrivacyAccepted,
+      voiceAsrProvider: voiceAsrProvider ?? this.voiceAsrProvider,
+      healthArchivePrivacySeen:
+          healthArchivePrivacySeen ?? this.healthArchivePrivacySeen,
+      reminderIntervalSec: reminderIntervalSec ?? this.reminderIntervalSec,
     );
   }
 
@@ -733,15 +878,37 @@ class AppSettings {
         'quickStripHintSeen': quickStripHintSeen,
         'foodHintSeen': foodHintSeen,
         'customTags': customTags,
+        'customSymptomsByBaby': customSymptomsByBaby,
         'nightStartHour': nightStartHour,
         'nightEndHour': nightEndHour,
         'breastSideLimitMin': breastSideLimitMin,
+        'remindersEnabled': remindersEnabled,
+        'vaccineReminders': vaccineReminders,
+        'breastSideReminders': breastSideReminders,
+        'foodObservationReminders': foodObservationReminders,
+        'voicePrivacyAccepted': voicePrivacyAccepted,
+        'voiceAsrProvider': voiceAsrProvider,
+        'healthArchivePrivacySeen': healthArchivePrivacySeen,
+        'reminderIntervalSec': reminderIntervalSec,
       };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
     final rawLimit = (json['breastSideLimitMin'] as num?)?.toInt();
     final sideLimit =
         rawLimit != null && rawLimit >= 0 && rawLimit <= 60 ? rawLimit : 15;
+    final rawCustomSymptoms = json['customSymptomsByBaby'];
+    final customSymptomsByBaby = rawCustomSymptoms is Map
+        ? <String, List<String>>{
+            for (final entry in rawCustomSymptoms.entries)
+              entry.key.toString(): (entry.value as List?)
+                      ?.whereType<String>()
+                      .toList() ??
+                  const <String>[],
+          }
+        : const <String, List<String>>{};
+    final rawInterval = (json['reminderIntervalSec'] as num?)?.toInt();
+    final reminderIntervalSec =
+        const [3, 5, 8, 10].contains(rawInterval) ? rawInterval! : 5;
     return AppSettings(
         themePreference:
             _enumByName(ThemePreference.values, json['themePreference']) ??
@@ -756,9 +923,7 @@ class AppSettings {
             GrowthWeightUnit.kg,
         quickMain: (json['quickMain'] as List?)?.whereType<String>().toList() ??
             const ['diaper', 'feed', 'sleep'],
-        quickExtras:
-            (json['quickExtras'] as List?)?.whereType<String>().toList() ??
-                const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
+        quickExtras: _migrateQuickExtras(json['quickExtras']),
         feedPreference:
             _enumByName(FeedPreference.values, json['feedPreference']) ??
                 FeedPreference.choose,
@@ -775,11 +940,38 @@ class AppSettings {
         customTags:
             (json['customTags'] as List?)?.whereType<String>().toList() ??
                 const [],
+        customSymptomsByBaby: customSymptomsByBaby,
         nightStartHour: (json['nightStartHour'] as num?)?.toInt() ?? 19,
         nightEndHour: (json['nightEndHour'] as num?)?.toInt() ?? 7,
         breastSideLimitMin: sideLimit,
+        remindersEnabled: json['remindersEnabled'] as bool? ?? false,
+        vaccineReminders: json['vaccineReminders'] as bool? ?? false,
+        breastSideReminders: json['breastSideReminders'] as bool? ?? false,
+        foodObservationReminders:
+            json['foodObservationReminders'] as bool? ?? false,
+        voicePrivacyAccepted: json['voicePrivacyAccepted'] as bool? ?? false,
+        voiceAsrProvider: json['voiceAsrProvider'] == 'server' ? 'server' : 'system',
+        healthArchivePrivacySeen:
+            json['healthArchivePrivacySeen'] as bool? ?? false,
+        reminderIntervalSec: reminderIntervalSec,
       );
   }
+}
+
+List<String> _migrateQuickExtras(Object? raw) {
+  const defaults = ['health', 'temp', 'medicine', 'skin', 'mood'];
+  if (raw is! List) return const ['health', 'temp', 'medicine', 'skin', 'mood'];
+  final seen = <String>{};
+  final result = <String>[];
+  for (final item in raw.whereType<String>()) {
+    if (item == 'growth' || item == 'vaccine') continue;
+    if (item == 'spit') continue;
+    if (seen.add(item)) result.add(item);
+  }
+  if (!seen.contains('health')) {
+    result.insert(0, 'health');
+  }
+  return result.isEmpty ? defaults : result;
 }
 
 class GrowthMeasurement {
@@ -792,6 +984,9 @@ class GrowthMeasurement {
     this.weightKg,
     this.heightCm,
     this.headCm,
+    this.weightPercentile,
+    this.heightPercentile,
+    this.headPercentile,
     this.note,
     this.version = 1,
     this.isDeleted = false,
@@ -806,6 +1001,11 @@ class GrowthMeasurement {
   final double? weightKg;
   final double? heightCm;
   final double? headCm;
+
+  /// WHO percentile (0.1..99.9) evaluated by the server at measurement time.
+  final double? weightPercentile;
+  final double? heightPercentile;
+  final double? headPercentile;
   final String? note;
   final int version;
   final bool isDeleted;
@@ -822,6 +1022,9 @@ class GrowthMeasurement {
     bool clearHeight = false,
     double? headCm,
     bool clearHead = false,
+    double? weightPercentile,
+    double? heightPercentile,
+    double? headPercentile,
     String? note,
     bool clearNote = false,
     int? version,
@@ -837,6 +1040,9 @@ class GrowthMeasurement {
       weightKg: clearWeight ? null : (weightKg ?? this.weightKg),
       heightCm: clearHeight ? null : (heightCm ?? this.heightCm),
       headCm: clearHead ? null : (headCm ?? this.headCm),
+      weightPercentile: weightPercentile ?? this.weightPercentile,
+      heightPercentile: heightPercentile ?? this.heightPercentile,
+      headPercentile: headPercentile ?? this.headPercentile,
       note: clearNote ? null : (note ?? this.note),
       version: version ?? this.version,
       isDeleted: isDeleted ?? this.isDeleted,
@@ -853,6 +1059,9 @@ class GrowthMeasurement {
         'weightKg': weightKg,
         'heightCm': heightCm,
         'headCm': headCm,
+        'weightPercentile': weightPercentile,
+        'heightPercentile': heightPercentile,
+        'headPercentile': headPercentile,
         'note': note,
         'version': version,
         'isDeleted': isDeleted,
@@ -869,6 +1078,9 @@ class GrowthMeasurement {
         weightKg: (json['weightKg'] as num?)?.toDouble(),
         heightCm: (json['heightCm'] as num?)?.toDouble(),
         headCm: (json['headCm'] as num?)?.toDouble(),
+        weightPercentile: (json['weightPercentile'] as num?)?.toDouble(),
+        heightPercentile: (json['heightPercentile'] as num?)?.toDouble(),
+        headPercentile: (json['headPercentile'] as num?)?.toDouble(),
         note: json['note'] as String?,
         version: (json['version'] as num?)?.toInt() ?? 1,
         isDeleted: json['isDeleted'] as bool? ?? false,

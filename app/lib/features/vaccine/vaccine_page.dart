@@ -1,16 +1,58 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/notifications/reminder_sync.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 
-class VaccinePage extends StatelessWidget {
+class VaccinePage extends StatefulWidget {
   const VaccinePage({super.key});
+
+  @override
+  State<VaccinePage> createState() => _VaccinePageState();
+}
+
+class _VaccinePageState extends State<VaccinePage> {
+  AppStore? _store;
+  String _lastReminderSignature = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _store = StoreProvider.read(context);
+      _lastReminderSignature = _reminderSignature(_store!);
+      _store!.addListener(_onStoreChanged);
+      unawaited(syncVaccineReminders(_store!));
+    });
+  }
+
+  @override
+  void dispose() {
+    _store?.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  String _reminderSignature(AppStore store) => store.vaccines
+      .map((v) => '${v.id}:${v.status.name}:${v.dueDate.toIso8601String()}')
+      .join('|');
+
+  void _onStoreChanged() {
+    final store = _store;
+    if (store == null || !mounted) return;
+    final next = _reminderSignature(store);
+    if (next == _lastReminderSignature) return;
+    _lastReminderSignature = next;
+    unawaited(syncVaccineReminders(store));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -489,7 +531,9 @@ class _VaccineDetailSheetState extends State<VaccineDetailSheet> {
                         height: 38,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: _tab == index ? palette.card : Colors.transparent,
+                          color: _tab == index
+                              ? palette.card
+                              : palette.card.withValues(alpha: 0),
                           borderRadius: BorderRadius.circular(11),
                         ),
                         child: Text(

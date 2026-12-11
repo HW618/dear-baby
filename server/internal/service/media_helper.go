@@ -6,12 +6,54 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/google/uuid"
 )
+
+// mediaStatConcurrency bounds parallel object-storage HEAD requests so one
+// request with many attachments does not open an unbounded number of sockets.
+const mediaStatConcurrency = 8
+
+type mediaStatTarget struct {
+	Index     int
+	Bucket    string
+	ObjectKey string
+}
+
+type mediaStatResult struct {
+	Size int64
+	Err  error
+}
+
+// statMediaObjectsConcurrently HEADs every target in parallel and returns the
+// results keyed by target index so callers can keep deterministic error order.
+func statMediaObjectsConcurrently(ctx context.Context, storage *repo.Storage, targets []mediaStatTarget) map[int]mediaStatResult {
+	results := make(map[int]mediaStatResult, len(targets))
+	if storage == nil || len(targets) == 0 {
+		return results
+	}
+	sem := make(chan struct{}, mediaStatConcurrency)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		wg.Add(1)
+		go func(target mediaStatTarget) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			info, err := storage.StatObject(ctx, target.Bucket, target.ObjectKey)
+			mu.Lock()
+			results[target.Index] = mediaStatResult{Size: info.Size, Err: err}
+			mu.Unlock()
+		}(target)
+	}
+	wg.Wait()
+	return results
+}
 
 func ensureStorageAvailable(storage *repo.Storage) error {
 	if storage == nil {
@@ -95,36 +137,46 @@ func validateOwnedActiveObjects(
 	allowImage, allowVideo bool,
 	currentEntityID string,
 	objectIDs []string,
-) error {
+) (imageCount, videoCount int, err error) {
 	seen := make(map[string]struct{}, len(objectIDs))
 	for _, id := range objectIDs {
 		if _, err := uuid.Parse(id); err != nil {
-			return domain.ErrValidation("附件对象 ID 须为合法 UUID")
+			return 0, 0, domain.ErrValidation("附件对象 ID 须为合法 UUID")
 		}
 		if _, dup := seen[id]; dup {
-			return domain.ErrValidation("附件对象 ID 不能重复")
+			return 0, 0, domain.ErrValidation("附件对象 ID 不能重复")
 		}
 		seen[id] = struct{}{}
 		meta, err := lookup(ctx, id)
 		if err != nil {
-			return err
+			return 0, 0, err
 		}
 		if meta.FamilyID != familyID {
-			return domain.ErrForbidden("无权绑定其他家庭的存储对象")
+			return 0, 0, domain.ErrForbidden("无权绑定其他家庭的存储对象")
 		}
 		if meta.Purpose != expectedPurpose || meta.Status != domain.StorageStatusActive {
-			return domain.ErrUnprocessable("存储对象用途或状态不符合要求")
+			return 0, 0, domain.ErrUnprocessable("存储对象用途或状态不符合要求")
 		}
 		if meta.RefEntityID != nil && *meta.RefEntityID != "" && *meta.RefEntityID != currentEntityID {
-			return domain.ErrConflict(domain.ErrCodeConflict, "该存储对象已被其他记录占用，请重新上传")
+			return 0, 0, domain.ErrConflict(domain.ErrCodeConflict, "该存储对象已被其他记录占用，请重新上传")
 		}
 		metaCT := strings.TrimSpace(strings.Split(meta.ContentType, ";")[0])
 		if metaCT != "" && !isAllowedMediaMIME(metaCT, allowImage, allowVideo) {
-			return domain.ErrValidation("文件 MIME 类型与目标媒体类型不匹配")
+			return 0, 0, domain.ErrValidation("文件 MIME 类型与目标媒体类型不匹配")
 		}
-		if _, _, err := verifyUploadedMediaObject(ctx, storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes, allowImage, allowVideo); err != nil {
-			return err
+		_, verifiedCT, err := verifyUploadedMediaObject(ctx, storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes, allowImage, allowVideo)
+		if err != nil {
+			return 0, 0, err
+		}
+		ct := strings.TrimSpace(strings.Split(verifiedCT, ";")[0])
+		if ct == "" {
+			ct = metaCT
+		}
+		if strings.HasPrefix(ct, "video/") {
+			videoCount++
+		} else {
+			imageCount++
 		}
 	}
-	return nil
+	return imageCount, videoCount, nil
 }

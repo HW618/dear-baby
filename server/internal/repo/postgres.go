@@ -76,6 +76,16 @@ func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsVi
 
 // CurrentMigrationVersion reports the highest detected migration baseline.
 func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
+	var has012 bool
+	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'baby_album_items' AND column_name = 'title')`).Scan(&has012)
+	if has012 {
+		return "000012_album_diary_fields"
+	}
+	var has011 bool
+	_ = p.Pool.QueryRow(ctx, `SELECT to_regclass('public.health_documents') IS NOT NULL`).Scan(&has011)
+	if has011 {
+		return "000011_health_photos_and_archive"
+	}
 	// 000010 is a guarded data migration: it rewrites the seed copy only while the
 	// rows still hold the old default. Treat its baseline as reached once neither
 	// old default remains (whether rewritten by the migration or curated by ops).
@@ -125,6 +135,37 @@ func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
 		return "000004_storage_audit_hardening"
 	}
 	return "000001_init_schema"
+}
+
+// MarkAbandonedMediaUploadsOrphan flags media uploads that were never bound to
+// a record. Consumer flows create the object row with an empty ref_entity_id and
+// fill it in when the record is saved, so a media row that is still unbound
+// after the grace period will never be bound. Marking it orphan lets the
+// existing admin orphan cleanup reclaim the stored file.
+func (p *Postgres) MarkAbandonedMediaUploadsOrphan(ctx context.Context, grace time.Duration) (int64, error) {
+	if grace <= 0 {
+		grace = 24 * time.Hour
+	}
+	purposes := []string{
+		domain.StoragePurposeDiaperPhoto,
+		domain.StoragePurposeHealthPhoto,
+		domain.StoragePurposeDiaryPhoto,
+		domain.StoragePurposeBabyAlbum,
+		domain.StoragePurposeHealthDocument,
+		domain.StoragePurposeFeedbackScreenshot,
+	}
+	ct, err := p.Pool.Exec(ctx, `
+		UPDATE storage_objects
+		SET status = 'orphan'
+		WHERE status = 'active'
+		  AND ref_entity_id IS NULL
+		  AND purpose = ANY($1)
+		  AND created_at <= clock_timestamp() - ($2::double precision * interval '1 second')
+	`, purposes, grace.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	return ct.RowsAffected(), nil
 }
 
 // PgError helpers.

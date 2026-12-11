@@ -107,6 +107,7 @@ type VoiceQuickRecordInput struct {
 	AudioFilename    string
 	AudioContentType string
 	Transcript       string
+	ASRProvider      string
 	TZ               string
 	AutoSave         bool
 	Force            bool
@@ -131,13 +132,32 @@ func (s *VoiceService) ParseAndCreate(ctx context.Context, p domain.MemberPrinci
 	inputType := "text"
 	transcript := strings.TrimSpace(in.Transcript)
 	providerName := "builtin_rules"
-	if len(in.AudioBytes) > 0 {
+	asrMode := strings.TrimSpace(in.ASRProvider)
+	if asrMode == "" {
+		if len(in.AudioBytes) > 0 {
+			asrMode = "server"
+		} else {
+			asrMode = "system"
+		}
+	}
+	switch asrMode {
+	case "system":
+		if len(in.AudioBytes) > 0 {
+			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("system 识别模式不接受音频，请仅提交 transcript")
+		}
+		if transcript == "" {
+			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("请提供语音文本内容")
+		}
+	case "server":
+		if len(in.AudioBytes) == 0 {
+			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("server 识别模式需上传音频")
+		}
 		inputType = "audio"
 		if len(in.AudioBytes) > domain.MaxVoiceAudioBytes {
 			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("语音文件大小不能超过 10MB")
 		}
-	} else if transcript == "" {
-		return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("请提供语音文件或文本内容")
+	default:
+		return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("asr_provider 仅支持 system 或 server")
 	}
 	if utf8.RuneCountInString(transcript) > 500 {
 		return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("语音文本内容最多 500 字")
@@ -164,6 +184,9 @@ func (s *VoiceService) ParseAndCreate(ctx context.Context, p domain.MemberPrinci
 		providerName = asrProv
 		if transcript == "" {
 			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("未能从语音中识别出有效文本")
+		}
+		if utf8.RuneCountInString(transcript) > 500 {
+			return domain.VoiceQuickRecordResponse{}, domain.ErrValidation("语音文本内容最多 500 字")
 		}
 	}
 
@@ -193,9 +216,14 @@ func (s *VoiceService) ParseAndCreate(ctx context.Context, p domain.MemberPrinci
 		drafts = drafts[:3]
 	}
 
+	responseProvider := "system_asr"
+	if inputType == "audio" {
+		responseProvider = "server_asr"
+	}
+
 	res := domain.VoiceQuickRecordResponse{
 		Transcript:    transcript,
-		Provider:      providerName,
+		Provider:      responseProvider,
 		SavedRecords:  []domain.CareRecord{},
 		PendingDrafts: []domain.VoiceParsedDraft{},
 	}

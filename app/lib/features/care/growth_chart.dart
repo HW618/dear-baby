@@ -5,7 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/utils/units.dart';
 
-enum GrowthTrendMetric { weight, height }
+enum GrowthTrendMetric { weight, height, head }
+
+/// Human label for a chart metric.
+String growthMetricLabel(GrowthTrendMetric metric) => switch (metric) {
+      GrowthTrendMetric.weight => '体重',
+      GrowthTrendMetric.height => '身高',
+      GrowthTrendMetric.head => '头围',
+    };
 
 class GrowthChartPoint {
   const GrowthChartPoint({
@@ -23,9 +30,12 @@ class GrowthTrendHelper {
   const GrowthTrendHelper._();
 
   static double? parseBirthMetric(BabyProfile baby, GrowthTrendMetric metric) {
-    final raw = metric == GrowthTrendMetric.weight
-        ? baby.birthWeight
-        : baby.birthLength;
+    final raw = switch (metric) {
+      GrowthTrendMetric.weight => baby.birthWeight,
+      GrowthTrendMetric.height => baby.birthLength,
+      GrowthTrendMetric.head => '',
+    };
+    if (raw.trim().isEmpty) return null;
     final match = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(raw.trim());
     if (match == null) return null;
     return double.tryParse(match.group(1)!);
@@ -60,7 +70,11 @@ class GrowthTrendHelper {
     for (final m in measurements) {
       if (m.isDeleted) continue;
       if (cutoffEnd != null && m.measuredAt.isAfter(cutoffEnd)) continue;
-      final v = metric == GrowthTrendMetric.weight ? m.weightKg : m.heightCm;
+      final v = switch (metric) {
+        GrowthTrendMetric.weight => m.weightKg,
+        GrowthTrendMetric.height => m.heightCm,
+        GrowthTrendMetric.head => m.headCm,
+      };
       if (v != null) {
         points.add(GrowthChartPoint(at: m.measuredAt, value: v));
       }
@@ -149,8 +163,11 @@ class GrowthTrendHelper {
     const top = 18.0;
     const bottom = 112.0;
     final color = metric == GrowthTrendMetric.weight ? '#E9895B' : '#9CB380';
-    final ariaLabel =
-        metric == GrowthTrendMetric.weight ? '体重变化趋势图' : '身高变化趋势图';
+    final ariaLabel = switch (metric) {
+      GrowthTrendMetric.weight => '体重变化趋势图',
+      GrowthTrendMetric.height => '身高变化趋势图',
+      GrowthTrendMetric.head => '头围变化趋势图',
+    };
 
     if (points.isEmpty) {
       return '<svg class="report-chart" viewBox="0 0 $width $height" role="img" aria-label="$ariaLabel">'

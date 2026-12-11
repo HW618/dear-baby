@@ -28,6 +28,7 @@ type AppDeps struct {
 	VoiceSvc     *service.VoiceService
 	GrowthSvc    *service.GrowthService
 	AlbumSvc     *service.AlbumService
+	HealthDocSvc *service.HealthDocumentService
 	VaccineSvc   *service.VaccineService
 	FeedbackSvc  *service.FeedbackService
 	AdminAuthSvc *service.AdminAuthService
@@ -121,9 +122,12 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 	if deps.AuthSvc != nil && deps.JWT != nil {
 		registerPublicAndAuthRoutes(mux, deps.AuthSvc, deps.JWT)
 		registerFamilyAndBabyRoutes(mux, deps.JWT, deps.AuthSvc, deps.FamilySvc, deps.BabySvc)
-		registerCareVaccineFeedbackRoutes(mux, deps.JWT, deps.AuthSvc, deps.CareSvc, deps.VoiceSvc, deps.VaccineSvc, deps.FeedbackSvc)
+		registerCareVaccineFeedbackRoutes(mux, deps.JWT, deps.AuthSvc, deps.CareSvc, deps.VoiceSvc, deps.VaccineSvc, deps.FeedbackSvc, deps.HealthDocSvc)
 		if deps.GrowthSvc != nil && deps.AlbumSvc != nil {
 			registerGrowthAndAlbumRoutes(mux, deps.JWT, deps.AuthSvc, deps.GrowthSvc, deps.AlbumSvc)
+		}
+		if deps.HealthDocSvc != nil {
+			registerHealthDocumentRoutes(mux, deps.JWT, deps.AuthSvc, deps.HealthDocSvc)
 		}
 		registerAdminAuthAndInfraRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)
 		registerAdminOpsRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)

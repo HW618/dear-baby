@@ -213,6 +213,36 @@ func getStorageObjectMetaByID(ctx context.Context, db DBTX, objectID string) (St
 	return m, err
 }
 
+// getStorageObjectMetasByIDs loads metadata for several objects in one query.
+// Callers must validate the IDs are UUIDs first.
+func getStorageObjectMetasByIDs(ctx context.Context, db DBTX, objectIDs []string) (map[string]StorageObjectMeta, error) {
+	out := make(map[string]StorageObjectMeta, len(objectIDs))
+	if len(objectIDs) == 0 {
+		return out, nil
+	}
+	rows, err := db.Query(ctx, `
+		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes,
+		       ref_entity_type, ref_entity_id::text
+		FROM storage_objects
+		WHERE id = ANY($1::uuid[])
+	`, objectIDs)
+	if err != nil {
+		if IsInvalidTextRep(err) {
+			return out, domain.ErrValidation("文件对象 ID 须为合法 UUID")
+		}
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m StorageObjectMeta
+		if err := rows.Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes, &m.RefEntityType, &m.RefEntityID); err != nil {
+			return out, err
+		}
+		out[m.ID] = m
+	}
+	return out, rows.Err()
+}
+
 // GetPlatformPolicy loads the public/admin registration policy from platform_settings.
 func GetPlatformPolicy(ctx context.Context, db DBTX) (domain.PublicRegistrationPolicy, error) {
 	pol := domain.PublicRegistrationPolicy{

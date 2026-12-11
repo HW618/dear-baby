@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -5,6 +7,7 @@ import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
+import 'package:dear_baby/core/utils/cdn_image.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/common.dart';
@@ -46,8 +49,11 @@ String recordHeadline(CareRecord record, AppStore store) {
       if (record.rash) parts.add('红屁屁');
       return parts.join(' · ');
     case CareType.sleep:
-      if (record.endAt == null) return '${record.sleepKind ?? '睡眠'} · 正在睡觉';
-      return '${record.sleepKind ?? '睡眠'} ${formatDurationHm(record.sleepMinutes, compact: false)}';
+      if (record.endAt == null) return '正在睡觉';
+      // Under half an hour reads as a nap; anything longer as sleep.
+      final minutes = record.sleepMinutes;
+      final label = minutes < 30 ? '小睡' : '睡眠';
+      return '$label${formatDurationHm(minutes, compact: false)}';
     case CareType.temperature:
       return record.temperatureC == null
           ? '体温'
@@ -62,6 +68,16 @@ String recordHeadline(CareRecord record, AppStore store) {
       return '情绪${record.mood == null ? '' : ' · ${record.mood}'}';
     case CareType.skin:
       return '皮肤${record.skinStatus == null ? '' : ' · ${record.skinStatus}'}';
+    case CareType.illness:
+      final parts = <String>['生病'];
+      if (record.illnessSymptoms.isNotEmpty) {
+        parts.add(record.illnessSymptoms.take(3).join('、'));
+      }
+      if (record.illnessTemperatureC != null) {
+        parts.add(formatTemperature(
+            record.illnessTemperatureC!, store.settings.temperatureUnit));
+      }
+      return parts.join(' · ');
     case CareType.note:
       return record.note?.isNotEmpty == true ? record.note! : '随手记';
   }
@@ -115,6 +131,8 @@ IconData recordIcon(CareRecord record) {
       return Icons.sentiment_satisfied_alt_rounded;
     case CareType.skin:
       return Icons.healing_rounded;
+    case CareType.illness:
+      return Icons.sick_rounded;
     case CareType.note:
       return Icons.edit_note_rounded;
   }
@@ -383,6 +401,51 @@ class RecordDetailSheet extends StatelessWidget {
               ),
             ),
           ],
+          if (record.photos.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              '照片',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: palette.muted,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final photo in record.photos)
+                  GestureDetector(
+                    onTap: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => Dialog(
+                        backgroundColor: Colors.transparent,
+                        child: InteractiveViewer(
+                          child: _photoImage(context, photo, original: true),
+                        ),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: SizedBox(
+                        width: 72,
+                        height: 72,
+                        child: _photoImage(
+                          context,
+                          photo,
+                          fit: BoxFit.cover,
+                          cacheWidth:
+                              (72 * MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           if (canModify) ...[
             const SizedBox(height: 14),
             _DetailTagPicker(record: record, store: store),
@@ -569,9 +632,11 @@ class _DetailTagPicker extends StatelessWidget {
 /// Opens the dedicated "上次喂养" drawer (view/edit/delete only, never add).
 Future<void> showLastFeedDrawer(BuildContext context) async {
   final store = StoreProvider.read(context);
-  final last = store.lastFeedOn(store.selectedDate);
+  final today = store.selectedDateIsToday;
+  final last = today
+      ? store.lastFeedOverall
+      : store.lastFeedOn(store.selectedDate);
   if (last == null) {
-    final today = store.selectedDateIsToday;
     await showAppSheet(
       context,
       SheetFrame(
@@ -600,9 +665,11 @@ Future<void> showLastFeedDrawer(BuildContext context) async {
 /// on the selected date (never an active in-progress sleep).
 Future<void> showLastSleepDrawer(BuildContext context) async {
   final store = StoreProvider.read(context);
-  final last = store.lastCompletedSleepEndingOn(store.selectedDate);
+  final today = store.selectedDateIsToday;
+  final last = today
+      ? store.lastCompletedSleepOverall()
+      : store.lastCompletedSleepEndingOn(store.selectedDate);
   if (last == null) {
-    final today = store.selectedDateIsToday;
     await showAppSheet(
       context,
       SheetFrame(
@@ -879,6 +946,43 @@ String saveSuccessMessage(AppStore store, String recordId, String baseText) {
     return '$baseText（离线暂存，联网后自动同步）';
   }
   return baseText;
+}
+
+Widget _photoImage(
+  BuildContext context,
+  MediaAttachment photo, {
+  BoxFit? fit,
+  int? cacheWidth,
+  bool original = false,
+}) {
+  final bytes = photo.localBytes;
+  if (bytes != null) {
+    return Image.memory(bytes, fit: fit, cacheWidth: cacheWidth);
+  }
+  final path = photo.localPath;
+  if (path != null && File(path).existsSync()) {
+    return Image.file(File(path), fit: fit, cacheWidth: cacheWidth);
+  }
+  final url = photo.url ?? '';
+  if (url.isEmpty) {
+    return const Icon(Icons.broken_image_outlined);
+  }
+  if (original) {
+    return Image.network(
+      url,
+      fit: fit,
+      cacheWidth: cacheWidth,
+      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+    );
+  }
+  return CdnThumbnail(
+    url: url,
+    logicalWidth: 72,
+    maxWidth: 480,
+    fit: fit ?? BoxFit.cover,
+    cacheWidth: cacheWidth,
+    errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+  );
 }
 
 Future<bool> saveCareRecordWithGuards(

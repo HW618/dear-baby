@@ -234,6 +234,8 @@ String careTypeLabel(CareType type) {
       return '情绪';
     case CareType.skin:
       return '皮肤';
+    case CareType.illness:
+      return '生病';
     case CareType.note:
       return '随手记';
   }
