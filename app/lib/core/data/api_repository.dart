@@ -887,6 +887,17 @@ class ApiRepository {
 
   // ------------------------------------------------------------------ Growth center
 
+  Future<List<MilestoneItem>> listMilestoneCatalog(String babyId) async {
+    final json = await client.getJson(
+      '/api/v1/babies/$babyId/diary',
+      query: const {'entry_type': 'all', 'limit': 1},
+    );
+    return ((json['milestones'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => ApiMapper.milestoneFromApi(m.cast<String, dynamic>()))
+        .toList();
+  }
+
   Future<DiaryList> listDiary(
     String babyId, {
     String entryType = 'all',

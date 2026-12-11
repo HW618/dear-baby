@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -310,27 +312,22 @@ class _DailySheetState extends State<DailySheet> {
           const SizedBox(height: 14),
           PhotoAttachmentPicker(
             photos: _photos,
-            onAdd: () async {
-              try {
-                final added = await pickAndUploadCarePhotos(
-                  context: context,
-                  babyId: _store.baby.id,
-                  category: 'status_note',
-                  remaining: 3 - _photos.length,
-                  upload: _store.api.uploadCarePhoto,
-                );
-                if (!mounted) return;
-                setState(() => _photos = [..._photos, ...added]);
-              } on CarePhotoException catch (e) {
-                if (context.mounted) showToast(context, e.message);
-              } catch (_) {
-                if (context.mounted) showToast(context, '照片上传失败，请重试');
-              }
-            },
-            onRemove: (photo) async {
-              setState(() => _photos = _photos
-                  .where((p) => p.storageObjectId != photo.storageObjectId)
-                  .toList());
+            babyId: _store.baby.id,
+            category: 'status_note',
+            upload: ({
+              required String babyId,
+              required String category,
+              required Uint8List bytes,
+              required String contentType,
+            }) =>
+                _store.api.uploadCarePhoto(
+                  babyId: babyId,
+                  category: category,
+                  bytes: bytes,
+                  contentType: contentType,
+                ),
+            onPhotosChanged: (photos) {
+              if (mounted) setState(() => _photos = photos);
             },
           ),
           const SizedBox(height: 14),

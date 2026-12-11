@@ -489,7 +489,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
             border: Border.all(
               color: active
                   ? palette.coral.withValues(alpha: .55)
-                  : Colors.transparent,
+                  : palette.coral.withValues(alpha: 0),
             ),
           ),
           child: Text(

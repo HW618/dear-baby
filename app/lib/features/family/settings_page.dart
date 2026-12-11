@@ -85,32 +85,15 @@ class SettingsPage extends StatelessWidget {
                           store.setElderMode,
                         ),
                         Divider(color: palette.line, height: 1),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              '夜间护眼模式',
-                              style: TextStyle(fontSize: 13.5, color: palette.ink),
-                            ),
+                        _switchRow(
+                          palette,
+                          '深色护眼主题',
+                          '开启深色模式，减少夜间亮度刺激',
+                          store.isDarkNow,
+                          (enabled) => store.setThemePreference(
+                            enabled ? ThemePreference.on : ThemePreference.off,
                           ),
                         ),
-                        for (final option in const [
-                          (ThemePreference.system, '跟随系统', '跟随手机深色模式'),
-                          (ThemePreference.scheduled, '夜间定时', '每天 19:00–07:00 自动开启'),
-                          (ThemePreference.on, '始终开启', '始终使用深色护眼主题'),
-                          (ThemePreference.off, '始终关闭', '始终使用奶油浅色主题'),
-                        ])
-                          _choiceRow(
-                            context,
-                            palette,
-                            title: option.$2,
-                            subtitle: option.$3,
-                            isActive: settings.themePreference == option.$1,
-                            onTap: () =>
-                                store.setThemePreference(option.$1),
-                          ),
-                        const SizedBox(height: 6),
                       ],
                     ),
                   ),
@@ -189,6 +172,109 @@ class SettingsPage extends StatelessWidget {
                           ),
                         ],
                       ],
+                    ),
+                  ),
+                  _sectionTitle('提醒轮播', palette),
+                  _card(
+                    palette,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '多条提醒自动切换',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        color: palette.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '首页叠放多条通知时，每隔多久切到下一条',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: palette.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: palette.bgDeep,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                for (final sec in const [3, 5, 8, 10])
+                                  Expanded(
+                                    child: GestureDetector(
+                                      onTap: () async {
+                                        await store.setReminderIntervalSec(sec);
+                                        if (context.mounted) {
+                                          showToast(context, '提醒每 $sec 秒切换');
+                                        }
+                                      },
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 150),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: settings.reminderIntervalSec ==
+                                                  sec
+                                              ? palette.card
+                                              : palette.card.withValues(
+                                                  alpha: 0),
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                        ),
+                                        child: Text(
+                                          '$sec 秒',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight:
+                                                settings.reminderIntervalSec ==
+                                                        sec
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w400,
+                                            color:
+                                                settings.reminderIntervalSec ==
+                                                        sec
+                                                    ? palette.coralInk
+                                                    : palette.muted,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '默认 5 秒。手指按住卡片或展开关闭菜单时暂停轮播，离开后自动继续。',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: palette.muted2,
+                              height: 1.45,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   _sectionTitle('语音识别', palette),
@@ -507,7 +593,7 @@ class SettingsPage extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: isActive == index
                             ? palette.card
-                            : Colors.transparent,
+                            : palette.card.withValues(alpha: 0),
                         borderRadius: BorderRadius.circular(9),
                       ),
                       child: Text(

@@ -531,7 +531,9 @@ class _VaccineDetailSheetState extends State<VaccineDetailSheet> {
                         height: 38,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: _tab == index ? palette.card : Colors.transparent,
+                          color: _tab == index
+                              ? palette.card
+                              : palette.card.withValues(alpha: 0),
                           borderRadius: BorderRadius.circular(11),
                         ),
                         child: Text(

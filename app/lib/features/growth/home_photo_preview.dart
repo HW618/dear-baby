@@ -1,10 +1,8 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
-import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/navigation/home_nav.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
@@ -12,8 +10,8 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/features/growth/album_view.dart';
 
-/// The home camera preview. Photos taken from the home composer always land in
-/// the baby album; there is no "record vs album" choice in V1.2.1.
+/// The home camera preview. The picked photo stays on the device until the
+/// user saves it or confirms the edit sheet.
 class HomePhotoPreviewSheet extends StatefulWidget {
   const HomePhotoPreviewSheet({
     super.key,
@@ -33,46 +31,86 @@ class _HomePhotoPreviewSheetState extends State<HomePhotoPreviewSheet> {
   late String _contentType = widget.contentType;
   bool _busy = false;
 
+  static String _guessImageMime(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
+  PendingAlbumMedia get _draft => PendingAlbumMedia(
+        bytes: _bytes,
+        contentType: _contentType,
+        mediaType: 'image',
+        takenAt: DateTime.now(),
+      );
+
   Future<void> _retake() async {
+    final store = StoreProvider.read(context);
+    final picker = ImagePicker();
+    XFile? picked;
     try {
-      final picked = await ImagePicker().pickImage(source: ImageSource.camera);
-      if (picked == null) return;
-      final bytes = await picked.readAsBytes();
-      if (!mounted) return;
-      setState(() {
-        _bytes = bytes;
-        _contentType = picked.mimeType ?? 'image/jpeg';
-      });
+      await store.setPendingCameraAction('home_photo');
+      picked = await picker.pickImage(source: ImageSource.camera);
+      if (picked == null &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final lost = await picker.retrieveLostData();
+          if (!lost.isEmpty) picked = lost.file;
+        } catch (_) {}
+      }
     } catch (_) {
+      await store.clearPendingCameraAction();
       if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+      return;
     }
-  }
-
-  Future<void> _pickFromGallery() async {
+    await store.clearPendingCameraAction();
+    if (picked == null || !mounted) return;
     try {
-      final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
-      if (picked == null) return;
+      if (await picked.length() > 50 * 1024 * 1024) {
+        if (mounted) showToast(context, '这张照片过大，请换一张');
+        return;
+      }
       final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
+        if (mounted) showToast(context, '未能读取拍摄的照片，请重试');
+        return;
+      }
       if (!mounted) return;
       setState(() {
         _bytes = bytes;
-        _contentType = picked.mimeType ?? 'image/jpeg';
+        _contentType = picked!.mimeType ?? _guessImageMime(picked.name);
       });
     } catch (_) {
-      if (mounted) showToast(context, '无法打开相册，请检查系统权限');
+      if (mounted) showToast(context, '未能读取拍摄的照片，请重试');
     }
   }
 
-  Future<AlbumItem?> _upload(AppStore store) async {
+  void _afterSaved() {
+    if (!mounted) return;
+    Navigator.pop(context);
+    growthCenterSegmentRequest.value = 2;
+    homeShellTabRequest.value = 0;
+    showToast(context, '已保存到相册');
+  }
+
+  Future<void> _save(AppStore store) async {
+    if (store.isDemoMode) {
+      showToast(context, '演示模式暂不支持上传相册，请连接服务器后使用');
+      return;
+    }
     setState(() => _busy = true);
     try {
-      return await store.api.uploadAlbumItem(
+      final item = await store.api.uploadAlbumItem(
         babyId: store.baby.id,
         bytes: _bytes,
         contentType: _contentType,
         mediaType: 'image',
         takenAt: DateTime.now(),
       );
+      store.mergeAlbumItems([item]);
+      _afterSaved();
     } on ApiException catch (e) {
       if (mounted) {
         showToast(
@@ -80,54 +118,30 @@ class _HomePhotoPreviewSheetState extends State<HomePhotoPreviewSheet> {
           e.code == 'FILE_TOO_LARGE' ? '这张照片过大，请换一张' : e.message,
         );
       }
-      return null;
     } catch (_) {
       if (mounted) showToast(context, '上传失败，请重试');
-      return null;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _afterSaved() {
-    if (!mounted) return;
-    Navigator.pop(context);
-    homeShellTabRequest.value = 0;
-    growthCenterSegmentRequest.value = 2;
-    showToast(context, '已保存到相册');
-  }
-
-  Future<void> _save(AppStore store) async {
-    final item = await _upload(store);
-    if (item == null) return;
-    _afterSaved();
-  }
-
   Future<void> _edit(AppStore store) async {
-    final item = await _upload(store);
-    if (item == null || !mounted) return;
-    final List<MilestoneItem> milestones;
-    try {
-      milestones =
-          (await store.api.listDiary(store.baby.id)).milestones;
-    } on ApiException catch (e) {
-      if (mounted) showToast(context, e.message);
-      return;
-    }
+    await store.ensureMilestoneCatalogLoaded();
     if (!mounted) return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => AlbumEditSheet(item: item, milestones: milestones),
+      builder: (_) => AlbumEditSheet(
+        pending: _draft,
+        milestones: StoreProvider.read(context)
+            .milestoneCatalog
+            .where((m) => !m.achieved)
+            .toList(growable: false),
+      ),
     );
-    if (!mounted) return;
-    if (saved == true) {
-      _afterSaved();
-    } else {
-      // The photo was already uploaded; keep it rather than losing it.
-      _afterSaved();
-    }
+    if (saved == true) _afterSaved();
   }
 
   @override
@@ -139,49 +153,65 @@ class _HomePhotoPreviewSheetState extends State<HomePhotoPreviewSheet> {
           BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.9),
       decoration: BoxDecoration(
         color: palette.bg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: SafeArea(
         top: false,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-              16, 14, 16, 14 + MediaQuery.viewInsetsOf(context).bottom),
+              16, 10, 16, 14 + MediaQuery.viewInsetsOf(context).bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Center(
                 child: Container(
-                  width: 40,
-                  height: 4,
+                  width: 42,
+                  height: 5,
                   decoration: BoxDecoration(
-                    color: palette.muted.withValues(alpha: .3),
-                    borderRadius: BorderRadius.circular(2),
+                    color: palette.lineStrong,
+                    borderRadius: BorderRadius.circular(99),
                   ),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Row(
                 children: [
-                  Text(
-                    '照片预览',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: palette.ink,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '拍好了',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            color: palette.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '保存到相册，或先补标题、说明和里程碑',
+                          style: TextStyle(
+                              fontSize: 12.5, color: palette.muted),
+                        ),
+                      ],
                     ),
                   ),
-                  const Spacer(),
-                  TextButton.icon(
-                    onPressed: _busy ? null : _pickFromGallery,
-                    icon: const Icon(Icons.photo_library_outlined, size: 17),
-                    label: const Text('从相册选择'),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: IconButton.styleFrom(
+                      backgroundColor: palette.coralSoft,
+                      foregroundColor: palette.coralInk,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    icon: const Icon(Icons.close_rounded, size: 22),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Flexible(
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                   child: Image.memory(
                     _bytes,
                     fit: BoxFit.contain,
@@ -191,47 +221,97 @@ class _HomePhotoPreviewSheetState extends State<HomePhotoPreviewSheet> {
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              Row(
+              const SizedBox(height: 12),
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 3.1,
                 children: [
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _busy ? null : () => _save(store),
-                      child: _busy
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('保存到相册'),
-                    ),
+                  _PreviewAction(
+                    icon: Icons.check_rounded,
+                    label: '保存到相册',
+                    primary: true,
+                    onTap: _busy ? null : () => _save(store),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _busy ? null : () => _edit(store),
-                      child: const Text('编辑'),
-                    ),
+                  _PreviewAction(
+                    icon: Icons.edit_outlined,
+                    label: '编辑',
+                    onTap: _busy ? null : () => _edit(store),
+                  ),
+                  _PreviewAction(
+                    icon: Icons.camera_alt_outlined,
+                    label: '重拍',
+                    onTap: _busy ? null : _retake,
+                  ),
+                  _PreviewAction(
+                    icon: Icons.delete_outline_rounded,
+                    label: '取消',
+                    onTap: _busy ? null : () => Navigator.pop(context),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: _busy ? null : _retake,
-                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                      label: const Text('重拍'),
-                    ),
-                  ),
-                  Expanded(
-                    child: TextButton(
-                      onPressed: _busy ? null : () => Navigator.pop(context),
-                      child: const Text('取消'),
-                    ),
-                  ),
-                ],
+              const SizedBox(height: 10),
+              Text(
+                '照片和视频先只保存在本机，只有点击「保存到相册」或在编辑页确认保存后，才会开始上传。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 10.5, height: 1.5, color: palette.muted),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PreviewAction extends StatelessWidget {
+  const _PreviewAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Material(
+      color: primary ? palette.coral : palette.card,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: primary ? null : Border.all(color: palette.line),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: primary ? palette.onCoral : palette.inkSoft,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: primary ? palette.onCoral : palette.ink,
+                ),
               ),
             ],
           ),

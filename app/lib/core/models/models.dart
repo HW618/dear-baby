@@ -750,6 +750,7 @@ class AppSettings {
     this.voicePrivacyAccepted = false,
     this.voiceAsrProvider = 'system',
     this.healthArchivePrivacySeen = false,
+    this.reminderIntervalSec = 5,
   });
 
   final ThemePreference themePreference;
@@ -792,6 +793,9 @@ class AppSettings {
   /// 健康档案首次进入的隐私提示是否已确认。
   final bool healthArchivePrivacySeen;
 
+  /// 首页通知叠放自动翻页间隔（秒），可选 3 / 5 / 8 / 10，默认 5。
+  final int reminderIntervalSec;
+
   AppSettings copyWith({
     ThemePreference? themePreference,
     bool? elderMode,
@@ -820,6 +824,7 @@ class AppSettings {
     bool? voicePrivacyAccepted,
     String? voiceAsrProvider,
     bool? healthArchivePrivacySeen,
+    int? reminderIntervalSec,
   }) {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
@@ -853,6 +858,7 @@ class AppSettings {
       voiceAsrProvider: voiceAsrProvider ?? this.voiceAsrProvider,
       healthArchivePrivacySeen:
           healthArchivePrivacySeen ?? this.healthArchivePrivacySeen,
+      reminderIntervalSec: reminderIntervalSec ?? this.reminderIntervalSec,
     );
   }
 
@@ -883,6 +889,7 @@ class AppSettings {
         'voicePrivacyAccepted': voicePrivacyAccepted,
         'voiceAsrProvider': voiceAsrProvider,
         'healthArchivePrivacySeen': healthArchivePrivacySeen,
+        'reminderIntervalSec': reminderIntervalSec,
       };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
@@ -899,6 +906,9 @@ class AppSettings {
                   const <String>[],
           }
         : const <String, List<String>>{};
+    final rawInterval = (json['reminderIntervalSec'] as num?)?.toInt();
+    final reminderIntervalSec =
+        const [3, 5, 8, 10].contains(rawInterval) ? rawInterval! : 5;
     return AppSettings(
         themePreference:
             _enumByName(ThemePreference.values, json['themePreference']) ??
@@ -943,6 +953,7 @@ class AppSettings {
         voiceAsrProvider: json['voiceAsrProvider'] == 'server' ? 'server' : 'system',
         healthArchivePrivacySeen:
             json['healthArchivePrivacySeen'] as bool? ?? false,
+        reminderIntervalSec: reminderIntervalSec,
       );
   }
 }
@@ -973,6 +984,9 @@ class GrowthMeasurement {
     this.weightKg,
     this.heightCm,
     this.headCm,
+    this.weightPercentile,
+    this.heightPercentile,
+    this.headPercentile,
     this.note,
     this.version = 1,
     this.isDeleted = false,
@@ -987,6 +1001,11 @@ class GrowthMeasurement {
   final double? weightKg;
   final double? heightCm;
   final double? headCm;
+
+  /// WHO percentile (0.1..99.9) evaluated by the server at measurement time.
+  final double? weightPercentile;
+  final double? heightPercentile;
+  final double? headPercentile;
   final String? note;
   final int version;
   final bool isDeleted;
@@ -1003,6 +1022,9 @@ class GrowthMeasurement {
     bool clearHeight = false,
     double? headCm,
     bool clearHead = false,
+    double? weightPercentile,
+    double? heightPercentile,
+    double? headPercentile,
     String? note,
     bool clearNote = false,
     int? version,
@@ -1018,6 +1040,9 @@ class GrowthMeasurement {
       weightKg: clearWeight ? null : (weightKg ?? this.weightKg),
       heightCm: clearHeight ? null : (heightCm ?? this.heightCm),
       headCm: clearHead ? null : (headCm ?? this.headCm),
+      weightPercentile: weightPercentile ?? this.weightPercentile,
+      heightPercentile: heightPercentile ?? this.heightPercentile,
+      headPercentile: headPercentile ?? this.headPercentile,
       note: clearNote ? null : (note ?? this.note),
       version: version ?? this.version,
       isDeleted: isDeleted ?? this.isDeleted,
@@ -1034,6 +1059,9 @@ class GrowthMeasurement {
         'weightKg': weightKg,
         'heightCm': heightCm,
         'headCm': headCm,
+        'weightPercentile': weightPercentile,
+        'heightPercentile': heightPercentile,
+        'headPercentile': headPercentile,
         'note': note,
         'version': version,
         'isDeleted': isDeleted,
@@ -1050,6 +1078,9 @@ class GrowthMeasurement {
         weightKg: (json['weightKg'] as num?)?.toDouble(),
         heightCm: (json['heightCm'] as num?)?.toDouble(),
         headCm: (json['headCm'] as num?)?.toDouble(),
+        weightPercentile: (json['weightPercentile'] as num?)?.toDouble(),
+        heightPercentile: (json['heightPercentile'] as num?)?.toDouble(),
+        headPercentile: (json['headPercentile'] as num?)?.toDouble(),
         note: json['note'] as String?,
         version: (json['version'] as num?)?.toInt() ?? 1,
         isDeleted: json['isDeleted'] as bool? ?? false,

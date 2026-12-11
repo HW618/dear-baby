@@ -190,19 +190,28 @@ class DiaryEntry {
 
   bool get isMilestone => entryType == DiaryEntryType.milestone;
 
-  DiaryEntry copyWith({List<DiaryPhoto>? photos}) => DiaryEntry(
+  DiaryEntry copyWith({
+    List<DiaryPhoto>? photos,
+    List<String>? albumRefs,
+    String? title,
+    String? content,
+    DateTime? entryDate,
+    String? catalogCode,
+    int? version,
+  }) =>
+      DiaryEntry(
         id: id,
         babyId: babyId,
         creatorId: creatorId,
         creatorName: creatorName,
         entryType: entryType,
-        catalogCode: catalogCode,
-        entryDate: entryDate,
-        title: title,
-        content: content,
+        catalogCode: catalogCode ?? this.catalogCode,
+        entryDate: entryDate ?? this.entryDate,
+        title: title ?? this.title,
+        content: content ?? this.content,
         photos: photos ?? this.photos,
-        albumRefs: albumRefs,
-        version: version,
+        albumRefs: albumRefs ?? this.albumRefs,
+        version: version ?? this.version,
         isDeleted: isDeleted,
         updatedAt: updatedAt,
       );
@@ -314,6 +323,62 @@ class MilestoneItem {
   final bool achieved;
   final String? achievedEntryId;
   final DateTime? achievedDate;
+
+  MilestoneItem copyWith({
+    bool? achieved,
+    String? achievedEntryId,
+    bool clearAchievedEntryId = false,
+    DateTime? achievedDate,
+    bool clearAchievedDate = false,
+  }) {
+    return MilestoneItem(
+      id: id,
+      code: code,
+      title: title,
+      stageLabel: stageLabel,
+      minMonth: minMonth,
+      maxMonth: maxMonth,
+      description: description,
+      sortOrder: sortOrder,
+      isEnabled: isEnabled,
+      achieved: achieved ?? this.achieved,
+      achievedEntryId: clearAchievedEntryId
+          ? null
+          : (achievedEntryId ?? this.achievedEntryId),
+      achievedDate:
+          clearAchievedDate ? null : (achievedDate ?? this.achievedDate),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'code': code,
+        'title': title,
+        'stageLabel': stageLabel,
+        'minMonth': minMonth,
+        'maxMonth': maxMonth,
+        'description': description,
+        'sortOrder': sortOrder,
+        'isEnabled': isEnabled,
+        'achieved': achieved,
+        'achievedEntryId': achievedEntryId,
+        'achievedDate': achievedDate?.toIso8601String(),
+      };
+
+  factory MilestoneItem.fromJson(Map<String, dynamic> json) => MilestoneItem(
+        id: json['id'] as String? ?? '',
+        code: json['code'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+        stageLabel: json['stageLabel'] as String? ?? '',
+        minMonth: (json['minMonth'] as num?)?.toInt() ?? 0,
+        maxMonth: (json['maxMonth'] as num?)?.toInt() ?? 0,
+        description: json['description'] as String?,
+        sortOrder: (json['sortOrder'] as num?)?.toInt() ?? 0,
+        isEnabled: json['isEnabled'] as bool? ?? true,
+        achieved: json['achieved'] as bool? ?? false,
+        achievedEntryId: json['achievedEntryId'] as String?,
+        achievedDate: DateTime.tryParse(json['achievedDate'] as String? ?? ''),
+      );
 }
 
 class DiaryList {

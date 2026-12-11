@@ -10,6 +10,7 @@ const _syncCursorKey = 'dear_baby_sync_cursor_v1';
 const _growthSyncCursorKey = 'dear_baby_growth_sync_cursor_v2';
 const _legacyGrowthSyncCursorKey = 'dear_baby_growth_sync_cursor_v1';
 const _diaryCacheKey = 'dear_baby_diary_cache_v1';
+const _milestoneCatalogCacheKey = 'dear_baby_milestone_catalog_cache_v1';
 const _albumCacheKey = 'dear_baby_album_cache_v1';
 const _albumSyncCursorKey = 'dear_baby_album_sync_cursor_v1';
 const _mediaFilesIndexKey = 'dear_baby_media_files_v1';
@@ -391,6 +392,15 @@ class SessionStorage {
     await _prefs.setString(_diaryCacheKey, jsonEncode(entries));
   }
 
+  List<Map<String, dynamic>> readMilestoneCatalogCache() {
+    return _readJsonMapList(_milestoneCatalogCacheKey);
+  }
+
+  Future<void> writeMilestoneCatalogCache(
+      List<Map<String, dynamic>> milestones) async {
+    await _prefs.setString(_milestoneCatalogCacheKey, jsonEncode(milestones));
+  }
+
   List<Map<String, dynamic>> readAlbumCache() {
     return _readJsonMapList(_albumCacheKey);
   }
@@ -478,6 +488,7 @@ class SessionStorage {
     await _prefs.remove(_growthSyncCursorKey);
     await _prefs.remove(_legacyGrowthSyncCursorKey);
     await _prefs.remove(_diaryCacheKey);
+    await _prefs.remove(_milestoneCatalogCacheKey);
     await _prefs.remove(_albumCacheKey);
     await _prefs.remove(_albumSyncCursorKey);
     await _prefs.remove(_mediaFilesIndexKey);

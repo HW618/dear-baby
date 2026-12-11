@@ -1826,18 +1826,31 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
 .lightbox-cache-btn { min-height: 44px; padding: 0 14px; border-radius: 12px; background: rgba(255, 249, 242, .14); color: #FFF9F2; font-size: 12px; font-weight: 700; }
 .lightbox-cache-btn.is-danger { background: rgba(185, 74, 59, .28); }
 .lightbox-cache-state { font-size: 11.5px; font-weight: 700; color: #BFE6C8; }
-.gc-fab { position: absolute; right: 16px; bottom: 16px; z-index: 6; width: 56px; height: 56px; border-radius: 50%; background: var(--coral); color: #FFF9F2; display: grid; place-items: center; box-shadow: 0 14px 30px rgba(233, 137, 91, .42); }
-.gc-fab .od-icon { --od-icon-size: 24px; }
+.gc-fab { position: absolute; right: 16px; bottom: 16px; z-index: 6; width: 56px; height: 56px; border-radius: 50%; background: var(--coral); color: #FFF9F2; display: grid; place-items: center; box-shadow: 0 14px 30px rgba(233, 137, 91, .42); transition: transform 220ms var(--ease), box-shadow 220ms var(--ease); }
+.gc-fab .od-icon { --od-icon-size: 24px; transition: transform 220ms var(--ease); }
 .gc-fab:active { transform: scale(.95); }
+.gc-fab.is-open { transform: scale(.94); box-shadow: 0 8px 20px rgba(233, 137, 91, .3); }
+.gc-fab.is-open .od-icon { transform: rotate(45deg); }
 .gc-fab[hidden] { display: none !important; }
-.gc-add-scrim { position: absolute; inset: 0; z-index: 5; background: transparent; }
+.gc-add-scrim { position: absolute; inset: 0; z-index: 5; background: rgba(42, 28, 20, .2); opacity: 0; transition: opacity 200ms var(--ease); }
+.gc-add-scrim.is-open { opacity: 1; }
 .gc-add-scrim[hidden] { display: none !important; }
-.gc-add-menu { position: absolute; right: 16px; bottom: 80px; z-index: 7; display: none; flex-direction: column; gap: 3px; padding: 6px; min-width: 166px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-float); }
-.gc-add-menu.is-open { display: flex; }
-.gc-add-menu[hidden] { display: none !important; }
-.gc-add-menu button { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 13px; font-weight: 700; color: var(--ink); text-align: left; }
-.gc-add-menu button:active { background: var(--bg-deep); }
-.gc-add-menu .od-icon { --od-icon-size: 18px; color: var(--coral-ink); }
+.gc-add-radial { position: absolute; right: 16px; bottom: 16px; z-index: 7; width: 56px; height: 56px; pointer-events: none; }
+.gc-add-radial[hidden] { display: none !important; }
+.gc-radial-arc { position: absolute; left: 50%; top: 50%; width: 196px; height: 196px; transform: translate(-50%, -50%); border-radius: 50%; border: 1.5px dashed rgba(233, 137, 91, .34); border-right-color: transparent; border-bottom-color: transparent; opacity: 0; transition: opacity 220ms var(--ease); }
+.gc-add-radial.is-open .gc-radial-arc { opacity: 1; }
+.gc-add-item { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; display: grid; place-items: center; border: 0; box-shadow: 0 10px 24px rgba(74, 44, 28, .22); opacity: 0; transform: scale(.4); pointer-events: none; transition: transform 240ms var(--ease), opacity 180ms var(--ease); }
+.gc-add-item .od-icon { --od-icon-size: 22px; }
+.gc-add-item[data-gc-add="camera"] { background: linear-gradient(140deg, var(--coral), #F4A883); color: #FFF9F2; --tx: 0px; --ty: -96px; }
+.gc-add-item[data-gc-add="video"] { background: linear-gradient(140deg, #9FC3A8, #BFD9C4); color: #2F4A36; --tx: -68px; --ty: -68px; transition-delay: 20ms; }
+.gc-add-item[data-gc-add="gallery"] { background: linear-gradient(140deg, var(--amber), #FBE1AC); color: #5C3E1E; --tx: -96px; --ty: 0px; transition-delay: 40ms; }
+.gc-add-radial.is-open .gc-add-item { opacity: 1; transform: translate(var(--tx), var(--ty)) scale(1); pointer-events: auto; }
+.gc-add-label { position: absolute; left: 50%; top: calc(100% + 5px); transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: rgba(43, 26, 18, .76); color: #FFF9F2; font-size: 9.5px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.gc-cache-note { display: flex; align-items: center; justify-content: flex-end; gap: 3px; padding: 5px 3px 0; font-size: 9.5px; font-weight: 650; color: var(--muted-2); }
+.gc-cache-note[hidden] { display: none !important; }
+.gc-cache-note .od-icon { --od-icon-size: 11px; }
+#gcRefreshBtn.is-syncing .od-icon { animation: gc-sync-spin 900ms linear infinite; }
+@keyframes gc-sync-spin { to { transform: rotate(360deg); } }
 
 .gc-state { padding: 30px 18px; text-align: center; border: 1px dashed var(--line-strong); border-radius: 20px; background: var(--card-soft); }
 .gc-state .gs-icon { width: 54px; height: 54px; margin: 0 auto 10px; border-radius: 18px; display: grid; place-items: center; background: var(--bg-deep); color: var(--muted-ink); }
@@ -2214,17 +2227,19 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
         <button type="button" role="tab" data-gc-seg="measure" aria-selected="false">测量曲线</button>
         <button type="button" role="tab" data-gc-seg="album" aria-selected="false">相册</button>
       </div>
+      <div class="gc-cache-note" id="gcCacheNote" hidden><svg class="od-icon" aria-hidden="true"><use href="#i-check"></use></svg><span id="gcCacheText">已缓存</span></div>
     </div>
     <div class="screen-scroll gc-scroll" id="gcScroll">
       <div class="gc-pull" id="gcPull" aria-live="polite"><svg class="od-icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span id="gcPullText">下拉刷新</span></div>
       <div id="gcBody"></div>
     </div>
-    <button type="button" class="gc-fab" id="gcFab" aria-label="新增当前分段"><svg class="od-icon" aria-hidden="true"><use href="#i-plus"></use></svg></button>
+    <button type="button" class="gc-fab" id="gcFab" aria-label="新增当前分段" aria-expanded="false" aria-controls="gcAddMenu"><svg class="od-icon" aria-hidden="true"><use href="#i-plus"></use></svg></button>
     <div class="gc-add-scrim" id="gcAddScrim" hidden></div>
-    <div class="gc-add-menu" id="gcAddMenu" hidden>
-      <button type="button" data-gc-add="camera"><svg class="od-icon" aria-hidden="true"><use href="#i-camera"></use></svg><span>拍照</span></button>
-      <button type="button" data-gc-add="video"><svg class="od-icon" aria-hidden="true"><use href="#i-video"></use></svg><span>拍视频</span></button>
-      <button type="button" data-gc-add="gallery"><svg class="od-icon" aria-hidden="true"><use href="#i-image"></use></svg><span>从相册上传</span></button>
+    <div class="gc-add-radial" id="gcAddMenu" hidden>
+      <span class="gc-radial-arc" aria-hidden="true"></span>
+      <button type="button" class="gc-add-item" data-gc-add="camera" aria-label="拍照"><svg class="od-icon" aria-hidden="true"><use href="#i-camera"></use></svg><span class="gc-add-label">拍照</span></button>
+      <button type="button" class="gc-add-item" data-gc-add="video" aria-label="拍视频"><svg class="od-icon" aria-hidden="true"><use href="#i-video"></use></svg><span class="gc-add-label">拍视频</span></button>
+      <button type="button" class="gc-add-item" data-gc-add="gallery" aria-label="从相册上传"><svg class="od-icon" aria-hidden="true"><use href="#i-image"></use></svg><span class="gc-add-label">从相册上传</span></button>
     </div>
   </section>
 
@@ -2488,6 +2503,12 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     const h = Math.floor(value / 60);
     const m = value % 60;
     return h + '小时' + (m ? m + '分' : '');
+  };
+  const sleepHeadline = (min) => {
+    const value = Math.max(0, Math.round(min));
+    const label = value < 30 ? '小睡' : '睡眠';
+    if (value < 60) return label + value + '分钟';
+    return label + Math.floor(value / 60) + '小时' + (value % 60) + '分钟';
   };
   const agoLabel = (ms) => {
     const min = Math.max(0, Math.floor(ms / 60000));
@@ -2814,7 +2835,8 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     chartRange: 'all',
     diaryFilter: 'all',
     phase: { measure: 'ready', diary: 'ready', album: 'ready' },
-    busy: false
+    busy: false,
+    lastSync: nowMs()
   };
   let gcPullStartY = null;
   let gcPullDistance = 0;
@@ -3026,18 +3048,14 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   }
 
   function applyTheme() {
-    let dark = false;
-    if (state.themeMode === 'always-on') dark = true;
-    else if (state.themeMode === 'always-off') dark = false;
-    else if (state.themeMode === 'system') dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    else if (state.themeMode === 'scheduled') { const h = nowDate().getHours(); dark = h >= 20 || h < 7; }
+    const dark = state.themeMode === 'always-on';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     const moon = $('#themeIconMoon');
     const sun = $('#themeIconSun');
     if (moon) moon.hidden = dark;
     if (sun) sun.hidden = !dark;
     const btn = $('#themeBtn');
-    if (btn) btn.setAttribute('aria-label', dark ? '切换到日间模式' : '切换夜间护眼模式');
+    if (btn) btn.setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色护眼主题');
     if (state.screen === 'settings') renderSettings();
   }
 
@@ -3226,7 +3244,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
       return { title: '体温 ' + formatTemp(r.value), meta: r.recorder + '记录 · 腋温', icon: 'temp', tone: 'temp', time: fmtHM(r.at) };
     }
     if (r.type === 'sleep') {
-      return { title: r.sleepKind + ' ' + durationLabel(r.durationMin), meta: sleepRangeLabel(r) + ' · ' + r.recorder + '记录', icon: 'sleep', tone: 'sleep', time: fmtHM(r.start) };
+      return { title: sleepHeadline(r.durationMin), meta: sleepRangeLabel(r) + ' · ' + r.recorder + '记录', icon: 'sleep', tone: 'sleep', time: fmtHM(r.start) };
     }
     if (r.type === 'growth') {
       return {
@@ -3940,7 +3958,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   }
 
   function sleepRecordHTML(r) {
-    const title = r.sleepKind + ' ' + durationLabel(r.durationMin);
+    const title = sleepHeadline(r.durationMin);
     return '<div class="record is-plain" data-id="' + esc(r.id) + '"><button type="button" class="record-inner"><span class="record-icon sleep">' + icon('sleep') + '</span><span class="record-main"><span class="record-top"><span class="record-title">' + esc(title) + '</span><span class="record-time">' + fmtHM(r.start) + '</span></span><span class="record-meta">' + esc(sleepRangeLabel(r)) + ' · ' + esc(r.recorder) + '记录</span>' + (r.tags && r.tags.length ? '<span class="record-tagline">' + r.tags.slice(0, 2).map((t) => '<span>#' + esc(t) + '</span>').join('') + (r.tags.length > 2 ? '<span>+' + (r.tags.length - 2) + '</span>' : '') + '</span>' : '') + '</span></button></div>';
   }
 
@@ -4369,7 +4387,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     openSheet({
       title: '上次睡眠',
       subtitle: isTodaySelected() ? '最近一次已完成的睡眠' : selectedDateLabel() + ' 最后一次睡眠',
-      body: '<div class="sheet-section" style="text-align:center"><span class="record-icon sleep" style="margin:0 auto 8px;width:52px;height:52px;border-radius:18px">' + icon('sleep', 26) + '</span><h3 style="font-size:17px">' + esc(r.sleepKind + ' ' + durationLabel(r.durationMin)) + '</h3><p class="hint" style="margin-top:3px">' + esc(sleepRangeLabel(r)) + '</p></div>' +
+      body: '<div class="sheet-section" style="text-align:center"><span class="record-icon sleep" style="margin:0 auto 8px;width:52px;height:52px;border-radius:18px">' + icon('sleep', 26) + '</span><h3 style="font-size:17px">' + esc(sleepHeadline(r.durationMin)) + '</h3><p class="hint" style="margin-top:3px">' + esc(sleepRangeLabel(r)) + '</p></div>' +
         '<div class="info-list" style="margin-top:10px">' + rows.map((row) => '<div class="info-row"><span class="k">' + esc(row[0]) + '</span><span class="v">' + esc(row[1]) + '</span></div>').join('') + '</div>' +
         (own ? '<div class="drawer-note">这是你自己的记录，可以在下方修改或删除。</div>' : '<div class="drawer-note">这条记录由' + esc(r.recorder) + '填写，只有记录人可以修改。</div>'),
       footer: own ? '<button type="button" class="btn btn-ghost" id="lastSleepEdit">' + icon('edit') + '编辑</button><button type="button" class="btn btn-danger" id="lastSleepDelete">' + icon('trash') + '删除</button>' : '',
@@ -6420,10 +6438,22 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     renderGrowthCenter();
   }
 
+  const gcTimeLabel = (ms) => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+
+  function renderGcCacheNote() {
+    const note = $('#gcCacheNote');
+    const noteText = $('#gcCacheText');
+    if (!note || !noteText) return;
+    const last = state.growthCenter.lastSync;
+    note.hidden = !last;
+    if (last) noteText.textContent = '已缓存 · 更新于 ' + gcTimeLabel(last);
+  }
+
   function renderGrowthCenter() {
     const body = $('#gcBody');
     if (!body) return;
     syncBabyAvatars();
+    renderGcCacheNote();
     const gc = state.growthCenter;
     const nameEl = $('#gcBabyName');
     if (nameEl) nameEl.textContent = state.baby.name;
@@ -6463,17 +6493,22 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   function gcRefresh() {
     const pull = $('#gcPull');
     const text = $('#gcPullText');
+    const refreshBtn = $('#gcRefreshBtn');
     if (!pull || state.growthCenter.busy) return;
     state.growthCenter.busy = true;
     clearTimeout(gcRefreshTimer);
+    if (refreshBtn) refreshBtn.classList.add('is-syncing');
     pull.classList.add('is-active', 'is-busy');
     if (text) text.textContent = '正在刷新…';
     gcRefreshTimer = setTimeout(() => {
       state.growthCenter.busy = false;
       state.growthCenter.phase[state.growthCenter.segment] = 'ready';
+      state.growthCenter.lastSync = nowMs();
+      if (refreshBtn) refreshBtn.classList.remove('is-syncing');
       pull.classList.remove('is-busy');
       if (text) text.textContent = '已刷新';
       if (state.screen === 'growth-center') renderGrowthCenter();
+      showToast('已与服务器同步 · ' + gcTimeLabel(state.growthCenter.lastSync));
       setTimeout(gcResetPull, 700);
     }, 900);
   }
@@ -6481,8 +6516,10 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   function closeGcAddMenu() {
     const menu = $('#gcAddMenu');
     const scrim = $('#gcAddScrim');
+    const fab = $('#gcFab');
+    if (fab) { fab.classList.remove('is-open'); fab.setAttribute('aria-expanded', 'false'); }
     if (menu) { menu.classList.remove('is-open'); menu.hidden = true; }
-    if (scrim) scrim.hidden = true;
+    if (scrim) { scrim.classList.remove('is-open'); scrim.hidden = true; }
   }
 
   function addAlbumPhotosSimulated(count) {
@@ -6523,11 +6560,16 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     if (seg === 'diary') { openDiarySheet(); return; }
     const menu = $('#gcAddMenu');
     const scrim = $('#gcAddScrim');
+    const fab = $('#gcFab');
     if (!menu) return;
     const open = !menu.classList.contains('is-open');
     menu.classList.toggle('is-open', open);
     menu.hidden = !open;
-    if (scrim) scrim.hidden = !open;
+    if (fab) { fab.classList.toggle('is-open', open); fab.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+    if (scrim) {
+      scrim.hidden = !open;
+      scrim.classList.toggle('is-open', open);
+    }
   }
 
   function diaryLinkedAlbumIds(entry) {
@@ -7090,9 +7132,6 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   function renderSettings() {
     const wrap = $('#settingsScroll');
     if (!wrap) return;
-    const nightOptions = [
-      ['system', '跟随系统'], ['scheduled', '定时 20:00–07:00'], ['always-on', '始终开启'], ['always-off', '始终关闭']
-    ];
     const keepScroll = wrap.scrollTop;
     const rc = state.remindersConfig;
     const roleTextMap = { admin: '妈妈 · 管理员', recorder: '爸爸 · 记录者', readonly: '月嫂 · 只读成员' };
@@ -7116,7 +7155,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     wrap.innerHTML =
       '<section class="settings-group"><h2>阅读与显示</h2><div class="settings-card">' +
       '<div class="setting-row"><div class="setting-copy"><strong>长辈关怀大字模式</strong><span>实时放大全局字号与触控热区</span></div><label class="switch"><input type="checkbox" id="elderToggle" ' + (state.elder ? 'checked' : '') + '><span class="track"></span></label></div>' +
-      '<div class="setting-row"><div class="setting-copy"><strong>夜间护眼模式</strong><span>深色主题，减少夜间亮度刺激</span></div><select class="select" id="nightModeSelect">' + nightOptions.map((opt) => '<option value="' + opt[0] + '" ' + (state.themeMode === opt[0] ? 'selected' : '') + '>' + opt[1] + '</option>').join('') + '</select></div>' +
+      '<div class="setting-row"><div class="setting-copy"><strong>深色护眼主题</strong><span>一键切换深色 / 浅色，与顶栏夜间模式同步</span></div><label class="switch"><input type="checkbox" id="nightModeToggle" ' + (state.themeMode === 'always-on' ? 'checked' : '') + '><span class="track"></span></label></div>' +
       '<div class="setting-row"><div class="setting-copy"><strong>奶量单位</strong><span>同时影响首页汇总与喂养面板</span></div><div class="segmented unit-seg"><button type="button" data-vol-unit="ml" class="' + (state.volumeUnit === 'ml' ? 'is-active' : '') + '">ml</button><button type="button" data-vol-unit="oz" class="' + (state.volumeUnit === 'oz' ? 'is-active' : '') + '">oz</button></div></div>' +
       '<div class="setting-row"><div class="setting-copy"><strong>体温单位</strong><span>摄氏或华氏</span></div><div class="segmented unit-seg"><button type="button" data-temp-unit="C" class="' + (state.tempUnit === 'C' ? 'is-active' : '') + '">℃</button><button type="button" data-temp-unit="F" class="' + (state.tempUnit === 'F' ? 'is-active' : '') + '">℉</button></div></div>' +
       '</div></section>' +
@@ -8539,7 +8578,7 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     const dark = document.documentElement.dataset.theme === 'dark';
     state.themeMode = dark ? 'always-off' : 'always-on';
     applyTheme();
-    showToast(dark ? '已切换到日间模式' : '夜间护眼模式已开启');
+    showToast(dark ? '已切换到浅色主题' : '深色护眼主题已开启');
   });
   $('#moreBtn').addEventListener('click', openMoreMenu);
   $('#sleepToggle').addEventListener('click', (e) => { e.stopPropagation(); toggleSleep(); });
@@ -8813,10 +8852,10 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
       applyElder();
       showToast(state.elder ? '长辈关怀模式已开启' : '长辈关怀模式已关闭');
     }
-    if (e.target.id === 'nightModeSelect') {
-      state.themeMode = e.target.value;
+    if (e.target.id === 'nightModeToggle') {
+      state.themeMode = e.target.checked ? 'always-on' : 'always-off';
       applyTheme();
-      showToast('夜间护眼模式已更新');
+      showToast(state.themeMode === 'always-on' ? '深色护眼主题已开启' : '已切换到浅色主题');
     }
     if (e.target.id === 'feedPrefSelect') {
       state.feedPreference = e.target.value;
@@ -9008,7 +9047,6 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   });
 
   if (window.matchMedia) {
-    try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (state.themeMode === 'system') applyTheme(); }); } catch (e) {}
   }
 
   setInterval(() => {

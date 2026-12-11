@@ -21,6 +21,7 @@ import 'package:dear_baby/core/storage/session_storage.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
 const _storageKey = 'dear_baby_state_v1';
+const _pendingCameraActionKey = 'dear_baby_pending_camera_action_v1';
 const _uuid = Uuid();
 
 /// Application state backed by [ApiRepository] + [SessionStorage] when running
@@ -93,6 +94,9 @@ class AppStore extends ChangeNotifier {
   List<MilestoneItem> _milestoneCatalog = const [];
   DateTime? _mediaURLsRefreshedAt;
 
+  /// Last successful Growth Center refresh, shown as "已缓存 · 更新于 HH:MM".
+  DateTime? growthCenterSyncedAt;
+
   bool loggedIn = false;
   bool mustChangePassword = false;
   PublicRegistrationPolicy? registrationPolicy;
@@ -122,6 +126,23 @@ class AppStore extends ChangeNotifier {
       List.unmodifiable(_milestoneCatalog);
   bool get hasDiaryCache => _diaryEntries.isNotEmpty;
   bool get hasAlbumCache => _albumItems.isNotEmpty;
+  bool get hasMilestoneCatalogCache => _milestoneCatalog.isNotEmpty;
+
+  Future<void> setPendingCameraAction(String action) async {
+    await _prefs?.setString(_pendingCameraActionKey, action);
+  }
+
+  Future<String?> consumePendingCameraAction() async {
+    final action = _prefs?.getString(_pendingCameraActionKey);
+    if (action != null) {
+      await _prefs?.remove(_pendingCameraActionKey);
+    }
+    return action;
+  }
+
+  Future<void> clearPendingCameraAction() async {
+    await _prefs?.remove(_pendingCameraActionKey);
+  }
   bool isRecordPendingSync(String recordId) =>
       _pendingOfflineRecordIds.contains(recordId);
 
@@ -607,6 +628,7 @@ class AppStore extends ChangeNotifier {
     _albumItems.clear();
     _milestoneCatalog = const [];
     _mediaURLsRefreshedAt = null;
+    growthCenterSyncedAt = null;
     await _session?.writeTokens(sess.tokens);
     final selectedBaby = sess.babies.isNotEmpty
         ? sess.babies.first
@@ -762,7 +784,9 @@ class AppStore extends ChangeNotifier {
     _albumItems.clear();
     _milestoneCatalog = const [];
     _mediaURLsRefreshedAt = null;
+    growthCenterSyncedAt = null;
     await _session?.writeDiaryCache(const []);
+    await _session?.writeMilestoneCatalogCache(const []);
     await _session?.writeAlbumCache(const []);
     await _session?.writeAlbumSyncCursor(null);
     await _session?.writeGrowthSyncCursor(null);
@@ -783,6 +807,10 @@ class AppStore extends ChangeNotifier {
     _albumItems
       ..clear()
       ..addAll(session.readAlbumCache().map(AlbumItem.fromJson));
+    _milestoneCatalog = session
+        .readMilestoneCatalogCache()
+        .map(MilestoneItem.fromJson)
+        .toList();
     _sortDiaryEntries();
     _sortAlbumItems();
   }
@@ -790,6 +818,12 @@ class AppStore extends ChangeNotifier {
   Future<void> _persistDiaryCache() async {
     await _session?.writeDiaryCache(
       _diaryEntries.map((e) => e.toJson()).toList(),
+    );
+  }
+
+  Future<void> _persistMilestoneCatalogCache() async {
+    await _session?.writeMilestoneCatalogCache(
+      _milestoneCatalog.map((m) => m.toJson()).toList(),
     );
   }
 
@@ -817,18 +851,78 @@ class AppStore extends ChangeNotifier {
   /// Upserts diary entries into the local cache; tombstoned entries are removed.
   void mergeDiaryEntries(Iterable<DiaryEntry> entries) {
     final byId = <String, DiaryEntry>{for (final e in _diaryEntries) e.id: e};
+    var catalogDirty = false;
+    final catalog = List<MilestoneItem>.from(_milestoneCatalog);
     for (final e in entries) {
       if (e.isDeleted) {
         byId.remove(e.id);
+        for (var i = 0; i < catalog.length; i++) {
+          if (catalog[i].achievedEntryId == e.id) {
+            catalog[i] = catalog[i].copyWith(
+              achieved: false,
+              clearAchievedEntryId: true,
+              clearAchievedDate: true,
+            );
+            catalogDirty = true;
+          }
+        }
       } else {
         byId[e.id] = e;
+        if (e.isMilestone && e.catalogCode != null) {
+          for (var i = 0; i < catalog.length; i++) {
+            if (catalog[i].code == e.catalogCode) {
+              catalog[i] = catalog[i].copyWith(
+                achieved: true,
+                achievedEntryId: e.id,
+                achievedDate: e.entryDate,
+              );
+              catalogDirty = true;
+            }
+          }
+        }
       }
     }
     _diaryEntries
       ..clear()
       ..addAll(byId.values);
     _sortDiaryEntries();
+    if (catalogDirty) {
+      _milestoneCatalog = catalog;
+      unawaited(_persistMilestoneCatalogCache());
+    }
     unawaited(_persistDiaryCache());
+    notifyListeners();
+  }
+
+  /// Removes a deleted diary entry from the local cache immediately.
+  void removeDiaryEntryFromCache(String entryId) {
+    _diaryEntries.removeWhere((e) => e.id == entryId);
+    var catalogDirty = false;
+    final catalog = List<MilestoneItem>.from(_milestoneCatalog);
+    for (var i = 0; i < catalog.length; i++) {
+      if (catalog[i].achievedEntryId == entryId) {
+        catalog[i] = catalog[i].copyWith(
+          achieved: false,
+          clearAchievedEntryId: true,
+          clearAchievedDate: true,
+        );
+        catalogDirty = true;
+      }
+    }
+    if (catalogDirty) {
+      _milestoneCatalog = catalog;
+      unawaited(_persistMilestoneCatalogCache());
+    }
+    unawaited(_persistDiaryCache());
+    notifyListeners();
+  }
+
+  /// Removes deleted album items from the local cache immediately.
+  void removeAlbumItemsFromCache(Iterable<String> itemIds) {
+    final ids = itemIds.toSet();
+    if (ids.isEmpty) return;
+    _albumItems.removeWhere((a) => ids.contains(a.id));
+    unawaited(_persistAlbumCache());
     notifyListeners();
   }
 
@@ -850,13 +944,10 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Loads the milestone catalog and merges the latest diary entries without
-  /// advancing the sync cursor, so a cold start is never empty.
+  /// Loads and caches the milestone catalog with a single lightweight request.
   Future<void> refreshMilestoneCatalog(ApiRepository api, String babyId) async {
-    final data = await api.listDiary(babyId, limit: 200);
-    _milestoneCatalog = data.milestones;
-    mergeDiaryEntries(data.entries);
-    await _persistDiaryCache();
+    _milestoneCatalog = await api.listMilestoneCatalog(babyId);
+    await _persistMilestoneCatalogCache();
     notifyListeners();
   }
 
@@ -866,6 +957,39 @@ class AppStore extends ChangeNotifier {
     try {
       await refreshMilestoneCatalog(api, baby.id);
     } catch (_) {}
+  }
+
+  /// Ensures the milestone catalog is populated once when opening an editor.
+  Future<void> ensureMilestoneCatalogLoaded() async {
+    if (_milestoneCatalog.isNotEmpty) return;
+    await refreshMilestoneCatalogNow();
+  }
+
+  /// Syncs growth measurements, milestone diary, album and media URLs in
+  /// parallel when the user explicitly triggers a refresh in Growth Center.
+  Future<void> refreshGrowthCenter() async {
+    final api = _api;
+    if (api == null || !loggedIn || baby.id.isEmpty || _syncing) return;
+    _syncing = true;
+    notifyListeners();
+    try {
+      await flushOfflineQueue();
+      await Future.wait([
+        _syncGrowthLoop(api, baby.id),
+        _syncAlbumLoop(api, baby.id),
+        refreshMilestoneCatalog(api, baby.id),
+      ]);
+      // Bypass the 1-minute throttle on explicit manual refresh.
+      _mediaURLsRefreshedAt = null;
+      try {
+        await _refreshMediaURLs(api, baby.id);
+      } catch (_) {}
+      growthCenterSyncedAt = DateTime.now();
+      await save();
+    } finally {
+      _syncing = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _syncAlbumLoop(ApiRepository api, String babyId) async {
@@ -988,22 +1112,30 @@ class AppStore extends ChangeNotifier {
       }
 
       if (baby.id.isNotEmpty) {
-        try {
-          vaccines = await api.listVaccines(baby.id);
-        } catch (_) {}
-        await _syncRecordsLoop(api, baby.id);
-        // Incremental sync only returns changed rows, so presigned photo URLs
-        // for unchanged records would stay expired. Re-read the current day.
-        await _refreshSelectedDate();
-        try {
-          await _syncGrowthLoop(api, baby.id);
-        } catch (_) {}
-        try {
-          await _syncAlbumLoop(api, baby.id);
-        } catch (_) {}
-        // The milestone catalog is loaded by the growth segments when they open;
-        // doing a full diary listing on every resume/date refresh would double
-        // the incremental sync traffic for no visible gain.
+        await Future.wait([
+          () async {
+            try {
+              vaccines = await api.listVaccines(baby.id);
+            } catch (_) {}
+          }(),
+          _syncRecordsLoop(api, baby.id).then((_) => _refreshSelectedDate()),
+          () async {
+            try {
+              await _syncGrowthLoop(api, baby.id);
+            } catch (_) {}
+          }(),
+          () async {
+            try {
+              await _syncAlbumLoop(api, baby.id);
+            } catch (_) {}
+          }(),
+          if (_milestoneCatalog.isEmpty)
+            () async {
+              try {
+                await refreshMilestoneCatalog(api, baby.id);
+              } catch (_) {}
+            }(),
+        ]);
         try {
           await _refreshMediaURLs(api, baby.id);
         } catch (_) {}
@@ -1097,6 +1229,7 @@ class AppStore extends ChangeNotifier {
       }
       if (!res.hasMore) break;
     }
+    growthCenterSyncedAt = DateTime.now();
   }
 
   void _mergeGrowthSyncResult(GrowthSyncResult res) {
@@ -2547,6 +2680,13 @@ class AppStore extends ChangeNotifier {
 
   Future<void> setFoodObservationReminders(bool enabled) async {
     settings = settings.copyWith(foodObservationReminders: enabled);
+    await save();
+  }
+
+  Future<void> setReminderIntervalSec(int seconds) async {
+    final normalized = const [3, 5, 8, 10].contains(seconds) ? seconds : 5;
+    if (settings.reminderIntervalSec == normalized) return;
+    settings = settings.copyWith(reminderIntervalSec: normalized);
     await save();
   }
 

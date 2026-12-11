@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:image_picker/image_picker.dart';
@@ -48,6 +49,11 @@ class _HomePageState extends State<HomePage> {
   OverlayEntry? _quickEntry;
   String? _quickPanelActionId;
   Timer? _hintTimer;
+  Timer? _reminderTimer;
+  int? _reminderTimerInterval;
+  int _reminderCursor = 0;
+  bool _reminderPointerDown = false;
+  bool _reminderMenuOpen = false;
   bool _stripHintVisible = false;
   bool _composerExpanded = false;
   bool _historyRecorderExpanded = false;
@@ -72,6 +78,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _hintTimer?.cancel();
+    _reminderTimer?.cancel();
     _quickEntry?.remove();
     _noteController.dispose();
     _noteFocus.dispose();
@@ -94,6 +101,9 @@ class _HomePageState extends State<HomePage> {
       _lastObservedDate = store.selectedDate;
       _historyRecorderExpanded = false;
     }
+    final activeReminders =
+        store.selectedDateIsToday ? store.activeHomeReminders : const <HomeReminder>[];
+    _syncReminderCarousel(store, activeReminders);
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -454,10 +464,45 @@ class _HomePageState extends State<HomePage> {
 
   // ------------------------------------------------------------------ banner
 
+  void _syncReminderCarousel(AppStore store, List<HomeReminder> items) {
+    final shouldRun = store.selectedDateIsToday &&
+        items.length >= 2 &&
+        !_reminderPointerDown &&
+        !_reminderMenuOpen;
+    if (!shouldRun) {
+      _reminderTimer?.cancel();
+      _reminderTimer = null;
+      _reminderTimerInterval = null;
+      return;
+    }
+    final interval = store.settings.reminderIntervalSec;
+    if (_reminderTimer != null &&
+        _reminderTimer!.isActive &&
+        _reminderTimerInterval == interval) {
+      return;
+    }
+    _reminderTimer?.cancel();
+    _reminderTimerInterval = interval;
+    _reminderTimer = Timer.periodic(Duration(seconds: interval), (_) {
+      if (!mounted) return;
+      final currentItems = _store.activeHomeReminders;
+      if (currentItems.length < 2 ||
+          !_store.selectedDateIsToday ||
+          _reminderPointerDown ||
+          _reminderMenuOpen) {
+        return;
+      }
+      setState(() {
+        _reminderCursor = (_reminderCursor + 1) % currentItems.length;
+      });
+    });
+  }
+
   Widget _banner(BuildContext context, AppStore store, AppPalette palette) {
     final items = store.activeHomeReminders;
     if (items.isEmpty) return const SizedBox.shrink();
-    final top = items.first;
+    final safeIndex = _reminderCursor % items.length;
+    final top = items[safeIndex];
     final remaining = items.length - 1;
     final stackCount = remaining.clamp(0, 2);
     final isVaccine = top.kind == 'vaccine';
@@ -467,195 +512,282 @@ class _HomePageState extends State<HomePage> {
         ? palette.amber.withValues(alpha: .32)
         : palette.sage.withValues(alpha: .32);
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        10,
-        16,
-        stackCount == 2 ? 12 : (stackCount == 1 ? 7 : 0),
-      ),
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.06),
-              end: Offset.zero,
-            ).animate(anim),
-            child: child,
+    return Listener(
+      onPointerDown: (_) {
+        _reminderPointerDown = true;
+        _syncReminderCarousel(store, items);
+      },
+      onPointerUp: (_) {
+        _reminderPointerDown = false;
+        _syncReminderCarousel(store, items);
+      },
+      onPointerCancel: (_) {
+        _reminderPointerDown = false;
+        _syncReminderCarousel(store, items);
+      },
+      child: GestureDetector(
+        onHorizontalDragEnd: items.length > 1
+            ? (details) {
+                final vx = details.primaryVelocity ?? 0;
+                if (vx.abs() < 120) return;
+                setState(() {
+                  _reminderCursor = vx < 0
+                      ? (safeIndex + 1) % items.length
+                      : (safeIndex - 1 + items.length) % items.length;
+                });
+              }
+            : null,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            10,
+            16,
+            stackCount == 2 ? 12 : (stackCount == 1 ? 7 : 0),
           ),
-        ),
-        child: Stack(
-          key: ValueKey('${top.id}:$stackCount'),
-          clipBehavior: Clip.none,
-          children: [
-            if (stackCount >= 2)
-              Positioned(
-                left: 16,
-                right: 16,
-                top: 10,
-                bottom: -10,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: background.withValues(alpha: .65),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: backBorderColor),
-                  ),
-                ),
-              ),
-            if (stackCount >= 1)
-              Positioned(
-                left: 8,
-                right: 8,
-                top: 5,
-                bottom: -5,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: background.withValues(alpha: .85),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: backBorderColor),
-                    boxShadow: [
-                      BoxShadow(
-                        color: palette.shadow,
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            Container(
-              decoration: BoxDecoration(
-                color: background,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: backBorderColor),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () {
-                        if (isVaccine) {
-                          _push(context, const VaccinePage());
-                        } else {
-                          _openObservationSheet(context, top.foodRecord);
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 11, 4, 11),
-                        child: Row(
-                          children: [
-                            SoftIcon(
-                              icon: isVaccine
-                                  ? Icons.shield_rounded
-                                  : Icons.restaurant_rounded,
-                              background: palette.card.withValues(alpha: .65),
-                              foreground: foreground,
-                              size: 36,
-                              iconSize: 19,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        top.title,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: foreground,
-                                        ),
-                                      ),
-                                      if (remaining > 0) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 1,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: palette.card
-                                                .withValues(alpha: .72),
-                                            borderRadius:
-                                                BorderRadius.circular(99),
-                                          ),
-                                          child: Text(
-                                            '还有 $remaining 条',
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: foreground,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 1),
-                                  Text(
-                                    top.copy,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: foreground,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  PopupMenuButton<bool>(
-                    tooltip: '关闭提醒',
-                    icon: Icon(Icons.close_rounded, size: 18, color: foreground),
-                    color: palette.card,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    onSelected: (forOneWeek) async {
-                      await store.dismissBanner(
-                        forOneWeek: forOneWeek,
-                        reminderId: top.id,
-                      );
-                      if (!context.mounted) return;
-                      if (forOneWeek) {
-                        showToast(context, '7 天内不再提醒');
-                      } else {
-                        showToast(
-                          context,
-                          remaining > 0
-                              ? '已关闭本条，自动显示下一条'
-                              : '本次提醒已全部关闭',
-                        );
-                      }
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem<bool>(
-                        value: false,
-                        child: Text('本次关闭'),
-                      ),
-                      PopupMenuItem<bool>(
-                        value: true,
-                        child: Text('7 天内不再提醒'),
-                      ),
-                    ],
-                  ),
-                ],
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.06),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: child,
               ),
             ),
-          ],
+            child: Stack(
+              key: ValueKey('${top.id}:$safeIndex:$stackCount'),
+              clipBehavior: Clip.none,
+              children: [
+                if (stackCount >= 2)
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    top: 10,
+                    bottom: -10,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: background.withValues(alpha: .65),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: backBorderColor),
+                      ),
+                    ),
+                  ),
+                if (stackCount >= 1)
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    top: 5,
+                    bottom: -5,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: background.withValues(alpha: .85),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: backBorderColor),
+                        boxShadow: [
+                          BoxShadow(
+                            color: palette.shadow,
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: background,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: backBorderColor),
+                  ),
+                  child: Stack(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onLongPress: () {},
+                              onTap: () {
+                                if (isVaccine) {
+                                  _push(context, const VaccinePage());
+                                } else {
+                                  _openObservationSheet(context, top.foodRecord);
+                                }
+                              },
+                              child: Padding(
+                                padding: EdgeInsets.fromLTRB(
+                                  12,
+                                  10,
+                                  4,
+                                  items.length > 1 ? 14 : 11,
+                                ),
+                                child: Row(
+                                  children: [
+                                    SoftIcon(
+                                      icon: isVaccine
+                                          ? Icons.shield_rounded
+                                          : Icons.restaurant_rounded,
+                                      background:
+                                          palette.card.withValues(alpha: .65),
+                                      foreground: foreground,
+                                      size: 36,
+                                      iconSize: 19,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Text(
+                                                top.title,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: foreground,
+                                                ),
+                                              ),
+                                              if (remaining > 0) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 1,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: palette.card
+                                                        .withValues(alpha: .72),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            99),
+                                                  ),
+                                                  child: Text(
+                                                    '还有 $remaining 条',
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: foreground,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            top.copy,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: foreground,
+                                              height: 1.4,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          PopupMenuButton<bool>(
+                            tooltip: '关闭提醒',
+                            icon: Icon(Icons.close_rounded,
+                                size: 18, color: foreground),
+                            color: palette.card,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            onOpened: () {
+                              _reminderMenuOpen = true;
+                              _syncReminderCarousel(store, items);
+                            },
+                            onCanceled: () {
+                              _reminderMenuOpen = false;
+                              _syncReminderCarousel(store, items);
+                            },
+                            onSelected: (forOneWeek) async {
+                              _reminderMenuOpen = false;
+                              _reminderCursor = safeIndex;
+                              await store.dismissBanner(
+                                forOneWeek: forOneWeek,
+                                reminderId: top.id,
+                              );
+                              if (!context.mounted) return;
+                              if (forOneWeek) {
+                                showToast(context, '7 天内不再提醒');
+                              } else {
+                                showToast(
+                                  context,
+                                  remaining > 0
+                                      ? '已关闭本条，自动显示下一条'
+                                      : '本次提醒已全部关闭',
+                                );
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem<bool>(
+                                value: false,
+                                child: Text('本次关闭'),
+                              ),
+                              PopupMenuItem<bool>(
+                                value: true,
+                                child: Text('7 天内不再提醒'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      if (items.length > 1)
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          bottom: 4,
+                          child: Row(
+                            children: [
+                              const Spacer(),
+                              for (var i = 0; i < items.length; i++)
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  margin:
+                                      const EdgeInsets.symmetric(horizontal: 2),
+                                  width: i == safeIndex ? 10 : 4,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: i == safeIndex
+                                        ? foreground
+                                        : foreground.withValues(alpha: .30),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${safeIndex + 1} / ${items.length}',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: foreground.withValues(alpha: .78),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -2736,31 +2868,64 @@ class _HomePageState extends State<HomePage> {
 
   String _newId() => const Uuid().v4();
 
+  static String _guessImageMime(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
   Future<void> _pickHomePhoto(AppStore store) async {
     if (!store.canRecord) {
       showToast(context, '当前身份为只读，无法拍照记录');
       return;
     }
+    final picker = ImagePicker();
+    XFile? picked;
     try {
-      final picked = await ImagePicker().pickImage(
-        source: ImageSource.camera,
-        imageQuality: 82,
-        maxWidth: 1600,
-      );
-      if (picked == null || !mounted) return;
+      await store.setPendingCameraAction('home_photo');
+      picked = await picker.pickImage(source: ImageSource.camera);
+      if (picked == null &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final lost = await picker.retrieveLostData();
+          if (!lost.isEmpty) {
+            picked = lost.file;
+          }
+        } catch (_) {}
+      }
+    } catch (_) {
+      await store.clearPendingCameraAction();
+      if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+      return;
+    }
+    await store.clearPendingCameraAction();
+    if (picked == null || !mounted) return;
+    try {
+      final length = await picked.length();
+      if (length > 50 * 1024 * 1024) {
+        if (mounted) showToast(context, '这张照片过大，请换一张');
+        return;
+      }
       final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
+        if (mounted) showToast(context, '未能读取到拍摄的照片，请重试');
+        return;
+      }
       if (!mounted) return;
       await showModalBottomSheet<void>(
         context: context,
+        useRootNavigator: true,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
         builder: (_) => HomePhotoPreviewSheet(
           bytes: bytes,
-          contentType: picked.mimeType ?? 'image/jpeg',
+          contentType: picked!.mimeType ?? _guessImageMime(picked.name),
         ),
       );
     } catch (_) {
-      if (mounted) showToast(context, '无法打开相机，请检查系统权限');
+      if (mounted) showToast(context, '未能读取拍摄的照片，请重试');
     }
   }
 

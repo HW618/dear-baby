@@ -805,7 +805,7 @@ class _LoginPageState extends State<LoginPage> {
           height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? palette.card : Colors.transparent,
+            color: active ? palette.card : palette.card.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(13),
             boxShadow: active
                 ? [

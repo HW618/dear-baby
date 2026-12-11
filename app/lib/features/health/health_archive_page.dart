@@ -10,6 +10,7 @@ import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
+import 'package:dear_baby/core/utils/cdn_image.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/core/widgets/photo_attachment_picker.dart';
@@ -288,8 +289,10 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
                             child: Icon(Icons.image_outlined,
                                 color: palette.muted),
                           )
-                        : Image.network(
-                            thumb,
+                        : CdnThumbnail(
+                            url: thumb,
+                            logicalWidth: 58,
+                            maxWidth: 320,
                             fit: BoxFit.cover,
                             cacheWidth:
                                 (58 * MediaQuery.devicePixelRatioOf(context))
@@ -489,8 +492,10 @@ class HealthDocumentDetailPage extends StatelessWidget {
                     onTap: () => _preview(context, file),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: Image.network(
-                        file.url,
+                      child: CdnThumbnail(
+                        url: file.url,
+                        logicalWidth: MediaQuery.sizeOf(context).width / 3,
+                        maxWidth: 640,
                         fit: BoxFit.cover,
                         cacheWidth: (MediaQuery.sizeOf(context).width /
                                 3 *
@@ -912,8 +917,10 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
     final url = image.url ?? '';
     final cacheWidth = (100 * MediaQuery.devicePixelRatioOf(context)).round();
     if (url.isNotEmpty) {
-      return Image.network(
-        url,
+      return CdnThumbnail(
+        url: url,
+        logicalWidth: 100,
+        maxWidth: 480,
         fit: BoxFit.cover,
         cacheWidth: cacheWidth,
         errorBuilder: (_, __, ___) => _bytesThumb(image, palette),

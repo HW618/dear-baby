@@ -384,6 +384,7 @@ class TagPill extends StatelessWidget {
     this.tone,
     this.icon,
     this.dense = false,
+    this.softActive = false,
   });
 
   final String label;
@@ -392,11 +393,16 @@ class TagPill extends StatelessWidget {
   final Color? tone;
   final IconData? icon;
   final bool dense;
+  final bool softActive;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final accent = tone ?? palette.coral;
+    final activeBg = softActive ? palette.coralSoft : accent;
+    final activeFg = softActive
+        ? palette.coralInk
+        : (accent.computeLuminance() > .6 ? palette.ink : Colors.white);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -410,10 +416,10 @@ class TagPill extends StatelessWidget {
             vertical: dense ? 7 : 9,
           ),
           decoration: BoxDecoration(
-            color: isActive ? accent : palette.cardSoft,
+            color: isActive ? activeBg : palette.cardSoft,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: isActive ? accent : palette.line,
+              color: isActive ? activeBg : palette.line,
             ),
           ),
           child: Row(
@@ -423,11 +429,7 @@ class TagPill extends StatelessWidget {
                 Icon(
                   icon,
                   size: 16,
-                  color: isActive
-                      ? (accent.computeLuminance() > .6
-                          ? palette.ink
-                          : Colors.white)
-                      : palette.muted,
+                  color: isActive ? activeFg : palette.muted,
                 ),
                 const SizedBox(width: 6),
               ],
@@ -436,11 +438,7 @@ class TagPill extends StatelessWidget {
                 style: TextStyle(
                   fontSize: dense ? 13 : 13.5,
                   fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                  color: isActive
-                      ? (accent.computeLuminance() > .6
-                          ? palette.ink
-                          : Colors.white)
-                      : palette.inkSoft,
+                  color: isActive ? activeFg : palette.inkSoft,
                 ),
               ),
             ],

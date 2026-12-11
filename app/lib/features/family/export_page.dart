@@ -424,7 +424,7 @@ class _ExportPageState extends State<ExportPage> {
           height: 38,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? palette.card : Colors.transparent,
+            color: active ? palette.card : palette.card.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(11),
             boxShadow: active
                 ? [

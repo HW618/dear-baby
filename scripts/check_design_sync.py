@@ -49,11 +49,13 @@ SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/mobile-v12-photo-preview.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-photo-edit.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-album-select.png",
+    ROOT / "design/prototypes/screenshots/mobile-v12-album-radial.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-health-entry.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-diary-milestone.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-diary-manage.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-banner-carousel.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-settings-asr.png",
+    ROOT / "design/prototypes/screenshots/mobile-v12-settings-dark.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-export-health.png",
 ]
 DEFAULT_SOURCE = Path(
@@ -207,6 +209,20 @@ def main() -> int:
     check(
         'id="asrModelSelect"' in html and 'id="reminderIntervalSelect"' in html,
         "settings must expose ASR model and reminder interval selectors",
+    )
+    check(
+        'id="nightModeToggle"' in html and 'id="nightModeSelect"' not in html,
+        "settings must use a single dark-mode switch instead of a mode selector",
+    )
+    check(
+        'class="gc-add-radial"' in html
+        and html.count('class="gc-add-item"') == 3
+        and "gc-add-menu" not in html,
+        "album FAB must open a radial circular menu, not a rectangular menu",
+    )
+    check(
+        'id="gcCacheNote"' in html and "is-syncing" in html,
+        "growth center must render cached data and show sync state on manual refresh",
     )
     check(
         "健康数据导出" in html and "健康报告" in html
