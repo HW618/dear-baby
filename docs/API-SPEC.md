@@ -1,13 +1,13 @@
 # 「亲亲宝贝（Qinqin Baby / dear-baby）」数据库 DDL 与 OpenAPI 契约设计说明
 
 > **关联文档**：
-> - 产品需求：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.1 + V1.2）
+> - 产品需求：[PRD.md](file:///Users/user/dear-baby/docs/PRD.md)（v3.1 + V1.2 + V1.3）
 > - 技术架构：[ARCHITECTURE.md](file:///Users/user/dear-baby/docs/ARCHITECTURE.md)
-> - 设计契约入口：[design/README.md](file:///Users/user/dear-baby/docs/design/README.md)（[V1.2 设计文档](file:///Users/user/dear-baby/docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md)）
-> - 移动端原型：[mobile-v12/index.html](file:///Users/user/dear-baby/design/prototypes/mobile-v12/index.html)（V1.2.1 主原型） / [mobile/index.html](file:///Users/user/dear-baby/design/prototypes/mobile/index.html)（V1.0 基线）
-> - 管理后台原型：[admin/index.html](file:///Users/user/dear-baby/design/prototypes/admin/index.html)
-> - DDL 迁移脚本：[000001_init_schema.up.sql](file:///Users/user/dear-baby/server/migrations/000001_init_schema.up.sql)、[000002_seed_defaults.up.sql](file:///Users/user/dear-baby/server/migrations/000002_seed_defaults.up.sql)、[000003_tenant_integrity_and_sync.up.sql](file:///Users/user/dear-baby/server/migrations/000003_tenant_integrity_and_sync.up.sql)、[000004_storage_audit_hardening.up.sql](file:///Users/user/dear-baby/server/migrations/000004_storage_audit_hardening.up.sql)、[000005_runtime_sequences.up.sql](file:///Users/user/dear-baby/server/migrations/000005_runtime_sequences.up.sql)、[000006_v11_growth_voice_m2_m3.up.sql](file:///Users/user/dear-baby/server/migrations/000006_v11_growth_voice_m2_m3.up.sql)、[000007_admin_console_enhancements.up.sql](file:///Users/user/dear-baby/server/migrations/000007_admin_console_enhancements.up.sql)、[000008_custom_family_code_and_site_settings.up.sql](file:///Users/user/dear-baby/server/migrations/000008_custom_family_code_and_site_settings.up.sql)、[000009_admin_account_lifecycle.up.sql](file:///Users/user/dear-baby/server/migrations/000009_admin_account_lifecycle.up.sql)、[000010_feeding_terminology.up.sql](file:///Users/user/dear-baby/server/migrations/000010_feeding_terminology.up.sql)、[000011_health_photos_and_archive.up.sql](file:///Users/user/dear-baby/server/migrations/000011_health_photos_and_archive.up.sql)（以及 V1.2.1 待落地 `000012` 规划）
-> - OpenAPI 契约：[openapi.yaml](file:///Users/user/dear-baby/api/openapi.yaml)
+> - 设计契约入口：[design/README.md](file:///Users/user/dear-baby/docs/design/README.md)（[V1.2 设计文档](file:///Users/user/dear-baby/docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md)、[V1.3 设计文档](file:///Users/user/dear-baby/docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md)）
+> - 移动端原型：[mobile-v13/index.html](file:///Users/user/dear-baby/design/prototypes/mobile-v13/index.html)（V1.3 主原型） / [mobile-v12/index.html](file:///Users/user/dear-baby/design/prototypes/mobile-v12/index.html)（V1.2.1）
+> - 管理后台原型：[admin-v13/index.html](file:///Users/user/dear-baby/design/prototypes/admin-v13/index.html)（V1.3 主原型） / [admin/index.html](file:///Users/user/dear-baby/design/prototypes/admin/index.html)（V3.0）
+> - DDL 迁移脚本：PostgreSQL [000001](file:///Users/user/dear-baby/server/migrations/000001_init_schema.up.sql)–`000015_v13_private_deployment.up.sql`（实现期整理至 `server/migrations/postgres/`）；SQLite `server/migrations/sqlite/0001_init.sql`（详见 §10）
+> - OpenAPI 契约：[openapi.yaml](file:///Users/user/dear-baby/api/openapi.yaml)（136 paths / 169 operations / 139 schemas）
 
 ---
 
@@ -15,7 +15,8 @@
 
 | 维度 | 约定规范 |
 | :--- | :--- |
-| **数据库版本** | 固定 **PostgreSQL 16.2**（原生 `gen_random_uuid()`、`JSONB`、`TEXT[]`、部分唯一索引；不支持在线切换数据库类型） |
+| **数据库引擎（V1.3 起）** | 支持可插拔 **SQLite 3**（默认单机 WAL 模式，纯 Go 无 CGO 驱动）与 **PostgreSQL 16.2**（集群/已有容器模式）；V1.3 引入 `ephemeral_kv`、`upload_sessions`、`backup_jobs`、`app_meta` 与 `app_flags` 以保证双引擎功能等价（不支持运行期热切换，须离线迁移 + 重启生效） |
+| **缓存与对象存储（V1.3 起）** | 缓存支持 **`none`（默认，进程内滑动限流 + DB `ephemeral_kv`）** 与 **`redis`（Redis 7.2）**；对象存储支持 **`local`（默认本地目录）** 与 **`s3`（S3/MinIO，全部经服务端代理流式读写）** |
 | **主键与幂等** | 全部业务表主键为 `UUID`；`care_records.id` 由客户端生成 UUID v4/v7，弱网离线队列重传时按主键幂等落库；`vaccine_records.client_ref` 为自定义疫苗的客户端幂等键 |
 | **租户隔离** | `family_id` 永远从 JWT 派生，不接受客户端传入；`care_records`、`vaccine_records`、`invite_tokens`、`member_sessions`、`password_reset_links`、`family_custom_tags`、`feedback_tickets`、`storage_objects` 等均使用 `(family_id, 引用列)` 组合外键，数据库层阻断跨家庭引用 |
 | **并发编辑** | `members` / `babies` / `care_records` 带 `version` 乐观锁列；PATCH 支持 `If-Match`，版本不一致返回 `412 Precondition Failed`，避免协同互改时静默覆盖 |
@@ -26,7 +27,7 @@
 | **自定义家庭 ID** | `families.family_code` 为 `VARCHAR(20)`，由建家用户自定义 6–20 位字母、数字、下划线（至少含 1 个字母或数字），统一小写存储、大小写不敏感判重，兼容存量 6 位数字；格式、保留词与唯一性校验详见 §4.8 |
 | **时间与跨夜口径** | 服务端全部存储 UTC `TIMESTAMPTZ`；按日查询需带 `tz`（默认 `Asia/Shanghai`，非法 IANA 时区返回 `422`）。护理记录 `start_time`/`end_time` 不得早于宝宝出生日期，并允许最多 **5 分钟客户端时钟偏差容差**。**跨夜睡眠整段归属到醒来时间（`end_time`）所在的日历日**；进行中睡眠（`status='in_progress'`）不计入已完成汇总 |
 | **单位归一化** | 奶量/液量统一以整数或数值 **毫升（`ml`）** 存储；体温统一以 **摄氏度（`℃`）** 存储；前端按本机设置（`ml`/`oz`、`℃`/`℉`）实时换算展示 |
-| **敏感情报边界** | 密码使用 Argon2id 哈希；一次性邀请 Token、重置链接 Token、Refresh Token 仅存 SHA-256 哈希；数据库密码与对象存储密钥仅通过 `secret_ref` 引用环境变量/KMS，永不回显 |
+| **敏感情报边界** | 密码使用 Argon2id 哈希；一次性邀请 Token、重置链接 Token、Refresh Token、Setup Token、Upload Token、备份一次性下载票据均只存 SHA-256 哈希；数据库密码、Redis 密码、S3 Secret 与 JWT/媒体签名密钥存放在 `config.json`（`0600`）或环境变量中，客户端与管理端响应永不回显明文与 `bucket`/`object_key` |
 | **套餐字段说明** | 依 PRD v3.0 §12.2 约定，V1.0 所有家庭按免费用户处理，**`families` 主表暂不添加套餐字段**，待后续订阅计费上线时独立建表关联 |
 
 ---
@@ -381,3 +382,189 @@ LIMIT 1;
   - `GET /api/v1/babies/{babyId}/health-documents/sync`（`(updated_at, id)` 元组增量游标 + 墓碑 `deleted_document_ids`）
 - **附件硬约束**：每份文档绑定 `1–12` 张图片或 `1` 个 PDF，图片与 PDF 不可混用（混用返回 `422`）；数据库组合外键与触发器阻断跨家庭或非 `health_document` 对象引用。
 - **隐私边界**：文件仅通过短时预签名 URL 访问，不生成公开外链；管理后台对象存储仅展示 `health_document` 聚合文件数与容量统计，**严禁提供内容预览或后台下载**。
+
+---
+
+## 10. V1.3 可插拔私有化部署、TUS 上传与相册稳定性契约
+
+本章节为 V1.3 增量与替换契约的唯一规格说明，与 [`api/openapi.yaml`](file:///Users/user/dear-baby/api/openapi.yaml)（136 paths / 169 operations / 139 schemas）完全对齐。
+
+### 10.1 配置文件（`config.json`）与环境变量优先级
+
+#### 10.1.1 `config.json` v1 正式结构
+
+默认路径 `<data_dir>/config.json`（可通过 `--config` 或 `CONFIG_FILE` 指定，权限强制 `0600`；原子写入采用同目录 `.tmp` + `fsync` + `os.Rename`）：
+
+```json
+{
+  "schema_version": 1,
+  "server_id": "srv_01jfk7a8b9c0d1e2f3g4h5j6k7",
+  "display_name": "亲亲宝贝家庭服务器",
+  "setup": {
+    "completed": false,
+    "completed_at": null
+  },
+  "network": {
+    "lan_base_url": "http://192.168.1.50:8080",
+    "wan_base_url": "https://baby.example.com"
+  },
+  "database": {
+    "backend": "sqlite",
+    "sqlite": { "path": "/data/dearbaby.db", "busy_timeout_ms": 5000, "synchronous": "FULL" },
+    "postgres": { "dsn": "", "host": "", "port": 5432, "db_name": "", "db_user": "", "password": "", "ssl_mode": "disable", "pool_min": 4, "pool_max": 30 }
+  },
+  "cache": {
+    "backend": "none",
+    "redis": { "addr": "", "password": "", "db": 0 }
+  },
+  "storage": {
+    "backend": "local",
+    "local": { "root_dir": "/data/media" },
+    "s3": { "endpoint": "", "bucket": "", "region": "us-east-1", "access_key": "", "secret_key": "", "use_path_style": true }
+  },
+  "secrets": {
+    "jwt_member_secret": "<首次启动自动生成 32B hex>",
+    "jwt_admin_secret": "<首次启动自动生成 32B hex>",
+    "totp_enc_key": "<首次启动自动生成 32B hex>",
+    "media_signing_secret": "<首次启动自动生成 32B hex>",
+    "family_code_feistel_key": "<首次启动自动生成 32B hex>"
+  }
+}
+```
+
+#### 10.1.2 优先级与 `SETUP_ENV_OVERRIDE`
+
+- **读取优先级**：**环境变量 > `--config` / `config.json` > 默认值**（例外：若通过 CLI `--config` 明确指定路径，则定位文件本身优先使用 CLI 参数）。
+- **`config_source` 口径**：仅统计三项后端与网络地址来源：`defaults`（全默认）| `file`（全由 `config.json` 显式配置且无 env 覆盖）| `mixed`（默认与 `config.json` 混合且无 env 覆盖）| `env`（至少一项被环境变量覆盖）；`env_overrides[]` 返回被覆盖的规范键路径（如 `database.backend`、`database.postgres.dsn`、`cache.redis.addr`、`storage.s3.bucket`、`network.lan_base_url`、`network.wan_base_url`）。
+- **冲突检测**：当 `PUT /api/v1/admin/system/backends`、`POST /api/v1/setup/apply` 或 `PATCH /api/v1/admin/settings` 提交的字段已被环境变量锁定且传入值与有效 env 值不一致时，拒绝写入并返回 **`409 SETUP_ENV_OVERRIDE`**（`details.conflicts` 列出 `{ field, env_key, requested, effective }`）。`GET /api/v1/setup/options` 与 `GET /api/v1/admin/system/backends` 必须完整回传 `env_overrides` 数组，前端据其置灰对应表单项。
+- **`server_id` 稳定不变量**：
+  1. 首次启动在 setup 前生成稳定 `server_id`（建议带 `srv_` 前缀的时间有序标识，length 8–64）并同时写入配置/内存，保证 `/api/v1/public/server-info` 与 `/api/v1/setup/status` 在配置落盘前已具稳定标识。
+  2. `setup/apply` 完成后同步写入 `config.json` 及业务库 `app_meta(key='server_id')`。
+  3. 存量 V1.2 PostgreSQL 升级时若已有 `app_meta.server_id` 则沿用；无则回填并与 `config.json` 保持一致。
+  4. 切换数据库时迁移工具保留原 `server_id`；`dear-baby restore` 恢复时严格比对备份 `manifest.json.server_id` 与目标 `app_meta.server_id` 并按确认更新。
+
+### 10.2 Setup 模式状态机与鉴权边界
+
+- **触发条件**：同时不存在有效 `config.json` 与足以直接启动的环境变量后端配置时，进入 `setup` 模式；若检测到完整 env 配置（如已有 `docker-compose` / V1.2 部署），直接进入正常模式并在升级迁移中回填 `server_id`。
+- **端口监听与开放面**：
+  - `GET /setup`（Go SSR 安装向导，`/admin` 设置页保留 `/setup` 禁止自定义占用）、`GET /healthz`、`GET /readyz`、`/.well-known/*`、`GET /api/v1/public/server-info`、`GET /api/v1/public/registration-policy`、`GET /api/v1/setup/status`、`POST /api/v1/setup/verify` 免鉴权开放。
+  - `GET /api/v1/setup/options`、`POST /api/v1/setup/test`、`POST /api/v1/setup/apply` 必须校验 `SetupTokenAuth`（请求头 `X-Setup-Token`，`<data_dir>/setup.hash` SHA-256 校验，24 小时过期）。
+  - 除上述路由外，setup 模式下所有业务接口与管理接口（含 `/api/v1/auth/*` 与 `Bootstrap` 默认管理员生成）全部关闭，统一返回 `503 SETUP_REQUIRED`（含 `details.setup_url: "/setup"`）；禁绝创建固定密码 `admin123` 等默认管理员。
+- **完成后封闭**：`POST /api/v1/setup/apply`（新建超管密码要求 `12..64` 位）原子写完 `config.json` 并删除 `setup.hash` 后，服务端在进程内标记 `completed` 并提示**宿主机重启生效**；任何后续对 `/api/v1/setup/{verify,options,test,apply}` 的请求固定返回 **`410 SETUP_ALREADY_COMPLETED`**；`GET /api/v1/setup/status` 仍返回 `200`（`setup_required=false, setup_completed=true`）以便跳转登录页。
+- **重入与 V1.2 升级**：迁移或探活失败允许使用同一未过期 Setup Token 重复调用 `/setup/test` 与 `/setup/apply`；若目标库已存在 `admin_users` 记录，`options` 返回 `admin_exists=true`，`apply` 自动跳过创建管理员（`admin_skipped_existing=true`）并沿用原管理员数据；新建 `platform_super` 默认 `must_change_password=false` 且 `force_twofa_setup=false`（除非设置 `FORCE_ADMIN_2FA=true`）。
+
+### 10.3 服务器发现、客户端档案与 LAN/WAN 切换
+
+- **发现端点**：`GET /api/v1/public/server-info` 返回 `ServerInfoResponse`：
+  - 必填 `server_id`、`display_name`、`server_version`、`api_version`、**`min_app_version: "1.3.0"`**、`setup_required`、`setup_url: "/setup"`（仅 setup 模式非空）、`backends`（`database: sqlite|postgres`, `cache: none|redis`, `storage: local|s3`）、`capabilities`（`tus_upload`, `video_album`, `offline_geo`, **`lan_discovery: false`**）。
+  - `endpoints[]` 包含按 `priority` 排序的候选 `{ type: lan|wan, url, priority }`。
+- **二维码连接 payload**：固定使用自定义 Scheme URI：
+  `dearbaby://server?v=1&id=<server_id>&name=<url_encoded_display_name>&lan=<url_encoded_lan_url>&wan=<url_encoded_wan_url>`
+  `lan` 与 `wan` 为空时省略对应参数；客户端扫码或手动输入后先调用 `GET /api/v1/public/server-info`，以响应返回的 `server_id` 为唯一主机指纹键建立本机档案。
+- **客户端多服务器隔离**：
+  - `flutter_secure_storage` 按 `server_id` 隔离存储 `access_token`、`refresh_token`、`upload_token`；
+  - 本机 SQLite 缓存、增量同步游标 `(since, since_id)` 与离线队列按 `server_id` 分库/分前缀隔离；
+  - 切换或重新探测 LAN/WAN 时，若响应 `server_id` 与档案记录不一致，**立即阻断并拒绝携带旧 Token 请求**，弹窗提示用户重新核对服务器。
+- **HTTPS 与内网 HTTP 安全边界**：对公网非私有 IP / 非 `.local` 域名强制验证系统 CA 证书；仅内网 RFC1918 IP（`10/8`、`172.16/12`、`192.168/16`）或 `.local` 允许显式弹窗确认后使用明文 `http://`（状态栏标记「内网直连 · 非加密」）。
+
+### 10.4 TUS 1.0 可恢复上传子集契约
+
+V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upload-url`，统一返回 `404`），全部媒体经 TUS 子集上传并由 Go 服务端落盘到当前 `storage`（`local` / `s3`）。
+
+#### 10.4.1 `UploadPurpose` 7 项精确枚举与校验矩阵
+
+数据库表 `storage_objects.purpose` 与 `upload_sessions.purpose` 使用同一枚举集合，**不存在 `care_photo`**：
+
+| `purpose` | 创建入口 | `baby_id` 归属 | 角色限制 | 允许 MIME | 单文件大小上限 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `baby_avatar` | `POST /api/v1/babies/{babyId}/uploads` | 必填（校验同家庭未归档宝宝） | 仅 `admin` | `image/jpeg`, `image/png`, `image/webp` | ≤ **5 MB** (`5242880`) |
+| `diaper_photo` | `POST /api/v1/babies/{babyId}/uploads` | 必填（校验同家庭） | 任意家庭成员 | `image/jpeg`, `image/png`, `image/webp` | ≤ **1 MB** (`1048576`) |
+| `health_photo` | `POST /api/v1/babies/{babyId}/uploads` | 必填（校验同家庭） | 任意家庭成员 | `image/jpeg`, `image/png`, `image/webp` | ≤ **1 MB** (`1048576`) |
+| `diary_photo` | `POST /api/v1/babies/{babyId}/uploads` | 必填（校验同家庭） | 任意家庭成员 | `image/jpeg|png|webp`, `video/mp4|quicktime` | ≤ **50 MB** (`52428800`) |
+| `baby_album` | `POST /api/v1/babies/{babyId}/uploads` | 必填（校验同家庭） | 任意家庭成员 | `image/jpeg|png|webp`, `video/mp4|quicktime` | ≤ **50 MB** (`52428800`) |
+| `health_document` | `POST /api/v1/babies/{babyId}/uploads` | 必填（校验同家庭） | 任意家庭成员 | `image/jpeg|png|webp`, `application/pdf` | 图 ≤ **5 MB**；PDF ≤ **20 MB** |
+| `feedback_screenshot` | `POST /api/v1/uploads` | **必为 `NULL`**（成员级） | 任意家庭成员 | `image/jpeg`, `image/png`, `image/webp` | ≤ **5 MB** (`5242880`) |
+
+#### 10.4.2 会话状态机、续传与幂等 `complete`
+
+1. **会话令牌隔离**：`POST /babies/{babyId}/uploads` 或 `POST /uploads`（请求字段 `filename`, `content_type`, `size_bytes`, `sha256?`）返回相对路径 `upload_url: "/api/v1/uploads/{uploadId}"`、一次性明文 `upload_token` 与 `size_bytes`（服务端仅存 `upload_token_hash = SHA-256(token)`）；`Upload-Token` 仅允许用于 `/api/v1/uploads/{uploadId}` 与 `/complete`，**调用任意其他业务接口一律返回 `401`/`403`**；若所属成员/家庭被停用或注销，所有续传即时拒绝（`403`）。
+2. **协议头与状态转移**：
+   - `HEAD` / `PATCH` / `DELETE /api/v1/uploads/{uploadId}` 均必带 `Tus-Resumable: 1.0.0`（缺失或不等于 `"1.0.0"` 返回 `412 PRECONDITION_FAILED`）。
+   - `PATCH` 必带 `Content-Type: application/offset+octet-stream`（否则 `415`）、`Upload-Offset`（≠ 当前 `offset_bytes` 返回 `409 UPLOAD_OFFSET_MISMATCH`，响应头带 `Upload-Offset` 与 JSON `details: { expected_offset, received_offset }`）、`Content-Length`；追加后若超过 `size_bytes` 返回 `413 FILE_TOO_LARGE`。客户端切网重试前先发 `HEAD /api/v1/uploads/{uploadId}`，从 `Upload-Offset` 续传。
+   - **状态机**：`created` → `uploading` → `completed` | `cancelled` | `expired`；超时（默认 24 小时未活动，每次 `PATCH` 续期 24 小时）返回 `410 UPLOAD_SESSION_EXPIRED`；`DELETE` 幂等返回 `204` 并清理本地临时分片目录 `staging_path`（已 `completed` 则返回 `409`）。
+3. **完成与头像绑定**：
+   - `POST /api/v1/uploads/{uploadId}/complete` 校验 `offset_bytes == size_bytes`（否则 `409 UPLOAD_OFFSET_MISMATCH`）与 `sha256`（不匹配 `422 UPLOAD_HASH_MISMATCH`，`details: { expected_sha256, actual_sha256 }`），将流写入当前 `storage` 并创建 `storage_objects(status='active', storage_backend=..., content_hash=...)`，原子更新会话 `status='completed', storage_object_id=...`。
+   - 重复调用已 `completed` 会话按 `storage_object_id` **幂等返回 `200 UploadCompleteResponse`**（`storage_object_id`, `content_type`, `size_bytes`, `sha256`, 可选相对代理 `url`），绝不重复创建对象或删流报错；响应严格禁止包含 `bucket`、`object_key` 或 S3 凭据。
+   - **`PUT /api/v1/babies/{babyId}/avatar`** 改为接收 `{ "storage_object_id": "<uuid>|null" }`：校验对象必须属于当前家庭（否则 `403`）且 `purpose='baby_avatar' AND status='active'`（否则 `422`）。
+
+### 10.5 统一短时签名媒体代理（`/api/v1/media/{mediaId}`）
+
+- **统一相对 URL**：所有响应中的 `url`（`BabyProfile.avatar_url`、`BabyAlbumItem.url`、`MediaAttachment.url`、`HealthDocumentFile.url`、`BatchMediaURLItem.url` 等）固定返回相对路径 `/api/v1/media/{mediaId}?exp=<unix>&sig=<base64url>`，由 Flutter 按当前 `activeBaseUrl` 拼接加载。
+- **校验与流式代理**：服务端校验 `sig = Base64URL(HMAC-SHA256(media_signing_secret, mediaId + ":" + exp))`、当前时间 `<= exp`（默认 TTL 受系统设置控制）、`storage_objects.status = 'active'` 且对应家庭非 `disabled`，随后由后端从 `local` 文件或 `s3` 代理读取并输出 `Accept-Ranges: bytes`、`ETag`、`Cache-Control` 与 `200`/`206`（`Range` 越界返回 `416`）。
+
+### 10.6 相册双媒体、去重、月分组与离线地理编码
+
+- **扩展字段（`baby_album_items`）**：`taken_offset_minutes`（`SMALLINT NULL`, `-720..840`）、`taken_month`（`CHAR(7) NOT NULL`, `YYYY-MM`）、`taken_latitude`/`taken_longitude`（必须成对写入或成对置空）、`location_city`/`location_district`（≤40 字）、`location_source`（`exif_gps|offline_geo|manual|none`）、`metadata_source`（`exif|file|manual|none`）、`content_hash`（`CHAR(64) NULL`, lowercase hex sha256，响应只读）。
+- **月分组与时区口径**：入库由服务端按 `taken_at + taken_offset_minutes`（当偏移缺失时按传入 IANA `tz`，缺省 `Asia/Shanghai`）计算 `taken_month`；`GET /api/v1/babies/{babyId}/album?month=YYYY-MM&tz=...` 直接命中索引 `(family_id, baby_id, taken_month, taken_at DESC, id DESC)`。
+- **两层 SHA-256 去重与部分唯一索引**：
+  1. **上传前预检**：`POST /api/v1/babies/{babyId}/uploads`（`purpose=baby_album` + `sha256`）命中 `(family_id, baby_id, content_hash) WHERE is_deleted = FALSE` 时返回 `200` 与 `already_exists=true`、`existing_album_item`，客户端跳过上传。
+  2. **并发兜底**：部分唯一索引 `uq_baby_album_dedup`（`(family_id, baby_id, content_hash) WHERE content_hash IS NOT NULL AND is_deleted = FALSE`）保证跨家庭/跨宝宝彼此独立、软删除后自动释放允许重新导入；若两台设备并发上传同图，先入库者胜出，后调用 `POST /album` 捕获唯一冲突后将本次多余 `storage_object_id` 转标 `orphan` 并幂等返回 `200`（带响应头 `X-Deduplicated: true`）。
+- **人工优先级与隔离不变量**：当用户设置 `metadata_source='manual'` 或 `location_source='manual'` 后，后续同步/自动重扫不得覆盖用户手动修改；相册批量导入只写入 `baby_album_items`，**严禁隐式创建 `care_records`**。
+- **离线地理反查（`POST /api/v1/geo/reverse`）**：单次 `points` 限 `1..50` 组坐标 `{ id?, lat, lng }`；底层内置源自 GeoNames 的只读 SQLite R*Tree 库（≤10MB，CC BY 4.0，随镜像/发布包附带 `NOTICE`/许可归属，不访问外网）。响应按入参顺序返回 `{ id?, matched, country?, admin1?, city?, district? }`；未命中返回 `matched: false`；离线地名库缺失或损坏时返回 **`503 GEO_NOT_AVAILABLE`**，客户端静默降级留空城市文本，不影响导入与浏览。
+
+### 10.7 PostgreSQL `000015` 与 SQLite `0001_init` 双引擎等价规范
+
+#### 10.7.1 新增与扩展表结构对照
+
+| 表 / 变更 | PostgreSQL（`migrations/postgres/000015_v13_private_deployment.up.sql`） | SQLite（`migrations/sqlite/0001_init.sql`） |
+| :--- | :--- | :--- |
+| `schema_migrations`（新增） | `version INT PK, name VARCHAR(120) NOT NULL, checksum CHAR(64) NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` | `version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL` |
+| `app_meta`（新增） | `key VARCHAR(64) PK, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` | `key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL` |
+| `sequences`（SQLite 专用） | *（PG 沿用 `000005` 原生 `SEQUENCE`）* | `name TEXT PRIMARY KEY, current_value INTEGER NOT NULL DEFAULT 0`（种子 4 条运行序列） |
+| `app_flags`（新增） | `key VARCHAR(64) PK, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()`（种子 `audit_retention_purge='off'`） | `key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL` |
+| `ephemeral_kv`（新增，支持 `cache=none`） | `key VARCHAR(200) PK, value TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` + `idx_ephemeral_kv_expires` | `key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL` + `idx_ephemeral_kv_expires` |
+| `upload_sessions`（新增） | `id UUID PK, family_id UUID FK, baby_id UUID NULL, member_id UUID NOT NULL, purpose VARCHAR(32) CHECK(7 enums), filename VARCHAR(255) NOT NULL, content_type VARCHAR(64) NOT NULL, size_bytes BIGINT NOT NULL, sha256 CHAR(64) NULL, upload_token_hash CHAR(64) NOT NULL UNIQUE, offset_bytes BIGINT NOT NULL DEFAULT 0, status VARCHAR(16) CHECK(created/uploading/completed/expired/cancelled), staging_path TEXT NOT NULL, storage_backend VARCHAR(16) NULL CHECK(local/s3), storage_key TEXT NULL, storage_object_id UUID NULL, expires_at TIMESTAMPTZ NOT NULL, created_at/updated_at TIMESTAMPTZ` + `CHK(purpose/baby_id)` + `CHK(completed => storage_object_id IS NOT NULL)` | 同名列与 CHECK/UNIQUE 约束；外键跨家庭一致性通过单列 `REFERENCES` + 触发器校验 |
+| `backup_jobs`（新增） | `id UUID PK, backup_type VARCHAR(20) CHECK(full/manual), database_backend VARCHAR(16) CHECK(sqlite/postgres), storage_backend VARCHAR(16) CHECK(local/s3), include_media BOOLEAN DEFAULT TRUE, archive_path TEXT NOT NULL, manifest_sha256 CHAR(64) NULL, size_bytes BIGINT DEFAULT 0, duration_ms INT DEFAULT 0, status VARCHAR(20) CHECK(running/success/failed), error_message TEXT NULL, created_by UUID NULL REFERENCES admin_users(id) ON DELETE SET NULL, started_at TIMESTAMPTZ, completed_at TIMESTAMPTZ NULL` + `uq_backup_jobs_one_running` | 同名列（`BOOLEAN` 映射 `INTEGER CHECK(IN (0,1))`）+ 同部分唯一索引 |
+| `storage_objects`（扩展） | 新增 `storage_backend VARCHAR(16) NOT NULL DEFAULT 's3'`, `content_hash CHAR(64) NULL`；唯一键改为 `uq_storage_objects_backend_bucket_key(storage_backend, bucket, object_key)` | 初始表即含 `storage_backend`（默认 `'local'`）与 `content_hash` + 同唯一键 |
+| `baby_album_items`（扩展） | 新增 `taken_offset_minutes SMALLINT NULL`, `taken_month CHAR(7) NOT NULL`, `taken_latitude DOUBLE PRECISION NULL`, `taken_longitude DOUBLE PRECISION NULL`, `location_city VARCHAR(40) NULL`, `location_district VARCHAR(40) NULL`, `location_source VARCHAR(16) DEFAULT 'none'`, `metadata_source VARCHAR(16) DEFAULT 'none'`, `content_hash CHAR(64) NULL`；按 `Asia/Shanghai` 回填存量 `taken_month`；建 `uq_baby_album_dedup` 与 `idx_baby_album_month` | 初始表全量对齐并建相同索引与触发器 |
+
+#### 10.7.2 类型、时间游标与触发器等价约束
+
+1. **类型映射**：`UUID` → `TEXT`（36 字符小写 UUID）；`TIMESTAMPTZ` → **固定 27 字符 UTC 微秒格式 `2006-01-02T15:04:05.000000Z`**（严禁使用 `RFC3339Nano` 可变小数位，保证 `(updated_at, id)` 游标严格全序）；`DATE` → `YYYY-MM-DD`；`JSONB` / `TEXT[]` → JSON 文本 + `json_valid()` CHECK；`BOOLEAN` → `INTEGER CHECK IN (0,1)`；`NUMERIC` → `REAL`（Go 侧按业务精度舍入）；`INET` → `TEXT`；`SEQUENCE` → SQLite `sequences` + `BEGIN IMMEDIATE ... RETURNING`。
+2. **SQLite 列级 `ON DELETE SET NULL (col)` 等价实现**：`000011` 中 PostgreSQL 15 语法 `FOREIGN KEY (family_id, avatar_object_id) REFERENCES storage_objects(family_id, id) ON DELETE SET NULL (avatar_object_id)` 在 SQLite 不合法；SQLite Schema **改为单列 `REFERENCES parent(id) ON DELETE SET NULL`**，并辅以 **`BEFORE INSERT` / `BEFORE UPDATE` 触发器校验 `NEW.col` 所属 `family_id = NEW.family_id`**（适用于 `babies.avatar_object_id`、`growth_diaries.cover_object_id`、`growth_milestone_records.cover_object_id`、`upload_sessions.baby_id` 等）。
+3. **存量 PG 升级 baseline 规则**：由于不同环境历史 PG 迁移停留在 `000010`–`000014` 不等且无 `schema_migrations` 表，自动升级引擎按**逐版本结构指纹探针**（`000001`–`000014` 依次检查对应表/列/约束指纹）登记已存在版本后再执行后续迁移至 `000015`，禁止盲目假设全量为 `000014`。
+4. **事务与并发**：SQLite 写连接池推荐 `MaxOpenConns(1)`（或读写分离）+ WAL + `busy_timeout=5000`，写事务显式使用 **`BEGIN IMMEDIATE`** + `version` OCC 校验替代 PG `FOR UPDATE`。
+
+### 10.8 备份、恢复与管理端敏感操作边界
+
+- **敏感操作审计**：`PUT /api/v1/admin/system/backends`、`POST /api/v1/admin/system/backups`、`POST .../download-ticket`、`POST .../delete` 全部强制携带 `SensitiveActionGuard`（`reason` 最短长度统一为 **`4`** 字符）并写入只追加审计日志；`ops_requests` 保留 `service_restart` 与 `family_export`（历史 `manual_backup`/`backup_download` 行保留只读）。
+- **备份包规范（严禁泄露密钥）**：
+  - 内容：`manifest.json`（含 schema 版本、`server_id`、后端类型、对象数量、大小与哈希）+ 数据库转储（SQLite `VACUUM INTO`/在线备份 或 PG `pg_dump`）+（`storage=local` 且 `include_media=true` 默认值时）本地媒体副本。
+  - **禁止项**：绝不包含 `config.json`、`jwt_member_secret`、`jwt_admin_secret`、`totp_enc_key`、`media_signing_secret`、数据库密码、Redis 密码或 S3 Secret；`AdminBackupJob.includes_secrets` 恒为 `false`。S3 存储仅输出媒体清单，**不承诺代下载或离线完整恢复第三方 S3 桶内媒体**。
+- **下载两步票据**：先 `POST /download-ticket`（`AdminBearerAuth` + `SensitiveActionGuard`）签发 60 秒单次有效相对 `download_url`，再 `GET /download?ticket=...`（`security: []`、原子消费 `ticket`，不允许直传 Bearer 绕过下载流）。
+- **离线 CLI**：`dear-baby migrate-pg-to-sqlite`（PG → SQLite 全表与序列迁移）、`dear-baby migrate-media`（`local` ↔ `s3` 对象搬迁并更新 `storage_backend`）与 `dear-baby restore --backup <tar.gz> --config <config.json>`（恢复后校验 `server_id` 与完整性，重置全库 `token_version` 强制全端重登）。
+
+### 10.9 V1.3 新增与收口错误码矩阵
+
+| HTTP 状态 | `ErrorResponse.code` | 触发条件 | `details` 结构 | 客户端处理与重试策略 |
+| :--- | :--- | :--- | :--- | :--- |
+| `401` | `SETUP_TOKEN_INVALID` / `SETUP_TOKEN_EXPIRED` | Setup Token 错误、缺失或超过 24h | `{}` / `{ "expired_at": "RFC3339" }` | 提示检查宿主机日志或重新生成令牌；不自动重试 |
+| `401` | `MEDIA_SIGNATURE_INVALID` | 媒体代理 `sig` 非法或已过期 `exp` | `{ "expired": bool }` | 自动调用 `/media-urls` 批量刷新相对路径后重试一次 |
+| `403` | `FORBIDDEN` | 跨家庭 `storage_object_id` 绑定（IDOR）、非 `admin` 传 `baby_avatar`、`Upload-Token` 越权访问其他接口 | `{}` | 阻断并提示无权操作；不自动重试 |
+| `404` | `UPLOAD_SESSION_NOT_FOUND` | `uploadId` 不存在或不属于当前令牌 | `{}` | 停止续传；允许点击重新上传创建新会话 |
+| `409` | `SETUP_ENV_OVERRIDE` | 提交值与环境变量强制覆盖值不一致 | `{ "conflicts": [{ "field": string, "env_key": string, "requested": string, "effective": string }] }` | 高亮并锁定只读表单项；不自动重试 |
+| `409` | `BACKEND_SWITCH_REQUIRES_MIGRATION` | 目标库/存储非空且未传 `acknowledge_no_migration: true` | `{ "target": string, "backend": string, "existing_count": int }` | 提示运行 CLI 迁移工具或显式二次确认覆盖关联 |
+| `409` | `RESTART_REQUIRED` | 已有待重启变更时执行冲突运维操作 | `{ "changed_at": "RFC3339" }` | 提示宿主机重启服务生效 |
+| `409` | `BACKUP_IN_PROGRESS` | 已有备份任务处于 `running` 状态时重复触发 | `{ "running_backup_id": uuid }` | 提示等待当前备份完成 |
+| `409` | `UPLOAD_OFFSET_MISMATCH` | `PATCH` `Upload-Offset` 或 `/complete` 总字节与服务端不一致 | `{ "expected_offset": int64, "received_offset": int64 }` | 先发 `HEAD /api/v1/uploads/{id}` 对齐后重传（最多纠偏 3 次） |
+| `410` | `SETUP_ALREADY_COMPLETED` | 设置完成后访问 `/setup/{verify,options,test,apply}` | `{ "completed_at": "RFC3339" }` | 引导跳转登录页，停止调用向导接口 |
+| `410` | `UPLOAD_SESSION_EXPIRED` | 上传会话超过 24h 过期或已取消 | `{ "expired_at": "RFC3339" }` | 重建上传会话并从第 0 片重新上传 |
+| `412` | `PRECONDITION_FAILED` | `If-Match` 版本冲突，或 TUS `Tus-Resumable` 缺失/非 `"1.0.0"` | `{}` | 刷新实体版本或补正 `Tus-Resumable: 1.0.0` 请求头 |
+| `413` | `FILE_TOO_LARGE` | 字节数超过该 `purpose` 限额（1/5/20/50MB） | `{ "max_bytes": int64, "purpose": string }` | 停止重试，提示压缩或更换较小文件 |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | 分片非 `application/offset+octet-stream` 或不支持的 MIME | `{}` | 修正请求头或跳过不支持格式 |
+| `422` | `BACKEND_TEST_FAILED` | 候选/当前后端连通性或读写测试失败 | `{ "backend": string, "reason": string }` | 阻断保存/应用，展示排查原因 |
+| `422` | `UPLOAD_HASH_MISMATCH` | `/complete` 计算的 SHA-256 与声明不符 | `{ "expected_sha256": string, "actual_sha256": string }` | 标记校验失败，需新建会话重传 |
+| `503` | `SETUP_REQUIRED` | setup 模式下访问业务或管理端点 | `{ "setup_url": "/setup" }` | 引导管理员前往相对 `/setup` 完成配置 |
+| `503` | `BACKEND_UNAVAILABLE` | 依赖后端异常（如缺少 `pg_dump`、S3 临时不可达） | `{ "backend": string, "missing_tool"?: string }` | 读/TUS complete 允许退避重试；缺工具不自动重试 |
+| `503` | `GEO_NOT_AVAILABLE` | 离线 GeoNames 库缺失或损坏 | `{}` | 静默降级留空城市/区县，允许相册正常导入 |
+| `0` *(本地)* | `NETWORK_ERROR` / `SERVER_ID_MISMATCH` | 网络超时/TLS 失败（500 不切换）或探测返回错误 `server_id` | `{ "expected_server_id"?: string, "actual_server_id"?: string }` | `NETWORK_ERROR` 退避并重探 LAN/WAN；`SERVER_ID_MISMATCH` 立即全屏阻断 |

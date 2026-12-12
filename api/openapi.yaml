@@ -1,16 +1,17 @@
 openapi: 3.0.3
 info:
   title: 亲亲宝贝（Qinqin Baby / dear-baby）API 契约
-  version: 3.0.0
+  version: 3.1.0
   description: |
-    「亲亲宝贝（Qinqin Baby）」V1.0–V1.2 移动端（Flutter iOS/Android）与管理后台（v3.0）统一 RESTful OpenAPI 3.0 契约。
-    - 技术栈：Go Backend + PostgreSQL 16.2 + Redis 7.2 + S3/MinIO
+    「亲亲宝贝（Qinqin Baby）」V1.0–V1.3 移动端（Flutter iOS/Android）与管理后台（v3.0 / V1.3）统一 RESTful OpenAPI 3.0 契约。
+    - 技术栈：Go Backend + 可插拔数据库/缓存/对象存储（默认 SQLite + 无 Redis + 本地文件系统，可选 PostgreSQL 16+ / Redis 7+ / S3 兼容存储）
     - 规范说明：
       1. 所有业务主键与记录幂等键均采用 UUID。
       2. 护理记录体积统一按 `ml`、体温统一按 `℃` 落库，客户端按本机偏好（ml/oz、℃/℉）展示与换算。
       3. 跨夜睡眠整段归属到醒来时间（`end_time`）所在的家庭日历日。
-      4. 敏感凭据（密码、访问密钥、Token）永不在响应中回显明文（一次性临时密码/重置链接仅在生成当次响应返回）。
-      5. 照片与档案上传按用途分级限额：护理照片（`diaper_photo` / `health_photo`）≤1MB；相册与日记配图保留原画质，仅设 50MB 技术保护阈值（超限返回 `413 FILE_TOO_LARGE`）；健康档案图片 ≤5MB、PDF ≤20MB。
+      4. 敏感凭据（密码、访问密钥、Token、DSN）永不在响应中回显明文（一次性临时密码/重置链接/Upload-Token 仅在生成当次响应返回）。
+      5. 照片与档案上传按用途分级限额：护理照片（`diaper_photo` / `health_photo`）≤1MB；头像（`baby_avatar`）与反馈截图（`feedback_screenshot`）≤5MB；相册（`baby_album`）与日记媒体（`diary_photo`）保留原画质，仅设 50MB 技术保护阈值（超限返回 `413 FILE_TOO_LARGE`）；健康档案（`health_document`）图片 ≤5MB、PDF ≤20MB。
+      6. 所有媒体上传采用 TUS 1.0 风格轻量可恢复上传子集（相对 `upload_url` + `Upload-Token`），媒体读取统一经相对短时签名代理 `/api/v1/media/{mediaId}`（支持 `Range`），客户端永不接触 `bucket`、`object_key` 或 S3 凭据。
 servers:
   - url: https://api.dearbaby.app
     description: 生产环境
@@ -18,8 +19,10 @@ servers:
     description: 本地开发环境
 
 tags:
+  - name: Setup
+    description: V1.3 首次启动设置向导（一次性 Setup Token 鉴权，完成后返回 410）
   - name: Public
-    description: 登录前准入策略与邀请/重置 H5 落地页数据
+    description: 登录前准入策略、服务器发现与邀请/重置 H5 落地页数据
   - name: Auth
     description: 家庭注册建家、双轨登录、一次性链接登录与会话管理
   - name: Family
@@ -48,10 +51,16 @@ tags:
     description: V1.2/M3 宝贝相册（照片/视频上传、分页浏览、批量删除、收藏与同步）
   - name: HealthDocuments
     description: V1.2.2 宝宝健康档案（疫苗本、化验单、就诊记录文档库与增量同步）
+  - name: Uploads
+    description: V1.3 TUS 可恢复分片上传会话（相对路径 + Upload-Token，支持相册 SHA-256 预检去重）
+  - name: Media
+    description: V1.3 统一短时签名媒体代理读取（支持 Range 与 local/S3 双后端）
+  - name: Geo
+    description: V1.3 本机离线城市/区县反向地理编码（不依赖外部网络）
   - name: AdminAuth
     description: 管理后台员工登录、验证码与平台概览
   - name: AdminInfra
-    description: 服务状态、数据库、对象存储与邮件/短信通道监控与受控修改
+    description: V1.3 服务健康（6 节点含 backend）、后端插件切换、数据库/缓存/对象存储监控、备份与消息通道维护
   - name: AdminFamilies
     description: 家庭管理、停用恢复、超管密码重置（账号救援）与成员邀请监控
   - name: AdminRegistration
@@ -71,6 +80,186 @@ security:
   - MemberBearerAuth: []
 
 paths:
+  # ===========================================================================
+  # Setup (V1.3 First-Run Wizard) & Public Discovery
+  # ===========================================================================
+  /api/v1/public/server-info:
+    get:
+      operationId: getPublicServerInfo
+      tags: [Public]
+      summary: 获取服务器公开身份、候选端点、初始化状态与当前后端类型（V1.3）
+      description: |
+        客户端连接与 LAN/WAN 自动探测的唯一入口。即使服务端处于 setup 模式也必须返回 `200`（附带 `setup_required: true` 与相对 `setup_url: "/setup"`）。
+        严禁返回家庭业务数据、连接串、Bucket、密钥或管理员凭据。
+      security: []
+      responses:
+        "200":
+          description: 服务器身份与能力摘要
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerInfoResponse"
+
+  /api/v1/setup/status:
+    get:
+      operationId: getSetupStatus
+      tags: [Setup]
+      summary: 未认证查询服务器首次设置状态（V1.3）
+      security: []
+      responses:
+        "200":
+          description: 当前初始化状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupStatusResponse"
+
+  /api/v1/setup/verify:
+    post:
+      operationId: verifySetupToken
+      tags: [Setup]
+      summary: 校验控制台输出的一次性设置令牌（V1.3）
+      description: 仅在 setup 模式开放；按 IP 限流（10 次/15 分钟），设置完成后固定返回 `410 SETUP_ALREADY_COMPLETED`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupVerifyRequest"
+      responses:
+        "200":
+          description: 令牌校验通过
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupVerifyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: 设置令牌无效或已过期（`SETUP_TOKEN_INVALID` / `SETUP_TOKEN_EXPIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "410":
+          description: 服务器已完成设置（`SETUP_ALREADY_COMPLETED`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/setup/options:
+    get:
+      operationId: getSetupOptions
+      tags: [Setup]
+      summary: 获取可用后端插件、配置来源、环境变量覆盖与管理员存在状态（V1.3）
+      security:
+        - SetupTokenAuth: []
+      responses:
+        "200":
+          description: 设置向导选项与当前有效脱敏配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupOptionsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "410":
+          description: 服务器已完成设置（`SETUP_ALREADY_COMPLETED`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/setup/test:
+    post:
+      operationId: testSetupBackends
+      tags: [Setup]
+      summary: 逐项测试候选数据库/缓存/对象存储连通性与非空状态（V1.3）
+      security:
+        - SetupTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackendTestRequest"
+      responses:
+        "200":
+          description: 测试结果（逐项返回 ok、耗时与非空检测）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackendTestResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "410":
+          description: 服务器已完成设置（`SETUP_ALREADY_COMPLETED`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/setup/apply:
+    post:
+      operationId: applySetup
+      tags: [Setup]
+      summary: 执行目标库迁移、回填 server_id、创建首个管理员并原子写入 config.json（V1.3）
+      description: |
+        - 支持可重入重试：失败后可使用同一 Setup Token 再次调用；目标库已有 `admin_users` 时自动跳过管理员创建。
+        - 若请求参数与环境变量覆盖值不一致，拒绝并返回 `409 SETUP_ENV_OVERRIDE`。
+        - 成功后删除 `setup.hash`，后续必须宿主机重启生效。
+      security:
+        - SetupTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupApplyRequest"
+      responses:
+        "200":
+          description: 初始化配置应用成功，需重启服务生效
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupApplyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 环境变量覆盖冲突（`SETUP_ENV_OVERRIDE`）或目标已有数据未确认（`BACKEND_SWITCH_REQUIRES_MIGRATION`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "410":
+          description: 服务器已完成设置（`SETUP_ALREADY_COMPLETED`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   # ===========================================================================
   # Public (Pre-Auth & H5 Landing)
   # ===========================================================================
@@ -1309,62 +1498,14 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
-  /api/v1/babies/{babyId}/avatar/upload-url:
-    post:
-      operationId: postBabiesBabyIdAvatarUploadUrl
-      tags: [Babies]
-      summary: 申请宝宝头像直传签名 URL（限 JPG/PNG/WebP，≤5MB）
-      parameters:
-        - $ref: "#/components/parameters/BabyIdPath"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [content_type, size_bytes]
-              properties:
-                content_type:
-                  type: string
-                  enum: [image/jpeg, image/png, image/webp]
-                size_bytes:
-                  type: integer
-                  minimum: 1
-                  maximum: 5242880
-      responses:
-        "200":
-          description: 预签名上传地址与对象 Key
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [upload_url, object_key, expires_in_seconds]
-                properties:
-                  upload_url:
-                    type: string
-                    format: uri
-                  object_key:
-                    type: string
-                  expires_in_seconds:
-                    type: integer
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-
   /api/v1/babies/{babyId}/avatar:
     put:
       operationId: putBabiesBabyIdAvatar
       tags: [Babies]
-      summary: 绑定已上传宝宝头像或恢复默认插画
+      summary: 绑定已上传宝宝头像或恢复默认插画（V1.3 改用 storage_object_id）
       description: |
-        上传完成 512x512 裁剪图后传入 `object_key`；传 `null` 恢复内置默认插画，全家同步生效。
-        服务端校验该对象必须属于当前家庭、`purpose='baby_avatar'` 且 `status='active'`，
-        否则返回 `403`；数据库以 `storage_objects.id` 关联，阻断跨家庭对象绑定（IDOR）。
+        通过 TUS（`purpose=baby_avatar`）上传完成 512x512 裁剪图后传入 `storage_object_id`；传 `null` 恢复内置默认插画，全家同步生效。
+        服务端校验该对象必须属于当前家庭（跨家庭返回 `403 FORBIDDEN`）、`purpose='baby_avatar'` 且 `status='active'`（用途或状态不符返回 `422`），阻断跨家庭对象绑定（IDOR）。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
@@ -1373,9 +1514,11 @@ paths:
           application/json:
             schema:
               type: object
+              required: [storage_object_id]
               properties:
-                object_key:
+                storage_object_id:
                   type: string
+                  format: uuid
                   nullable: true
       responses:
         "200":
@@ -1384,18 +1527,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BabyProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
-          description: 对象不属于当前家庭或用途/状态不匹配
+          description: 对象用途非 `baby_avatar` 或状态非 `active`
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1562,42 +1707,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
-
-  /api/v1/babies/{babyId}/care-records/photo-upload-url:
-    post:
-      operationId: createCarePhotoUploadURL
-      tags: [CareRecords]
-      summary: 申请尿布或日常状况记录拍照预签名上传 URL（M2/V1.2）
-      description: |
-        - `category=diaper` 使用 `diaper_photo` 存储用途；`category=status_note` 使用 `health_photo` 存储用途；缺省为 `diaper`。
-        - 护理照片由客户端静默压缩至 ≤1MB 后上传（服务端按用途校验 ≤1MB，超限返回 `413 FILE_TOO_LARGE`）。
-      parameters:
-        - $ref: "#/components/parameters/BabyIdPath"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CarePhotoUploadURLRequest"
-      responses:
-        "200":
-          description: 预签名上传信息
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ObjectUploadURLResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/babies/{babyId}/voice-records:
     post:
@@ -1821,40 +1930,6 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/v1/babies/{babyId}/diary/photo-upload-url:
-    post:
-      operationId: createDiaryPhotoUploadURL
-      tags: [GrowthDiary]
-      summary: 申请成长日记图片/视频预签名上传 URL（V1.1/V1.2）
-      description: 为成长日记生成图片（JPG/PNG/WebP）与视频（MP4/MOV）的预签名上传 URL。媒体保留原画质、不转码、不设产品级大小上限；服务端仅保留 50MB 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
-      parameters:
-        - $ref: "#/components/parameters/BabyIdPath"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ObjectUploadURLRequest"
-      responses:
-        "200":
-          description: 预签名上传信息
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ObjectUploadURLResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-
   /api/v1/babies/{babyId}/diary:
     get:
       operationId: listDiaryEntries
@@ -2028,45 +2103,11 @@ paths:
   # ===========================================================================
   # M3 Baby Album
   # ===========================================================================
-  /api/v1/babies/{babyId}/album/upload-url:
-    post:
-      operationId: createAlbumUploadURL
-      tags: [BabyAlbum]
-      summary: 申请宝贝相册照片/视频预签名上传 URL（M3/V1.2）
-      description: 相册照片与视频保留原画质、不设产品级大小上限；服务端仅保留 50MB 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。
-      parameters:
-        - $ref: "#/components/parameters/BabyIdPath"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ObjectUploadURLRequest"
-      responses:
-        "200":
-          description: 预签名上传信息
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ObjectUploadURLResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-
   /api/v1/babies/{babyId}/album:
     get:
       operationId: listAlbumItems
       tags: [BabyAlbum]
-      summary: 分页浏览宝贝相册（支持月龄/收藏/标签筛选）（M3）
+      summary: 分页浏览宝贝相册（支持拍摄月份/收藏/标签筛选）（M3/V1.3）
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: favorite_only
@@ -2077,8 +2118,16 @@ paths:
           schema: { type: string }
         - name: month
           in: query
-          description: YYYY-MM 按拍摄月份筛选
-          schema: { type: string }
+          description: YYYY-MM 按拍摄地月份筛选（匹配 `taken_month`）
+          schema:
+            type: string
+            pattern: "^\\d{4}-(0[1-9]|1[0-2])$"
+        - name: tz
+          in: query
+          description: IANA 时区，默认 Asia/Shanghai（仅在条目无 `taken_offset_minutes` 时兜底）
+          schema:
+            type: string
+            default: Asia/Shanghai
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
@@ -2110,9 +2159,14 @@ paths:
     post:
       operationId: createAlbumItem
       tags: [BabyAlbum]
-      summary: 确认上传并创建宝贝相册条目（客户端 UUID 幂等）（M3）
+      summary: 确认上传并创建宝贝相册条目（客户端 UUID 幂等 + 内容哈希兜底去重）（M3/V1.3）
+      description: |
+        - 同家庭同宝宝同 UUID 重传走幂等重放（返回 `200`）；UUID 被他家占用返回 `409 RECORD_ID_CONFLICT`。
+        - 兜底去重：若 `(family_id, baby_id, content_hash)` 命中未删除已有条目，服务端将本次多余 `storage_object_id` 标记为 `orphan` 并返回 `200` 与已有条目（响应头可带 `X-Deduplicated: true`）。
+        - 相册导入只写入 `baby_album_items`，绝不隐式创建 `care_records`。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2121,7 +2175,11 @@ paths:
               $ref: "#/components/schemas/CreateAlbumItemRequest"
       responses:
         "200":
-          description: 幂等重放
+          description: 幂等重放或内容哈希兜底去重命中已有条目
+          headers:
+            X-Deduplicated:
+              description: 内容哈希兜底命中时为 `"true"`
+              schema: { type: string }
           content:
             application/json:
               schema:
@@ -2132,6 +2190,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BabyAlbumItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -2140,6 +2200,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -2147,7 +2209,7 @@ paths:
     patch:
       operationId: updateAlbumItem
       tags: [BabyAlbum]
-      summary: 更新宝贝相册配文、拍摄时间、标签或收藏（If-Match）（M3）
+      summary: 更新宝贝相册配文、拍摄时间、地点、标签或收藏（If-Match）（M3/V1.3）
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
         - name: itemId
@@ -2168,6 +2230,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BabyAlbumItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -2176,6 +2240,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
         "429":
           $ref: "#/components/responses/TooManyRequests"
     delete:
@@ -2273,8 +2339,10 @@ paths:
     post:
       operationId: resolveBabyMediaURLs
       tags: [BabyAlbum]
-      summary: 批量刷新宝宝媒体预签名访问 URL（V1.2）
-      description: 为当前家庭的成长日记媒体与相册媒体批量签发短时 GET URL。只返回同家庭、purpose 为 diary_photo 或 baby_album、status 为 active 的对象；非法、已删除或他家的 ID 直接省略。
+      summary: 批量刷新宝宝媒体短时签名代理路径（V1.2 / V1.3）
+      description: |
+        为当前家庭批量签发相对签名代理路径（`/api/v1/media/{mediaId}?exp=...&sig=...`），客户端按当前可用的 LAN/WAN `activeBaseUrl` 拼接访问。
+        只返回同家庭、`purpose` 属于 `baby_album` / `diary_photo` / `diaper_photo` / `health_photo` / `health_document` / `baby_avatar`、`status='active'` 的对象；非法、已删除或他家 ID 直接省略。
       parameters:
         - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
@@ -2729,41 +2797,6 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/v1/babies/{babyId}/health-documents/upload-url:
-    post:
-      operationId: createHealthDocumentUploadURL
-      tags: [HealthDocuments]
-      summary: 申请健康档案图片或 PDF 预签名上传 URL（V1.2.2）
-      description: |
-        支持 `image/jpeg`、`image/png`、`image/webp`（默认 ≤5MB，受后台存储配置约束）或 `application/pdf`（固定 ≤20MB），超限返回 `413 FILE_TOO_LARGE`。
-      parameters:
-        - $ref: "#/components/parameters/BabyIdPath"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/HealthDocumentUploadURLRequest"
-      responses:
-        "200":
-          description: 预签名上传信息
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ObjectUploadURLResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-
   /api/v1/babies/{babyId}/health-documents:
     get:
       operationId: listHealthDocuments
@@ -3012,7 +3045,7 @@ paths:
                     type: string
                     format: uuid
                   description: |
-                    由 `POST /api/v1/feedback/screenshot-upload-url` 返回的 `storage_object.id`；
+                    由 `POST /api/v1/uploads`（`purpose=feedback_screenshot`）+ TUS complete 返回的 `storage_object_id`；
                     服务端校验必须属于当前家庭且 `purpose='feedback_screenshot'`。
       responses:
         "201":
@@ -3028,45 +3061,373 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
-  /api/v1/feedback/screenshot-upload-url:
+  # ===========================================================================
+  # V1.3 TUS Resumable Uploads, Media Proxy & Offline Reverse Geocoding
+  # ===========================================================================
+  /api/v1/babies/{babyId}/uploads:
     post:
-      operationId: postFeedbackScreenshotUploadUrl
-      tags: [Feedback]
-      summary: 申请反馈截图直传签名 URL（限 JPG/PNG/WebP，≤5MB，最多4张）
+      operationId: createUploadSession
+      tags: [Uploads]
+      summary: 创建宝宝作用域 TUS 上传会话（支持相册 sha256 预检去重）（V1.3）
+      description: |
+        - `purpose` 支持 `baby_avatar`（限管理员，≤5MB）、`diaper_photo` / `health_photo`（≤1MB）、`diary_photo`（图+视频 ≤50MB）、`baby_album`（图+视频 ≤50MB）、`health_document`（图 ≤5MB / PDF ≤20MB）。
+        - 当 `purpose=baby_album` 且提供 `sha256` 时，若 `(family_id, baby_id, content_hash)` 命中未删除相册条目，直接返回 `200` 与 `already_exists=true`，客户端跳过分片传输。
+        - 返回的 `upload_url` 固定为相对路径 `/api/v1/uploads/{uploadId}`，供客户端按当前 LAN/WAN 地址动态拼接续传。
+      parameters:
+        - $ref: "#/components/parameters/BabyIdPath"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [content_type, size_bytes]
-              properties:
-                content_type:
-                  type: string
-                  enum: [image/jpeg, image/png, image/webp]
-                size_bytes:
-                  type: integer
-                  minimum: 1
-                  maximum: 5242880
+              $ref: "#/components/schemas/UploadSessionCreateRequest"
       responses:
         "200":
-          description: 预签名上传地址与对象 ID
+          description: 相册 `sha256` 预检去重命中，直接返回已有相册条目
           content:
             application/json:
               schema:
-                type: object
-                required: [upload_url, object_key, storage_object_id, expires_in_seconds]
-                properties:
-                  upload_url: { type: string, format: uri }
-                  object_key: { type: string }
-                  storage_object_id: { type: string, format: uuid }
-                  expires_in_seconds: { type: integer }
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
+                $ref: "#/components/schemas/UploadSessionDeduplicatedResponse"
+        "201":
+          description: 上传会话已创建（签发单次返回 `upload_token`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSessionCreatedResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/uploads:
+    post:
+      operationId: createMemberUploadSession
+      tags: [Uploads]
+      summary: 创建成员作用域 TUS 上传会话（反馈截图，无需 babyId）（V1.3）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberUploadSessionCreateRequest"
+      responses:
+        "201":
+          description: 上传会话已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSessionCreatedResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/uploads/{uploadId}:
+    parameters:
+      - $ref: "#/components/parameters/UploadIdPath"
+    head:
+      operationId: getUploadSession
+      tags: [Uploads]
+      summary: 查询 TUS 上传会话当前 offset、总长度与状态（V1.3）
+      security:
+        - UploadTokenAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TusResumableHeader"
+      responses:
+        "200":
+          description: 当前会话偏移量与状态（仅响应头）
+          headers:
+            Tus-Resumable:
+              schema: { type: string, enum: ["1.0.0"] }
+            Upload-Offset:
+              schema: { type: integer, format: int64 }
+            Upload-Length:
+              schema: { type: integer, format: int64 }
+            Upload-Status:
+              schema: { type: string, enum: [created, uploading, completed, expired, cancelled] }
+            Upload-Expires:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+    patch:
+      operationId: uploadChunk
+      tags: [Uploads]
+      summary: 顺序上传 TUS 二进制分片（V1.3）
+      security:
+        - UploadTokenAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TusResumableHeader"
+        - name: Upload-Offset
+          in: header
+          required: true
+          description: 期望追加起始字节偏移（必须等于服务端当前 offset_bytes）
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: Content-Length
+          in: header
+          required: true
+          description: 当前分片字节数（推荐 4–8MB，最后一片可小于分片大小）
+          schema: { type: integer, format: int64, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "204":
+          description: 分片追加成功
+          headers:
+            Tus-Resumable:
+              schema: { type: string, enum: ["1.0.0"] }
+            Upload-Offset:
+              schema: { type: integer, format: int64 }
+            Upload-Expires:
+              schema: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 分片偏移不匹配（`UPLOAD_OFFSET_MISMATCH`，`details` 含 `expected_offset` 与 `received_offset`）
+          headers:
+            Upload-Offset:
+              schema: { type: integer, format: int64 }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: cancelUpload
+      tags: [Uploads]
+      summary: 取消 TUS 上传会话并清理本地临时分片（幂等）（V1.3）
+      security:
+        - UploadTokenAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TusResumableHeader"
+      responses:
+        "204":
+          description: 会话已取消或已处于 cancelled 状态
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/uploads/{uploadId}/complete:
+    post:
+      operationId: completeUpload
+      tags: [Uploads]
+      summary: 校验上传总字节数与 SHA-256 并提交到当前对象存储（幂等）（V1.3）
+      description: |
+        - 重复调用已完成的会话幂等返回 `200` 与原 `UploadCompleteResponse`。
+        - 响应仅返回 `storage_object_id` 与必要元数据，严禁暴露 `bucket`、`object_key` 或 S3 凭据。
+      security:
+        - UploadTokenAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UploadIdPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadCompleteRequest"
+      responses:
+        "200":
+          description: 上传提交完成
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadCompleteResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 字节未传满或偏移不一致（`UPLOAD_OFFSET_MISMATCH`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "410":
+          $ref: "#/components/responses/Gone"
+        "422":
+          description: 哈希校验不通过（`UPLOAD_HASH_MISMATCH`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/media/{mediaId}:
+    get:
+      operationId: getMediaObject
+      tags: [Media]
+      summary: 短时签名代理读取媒体对象（支持 Range 流式播放与 local/S3）（V1.3）
+      description: |
+        客户端拼接 `activeBaseUrl + url` 访问（不直连 S3/MinIO）。服务端校验 HMAC-SHA256 签名、`exp` 有效期、`storage_objects.status='active'` 与家庭未停用后，透传或流式输出字节流（支持 `Range` 206/416）。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/MediaIdPath"
+        - name: exp
+          in: query
+          required: true
+          description: Unix 秒级过期时间戳
+          schema: { type: integer, format: int64 }
+        - name: sig
+          in: query
+          required: true
+          description: HMAC-SHA256(media_signing_secret, mediaId + ":" + exp) 的 Base64URL 签名
+          schema: { type: string, minLength: 16 }
+        - name: Range
+          in: header
+          required: false
+          description: 字节范围请求头（如 `bytes=0-1048575`）
+          schema: { type: string }
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: 完整媒体字节流
+          headers:
+            Accept-Ranges:
+              schema: { type: string }
+            ETag:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string }
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: 分片媒体流（Partial Content）
+          headers:
+            Content-Range:
+              schema: { type: string }
+            Accept-Ranges:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: 缓存未修改（Not Modified）
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "416":
+          description: Range 请求范围越界
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/geo/reverse:
+    post:
+      operationId: reverseGeocodeBatch
+      tags: [Geo]
+      summary: 批量离线经纬度反查城市/区县（纯本机 GeoNames 库，不访问外网）（V1.3）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReverseGeocodeRequest"
+      responses:
+        "200":
+          description: 与入参等长顺序列的地点反查结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReverseGeocodeResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: 离线地名库缺失或不可用（`GEO_NOT_AVAILABLE`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   # ===========================================================================
   # Admin Console APIs (v3.0)
@@ -3474,12 +3835,31 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
-  /api/v1/admin/services/cache-clear:
-    post:
-      operationId: postAdminServicesCacheClear
+  /api/v1/admin/system/backends:
+    get:
+      operationId: getAdminBackends
       tags: [AdminInfra]
-      summary: 清理 Redis 缓存（不清理 Session 黑名单）
-      description: 敏感操作，需重新输入管理员密码、二次确认并填写原因；严禁删除 `auth:member_ver:*` 与 `auth:admin_ver:*`。
+      summary: 查看当前生效与待重启后端配置、可用插件、配置来源及环境变量覆盖（V1.3）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 后端插件配置与状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminBackendsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: putAdminBackends
+      tags: [AdminInfra]
+      summary: 保存后端选择到 config.json（仅平台超管；需 SensitiveActionGuard 与重启生效）（V1.3）
+      description: |
+        - 切换数据库或存储后端时若目标非空，必须先运行迁移工具或传入 `acknowledge_no_migration: true`，否则返回 `409 BACKEND_SWITCH_REQUIRES_MIGRATION`。
+        - 不会删除旧后端数据，也不支持在线热切换；保存后返回 `restart_required: true`。
       security:
         - AdminBearerAuth: []
       requestBody:
@@ -3487,31 +3867,72 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SensitiveActionGuard"
+              $ref: "#/components/schemas/AdminBackendsUpdateRequest"
       responses:
         "200":
-          description: 缓存已清理
+          description: 后端配置已保存，待宿主机重启生效
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/MessageResponse"
+                $ref: "#/components/schemas/AdminBackendsUpdateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 环境变量覆盖冲突（`SETUP_ENV_OVERRIDE`）或目标非空未确认（`BACKEND_SWITCH_REQUIRES_MIGRATION`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
-  /api/v1/admin/database:
+  /api/v1/admin/system/backends/test:
+    post:
+      operationId: postAdminBackendsTest
+      tags: [AdminInfra]
+      summary: 测试候选或当前生效后端连接与非空状态（V1.3）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackendTestRequest"
+      responses:
+        "200":
+          description: 连通性测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackendTestResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/system/database:
     get:
       operationId: getAdminDatabase
       tags: [AdminInfra]
-      summary: 数据库只读监控配置、运行指标与备份列表
+      summary: 当前数据库后端（SQLite / PostgreSQL）状态、配置摘要与运行指标（V1.3）
       security:
         - AdminBearerAuth: []
       responses:
         "200":
-          description: 数据库监控详情（密码永不回显）
+          description: 数据库后端监控详情（密码永不回显）
           content:
             application/json:
               schema:
@@ -3520,54 +3941,76 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-    patch:
-      operationId: patchAdminDatabase
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/admin/system/database/integrity-check:
+    post:
+      operationId: postAdminDatabaseIntegrityCheck
       tags: [AdminInfra]
-      summary: 受控修改数据库连接配置（仅平台超管；标记待重启生效）
+      summary: 执行 SQLite 完整性检查（PRAGMA）或 PostgreSQL 连接健康检查（V1.3）
       security:
         - AdminBearerAuth: []
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: "#/components/schemas/SensitiveActionGuard"
-                - type: object
-                  required: [host, port, db_name, db_user]
-                  properties:
-                    host: { type: string }
-                    port: { type: integer, minimum: 1, maximum: 65535 }
-                    db_name: { type: string }
-                    db_user: { type: string }
-                    ssl_mode: { type: string, enum: [disable, require, verify-ca, verify-full] }
-                    pool_min: { type: integer, minimum: 1, maximum: 1000 }
-                    pool_max: { type: integer, minimum: 1, maximum: 1000 }
-                    new_password: { type: string, description: 留空表示不修改 }
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: [quick, full]
+                  default: quick
       responses:
         "200":
-          description: 已保存并测试连接成功，标记 pending_restart=true
+          description: 检查结果
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AdminDatabaseResponse"
+                $ref: "#/components/schemas/DatabaseIntegrityCheckResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
-  /api/v1/admin/database/test:
-    post:
-      operationId: postAdminDatabaseTest
+  /api/v1/admin/system/cache:
+    get:
+      operationId: getAdminCache
       tags: [AdminInfra]
-      summary: 测试数据库连接
+      summary: 当前缓存后端（none / redis）状态与指标（V1.3，不提供 Key 浏览）
       security:
         - AdminBearerAuth: []
       responses:
         "200":
-          description: 连接测试结果
+          description: 缓存后端状态与指标
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCacheResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/admin/system/cache/test:
+    post:
+      operationId: postAdminCacheTest
+      tags: [AdminInfra]
+      summary: 测试当前缓存后端（ephemeral_kv / Redis）连通性与延迟（V1.3）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 测试结果
           content:
             application/json:
               schema:
@@ -3578,12 +4021,37 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
-  /api/v1/admin/database/backups:
-    post:
-      operationId: postAdminDatabaseBackups
+  /api/v1/admin/system/backups:
+    get:
+      operationId: listAdminSystemBackups
       tags: [AdminInfra]
-      summary: 申请手动全量备份
+      summary: 分页查看备份任务列表（含数据库/存储后端标记与敏感文件声明）（V1.3）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 备份任务列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminBackupListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createAdminSystemBackup
+      tags: [AdminInfra]
+      summary: 立即触发受控备份任务（需 SensitiveActionGuard，直落审计）（V1.3）
+      description: |
+        - 备份包固定包含数据库快照/转储与 `manifest.json`（含 `server_id`）；`storage=local` 时可包含本地媒体副本；`storage=s3` 时仅包含媒体清单。
+        - 备份包严禁包含 `config.json` 或任何数据库/Redis/S3/JWT 密钥。
       security:
         - AdminBearerAuth: []
       requestBody:
@@ -3591,35 +4059,40 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SensitiveActionGuard"
+              $ref: "#/components/schemas/CreateAdminBackupRequest"
       responses:
         "202":
-          description: 备份任务已提交
+          description: 备份任务已创建并开始执行
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OpsRequest"
+                $ref: "#/components/schemas/AdminBackupJob"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 已有备份任务正在运行（`BACKUP_IN_PROGRESS`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
-  /api/v1/admin/database/backups/{backupId}/download-requests:
+  /api/v1/admin/system/backups/{backupId}/download-ticket:
     post:
-      operationId: postAdminDatabaseBackupsBackupIdDownloadRequests
+      operationId: createAdminBackupDownloadTicket
       tags: [AdminInfra]
-      summary: 申请下载备份（需工单审批并留痕）
+      summary: 申请一次性备份下载票据（需 SensitiveActionGuard，60 秒有效）（V1.3）
       security:
         - AdminBearerAuth: []
       parameters:
-        - name: backupId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - $ref: "#/components/parameters/BackupIdPath"
       requestBody:
         required: true
         content:
@@ -3628,17 +4101,90 @@ paths:
               $ref: "#/components/schemas/SensitiveActionGuard"
       responses:
         "201":
-          description: 下载申请已提交
+          description: 一次性下载票据与相对下载路径
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OpsRequest"
+                $ref: "#/components/schemas/BackupDownloadTicketResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/system/backups/{backupId}/download:
+    get:
+      operationId: downloadAdminSystemBackup
+      tags: [AdminInfra]
+      summary: 凭一次性 ticket 流式下载备份归档（原子消费，不允许绕过票据）（V1.3）
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/BackupIdPath"
+        - name: ticket
+          in: query
+          required: true
+          schema: { type: string, minLength: 16 }
+      responses:
+        "200":
+          description: 备份归档二进制流（application/gzip）
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string }
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+
+  /api/v1/admin/system/backups/{backupId}/delete:
+    post:
+      operationId: deleteAdminSystemBackup
+      tags: [AdminInfra]
+      summary: 删除本地备份任务记录与备份归档文件（需 SensitiveActionGuard）（V1.3）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BackupIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "200":
+          description: 备份已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -3646,12 +4192,12 @@ paths:
     get:
       operationId: getAdminStorage
       tags: [AdminInfra]
-      summary: 对象存储配置（密钥脱敏）、容量分布与孤儿统计
+      summary: 对象存储后端（local / s3）状态、容量分布与孤儿统计（V1.3）
       security:
         - AdminBearerAuth: []
       responses:
         "200":
-          description: 对象存储信息
+          description: 对象存储信息（密钥脱敏，存储切换请使用 PUT /api/v1/admin/system/backends）
           content:
             application/json:
               schema:
@@ -3660,47 +4206,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-    patch:
-      operationId: patchAdminStorage
-      tags: [AdminInfra]
-      summary: 受控修改对象存储配置（仅平台超管；新写入立即生效，历史不迁移）
-      security:
-        - AdminBearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              allOf:
-                - $ref: "#/components/schemas/SensitiveActionGuard"
-                - type: object
-                  required: [bucket, endpoint, max_file_mb]
-                  properties:
-                    vendor: { type: string, enum: [s3_minio, aliyun_oss, tencent_cos] }
-                    bucket: { type: string }
-                    endpoint: { type: string }
-                    public_endpoint: { type: string, nullable: true }
-                    region: { type: string }
-                    use_path_style: { type: boolean }
-                    cdn_domain: { type: string, nullable: true }
-                    max_file_mb: { type: integer, minimum: 1, maximum: 50 }
-                    signed_url_ttl_minutes: { type: integer, minimum: 1, maximum: 1440 }
-                    allowed_types: { type: string, maxLength: 120 }
-                    access_key: { type: string, description: 留空表示不修改 }
-                    new_secret_key: { type: string, description: 留空表示不修改 }
-      responses:
-        "200":
-          description: 配置已保存并测试读写通过
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminStorageResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/admin/storage/test:
     post:
@@ -3898,120 +4403,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-
-  /api/v1/admin/redis:
-    get:
-      operationId: getAdminRedis
-      tags: [AdminInfra]
-      summary: Redis 7.2 状态监控、内存与命中率指标及键前缀分布
-      security:
-        - AdminBearerAuth: []
-      responses:
-        "200":
-          description: Redis 运行状态与指标
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminRedisResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-
-  /api/v1/admin/redis/test:
-    post:
-      operationId: postAdminRedisTest
-      tags: [AdminInfra]
-      summary: 测试 Redis 连通性与响应延迟
-      security:
-        - AdminBearerAuth: []
-      responses:
-        "200":
-          description: 连通性测试结果
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InfraTestResult"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-
-  /api/v1/admin/redis/keys:
-    get:
-      operationId: getAdminRedisKeys
-      tags: [AdminInfra]
-      summary: 检索 Redis 键元数据（仅返回键名、类型与 TTL，不返回键值）
-      security:
-        - AdminBearerAuth: []
-      parameters:
-        - name: prefix
-          in: query
-          schema:
-            type: string
-            enum: [all, "rl:", "otp:", "captcha:", "qr:", "wechat:", "cache:", "auth:"]
-            default: all
-        - name: q
-          in: query
-          schema: { type: string }
-        - name: limit
-          in: query
-          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
-      responses:
-        "200":
-          description: Redis 键元数据列表
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminRedisKeysResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-
-  /api/v1/admin/redis/keys/delete:
-    post:
-      operationId: postAdminRedisKeysDelete
-      tags: [AdminInfra]
-      summary: 安全删除指定 Redis 键或安全前缀（严禁删除 auth:* 与 admin:setup:*）
-      security:
-        - AdminBearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              allOf:
-                - $ref: "#/components/schemas/SensitiveActionGuard"
-                - type: object
-                  properties:
-                    keys:
-                      type: array
-                      items: { type: string }
-                    prefix:
-                      type: string
-                      enum: ["rl:", "otp:", "captcha:", "qr:", "wechat:", "cache:"]
-      responses:
-        "200":
-          description: 删除结果
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [deleted_count, message]
-                properties:
-                  deleted_count: { type: integer, format: int64 }
-                  message: { type: string }
-        "400":
-          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -5336,7 +5727,7 @@ paths:
     patch:
       operationId: patchAdminSettings
       tags: [AdminAudit]
-      summary: 更新系统设置
+      summary: 更新系统设置（含局域网/公网发现地址，受环境变量覆盖校验）
       security:
         - AdminBearerAuth: []
       requestBody:
@@ -5358,6 +5749,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 修改的 `lan_base_url` / `wan_base_url` 与环境变量覆盖冲突（`SETUP_ENV_OVERRIDE`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -5511,6 +5908,16 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: 管理后台员工 JWT（Payload 含 admin_user_id, role, token_version）
+    SetupTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Setup-Token
+      description: 首次设置模式一次性 Setup Token（请求头 X-Setup-Token）
+    UploadTokenAuth:
+      type: apiKey
+      in: header
+      name: Upload-Token
+      description: V1.3 单次上传会话令牌（SHA-256 哈希落库，不可用于其他业务接口；成员/家庭停用即拒绝）
 
   parameters:
     BabyIdPath:
@@ -5580,6 +5987,34 @@ components:
       schema:
         type: string
         format: uuid
+    UploadIdPath:
+      name: uploadId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MediaIdPath:
+      name: mediaId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    BackupIdPath:
+      name: backupId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TusResumableHeader:
+      name: Tus-Resumable
+      in: header
+      required: true
+      schema:
+        type: string
+        enum: ["1.0.0"]
 
   responses:
     BadRequest:
@@ -5630,13 +6065,31 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     PreconditionFailed:
-      description: 资源版本与 `If-Match` 不一致（并发编辑冲突）
+      description: 资源版本与 `If-Match` 不一致（并发编辑冲突）或 TUS 请求头 `Tus-Resumable` 缺失/版本不匹配
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     PayloadTooLarge:
       description: 上传文件超出该用途允许的体积限制（`code=FILE_TOO_LARGE`）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnsupportedMediaType:
+      description: 请求体 Content-Type 不支持（TUS 分片必须为 `application/offset+octet-stream`）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnprocessableEntity:
+      description: 语义校验失败或配置参数不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailable:
+      description: 服务未初始化或依赖后端/离线地理库暂不可用（`SETUP_REQUIRED` / `BACKEND_UNAVAILABLE` / `GEO_NOT_AVAILABLE`）
       content:
         application/json:
           schema:
@@ -5865,7 +6318,11 @@ components:
         family_id: { type: string, format: uuid }
         nickname: { type: string, maxLength: 12 }
         full_name: { type: string, nullable: true, maxLength: 20 }
-        avatar_url: { type: string, nullable: true }
+        avatar_url:
+          type: string
+          format: uri-reference
+          nullable: true
+          description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
         gender: { type: string, enum: [boy, girl, unknown] }
         birthday: { type: string, format: date }
         expected_birthday: { type: string, format: date, nullable: true }
@@ -6379,7 +6836,7 @@ components:
       type: object
       required: [reason, admin_password, ack]
       properties:
-        reason: { type: string, minLength: 6, maxLength: 300 }
+        reason: { type: string, minLength: 4, maxLength: 300 }
         admin_password: { type: string, minLength: 6 }
         ack: { type: boolean, enum: [true] }
 
@@ -6451,10 +6908,11 @@ components:
 
     ServiceHealthNode:
       type: object
-      required: [key, name, state, meta]
+      required: [key, name, backend, state, meta]
       properties:
-        key: { type: string, enum: [api, postgres, redis, storage, messaging, cron] }
+        key: { type: string, enum: [api, database, cache, storage, messaging, cron] }
         name: { type: string }
+        backend: { type: string, enum: [sqlite, postgres, none, redis, local, s3, smtp, sms, internal] }
         state: { type: string, enum: [healthy, warning, down] }
         meta: { type: string }
         latency_ms: { type: integer, nullable: true }
@@ -6527,7 +6985,10 @@ components:
       required: [id, request_type, status, reason, requested_by, requested_by_name, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
-        request_type: { type: string, enum: [service_restart, backup_download, family_export, manual_backup] }
+        request_type:
+          type: string
+          enum: [service_restart, backup_download, family_export, manual_backup]
+          description: V1.3 新建运维申请单仅保留 `service_restart` 与 `family_export`；`manual_backup` 与 `backup_download` 为历史只读记录
         target_id: { type: string, nullable: true }
         reason: { type: string }
         status: { type: string, enum: [pending, approved, rejected, completed] }
@@ -6550,78 +7011,106 @@ components:
 
     AdminDatabaseResponse:
       type: object
-      required: [config, metrics, backups]
+      required: [backend, status, config_source, env_overrides, restart_required, migration_version, config, metrics]
       properties:
+        backend: { type: string, enum: [sqlite, postgres] }
+        status: { type: string, enum: [healthy, warning, down] }
+        config_source: { type: string, enum: [defaults, file, mixed, env] }
+        env_overrides:
+          type: array
+          items: { type: string }
+        restart_required: { type: boolean }
+        migration_version: { type: string }
         config:
           type: object
-          required: [engine, engine_version, host, port, db_name, db_user, ssl_mode, pool_min, pool_max, pool_summary, migration_version, pending_restart, password_configured, secret_source]
           properties:
-            engine: { type: string, example: postgresql }
-            engine_version: { type: string, example: "16.2" }
-            host: { type: string }
-            port: { type: integer }
-            db_name: { type: string }
-            db_user: { type: string }
-            ssl_mode: { type: string }
-            pool_min: { type: integer }
-            pool_max: { type: integer }
-            pool_summary: { type: string }
-            migration_version: { type: string }
-            pending_restart: { type: boolean }
-            password_configured: { type: boolean }
-            secret_source: { type: string, enum: [env, console, none] }
-            updated_summary: { type: string }
+            sqlite:
+              type: object
+              nullable: true
+              properties:
+                path: { type: string }
+                journal_mode: { type: string }
+                synchronous: { type: string }
+                busy_timeout_ms: { type: integer }
+            postgres:
+              type: object
+              nullable: true
+              properties:
+                host: { type: string }
+                port: { type: integer }
+                db_name: { type: string }
+                db_user: { type: string }
+                ssl_mode: { type: string }
+                pool_min: { type: integer }
+                pool_max: { type: integer }
+                pool_summary: { type: string }
+                password_configured: { type: boolean }
         metrics:
           type: object
-          required: [active_connections, max_connections, db_size_bytes, avg_query_ms, slow_queries_24h]
           properties:
-            active_connections: { type: integer }
-            max_connections: { type: integer }
-            db_size_bytes: { type: integer, format: int64 }
-            avg_query_ms: { type: integer }
-            slow_queries_24h: { type: integer }
-        backups:
-          type: array
-          items:
-            type: object
-            required: [id, backup_type, size_bytes, duration_ms, status, started_at]
-            properties:
-              id: { type: string, format: uuid }
-              backup_type: { type: string, enum: [full, manual] }
-              size_bytes: { type: integer, format: int64 }
-              duration_ms: { type: integer }
-              status: { type: string }
-              started_at: { type: string, format: date-time }
+            sqlite:
+              type: object
+              nullable: true
+              properties:
+                db_size_bytes: { type: integer, format: int64 }
+                wal_size_bytes: { type: integer, format: int64 }
+                page_count: { type: integer, format: int64 }
+                page_size: { type: integer }
+                freelist_count: { type: integer, format: int64 }
+                open_conns: { type: integer }
+                integrity_status: { type: string }
+                last_checked_at: { type: string, format: date-time, nullable: true }
+            postgres:
+              type: object
+              nullable: true
+              properties:
+                active_connections: { type: integer }
+                max_connections: { type: integer }
+                db_size_bytes: { type: integer, format: int64 }
+                avg_query_ms: { type: integer }
+                slow_queries_24h: { type: integer }
+                replication_role: { type: string }
 
     AdminStorageResponse:
       type: object
-      required: [config, metrics]
+      required: [backend, status, config_source, env_overrides, config, metrics]
       properties:
+        backend: { type: string, enum: [local, s3] }
+        status: { type: string, enum: [healthy, warning, down] }
+        config_source: { type: string, enum: [defaults, file, mixed, env] }
+        env_overrides:
+          type: array
+          items: { type: string }
         config:
           type: object
-          required: [vendor, bucket, endpoint, public_endpoint, region, use_path_style, signed_url_ttl_minutes, max_file_mb, allowed_types, access_key_configured, secret_configured, secret_source]
           properties:
-            vendor: { type: string }
-            bucket: { type: string }
-            endpoint: { type: string }
-            public_endpoint: { type: string }
-            region: { type: string }
-            use_path_style: { type: boolean }
-            cdn_domain: { type: string, nullable: true }
-            signed_url_ttl_minutes: { type: integer }
-            max_file_mb: { type: integer }
-            allowed_types: { type: string }
-            access_key_masked: { type: string }
-            access_key_configured: { type: boolean }
-            secret_configured: { type: boolean }
-            secret_source: { type: string, enum: [env, console, none] }
-            updated_summary: { type: string }
+            local:
+              type: object
+              nullable: true
+              properties:
+                root_dir: { type: string }
+                max_file_mb: { type: integer }
+                signed_url_ttl_minutes: { type: integer }
+            s3:
+              type: object
+              nullable: true
+              properties:
+                vendor: { type: string, nullable: true }
+                endpoint: { type: string }
+                bucket_masked: { type: string }
+                region: { type: string }
+                use_path_style: { type: boolean }
+                access_key_masked: { type: string, nullable: true }
+                secret_configured: { type: boolean }
+                max_file_mb: { type: integer }
+                signed_url_ttl_minutes: { type: integer }
         metrics:
           type: object
-          required: [used_bytes, quota_bytes, total_files, uploads_24h_ok, uploads_24h_fail, avatar_files, export_files, orphan_count, orphan_bytes]
+          required: [used_bytes, total_files, uploads_24h_ok, uploads_24h_fail, avatar_files, export_files, orphan_count, orphan_bytes]
           properties:
             used_bytes: { type: integer, format: int64 }
-            quota_bytes: { type: integer, format: int64 }
+            quota_bytes: { type: integer, format: int64, nullable: true }
+            free_disk_bytes: { type: integer, format: int64, nullable: true }
             total_files: { type: integer }
             uploads_24h_ok: { type: integer }
             uploads_24h_fail: { type: integer }
@@ -6632,8 +7121,11 @@ components:
             album_files: { type: integer }
             health_photo_files: { type: integer }
             health_document_files: { type: integer }
+            feedback_screenshot_files: { type: integer }
             orphan_count: { type: integer }
             orphan_bytes: { type: integer, format: int64 }
+            local_files: { type: integer }
+            s3_files: { type: integer }
 
     AdminMessagingResponse:
       type: object
@@ -6803,70 +7295,6 @@ components:
           items:
             $ref: "#/components/schemas/AuditLogItem"
 
-    AdminRedisResponse:
-      type: object
-      required: [status, latency_ms, config, info, prefix_stats]
-      properties:
-        status: { type: string, enum: [healthy, down] }
-        latency_ms: { type: integer }
-        error_message: { type: string, nullable: true }
-        config:
-          type: object
-          required: [addr, db, password_configured]
-          properties:
-            addr: { type: string }
-            db: { type: integer }
-            password_configured: { type: boolean }
-        info:
-          type: object
-          required: [version, mode, role, uptime_seconds, connected_clients, blocked_clients, used_memory_bytes, used_memory_human, used_memory_rss_bytes, maxmemory_bytes, mem_fragmentation_ratio, total_keys, ops_per_sec, keyspace_hits, keyspace_misses, hit_rate_percent, evicted_keys, expired_keys]
-          properties:
-            version: { type: string }
-            mode: { type: string }
-            role: { type: string }
-            uptime_seconds: { type: integer, format: int64 }
-            connected_clients: { type: integer }
-            blocked_clients: { type: integer }
-            used_memory_bytes: { type: integer, format: int64 }
-            used_memory_human: { type: string }
-            used_memory_rss_bytes: { type: integer, format: int64 }
-            maxmemory_bytes: { type: integer, format: int64 }
-            mem_fragmentation_ratio: { type: number }
-            total_keys: { type: integer, format: int64 }
-            ops_per_sec: { type: integer, format: int64 }
-            keyspace_hits: { type: integer, format: int64 }
-            keyspace_misses: { type: integer, format: int64 }
-            hit_rate_percent: { type: number }
-            evicted_keys: { type: integer, format: int64 }
-            expired_keys: { type: integer, format: int64 }
-        prefix_stats:
-          type: array
-          items:
-            type: object
-            required: [prefix, label, count, protected]
-            properties:
-              prefix: { type: string }
-              label: { type: string }
-              count: { type: integer, format: int64 }
-              protected: { type: boolean }
-
-    AdminRedisKeysResponse:
-      type: object
-      required: [total_scanned, items]
-      properties:
-        total_scanned: { type: integer }
-        items:
-          type: array
-          items:
-            type: object
-            required: [key, category, type, ttl_seconds, deletable]
-            properties:
-              key: { type: string }
-              category: { type: string }
-              type: { type: string }
-              ttl_seconds: { type: integer, format: int64 }
-              deletable: { type: boolean }
-
     RegistrationInviteItem:
       type: object
       required: [id, invite_no, code, invite_url, note, max_uses, used_count, remaining_uses, state, display_status, created_by_name, expires_at, created_at, redeemed_families]
@@ -6990,11 +7418,19 @@ components:
       type: object
       required: [notify_feedback, notify_invite, notify_family, disabled_family_retention_days, admin_path]
       properties:
+        server_id: { type: string, readOnly: true }
+        display_name: { type: string, maxLength: 40 }
         notify_feedback: { type: boolean }
         notify_invite: { type: boolean }
         notify_family: { type: boolean }
         disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
-        admin_path: { type: string, minLength: 2, maxLength: 32, description: 自定义管理端入口路径，默认 /admin }
+        admin_path: { type: string, minLength: 2, maxLength: 32, description: 自定义管理端入口路径，默认 /admin（保留 /setup 禁止占用） }
+        lan_base_url: { type: string, format: uri, nullable: true, maxLength: 500, description: V1.3 局域网发现基地址（受 network.lan_base_url 环境变量覆盖校验） }
+        wan_base_url: { type: string, format: uri, nullable: true, maxLength: 500, description: V1.3 公网发现基地址（受 network.wan_base_url 环境变量覆盖校验） }
+        connect_qr_payload: { type: string, readOnly: true, description: "实时生成的 dearbaby://server?... 连接二维码 URI" }
+        env_overrides:
+          type: array
+          items: { type: string }
         site_brand_title: { type: string, maxLength: 40 }
         site_hero_subtitle: { type: string, maxLength: 200 }
         site_ios_download_url: { type: string, maxLength: 500 }
@@ -7010,11 +7446,14 @@ components:
       type: object
       description: PATCH 局部更新；未传字段保持原值
       properties:
+        display_name: { type: string, minLength: 1, maxLength: 40 }
         notify_feedback: { type: boolean }
         notify_invite: { type: boolean }
         notify_family: { type: boolean }
         disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
         admin_path: { type: string, minLength: 2, maxLength: 32 }
+        lan_base_url: { type: string, format: uri, nullable: true, maxLength: 500 }
+        wan_base_url: { type: string, format: uri, nullable: true, maxLength: 500 }
         site_brand_title: { type: string, maxLength: 40 }
         site_hero_subtitle: { type: string, maxLength: 200 }
         site_ios_download_url: { type: string, maxLength: 500 }
@@ -7033,7 +7472,10 @@ components:
         storage_object_id: { type: string, format: uuid }
         content_type: { type: string }
         size_bytes: { type: integer, format: int64 }
-        url: { type: string }
+        url:
+          type: string
+          format: uri-reference
+          description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
         media_type:
           type: string
           enum: [image, video]
@@ -7054,7 +7496,10 @@ components:
       required: [storage_object_id, url, expires_in_seconds]
       properties:
         storage_object_id: { type: string, format: uuid }
-        url: { type: string }
+        url:
+          type: string
+          format: uri-reference
+          description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
         expires_in_seconds: { type: integer }
 
     BatchMediaURLsResponse:
@@ -7065,34 +7510,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BatchMediaURLItem"
-
-    CarePhotoUploadURLRequest:
-      type: object
-      required: [content_type, size_bytes]
-      properties:
-        content_type: { type: string }
-        size_bytes: { type: integer, format: int64, minimum: 1 }
-        category:
-          type: string
-          enum: [diaper, status_note]
-          default: diaper
-          description: 记录类别；diaper 使用 diaper_photo 用途，status_note 使用 health_photo 用途
-
-    ObjectUploadURLRequest:
-      type: object
-      required: [content_type, size_bytes]
-      properties:
-        content_type: { type: string }
-        size_bytes: { type: integer, format: int64, minimum: 1 }
-
-    ObjectUploadURLResponse:
-      type: object
-      required: [storage_object_id, object_key, upload_url, expires_in_seconds]
-      properties:
-        storage_object_id: { type: string, format: uuid }
-        object_key: { type: string }
-        upload_url: { type: string }
-        expires_in_seconds: { type: integer }
 
     QRLoginSessionCreated:
       type: object
@@ -7463,7 +7880,7 @@ components:
 
     BabyAlbumItem:
       type: object
-      required: [id, baby_id, uploader_id, uploader_name, storage_object_id, media_type, content_type, size_bytes, url, taken_at, age_label_at_taken, tags, is_favorite, milestone_linked, version, is_deleted, updated_at]
+      required: [id, baby_id, uploader_id, uploader_name, storage_object_id, media_type, content_type, size_bytes, url, taken_at, taken_month, age_label_at_taken, location_source, metadata_source, tags, is_favorite, milestone_linked, version, is_deleted, updated_at]
       properties:
         id: { type: string, format: uuid }
         baby_id: { type: string, format: uuid }
@@ -7473,9 +7890,21 @@ components:
         media_type: { type: string, enum: [image, video] }
         content_type: { type: string }
         size_bytes: { type: integer, format: int64 }
-        url: { type: string }
+        url:
+          type: string
+          format: uri-reference
+          description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
         taken_at: { type: string, format: date-time }
+        taken_offset_minutes: { type: integer, minimum: -720, maximum: 840, nullable: true }
+        taken_month: { type: string, pattern: "^\\d{4}-(0[1-9]|1[0-2])$" }
         age_label_at_taken: { type: string }
+        taken_latitude: { type: number, format: double, minimum: -90, maximum: 90, nullable: true }
+        taken_longitude: { type: number, format: double, minimum: -180, maximum: 180, nullable: true }
+        location_city: { type: string, maxLength: 40, nullable: true }
+        location_district: { type: string, maxLength: 40, nullable: true }
+        location_source: { type: string, enum: [exif_gps, offline_geo, manual, none] }
+        metadata_source: { type: string, enum: [exif, file, manual, none] }
+        content_hash: { type: string, pattern: "^[a-f0-9]{64}$", nullable: true, readOnly: true }
         title: { type: string, maxLength: 40, nullable: true, description: 地点或宝宝正在做什么 }
         description: { type: string, maxLength: 500, nullable: true, description: 照片背后的经过 }
         message: { type: string, maxLength: 200, nullable: true, description: 写给宝宝的话 }
@@ -7499,11 +7928,19 @@ components:
     CreateAlbumItemRequest:
       type: object
       required: [id, storage_object_id, media_type, taken_at]
+      description: "经纬度必须成对传入（否则 400）；手动录入时间/地点需传入 metadata_source=manual / location_source=manual"
       properties:
         id: { type: string, format: uuid }
         storage_object_id: { type: string, format: uuid }
         media_type: { type: string, enum: [image, video] }
         taken_at: { type: string, format: date-time }
+        taken_offset_minutes: { type: integer, minimum: -720, maximum: 840, nullable: true }
+        taken_latitude: { type: number, format: double, minimum: -90, maximum: 90, nullable: true }
+        taken_longitude: { type: number, format: double, minimum: -180, maximum: 180, nullable: true }
+        location_city: { type: string, maxLength: 40, nullable: true }
+        location_district: { type: string, maxLength: 40, nullable: true }
+        location_source: { type: string, enum: [exif_gps, offline_geo, manual, none], default: none }
+        metadata_source: { type: string, enum: [exif, file, manual, none], default: none }
         title: { type: string, maxLength: 40, nullable: true }
         description: { type: string, maxLength: 500, nullable: true }
         message: { type: string, maxLength: 200, nullable: true }
@@ -7519,8 +7956,14 @@ components:
 
     UpdateAlbumItemRequest:
       type: object
+      description: "手动修正时间/地点传 metadata_source=manual / location_source=manual；传 null 清空地点或偏移"
       properties:
         taken_at: { type: string, format: date-time }
+        taken_offset_minutes: { type: integer, minimum: -720, maximum: 840, nullable: true }
+        location_city: { type: string, maxLength: 40, nullable: true }
+        location_district: { type: string, maxLength: 40, nullable: true }
+        location_source: { type: string, enum: [exif_gps, offline_geo, manual, none] }
+        metadata_source: { type: string, enum: [exif, file, manual, none] }
         title: { type: string, maxLength: 40, nullable: true }
         description: { type: string, maxLength: 500, nullable: true }
         message: { type: string, maxLength: 200, nullable: true }
@@ -7567,18 +8010,6 @@ components:
           type: array
           items: { type: string, format: uuid }
 
-    HealthDocumentUploadURLRequest:
-      type: object
-      required: [content_type, size_bytes]
-      properties:
-        content_type:
-          type: string
-          enum: [image/jpeg, image/png, image/webp, application/pdf]
-        size_bytes:
-          type: integer
-          format: int64
-          minimum: 1
-
     HealthDocumentFile:
       type: object
       required: [storage_object_id, content_type, size_bytes, url, media_kind, sort_order]
@@ -7586,7 +8017,10 @@ components:
         storage_object_id: { type: string, format: uuid }
         content_type: { type: string }
         size_bytes: { type: integer, format: int64 }
-        url: { type: string }
+        url:
+          type: string
+          format: uri-reference
+          description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
         media_kind: { type: string, enum: [image, pdf] }
         sort_order: { type: integer, minimum: 0, maximum: 11 }
 
@@ -7682,3 +8116,627 @@ components:
         needs_confirmation_24h: { type: integer }
         failed_24h: { type: integer }
         avg_latency_ms: { type: integer }
+
+    # --- V1.3 Setup, Runtime Server Profile, TUS Uploads, Media Proxy & Offline Geo ---
+    ServerEndpointCandidate:
+      type: object
+      required: [type, url, priority]
+      properties:
+        type: { type: string, enum: [lan, wan] }
+        url: { type: string, format: uri }
+        priority: { type: integer }
+
+    ServerInfoResponse:
+      type: object
+      required: [server_id, display_name, server_version, api_version, min_app_version, setup_required, backends, endpoints, capabilities]
+      properties:
+        server_id: { type: string, minLength: 8, maxLength: 64, example: "srv_01jfk7a8b9c0d1e2f3g4h5j6k7" }
+        display_name: { type: string }
+        server_version: { type: string, example: "1.3.0" }
+        api_version: { type: string, example: "v1" }
+        min_app_version: { type: string, example: "1.3.0" }
+        setup_required: { type: boolean }
+        setup_url:
+          type: string
+          format: uri-reference
+          nullable: true
+          description: setup_required=true 时为 "/setup"，完成后为 null
+        backends:
+          type: object
+          required: [database, cache, storage]
+          properties:
+            database: { type: string, enum: [sqlite, postgres] }
+            cache: { type: string, enum: [none, redis] }
+            storage: { type: string, enum: [local, s3] }
+        endpoints:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServerEndpointCandidate"
+        capabilities:
+          type: object
+          required: [tus_upload, video_album, offline_geo, lan_discovery]
+          properties:
+            tus_upload: { type: boolean }
+            video_album: { type: boolean }
+            offline_geo: { type: boolean }
+            lan_discovery: { type: boolean, default: false, description: V1.3 固定 false，V1.3.1 预留 mDNS }
+
+    DatabaseConfigInput:
+      type: object
+      required: [backend]
+      properties:
+        backend: { type: string, enum: [sqlite, postgres] }
+        sqlite:
+          type: object
+          nullable: true
+          properties:
+            path: { type: string }
+            busy_timeout_ms: { type: integer, minimum: 100, maximum: 60000 }
+            synchronous: { type: string, enum: [OFF, NORMAL, FULL, EXTRA] }
+        postgres:
+          type: object
+          nullable: true
+          properties:
+            dsn: { type: string }
+            host: { type: string }
+            port: { type: integer, minimum: 1, maximum: 65535 }
+            db_name: { type: string }
+            db_user: { type: string }
+            password: { type: string, description: 仅写入；留空表示保留原密码或无密码 }
+            ssl_mode: { type: string, enum: [disable, require, verify-ca, verify-full] }
+            pool_min: { type: integer, minimum: 1, maximum: 200 }
+            pool_max: { type: integer, minimum: 1, maximum: 1000 }
+
+    CacheConfigInput:
+      type: object
+      required: [backend]
+      properties:
+        backend: { type: string, enum: [none, redis] }
+        redis:
+          type: object
+          nullable: true
+          properties:
+            addr: { type: string }
+            password: { type: string }
+            db: { type: integer, minimum: 0, maximum: 15 }
+
+    StorageConfigInput:
+      type: object
+      required: [backend]
+      properties:
+        backend: { type: string, enum: [local, s3] }
+        local:
+          type: object
+          nullable: true
+          properties:
+            root_dir: { type: string }
+        s3:
+          type: object
+          nullable: true
+          properties:
+            endpoint: { type: string }
+            bucket: { type: string }
+            region: { type: string }
+            access_key: { type: string }
+            secret_key: { type: string }
+            use_path_style: { type: boolean }
+
+    BackendConfigSummary:
+      type: object
+      required: [database, cache, storage]
+      description: 脱敏后端配置摘要（永不返回数据库/Redis 密码、S3 Secret 或 DSN 明文）
+      properties:
+        database:
+          type: object
+          required: [backend]
+          properties:
+            backend: { type: string, enum: [sqlite, postgres] }
+            sqlite:
+              type: object
+              nullable: true
+              properties:
+                path: { type: string }
+                busy_timeout_ms: { type: integer }
+                synchronous: { type: string }
+            postgres:
+              type: object
+              nullable: true
+              properties:
+                host: { type: string }
+                port: { type: integer }
+                db_name: { type: string }
+                db_user: { type: string }
+                ssl_mode: { type: string }
+                pool_min: { type: integer }
+                pool_max: { type: integer }
+                password_configured: { type: boolean }
+        cache:
+          type: object
+          required: [backend]
+          properties:
+            backend: { type: string, enum: [none, redis] }
+            redis:
+              type: object
+              nullable: true
+              properties:
+                addr: { type: string }
+                db: { type: integer }
+                password_configured: { type: boolean }
+        storage:
+          type: object
+          required: [backend]
+          properties:
+            backend: { type: string, enum: [local, s3] }
+            local:
+              type: object
+              nullable: true
+              properties:
+                root_dir: { type: string }
+            s3:
+              type: object
+              nullable: true
+              properties:
+                endpoint: { type: string }
+                bucket_masked: { type: string }
+                region: { type: string }
+                use_path_style: { type: boolean }
+                access_key_masked: { type: string, nullable: true }
+                secret_configured: { type: boolean }
+        network:
+          type: object
+          nullable: true
+          properties:
+            lan_base_url: { type: string, nullable: true }
+            wan_base_url: { type: string, nullable: true }
+
+    BackendPluginOption:
+      type: object
+      required: [id, name, description, is_default]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        is_default: { type: boolean }
+        requires_external_service: { type: boolean }
+
+    SetupStatusResponse:
+      type: object
+      required: [setup_required, setup_completed, restart_required, token_configured]
+      properties:
+        setup_required: { type: boolean }
+        setup_completed: { type: boolean }
+        restart_required: { type: boolean }
+        setup_url: { type: string, format: uri-reference, nullable: true }
+        token_configured: { type: boolean }
+        token_expires_at: { type: string, format: date-time, nullable: true }
+
+    SetupVerifyRequest:
+      type: object
+      required: [setup_token]
+      properties:
+        setup_token: { type: string, minLength: 16, maxLength: 128 }
+
+    SetupVerifyResponse:
+      type: object
+      required: [valid, expires_at, server_id]
+      properties:
+        valid: { type: boolean }
+        expires_at: { type: string, format: date-time, nullable: true }
+        server_id: { type: string }
+
+    SetupOptionsResponse:
+      type: object
+      required: [server_id, display_name, admin_exists, config_source, env_overrides, defaults, effective, database, cache, storage]
+      properties:
+        server_id: { type: string }
+        display_name: { type: string }
+        admin_exists: { type: boolean, description: 目标库已存在 admin_users（V1.2 升级）时为 true }
+        force_admin_twofa: { type: boolean, default: false, description: 由 FORCE_ADMIN_2FA 环境变量控制，V1.3 setup 默认 false }
+        config_source: { type: string, enum: [defaults, file, mixed, env] }
+        env_overrides:
+          type: array
+          items: { type: string }
+        defaults:
+          $ref: "#/components/schemas/BackendConfigSummary"
+        effective:
+          $ref: "#/components/schemas/BackendConfigSummary"
+        database:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackendPluginOption"
+        cache:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackendPluginOption"
+        storage:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackendPluginOption"
+
+    BackendTestRequest:
+      type: object
+      properties:
+        database:
+          $ref: "#/components/schemas/DatabaseConfigInput"
+        cache:
+          $ref: "#/components/schemas/CacheConfigInput"
+        storage:
+          $ref: "#/components/schemas/StorageConfigInput"
+
+    BackendComponentCheckResult:
+      type: object
+      required: [ok, backend, latency_ms, message]
+      properties:
+        ok: { type: boolean }
+        backend: { type: string }
+        latency_ms: { type: integer }
+        message: { type: string }
+        non_empty: { type: boolean, nullable: true }
+        existing_admin_count: { type: integer, nullable: true }
+        details:
+          type: object
+          nullable: true
+          additionalProperties: true
+
+    BackendTestResponse:
+      type: object
+      required: [all_ok, results]
+      properties:
+        all_ok: { type: boolean }
+        results:
+          type: object
+          properties:
+            database:
+              $ref: "#/components/schemas/BackendComponentCheckResult"
+            cache:
+              $ref: "#/components/schemas/BackendComponentCheckResult"
+            storage:
+              $ref: "#/components/schemas/BackendComponentCheckResult"
+
+    SetupApplyRequest:
+      type: object
+      required: [database, cache, storage]
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 40, nullable: true }
+        database:
+          $ref: "#/components/schemas/DatabaseConfigInput"
+        cache:
+          $ref: "#/components/schemas/CacheConfigInput"
+        storage:
+          $ref: "#/components/schemas/StorageConfigInput"
+        network:
+          type: object
+          nullable: true
+          properties:
+            lan_base_url: { type: string, format: uri, nullable: true }
+            wan_base_url: { type: string, format: uri, nullable: true }
+        admin:
+          type: object
+          nullable: true
+          description: 目标库无 admin_users（admin_exists=false）时必填；V1.2 升级已有管理员时可省略或传 null
+          required: [email, name, password]
+          properties:
+            email: { type: string, format: email }
+            name: { type: string, minLength: 1, maxLength: 20 }
+            password: { type: string, minLength: 12, maxLength: 64 }
+        acknowledge_existing_data: { type: boolean, default: false }
+
+    SetupApplyResponse:
+      type: object
+      required: [server_id, setup_completed, restart_required, admin_created, admin_skipped_existing, migration_version, message]
+      properties:
+        server_id: { type: string }
+        setup_completed: { type: boolean }
+        restart_required: { type: boolean, enum: [true] }
+        admin_created: { type: boolean }
+        admin_skipped_existing: { type: boolean }
+        migration_version: { type: string }
+        message: { type: string }
+
+    AdminBackendsResponse:
+      type: object
+      required: [server_id, config_source, env_overrides, restart_required, active, available, statuses]
+      properties:
+        server_id: { type: string }
+        config_source: { type: string, enum: [defaults, file, mixed, env] }
+        env_overrides:
+          type: array
+          items: { type: string }
+        restart_required: { type: boolean }
+        active:
+          $ref: "#/components/schemas/BackendConfigSummary"
+        staged:
+          allOf:
+            - $ref: "#/components/schemas/BackendConfigSummary"
+          nullable: true
+        available:
+          type: object
+          required: [database, cache, storage]
+          properties:
+            database:
+              type: array
+              items:
+                $ref: "#/components/schemas/BackendPluginOption"
+            cache:
+              type: array
+              items:
+                $ref: "#/components/schemas/BackendPluginOption"
+            storage:
+              type: array
+              items:
+                $ref: "#/components/schemas/BackendPluginOption"
+        statuses:
+          type: object
+          required: [database, cache, storage]
+          properties:
+            database:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [healthy, warning, down] }
+                latency_ms: { type: integer, nullable: true }
+                message: { type: string, nullable: true }
+            cache:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [healthy, warning, down] }
+                latency_ms: { type: integer, nullable: true }
+                message: { type: string, nullable: true }
+            storage:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [healthy, warning, down] }
+                latency_ms: { type: integer, nullable: true }
+                message: { type: string, nullable: true }
+
+    AdminBackendsUpdateRequest:
+      allOf:
+        - $ref: "#/components/schemas/SensitiveActionGuard"
+        - type: object
+          required: [database, cache, storage]
+          properties:
+            database:
+              $ref: "#/components/schemas/DatabaseConfigInput"
+            cache:
+              $ref: "#/components/schemas/CacheConfigInput"
+            storage:
+              $ref: "#/components/schemas/StorageConfigInput"
+            acknowledge_no_migration: { type: boolean, default: false }
+
+    AdminBackendsUpdateResponse:
+      type: object
+      required: [restart_required, staged, message]
+      properties:
+        restart_required: { type: boolean }
+        staged:
+          $ref: "#/components/schemas/BackendConfigSummary"
+        message: { type: string }
+
+    DatabaseIntegrityCheckResponse:
+      type: object
+      required: [backend, ok, latency_ms, summary, issues]
+      properties:
+        backend: { type: string, enum: [sqlite, postgres] }
+        ok: { type: boolean }
+        latency_ms: { type: integer }
+        summary: { type: string }
+        issues:
+          type: array
+          items: { type: string }
+
+    AdminCacheResponse:
+      type: object
+      required: [backend, status, config_source, env_overrides, latency_ms, config, metrics]
+      properties:
+        backend: { type: string, enum: [none, redis] }
+        status: { type: string, enum: [healthy, warning, down] }
+        config_source: { type: string, enum: [defaults, file, mixed, env] }
+        env_overrides:
+          type: array
+          items: { type: string }
+        latency_ms: { type: integer, nullable: true }
+        config:
+          type: object
+          properties:
+            none:
+              type: object
+              nullable: true
+              properties:
+                storage_table: { type: string, example: ephemeral_kv }
+            redis:
+              type: object
+              nullable: true
+              properties:
+                addr: { type: string }
+                db: { type: integer }
+                password_configured: { type: boolean }
+        metrics:
+          type: object
+          properties:
+            none:
+              type: object
+              nullable: true
+              properties:
+                active_keys: { type: integer, format: int64 }
+                expired_pending_keys: { type: integer, format: int64 }
+                last_cleanup_at: { type: string, format: date-time, nullable: true }
+            redis:
+              type: object
+              nullable: true
+              properties:
+                version: { type: string }
+                uptime_seconds: { type: integer, format: int64 }
+                connected_clients: { type: integer }
+                used_memory_bytes: { type: integer, format: int64 }
+                used_memory_human: { type: string }
+                hit_rate_percent: { type: number }
+                total_keys: { type: integer, format: int64 }
+                ops_per_sec: { type: integer, format: int64 }
+
+    CreateAdminBackupRequest:
+      allOf:
+        - $ref: "#/components/schemas/SensitiveActionGuard"
+        - type: object
+          properties:
+            include_media: { type: boolean, default: true }
+
+    AdminBackupJob:
+      type: object
+      required: [id, backup_type, database_backend, storage_backend, include_media, includes_secrets, size_bytes, duration_ms, status, started_at]
+      properties:
+        id: { type: string, format: uuid }
+        backup_type: { type: string, enum: [full, manual] }
+        database_backend: { type: string, enum: [sqlite, postgres] }
+        storage_backend: { type: string, enum: [local, s3] }
+        include_media: { type: boolean }
+        includes_secrets: { type: boolean, enum: [false] }
+        size_bytes: { type: integer, format: int64 }
+        duration_ms: { type: integer }
+        status: { type: string, enum: [running, success, failed] }
+        error_message: { type: string, nullable: true }
+        created_by_name: { type: string, nullable: true }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+
+    AdminBackupListResponse:
+      type: object
+      required: [total, page, page_size, storage_backup_notice, items]
+      properties:
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+        storage_backup_notice: { type: string }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminBackupJob"
+
+    BackupDownloadTicketResponse:
+      type: object
+      required: [download_url, expires_in_seconds, filename, size_bytes, sha256]
+      properties:
+        download_url:
+          type: string
+          format: uri-reference
+          example: "/api/v1/admin/system/backups/0193.../download?ticket=..."
+        expires_in_seconds: { type: integer }
+        filename: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+
+    UploadPurpose:
+      type: string
+      enum: [baby_avatar, diaper_photo, health_photo, diary_photo, baby_album, health_document, feedback_screenshot]
+
+    BabyUploadPurpose:
+      type: string
+      enum: [baby_avatar, diaper_photo, health_photo, diary_photo, baby_album, health_document]
+
+    UploadSessionCreateRequest:
+      type: object
+      required: [purpose, filename, content_type, size_bytes]
+      properties:
+        purpose:
+          $ref: "#/components/schemas/BabyUploadPurpose"
+        filename: { type: string, minLength: 1, maxLength: 255 }
+        content_type: { type: string, minLength: 3, maxLength: 100 }
+        size_bytes: { type: integer, format: int64, minimum: 1, maximum: 52428800 }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$", nullable: true }
+
+    MemberUploadSessionCreateRequest:
+      type: object
+      required: [purpose, filename, content_type, size_bytes]
+      properties:
+        purpose: { type: string, enum: [feedback_screenshot] }
+        filename: { type: string, minLength: 1, maxLength: 255 }
+        content_type: { type: string, enum: [image/jpeg, image/png, image/webp] }
+        size_bytes: { type: integer, format: int64, minimum: 1, maximum: 5242880 }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$", nullable: true }
+
+    UploadSessionCreatedResponse:
+      type: object
+      required: [already_exists, upload_id, upload_url, upload_token, offset_bytes, size_bytes, chunk_size_bytes, expires_at]
+      properties:
+        already_exists: { type: boolean, enum: [false] }
+        upload_id: { type: string, format: uuid }
+        upload_url:
+          type: string
+          format: uri-reference
+          example: "/api/v1/uploads/0193..."
+        upload_token: { type: string, minLength: 16 }
+        offset_bytes: { type: integer, format: int64, minimum: 0 }
+        size_bytes: { type: integer, format: int64, minimum: 1 }
+        chunk_size_bytes: { type: integer, example: 4194304 }
+        expires_at: { type: string, format: date-time }
+
+    UploadSessionDeduplicatedResponse:
+      type: object
+      required: [already_exists, existing_album_item]
+      properties:
+        already_exists: { type: boolean, enum: [true] }
+        existing_album_item:
+          $ref: "#/components/schemas/BabyAlbumItem"
+        upload_id: { type: string, format: uuid, nullable: true }
+        upload_url: { type: string, format: uri-reference, nullable: true }
+        upload_token: { type: string, nullable: true }
+
+    UploadCompleteRequest:
+      type: object
+      properties:
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$", nullable: true }
+
+    UploadCompleteResponse:
+      type: object
+      required: [storage_object_id, content_type, size_bytes, sha256]
+      properties:
+        storage_object_id: { type: string, format: uuid }
+        purpose:
+          $ref: "#/components/schemas/UploadPurpose"
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        url:
+          type: string
+          format: uri-reference
+          description: 可选相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
+
+    ReverseGeocodePoint:
+      type: object
+      required: [lat, lng]
+      properties:
+        id: { type: string, maxLength: 64 }
+        lat: { type: number, format: double, minimum: -90, maximum: 90 }
+        lng: { type: number, format: double, minimum: -180, maximum: 180 }
+
+    ReverseGeocodeRequest:
+      type: object
+      required: [points]
+      properties:
+        points:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/ReverseGeocodePoint"
+
+    ReverseGeocodeItem:
+      type: object
+      required: [matched]
+      properties:
+        id: { type: string, nullable: true }
+        matched: { type: boolean }
+        country: { type: string, nullable: true }
+        admin1: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        district: { type: string, nullable: true }
+
+    ReverseGeocodeResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReverseGeocodeItem"
