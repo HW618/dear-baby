@@ -119,6 +119,8 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	}
 
+	registerPublicServerInfoRoutes(mux, cfg)
+
 	if deps.AuthSvc != nil && deps.JWT != nil {
 		registerPublicAndAuthRoutes(mux, deps.AuthSvc, deps.JWT)
 		registerFamilyAndBabyRoutes(mux, deps.JWT, deps.AuthSvc, deps.FamilySvc, deps.BabySvc)
@@ -200,6 +202,10 @@ func withCORS(allowedOrigins []string, next http.Handler) http.Handler {
 				"If-Match",
 				"Idempotency-Key",
 				"X-Request-Id",
+				"Upload-Token",
+				"Tus-Resumable",
+				"Upload-Offset",
+				"X-Setup-Token",
 			}, ", "))
 		}
 
