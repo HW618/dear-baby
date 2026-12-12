@@ -188,7 +188,7 @@ LIMIT 1;
   - 对象必须属于同一 `family_id`；
   - `purpose='baby_avatar'`；
   - `status='active'`。
-- 反馈截图改为 `feedback_screenshots(ticket_id, storage_object_id, family_id, sort_order)` 关联表，最多 4 张；上传先调用 `POST /api/v1/feedback/screenshot-upload-url` 获取 `storage_object_id`，提交反馈时只传 ID。
+- 反馈截图改为 `feedback_screenshots(ticket_id, storage_object_id, family_id, sort_order)` 关联表，最多 4 张；截图走成员级 TUS `POST /api/v1/uploads`（`purpose='feedback_screenshot'`，无 `baby_id`），提交反馈时在 `screenshot_object_ids` 中只传 `storage_object_id`。
 - 护理记录照片用途与记录类别严格匹配：`category='diaper'` 只能绑定 `purpose='diaper_photo'` 的对象；`category='status_note'` 只能绑定 `purpose='health_photo'` 的对象。上传接口的 `category` 缺省为 `diaper`，用于兼容旧客户端。护理照片由客户端静默压缩至 ≤1MB（服务端按用途校验 ≤1MB，超限返回 `413 FILE_TOO_LARGE`）。
 - 相册照片/视频（`purpose='baby_album'`）与成长日记图片/视频（`purpose='diary_photo'`）保留原画质、不转码、不设产品级大小上限，服务端仅保留 **50MB** 技术保护阈值，超限返回 `413 FILE_TOO_LARGE`。日记媒体通过 `MediaAttachment.media_type`（`image` / `video`）区分类型。
 - 健康档案文件使用 `purpose='health_document'`，一份文档最多 12 张图片（JPG/PNG/WebP，单张默认 ≤5MB，受后台 `max_file_size_mb` 约束）或 1 个 PDF（固定 ≤20MB），两者不可混用（混用返回 `422`），超限返回 `413 FILE_TOO_LARGE`。
