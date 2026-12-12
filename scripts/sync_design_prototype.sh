@@ -2,26 +2,44 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SRC="${OD_PROTOTYPE_SOURCE:-/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v12}"
-DEST="$ROOT/design/prototypes/mobile-v12"
+OD_ROOT="${OD_PROTOTYPE_ROOT:-/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes}"
+MOBILE_SRC="${OD_MOBILE_SOURCE:-${OD_PROTOTYPE_SOURCE:-$OD_ROOT/mobile-v13}}"
+ADMIN_SRC="${OD_ADMIN_SOURCE:-$OD_ROOT/admin-v13}"
+LEGACY_MOBILE_SRC="${OD_LEGACY_MOBILE_SOURCE:-$OD_ROOT/mobile-v12}"
 
-if [[ ! -f "$SRC/index.html" ]]; then
-  echo "design-sync: source not found: $SRC/index.html" >&2
-  echo "Set OD_PROTOTYPE_SOURCE to the OpenDesign mobile-v12 directory." >&2
-  exit 1
+copy_prototype() {
+  local src="$1"
+  local dest="$2"
+  local label="$3"
+
+  if [[ ! -f "$src/index.html" ]]; then
+    echo "design-sync: $label source not found: $src/index.html" >&2
+    return 1
+  fi
+
+  mkdir -p "$dest"
+  cp -f "$src/index.html" "$dest/index.html"
+  if [[ -f "$src/DESIGN.md" ]]; then
+    cp -f "$src/DESIGN.md" "$dest/DESIGN.md"
+  fi
+
+  local shots
+  shots="$(cd "$src/.." && pwd)/screenshots"
+  if compgen -G "$shots/$label-*.png" > /dev/null; then
+    mkdir -p "$ROOT/design/prototypes/screenshots"
+    cp -f "$shots"/"$label"-*.png "$ROOT/design/prototypes/screenshots/"
+  fi
+
+  echo "design-sync: copied $src -> $dest"
+}
+
+copy_prototype "$MOBILE_SRC" "$ROOT/design/prototypes/mobile-v13" "mobile-v13"
+copy_prototype "$ADMIN_SRC" "$ROOT/design/prototypes/admin-v13" "admin-v13"
+
+# Keep the V1.2.1 mobile baseline byte-for-byte reproducible when its source is
+# available. It is intentionally not required for V1.3-only environments.
+if [[ -f "$LEGACY_MOBILE_SRC/index.html" ]]; then
+  copy_prototype "$LEGACY_MOBILE_SRC" "$ROOT/design/prototypes/mobile-v12" "mobile-v12"
+else
+  echo "design-sync: legacy mobile-v12 source not found; keeping existing repository copy"
 fi
-
-mkdir -p "$DEST"
-cp -f "$SRC/index.html" "$DEST/index.html"
-
-if [[ -f "$SRC/DESIGN.md" ]]; then
-  cp -f "$SRC/DESIGN.md" "$DEST/DESIGN.md"
-fi
-
-SHOTS="$(cd "$SRC/.." && pwd)/screenshots"
-if compgen -G "$SHOTS/mobile-v12-*.png" > /dev/null; then
-  mkdir -p "$ROOT/design/prototypes/screenshots"
-  cp -f "$SHOTS"/mobile-v12-*.png "$ROOT/design/prototypes/screenshots/"
-fi
-
-echo "design-sync: copied $SRC -> $DEST"

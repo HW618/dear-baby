@@ -6,6 +6,7 @@
 
 检查项:
   1. 设计契约入口与版本设计文档存在
+  1a. V1.3 移动端 / 管理后台原型与设计说明存在，且关键契约状态齐全
   2. 底部导航顺序为 成长中心 / 宝宝养成 / 我的家
   3. 启动默认页仍为宝宝养成
   4. 成长中心默认分段为里程碑，分段顺序为 里程碑 / 测量曲线 / 相册
@@ -36,10 +37,20 @@ ROOT = Path(__file__).resolve().parents[1]
 PROTO_DIR = ROOT / "design/prototypes/mobile-v12"
 PROTO = PROTO_DIR / "index.html"
 DESIGN = PROTO_DIR / "DESIGN.md"
+V13_PROTO_DIR = ROOT / "design/prototypes/mobile-v13"
+V13_PROTO = V13_PROTO_DIR / "index.html"
+V13_DESIGN = V13_PROTO_DIR / "DESIGN.md"
+ADMIN13_PROTO_DIR = ROOT / "design/prototypes/admin-v13"
+ADMIN13_PROTO = ADMIN13_PROTO_DIR / "index.html"
+ADMIN13_DESIGN = ADMIN13_PROTO_DIR / "DESIGN.md"
 CONTRACT_INDEX = ROOT / "docs/design/README.md"
 DESIGN_SPEC = (
     ROOT
     / "docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md"
+)
+V13_DESIGN_SPEC = (
+    ROOT
+    / "docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md"
 )
 SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/mobile-v12-home-camera.png",
@@ -58,8 +69,35 @@ SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/mobile-v12-settings-dark.png",
     ROOT / "design/prototypes/screenshots/mobile-v12-export-health.png",
 ]
+V13_SCREENSHOTS = [
+    ROOT / "design/prototypes/screenshots/mobile-v13-connect.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-server-found.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-server-network.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-upload-center.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-import-picker.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-import-preview.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-import-missing.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-import-dedup.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-video-player.png",
+    ROOT / "design/prototypes/screenshots/mobile-v13-settings.png",
+]
+ADMIN13_SCREENSHOTS = [
+    ROOT / "design/prototypes/screenshots/admin-v13-setup.png",
+    ROOT / "design/prototypes/screenshots/admin-v13-health.png",
+    ROOT / "design/prototypes/screenshots/admin-v13-backend.png",
+    ROOT / "design/prototypes/screenshots/admin-v13-backup.png",
+    ROOT / "design/prototypes/screenshots/admin-v13-settings-qr.png",
+    ROOT / "design/prototypes/screenshots/admin-v13-permission.png",
+    ROOT / "design/prototypes/screenshots/admin-v13-load-failed.png",
+]
 DEFAULT_SOURCE = Path(
     "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v12"
+)
+DEFAULT_V13_MOBILE_SOURCE = Path(
+    "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v13"
+)
+DEFAULT_V13_ADMIN_SOURCE = Path(
+    "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/admin-v13"
 )
 
 failures: list[str] = []
@@ -83,7 +121,17 @@ def sha256(path: Path) -> str:
 
 
 def main() -> int:
-    for path in (CONTRACT_INDEX, DESIGN_SPEC, PROTO, DESIGN):
+    for path in (
+        CONTRACT_INDEX,
+        DESIGN_SPEC,
+        PROTO,
+        DESIGN,
+        V13_DESIGN_SPEC,
+        V13_PROTO,
+        V13_DESIGN,
+        ADMIN13_PROTO,
+        ADMIN13_DESIGN,
+    ):
         read(path)
     if failures:
         report()
@@ -286,7 +334,251 @@ def main() -> int:
         "DESIGN.md must declare 当前契约版本：V1.2.1",
     )
 
+    # ---- V1.3 mobile prototype ----
+    v13 = read(V13_PROTO)
+    v13_design = read(V13_DESIGN)
+    v13_spec = read(V13_DESIGN_SPEC)
+
+    v13_tabs = re.findall(r'data-tab="([^"]+)"', v13)
+    check(
+        v13_tabs == ["growth-center", "home", "family"],
+        f"V1.3 tab order must remain growth-center/home/family, got {v13_tabs}",
+    )
+    check(
+        bool(re.search(r"\bscreen:\s*'home'", v13)),
+        "V1.3 default screen must remain home (宝宝养成)",
+    )
+    check(
+        bool(re.search(r"\bsegment:\s*'diary'", v13)),
+        "V1.3 growth center default segment must remain diary (里程碑)",
+    )
+    v13_segments = re.findall(r'data-gc-seg="([^"]+)"', v13)
+    check(
+        v13_segments == ["diary", "measure", "album"],
+        f"V1.3 segment order must be diary/measure/album, got {v13_segments}",
+    )
+    check(
+        'class="gc-add-radial"' in v13
+        and v13.count('class="gc-add-item"') == 3
+        and "gc-add-menu" not in v13,
+        "V1.3 album FAB must keep the radial circular menu",
+    )
+    check(
+        'id="composerCameraBtn"' in v13 and 'aria-label="拍照记录"' in v13,
+        "V1.3 home must keep the camera entry",
+    )
+
+    for screen in ("connect", "server-mismatch", "server-network", "upload-center", "album-import"):
+        check(
+            f'data-screen="{screen}"' in v13,
+            f"V1.3 mobile missing screen: {screen}",
+        )
+    for action in ("scan", "manual", "discover"):
+        check(
+            f'data-connect-action="{action}"' in v13,
+            f"V1.3 first-connection must offer {action}",
+        )
+    check(
+        "setupRecheck" in v13 and "setupUrl" in v13 and "setupOpenUrl" in v13
+        and "服务器还没有完成初始化" in v13,
+        "V1.3 setup_required must show setup_url, open and recheck actions",
+    )
+    check(
+        "server-mismatch" in v13 and "mismatchBack" in v13 and "server_id" in v13,
+        "V1.3 must block server_id mismatch and keep the original profile",
+    )
+    check(
+        "endpoint-row" in v13 and "networkRecheck" in v13 and "networkChange" in v13
+        and "LAN" in v13 and "WAN" in v13,
+        "V1.3 server-network must expose LAN/WAN candidates and recheck",
+    )
+    check(
+        "正在重新检测地址" in v13 and "网络不可用 · 等待恢复" in v13
+        and "已回退到公网连接" in v13,
+        "V1.3 network switch must cover switching/offline/WAN fallback states",
+    )
+    for status in ("uploading", "aligning", "paused", "waiting", "expired", "failed", "done"):
+        check(
+            f"{status}: {{ label:" in v13,
+            f"V1.3 upload state missing: {status}",
+        )
+    for code in (
+        "UPLOAD_OFFSET_MISMATCH",
+        "UPLOAD_HASH_MISMATCH",
+        "UPLOAD_SESSION_EXPIRED",
+        "GEO_NOT_AVAILABLE",
+    ):
+        check(code in v13, f"V1.3 mobile must surface contract state {code}")
+    check(
+        "系统通知未开启" in v13 and "notifyOpenSettings" in v13,
+        "V1.3 upload center must show notification-denied guidance",
+    )
+    check(
+        "没有进行中的上传" in v13 and "等待网络" in v13 and "已过期" in v13,
+        "V1.3 upload center must cover empty/waiting/expired states",
+    )
+    check(
+        "单次最多选择 50 项" in v13 and "已选择 " in v13 and "/ 50 项" in v13,
+        "V1.3 gallery import must lock the 50-item batch limit",
+    )
+    check(
+        "importNextBatch" in v13 and "第 2 批" in v13 and "100 项验收按多批表达" in v13,
+        "V1.3 100-item acceptance must be expressed as a second batch",
+    )
+    check(
+        "? 'video' : 'image'" in v13 and "import-duration" in v13 and "1080 × 1920" in v13,
+        "V1.3 gallery import must mix images and videos with duration/resolution",
+    )
+    check(
+        "openMissingTimeModal" in v13 and "data-missing-choice=\"file\"" in v13
+        and "data-missing-choice=\"date\"" in v13 and "data-missing-choice=\"today\"" in v13,
+        "V1.3 missing capture time must offer file/date/today choices",
+    )
+    check(
+        "V13_IMPORT_LOCATIONS" in v13 and "示例市 · 示例区" in v13
+        and "街道" not in re.search(r"const V13_IMPORT_LOCATIONS = \[(.*?)\];", v13, re.S).group(1),
+        "V1.3 locations must stop at city/district without street/POI",
+    )
+    check(
+        "videoRange" in v13 and "Range" in v13 and "openVideoPlayer" in v13,
+        "V1.3 video playback must expose Range seeking",
+    )
+    check(
+        "跳过" in v13 and "已在相册" in v13 and "已加入上传队列" in v13
+        and "already_exists · 复用已有条目" in v13,
+        "V1.3 import must cover already_exists skip and submitted result",
+    )
+    for sensitive in ("object_key", "Bucket", "Access Key", "Secret Key", "DATABASE_URL"):
+        check(
+            sensitive not in v13,
+            f"V1.3 mobile must not expose sensitive field: {sensitive}",
+        )
+    check(
+        not re.search(r"AKIA[0-9A-Z]{16}", v13),
+        "V1.3 mobile must not contain real-looking AWS access keys",
+    )
+    for index, line in enumerate(v13.splitlines(), start=1):
+        if "喂奶" not in line:
+            continue
+        if "奶粉|喝奶|喂奶|奶" in line:
+            continue
+        failures.append(f"V1.3 user-facing 喂奶 found at mobile-v13/index.html:{index}")
+
+    for phrase in (
+        "V1.3",
+        "页面清单",
+        "状态矩阵",
+        "组件复用与新增",
+        "关键文案",
+        "与 V1.2.1 的差异",
+        "明确不做",
+    ):
+        check(phrase in v13_design, f"V1.3 DESIGN.md missing section/phrase: {phrase}")
+    check(
+        "V1.3" in v13_spec and "setup_required" in v13_spec and "server_id" in v13_spec,
+        "V1.3 design spec must define setup_required and server_id behavior",
+    )
+    check(
+        "mobile-v13" in read(CONTRACT_INDEX) and "admin-v13" in read(CONTRACT_INDEX),
+        "docs/design/README.md must point to both V1.3 prototype workspaces",
+    )
+
+    # ---- V1.3 admin prototype ----
+    admin = read(ADMIN13_PROTO)
+    admin_design = read(ADMIN13_DESIGN)
+    check(
+        'id="setupScreen"' in admin and 'id="openSetupLink"' in admin,
+        "V1.3 admin must expose the standalone /setup screen",
+    )
+    setup_block = re.search(r"const SETUP_STEPS = \[(.*?)\];", admin, re.S)
+    setup_titles = re.findall(r"title: '([^']+)'", setup_block.group(1)) if setup_block else []
+    check(
+        setup_titles == ["数据库", "缓存", "对象存储", "管理员", "测试与确认", "应用并重启"],
+        f"V1.3 /setup must have six ordered steps, got {setup_titles}",
+    )
+    for code in (
+        "SETUP_TOKEN_INVALID",
+        "SETUP_TOKEN_EXPIRED",
+        "SETUP_ALREADY_COMPLETED",
+        "SETUP_ENV_OVERRIDE",
+    ):
+        check(code in admin, f"V1.3 admin must surface setup state {code}")
+    check(
+        "当前值由环境变量 DATABASE_URL 覆盖" in admin
+        and "页面修改不会生效" in admin
+        and "disabled" in admin,
+        "V1.3 /setup must render env-overridden fields read-only",
+    )
+    health_block = re.search(r"function healthNodes\(\) \{(.*?)\n\}", admin, re.S)
+    health_names = re.findall(r"name: '([^']+)'", health_block.group(1)) if health_block else []
+    check(
+        health_names == ["API", "数据库", "缓存", "对象存储", "消息通道", "定时任务"],
+        f"V1.3 service health must have six ordered nodes, got {health_names}",
+    )
+    check(
+        "backend:" in health_block.group(1) if health_block else False,
+        "V1.3 each health node must display its backend",
+    )
+    check(
+        "BACKEND_TEST_FAILED" in admin and "backendBlockedBanner" in admin
+        and "backendPendingBanner" in admin and "data-backend-ack" in admin,
+        "V1.3 backend settings must cover test failure, non-empty block and pending restart",
+    )
+    check(
+        "在线重启" in admin and "宿主机重启" in admin,
+        "V1.3 backend/config changes must require a host restart",
+    )
+    check(
+        'data-db-view="sqlite"' in admin and 'data-db-view="postgres"' in admin,
+        "V1.3 database page must distinguish SQLite and PostgreSQL",
+    )
+    check(
+        'data-cache-view="none"' in admin and 'data-cache-view="redis"' in admin
+        and "不提供 Key 浏览" in admin and "缓存清理" in admin
+        and 'data-action="cache-clear"' not in admin
+        and 'data-action="cache-keys"' not in admin,
+        "V1.3 cache page must support none/redis without key browsing or cache clear",
+    )
+    check(
+        'data-storage-view="local"' in admin and 'data-storage-view="s3"' in admin
+        and "孤儿扫描" in admin and "读写测试" in admin,
+        "V1.3 storage page must support local/S3 with orphan scan and read/write test",
+    )
+    check(
+        'data-action="backup-create"' in admin
+        and 'data-action="download-backup"' in admin
+        and 'data-action="delete-backup"' in admin,
+        "V1.3 backup page must create, download and delete backups",
+    )
+    check(
+        "备份包默认不包含 config.json" in admin
+        and "S3 后端只备份媒体清单" in admin
+        and "宿主机离线恢复" in admin,
+        "V1.3 backup page must explain excluded secrets, S3 manifest and offline restore",
+    )
+    check(
+        'id="settingsQr"' in admin and "连接二维码" in admin
+        and "LAN_BASE_URL" in admin and "WAN_BASE_URL" in admin,
+        "V1.3 system settings must expose LAN/WAN candidates, QR and env override",
+    )
+    check(
+        "消息通道（邮件 / 短信）" in admin and "<h1>邮件与短信</h1>" not in admin,
+        "V1.3 messaging page title must use 消息通道",
+    )
+    check(
+        "403 · FORBIDDEN" in admin and "SERVICE_UNAVAILABLE" in admin,
+        "V1.3 admin must expose explicit permission-denied and load-failure states",
+    )
+    for phrase in ("V1.3", "页面清单", "状态矩阵", "组件", "关键文案", "与 V1.2 后台的差异"):
+        check(phrase in admin_design, f"V1.3 admin DESIGN.md missing section/phrase: {phrase}")
+    check(
+        not re.search(r"AKIA[0-9A-Z]{16}", admin),
+        "V1.3 admin prototype must not contain real-looking AWS access keys",
+    )
+
     for shot in SCREENSHOTS:
+        check(shot.is_file(), f"missing screenshot: {shot.relative_to(ROOT)}")
+    for shot in V13_SCREENSHOTS + ADMIN13_SCREENSHOTS:
         check(shot.is_file(), f"missing screenshot: {shot.relative_to(ROOT)}")
 
     source = Path(os.environ.get("OD_PROTOTYPE_SOURCE", str(DEFAULT_SOURCE)))
@@ -304,6 +596,32 @@ def main() -> int:
         warnings.append(
             f"OpenDesign source not found at {source}; skipped byte-for-byte sync check"
         )
+
+    v13_source = Path(
+        os.environ.get(
+            "OD_MOBILE_SOURCE",
+            os.environ.get("OD_PROTOTYPE_SOURCE", str(DEFAULT_V13_MOBILE_SOURCE)),
+        )
+    )
+    admin_source = Path(os.environ.get("OD_ADMIN_SOURCE", str(DEFAULT_V13_ADMIN_SOURCE)))
+    for label, src, proto, design_path in (
+        ("mobile-v13", v13_source, V13_PROTO, V13_DESIGN),
+        ("admin-v13", admin_source, ADMIN13_PROTO, ADMIN13_DESIGN),
+    ):
+        if (src / "index.html").is_file():
+            check(
+                sha256(src / "index.html") == sha256(proto),
+                f"repo {label} prototype differs from OpenDesign source; run make design-sync",
+            )
+            if (src / "DESIGN.md").is_file():
+                check(
+                    sha256(src / "DESIGN.md") == sha256(design_path),
+                    f"repo {label} DESIGN.md differs from OpenDesign source; run make design-sync",
+                )
+        else:
+            warnings.append(
+                f"OpenDesign source not found at {src}; skipped {label} byte-for-byte sync check"
+            )
 
     report()
     return 1 if failures else 0
