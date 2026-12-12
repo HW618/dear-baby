@@ -1,17 +1,22 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/config/app_config.dart';
+import 'package:dear_baby/core/config/server_profile.dart';
 import 'package:dear_baby/core/data/api_mapper.dart';
 import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_client.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/network/server_info.dart';
+import 'package:dear_baby/core/upload/tus_client.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
 class AuthSessionResult {
@@ -88,25 +93,130 @@ class AlbumSyncResult {
   final List<String> deletedItemIds;
 }
 
-class ApiRepository {
-  ApiRepository(this.client);
+class ApiRepository implements TusUploadApi {
+  ApiRepository(this.client, {bool Function()? tusUploadsEnabled})
+      : _tusUploadsEnabled = tusUploadsEnabled;
+
+  late final TusClient _tus = TusClient(client: client);
 
   factory ApiRepository.fromConfig({
     TokenPairReader? readTokens,
     TokenPairWriter? writeTokens,
     SessionExpiredCallback? onSessionExpired,
+    BaseUrlProvider? baseUrlProvider,
+    bool Function()? tusUploadsEnabled,
   }) {
     return ApiRepository(
       ApiClient(
         baseUrl: AppConfig.apiBaseUrl,
+        baseUrlProvider: baseUrlProvider,
         readTokens: readTokens,
         writeTokens: writeTokens,
         onSessionExpired: onSessionExpired,
       ),
+      tusUploadsEnabled: tusUploadsEnabled,
     );
   }
 
   final ApiClient client;
+  final bool Function()? _tusUploadsEnabled;
+
+  /// V1.3 servers advertise `tus_upload=true`. It stays false for a V1.2
+  /// server, which still exposes the legacy presigned endpoints and would
+  /// otherwise return 404 for every upload.
+  bool get usesTusUploads => _tusUploadsEnabled?.call() ?? true;
+
+  /// Fetches `/api/v1/public/server-info` from a candidate address without
+  /// auth or the active client base URL. Used by LAN/WAN probing.
+  static Future<ServerInfo> probeServerInfo(String baseUrl) async {
+    final normalized = ServerUrlPolicy.normalize(baseUrl);
+    if (normalized == null) {
+      throw ApiException(
+        statusCode: 0,
+        code: 'INVALID_SERVER_URL',
+        message: '服务器地址格式不正确',
+      );
+    }
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(milliseconds: 1400),
+        receiveTimeout: const Duration(milliseconds: 1400),
+        sendTimeout: const Duration(milliseconds: 1400),
+        headers: const {'Accept': 'application/json'},
+        validateStatus: (_) => true,
+      ),
+    );
+    try {
+      final resp = await dio.get<dynamic>(
+        '$normalized/api/v1/public/server-info',
+      );
+      final status = resp.statusCode ?? 0;
+      final data = resp.data;
+      if (status != 200 || data is! Map) {
+        throw ApiException(
+          statusCode: status,
+          code: status == 0 ? 'NETWORK_ERROR' : 'HTTP_$status',
+          message: status == 0 ? '无法连接服务器' : '服务器返回 $status',
+        );
+      }
+      return ServerInfo.fromJson(data.cast<String, dynamic>());
+    } on DioException catch (error) {
+      throw ApiException(
+        statusCode: error.response?.statusCode ?? 0,
+        code: 'NETWORK_ERROR',
+        message: '无法连接服务器，请检查地址与网络',
+      );
+    } finally {
+      dio.close(force: true);
+    }
+  }
+
+  /// Reads `server-info` through the active endpoint (auth-free).
+  Future<ServerInfo> getServerInfo() async {
+    final json = await client.getJson(
+      '/api/v1/public/server-info',
+      skipAuth: true,
+    );
+    return ServerInfo.fromJson(json);
+  }
+
+  /// Offline reverse geocoding. A missing geo database (`503 GEO_NOT_AVAILABLE`)
+  /// degrades silently to no city/district instead of blocking the album import.
+  Future<List<GeoPlace?>> reverseGeocode(List<GeoPoint> points) async {
+    if (points.isEmpty) return const <GeoPlace?>[];
+    try {
+      final json = await client.postJson(
+        '/api/v1/geo/reverse',
+        body: {
+          'points': [
+            for (var i = 0; i < points.length; i++)
+              {
+                'id': '$i',
+                'lat': points[i].latitude,
+                'lng': points[i].longitude,
+              },
+          ],
+        },
+      );
+      final items = (json['items'] as List?) ?? const [];
+      return List<GeoPlace?>.generate(points.length, (index) {
+        if (index >= items.length) return null;
+        final item = items[index];
+        if (item is! Map) return null;
+        final map = item.cast<String, dynamic>();
+        if (map['matched'] != true) return null;
+        return GeoPlace(
+          city: map['city'] as String?,
+          district: map['district'] as String?,
+        );
+      });
+    } on ApiException catch (error) {
+      if (error.statusCode == 503 || error.code == 'GEO_NOT_AVAILABLE') {
+        return List<GeoPlace?>.filled(points.length, null);
+      }
+      rethrow;
+    }
+  }
 
   String get _platform {
     try {
@@ -335,8 +445,12 @@ class ApiRepository {
 
   // ------------------------------------------------------------------ Family
 
-  Future<({FamilyInfo family, FamilyMember currentMember, List<BabyProfile> babies})>
-      getFamilyDetail() async {
+  Future<
+      ({
+        FamilyInfo family,
+        FamilyMember currentMember,
+        List<BabyProfile> babies
+      })> getFamilyDetail() async {
     final json = await client.getJson('/api/v1/family');
     final memberJson =
         (json['current_member'] as Map?)?.cast<String, dynamic>() ?? const {};
@@ -426,7 +540,8 @@ class ApiRepository {
 
   Future<({String inviteUrl, String inviteCode})> issueInviteToken(
       String memberId) async {
-    final json = await client.postJson('/api/v1/family/members/$memberId/invite-token');
+    final json =
+        await client.postJson('/api/v1/family/members/$memberId/invite-token');
     return (
       inviteUrl: json['invite_url'] as String? ?? '',
       inviteCode: json['invite_code'] as String? ?? '',
@@ -441,7 +556,8 @@ class ApiRepository {
 
   // ------------------------------------------------------------------ Tags
 
-  Future<({List<String> names, Map<String, String> idsByName})> getCustomTags() async {
+  Future<({List<String> names, Map<String, String> idsByName})>
+      getCustomTags() async {
     final json = await client.getJson('/api/v1/family/tags');
     final custom = (json['custom_tags'] as List?) ?? const [];
     final names = <String>[];
@@ -458,8 +574,8 @@ class ApiRepository {
   }
 
   Future<({String id, String name})> createCustomTag(String name) async {
-    final json =
-        await client.postJson('/api/v1/family/tags', body: {'name': name.trim()});
+    final json = await client
+        .postJson('/api/v1/family/tags', body: {'name': name.trim()});
     return (
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? name.trim(),
@@ -471,6 +587,100 @@ class ApiRepository {
   }
 
   // ------------------------------------------------------------------ Baby & Avatar
+
+  static String _sha256Bytes(Uint8List bytes) =>
+      sha256.convert(bytes).toString();
+
+  static String _filenameFor(String stem, String contentType) {
+    final extension = switch (contentType) {
+      'image/png' => 'png',
+      'image/webp' => 'webp',
+      'application/pdf' => 'pdf',
+      'video/mp4' => 'mp4',
+      'video/quicktime' => 'mov',
+      _ => 'jpg',
+    };
+    return '$stem.$extension';
+  }
+
+  /// Uploads [bytes] with the V1.3 TUS subset and returns the completed object.
+  Future<UploadCompleteResult> _uploadWithTus({
+    String? babyId,
+    required String purpose,
+    required Uint8List bytes,
+    required String filename,
+    required String contentType,
+    String? sha256Hex,
+  }) async {
+    final digest = sha256Hex ?? _sha256Bytes(bytes);
+    final session = await createUploadSession(
+      babyId: babyId,
+      purpose: purpose,
+      filename: filename,
+      contentType: contentType,
+      sizeBytes: bytes.length,
+      sha256: digest,
+    );
+    if (session.alreadyExists) {
+      final existing = session.existingAlbumItem;
+      if (existing == null) {
+        throw ApiException(
+          statusCode: 0,
+          code: 'UPLOAD_DEDUP_MISSING_ITEM',
+          message: '服务器报告已存在但未返回相册条目',
+        );
+      }
+      return UploadCompleteResult(
+        storageObjectId: existing.storageObjectId,
+        contentType: existing.contentType,
+        sizeBytes: existing.sizeBytes,
+        sha256: digest,
+        url: existing.url.isEmpty ? null : existing.url,
+      );
+    }
+
+    var offset = session.offsetBytes;
+    final chunkSize =
+        session.chunkSizeBytes > 0 ? session.chunkSizeBytes : 4 * 1024 * 1024;
+    var retries = 0;
+    while (offset < bytes.length) {
+      final end = math.min(offset + chunkSize, bytes.length);
+      try {
+        offset = await uploadChunk(
+          uploadUrl: session.uploadUrl,
+          uploadToken: session.uploadToken,
+          offsetBytes: offset,
+          chunk: Uint8List.sublistView(bytes, offset, end),
+        );
+        retries = 0;
+      } on ApiException catch (error) {
+        if (error.code == 'UPLOAD_OFFSET_MISMATCH') {
+          final expected = (error.details?['expected_offset'] as num?)?.toInt();
+          final received = (error.details?['received_offset'] as num?)?.toInt();
+          offset = expected ?? received ?? offset;
+          continue;
+        }
+        final network = error.statusCode == 0 || error.code == 'NETWORK_ERROR';
+        if (!network || retries >= 3) rethrow;
+        retries++;
+        await Future<void>.delayed(Duration(milliseconds: 400 * retries));
+        // Realign with the server after a dropped connection; a completed
+        // session makes the final `complete` idempotent.
+        final status = await uploadHead(
+          uploadUrl: session.uploadUrl,
+          uploadToken: session.uploadToken,
+        );
+        offset = status.sizeBytes > 0
+            ? math.min(status.offsetBytes, status.sizeBytes)
+            : status.offsetBytes;
+      }
+    }
+    return uploadComplete(
+      uploadUrl: session.uploadUrl,
+      uploadToken: session.uploadToken,
+      sha256: digest,
+    );
+  }
 
   Future<BabyProfile> getBaby(String babyId) async {
     final json = await client.getJson('/api/v1/babies/$babyId');
@@ -491,27 +701,44 @@ class ApiRepository {
     required Uint8List bytes,
     required String contentType,
   }) async {
-    final uploadMeta = await client.postJson(
-      '/api/v1/babies/$babyId/avatar/upload-url',
-      body: {
-        'content_type': contentType,
-        'size_bytes': bytes.length,
-      },
-    );
-    final uploadUrl = uploadMeta['upload_url'] as String? ?? '';
-    final objectKey = uploadMeta['object_key'] as String? ?? '';
-    await client.putRawBytes(uploadUrl, bytes, contentType);
-    final json = await client.putJson(
-      '/api/v1/babies/$babyId/avatar',
-      body: {'object_key': objectKey},
-    );
+    Map<String, dynamic> json;
+    if (usesTusUploads) {
+      final completed = await _uploadWithTus(
+        babyId: babyId,
+        purpose: 'baby_avatar',
+        bytes: bytes,
+        filename: _filenameFor('avatar', contentType),
+        contentType: contentType,
+      );
+      json = await client.putJson(
+        '/api/v1/babies/$babyId/avatar',
+        body: {'storage_object_id': completed.storageObjectId},
+      );
+    } else {
+      final uploadMeta = await client.postJson(
+        '/api/v1/babies/$babyId/avatar/upload-url',
+        body: {
+          'content_type': contentType,
+          'size_bytes': bytes.length,
+        },
+      );
+      final uploadUrl = uploadMeta['upload_url'] as String? ?? '';
+      final objectKey = uploadMeta['object_key'] as String? ?? '';
+      await client.putRawBytes(uploadUrl, bytes, contentType);
+      json = await client.putJson(
+        '/api/v1/babies/$babyId/avatar',
+        body: {'object_key': objectKey},
+      );
+    }
     return ApiMapper.babyFromApi(json);
   }
 
   Future<BabyProfile> clearBabyAvatar(String babyId) async {
     final json = await client.putJson(
       '/api/v1/babies/$babyId/avatar',
-      body: {'object_key': null},
+      body: {
+        if (usesTusUploads) 'storage_object_id': null else 'object_key': null,
+      },
     );
     return ApiMapper.babyFromApi(json);
   }
@@ -524,6 +751,22 @@ class ApiRepository {
     required Uint8List bytes,
     required String contentType,
   }) async {
+    if (usesTusUploads) {
+      final purpose = category == 'diaper' ? 'diaper_photo' : 'health_photo';
+      final completed = await _uploadWithTus(
+        babyId: babyId,
+        purpose: purpose,
+        bytes: bytes,
+        filename: _filenameFor('care', contentType),
+        contentType: contentType,
+      );
+      return MediaAttachment(
+        storageObjectId: completed.storageObjectId,
+        contentType: contentType,
+        sizeBytes: bytes.length,
+        localBytes: bytes,
+      );
+    }
     final meta = await client.postJson(
       '/api/v1/babies/$babyId/care-records/photo-upload-url',
       body: {
@@ -552,8 +795,9 @@ class ApiRepository {
 
   /// 下载记录照片字节（用于健康报告内嵌缩略图）。
   Future<Uint8List> downloadMediaBytes(String url) async {
+    final resolved = client.resolveUploadUrl(url);
     final resp = await Dio().get<List<int>>(
-      url,
+      resolved,
       options: Options(responseType: ResponseType.bytes),
     );
     return Uint8List.fromList(resp.data ?? const []);
@@ -711,7 +955,8 @@ class ApiRepository {
     final activeMap = (json['active_sleep'] as Map?)?.cast<String, dynamic>();
     final tagNames = <String>[];
     final tagIds = <String, String>{};
-    for (final t in ((json['custom_tags'] as List?) ?? const []).whereType<Map>()) {
+    for (final t
+        in ((json['custom_tags'] as List?) ?? const []).whereType<Map>()) {
       final name = t['name'] as String? ?? '';
       final id = t['id'] as String? ?? '';
       if (name.isNotEmpty) {
@@ -740,7 +985,8 @@ class ApiRepository {
       '/api/v1/babies/$babyId/care-records',
       query: {
         'date': dateKey(date),
-        'tz': deviceTimeZoneParam(DateTime(date.year, date.month, date.day, 12)),
+        'tz':
+            deviceTimeZoneParam(DateTime(date.year, date.month, date.day, 12)),
         'limit': 200,
       },
     );
@@ -824,9 +1070,10 @@ class ApiRepository {
         .whereType<Map>()
         .map((m) => ApiMapper.diaryEntryFromApi(m.cast<String, dynamic>()))
         .toList();
-    final diaryDeletes = ((json['deleted_diary_entry_ids'] as List?) ?? const [])
-        .whereType<String>()
-        .toList();
+    final diaryDeletes =
+        ((json['deleted_diary_entry_ids'] as List?) ?? const [])
+            .whereType<String>()
+            .toList();
     return GrowthSyncResult(
       nextSince: json['next_since'] as String? ?? '',
       nextSinceId: json['next_since_id'] as String? ?? '',
@@ -993,6 +1240,16 @@ class ApiRepository {
     required Uint8List bytes,
     required String contentType,
   }) async {
+    if (usesTusUploads) {
+      final completed = await _uploadWithTus(
+        babyId: babyId,
+        purpose: 'diary_photo',
+        bytes: bytes,
+        filename: _filenameFor('diary', contentType),
+        contentType: contentType,
+      );
+      return completed.storageObjectId;
+    }
     final meta = await client.postJson(
       '/api/v1/babies/$babyId/diary/photo-upload-url',
       body: {'content_type': contentType, 'size_bytes': bytes.length},
@@ -1015,6 +1272,7 @@ class ApiRepository {
     bool favoriteOnly = false,
     String? tag,
     String? month,
+    String? tz,
   }) async {
     final items = <AlbumItem>[];
     String? next;
@@ -1029,6 +1287,7 @@ class ApiRepository {
           if (favoriteOnly) 'favorite_only': 'true',
           if (tag != null && tag.isNotEmpty) 'tag': tag,
           if (month != null && month.isNotEmpty) 'month': month,
+          if (tz != null && tz.isNotEmpty) 'tz': tz,
           if (next != null && next.isNotEmpty) 'cursor': next,
         },
       );
@@ -1041,16 +1300,27 @@ class ApiRepository {
     return items;
   }
 
+  @override
   Future<AlbumItem> createAlbumItem(
     String babyId, {
     required String id,
     required String storageObjectId,
     required String mediaType,
     required DateTime takenAt,
+    int? takenOffsetMinutes,
+    double? latitude,
+    double? longitude,
+    String? city,
+    String? district,
+    String locationSource = 'none',
+    String metadataSource = 'none',
     String? title,
     String? description,
     String? message,
     List<String> tags = const [],
+    int? width,
+    int? height,
+    int? durationSec,
   }) async {
     final json = await client.postJson(
       '/api/v1/babies/$babyId/album',
@@ -1059,14 +1329,89 @@ class ApiRepository {
         storageObjectId: storageObjectId,
         mediaType: mediaType,
         takenAt: takenAt,
+        takenOffsetMinutes: takenOffsetMinutes,
+        latitude: latitude,
+        longitude: longitude,
+        city: city,
+        district: district,
+        locationSource: locationSource,
+        metadataSource: metadataSource,
         title: title,
         description: description,
         message: message,
         tags: tags,
+        width: width,
+        height: height,
+        durationSec: durationSec,
       ),
       headers: {'Idempotency-Key': id},
     );
     return ApiMapper.albumItemFromApi(json);
+  }
+
+  // ------------------------------------------------------------ TUS uploads
+
+  @override
+  Future<UploadSession> createUploadSession({
+    String? babyId,
+    required String purpose,
+    required String filename,
+    required String contentType,
+    required int sizeBytes,
+    String? sha256,
+  }) {
+    return _tus.createSession(
+      babyId: babyId,
+      purpose: purpose,
+      filename: filename,
+      contentType: contentType,
+      sizeBytes: sizeBytes,
+      sha256: sha256,
+    );
+  }
+
+  @override
+  Future<UploadSessionStatus> uploadHead({
+    required String uploadUrl,
+    required String uploadToken,
+  }) {
+    return _tus.head(uploadUrl: uploadUrl, uploadToken: uploadToken);
+  }
+
+  @override
+  Future<int> uploadChunk({
+    required String uploadUrl,
+    required String uploadToken,
+    required int offsetBytes,
+    required Uint8List chunk,
+  }) {
+    return _tus.patch(
+      uploadUrl: uploadUrl,
+      uploadToken: uploadToken,
+      offsetBytes: offsetBytes,
+      chunk: chunk,
+    );
+  }
+
+  @override
+  Future<UploadCompleteResult> uploadComplete({
+    required String uploadUrl,
+    required String uploadToken,
+    String? sha256,
+  }) {
+    return _tus.complete(
+      uploadUrl: uploadUrl,
+      uploadToken: uploadToken,
+      sha256: sha256,
+    );
+  }
+
+  @override
+  Future<void> uploadCancel({
+    required String uploadUrl,
+    required String uploadToken,
+  }) {
+    return _tus.cancel(uploadUrl: uploadUrl, uploadToken: uploadToken);
   }
 
   Future<AlbumItem> uploadAlbumItem({
@@ -1079,27 +1424,49 @@ class ApiRepository {
     String? description,
     String? message,
     List<String> tags = const [],
+    double? latitude,
+    double? longitude,
+    String? city,
+    String? district,
+    String locationSource = 'none',
   }) async {
-    final meta = await client.postJson(
-      '/api/v1/babies/$babyId/album/upload-url',
-      body: {'content_type': contentType, 'size_bytes': bytes.length},
-    );
-    final uploadUrl = meta['upload_url'] as String? ?? '';
-    final objectId = meta['storage_object_id'] as String? ?? '';
-    if (uploadUrl.isEmpty || objectId.isEmpty) {
-      throw ApiException(
-        statusCode: 0,
-        code: 'UPLOAD_URL_MISSING',
-        message: '相册上传地址获取失败',
+    final String objectId;
+    if (usesTusUploads) {
+      final completed = await _uploadWithTus(
+        babyId: babyId,
+        purpose: 'baby_album',
+        bytes: bytes,
+        filename: _filenameFor('album', contentType),
+        contentType: contentType,
       );
+      objectId = completed.storageObjectId;
+    } else {
+      final meta = await client.postJson(
+        '/api/v1/babies/$babyId/album/upload-url',
+        body: {'content_type': contentType, 'size_bytes': bytes.length},
+      );
+      final uploadUrl = meta['upload_url'] as String? ?? '';
+      objectId = meta['storage_object_id'] as String? ?? '';
+      if (uploadUrl.isEmpty || objectId.isEmpty) {
+        throw ApiException(
+          statusCode: 0,
+          code: 'UPLOAD_URL_MISSING',
+          message: '相册上传地址获取失败',
+        );
+      }
+      await client.putRawBytes(uploadUrl, bytes, contentType);
     }
-    await client.putRawBytes(uploadUrl, bytes, contentType);
     return createAlbumItem(
       babyId,
       id: const Uuid().v4(),
       storageObjectId: objectId,
       mediaType: mediaType,
       takenAt: takenAt,
+      latitude: latitude,
+      longitude: longitude,
+      city: city,
+      district: district,
+      locationSource: locationSource,
       title: title,
       description: description,
       message: message,
@@ -1116,6 +1483,9 @@ class ApiRepository {
     String? message,
     List<String>? tags,
     bool? isFavorite,
+    String? city,
+    String? district,
+    String? locationSource,
   }) async {
     final json = await client.patchJson(
       '/api/v1/babies/$babyId/album/${item.id}',
@@ -1126,8 +1496,33 @@ class ApiRepository {
         message: message,
         tags: tags,
         isFavorite: isFavorite,
+        city: city,
+        district: district,
+        locationSource: locationSource,
       ),
       ifMatchVersion: item.version,
+    );
+    return ApiMapper.albumItemFromApi(json);
+  }
+
+  /// Writes the offline-geo city/district after an album item already exists.
+  /// Location enrichment must not delay the upload itself.
+  Future<AlbumItem> updateAlbumItemLocation(
+    String babyId,
+    String itemId, {
+    required String? city,
+    required String? district,
+    required int version,
+    String locationSource = 'offline_geo',
+  }) async {
+    final json = await client.patchJson(
+      '/api/v1/babies/$babyId/album/$itemId',
+      body: {
+        'location_city': city,
+        'location_district': district,
+        'location_source': locationSource,
+      },
+      ifMatchVersion: version,
     );
     return ApiMapper.albumItemFromApi(json);
   }
@@ -1154,6 +1549,16 @@ class ApiRepository {
     required Uint8List bytes,
     required String contentType,
   }) async {
+    if (usesTusUploads) {
+      final completed = await _uploadWithTus(
+        babyId: babyId,
+        purpose: 'health_document',
+        bytes: bytes,
+        filename: _filenameFor('health', contentType),
+        contentType: contentType,
+      );
+      return completed.storageObjectId;
+    }
     final meta = await client.postJson(
       '/api/v1/babies/$babyId/health-documents/upload-url',
       body: {'content_type': contentType, 'size_bytes': bytes.length},
@@ -1192,9 +1597,8 @@ class ApiRepository {
           if (next != null && next.isNotEmpty) 'cursor': next,
         },
       );
-      docs.addAll(((json['items'] as List?) ?? const [])
-          .whereType<Map>()
-          .map((m) => ApiMapper.healthDocumentFromApi(m.cast<String, dynamic>())));
+      docs.addAll(((json['items'] as List?) ?? const []).whereType<Map>().map(
+          (m) => ApiMapper.healthDocumentFromApi(m.cast<String, dynamic>())));
       next = json['next_cursor'] as String?;
       pages++;
     } while (next != null && next.isNotEmpty && pages < 20);
@@ -1385,10 +1789,26 @@ class ApiRepository {
     );
   }
 
+  /// Uploads one feedback screenshot with the member-scoped TUS session
+  /// (`POST /api/v1/uploads`, `purpose=feedback_screenshot`, no babyId).
+  Future<String> uploadFeedbackScreenshot({
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    final completed = await _uploadWithTus(
+      purpose: 'feedback_screenshot',
+      bytes: bytes,
+      filename: _filenameFor('feedback', contentType),
+      contentType: contentType,
+    );
+    return completed.storageObjectId;
+  }
+
   Future<void> submitFeedback({
     String category = 'other',
     required String content,
     String? contactName,
+    List<String> screenshotObjectIds = const [],
   }) async {
     await client.postJson(
       '/api/v1/feedback',
@@ -1397,6 +1817,8 @@ class ApiRepository {
         'content': content.trim(),
         if (contactName != null && contactName.trim().isNotEmpty)
           'contact_name': contactName.trim(),
+        if (screenshotObjectIds.isNotEmpty)
+          'screenshot_object_ids': screenshotObjectIds,
       },
     );
   }
@@ -1454,4 +1876,18 @@ class ApiRepository {
     }
     return null;
   }
+}
+
+class GeoPoint {
+  const GeoPoint({required this.latitude, required this.longitude});
+
+  final double latitude;
+  final double longitude;
+}
+
+class GeoPlace {
+  const GeoPlace({this.city, this.district});
+
+  final String? city;
+  final String? district;
 }

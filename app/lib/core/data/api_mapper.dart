@@ -80,8 +80,7 @@ class ApiMapper {
         lastActive = '未登录过';
         break;
       default:
-        lastActive =
-            lastActiveAt != null ? formatClock(lastActiveAt) : '离线';
+        lastActive = lastActiveAt != null ? formatClock(lastActiveAt) : '离线';
     }
     final name = json['username'] as String? ?? '';
     return FamilyMember(
@@ -92,8 +91,8 @@ class ApiMapper {
       lastActive: lastActive,
       isSelf: currentMemberId != null && id == currentMemberId,
       initialPassword: initialPassword,
-      customRole: !const ['爸爸', '妈妈', '爷爷', '奶奶', '姥姥', '姥爷', '月嫂']
-          .contains(name),
+      customRole:
+          !const ['爸爸', '妈妈', '爷爷', '奶奶', '姥姥', '姥爷', '月嫂'].contains(name),
       version: (json['version'] as num?)?.toInt() ?? 1,
       rawRole: rawRole,
       inviteUrl: inviteUrl,
@@ -396,8 +395,9 @@ class ApiMapper {
         const <String>[];
 
     final foodAmountRaw = payload['amount'];
-    final String? foodAmountStr =
-        foodAmountRaw == null ? null : _fmtNum((foodAmountRaw as num).toDouble());
+    final String? foodAmountStr = foodAmountRaw == null
+        ? null
+        : _fmtNum((foodAmountRaw as num).toDouble());
 
     final noteText = json['note'] as String? ??
         (subType == 'other' ? payload['text'] as String? : null);
@@ -439,14 +439,13 @@ class ApiMapper {
       temperatureC: (payload['temp_c'] as num?)?.toDouble(),
       medicineName: payload['medicine_name'] as String?,
       medicineDose: payload['dose'] as String?,
-      spitAmount: _spitApiToUi[payload['severity']] ??
-          payload['severity'] as String?,
+      spitAmount:
+          _spitApiToUi[payload['severity']] ?? payload['severity'] as String?,
       mood: _moodApiToUi[payload['mood']] ?? payload['mood'] as String?,
       skinStatus: payload['skin_status'] as String?,
-      illnessSymptoms: (payload['symptoms'] as List?)
-              ?.whereType<String>()
-              .toList() ??
-          const [],
+      illnessSymptoms:
+          (payload['symptoms'] as List?)?.whereType<String>().toList() ??
+              const [],
       illnessTemperatureC: (payload['temperature_c'] as num?)?.toDouble(),
       illnessVisited: payload['visited'] as bool? ?? false,
       illnessNote: payload['note'] as String?,
@@ -609,15 +608,15 @@ class ApiMapper {
               _urineColorUiToApi[record.urineColor] ?? 'light_yellow';
         }
         if (kind == DiaperKind.poop || kind == DiaperKind.both) {
-          p['poop_amount'] = _urineAmountUiToApi[record.stoolAmount] ?? 'medium';
+          p['poop_amount'] =
+              _urineAmountUiToApi[record.stoolAmount] ?? 'medium';
           p['stool_color'] =
               _stoolColorUiToApi[record.stoolColor] ?? 'golden_yellow';
           final mappedCons = record.stoolConsistency
               .map((c) => _consistencyUiToApi[c] ?? c)
               .toSet()
               .toList();
-          p['consistency'] =
-              mappedCons.isEmpty ? const ['mushy'] : mappedCons;
+          p['consistency'] = mappedCons.isEmpty ? const ['mushy'] : mappedCons;
         }
         return ('diaper', kind.name, p);
 
@@ -679,11 +678,11 @@ class ApiMapper {
         final p = <String, dynamic>{};
         if (symptoms.isNotEmpty) p['symptoms'] = symptoms;
         if (record.illnessTemperatureC != null) {
-          p['temperature_c'] =
-              record.illnessTemperatureC!.clamp(34.0, 43.0);
+          p['temperature_c'] = record.illnessTemperatureC!.clamp(34.0, 43.0);
         }
         p['visited'] = record.illnessVisited;
-        if (record.illnessNote != null && record.illnessNote!.trim().isNotEmpty) {
+        if (record.illnessNote != null &&
+            record.illnessNote!.trim().isNotEmpty) {
           p['note'] = record.illnessNote!.trim();
         }
         return ('status_note', 'illness', p);
@@ -700,9 +699,8 @@ class ApiMapper {
         );
 
       case CareType.note:
-        final text = (record.note ?? '').trim().isEmpty
-            ? '随手记'
-            : record.note!.trim();
+        final text =
+            (record.note ?? '').trim().isEmpty ? '随手记' : record.note!.trim();
         return (
           'status_note',
           'other',
@@ -741,8 +739,7 @@ class ApiMapper {
     final noteParts = <String>[
       if (status == VaccineStatus.done && actual != null)
         '${actual.month}月${actual.day}日完成',
-      if (status == VaccineStatus.booked)
-        '已预约 ${sched.month}月${sched.day}日',
+      if (status == VaccineStatus.booked) '已预约 ${sched.month}月${sched.day}日',
       if (clinic != null && clinic.isNotEmpty) clinic,
       if (batch != null && batch.isNotEmpty) '批号 $batch',
       if (reaction != null && reaction.isNotEmpty) '反应：$reaction',
@@ -825,13 +822,23 @@ class ApiMapper {
       url: json['url'] as String? ?? '',
       takenAt: _parseDateTime(json['taken_at']) ?? DateTime.now(),
       ageLabel: json['age_label_at_taken'] as String? ?? '',
+      takenOffsetMinutes: (json['taken_offset_minutes'] as num?)?.toInt(),
+      takenMonth: json['taken_month'] as String? ?? '',
+      latitude: (json['taken_latitude'] as num?)?.toDouble(),
+      longitude: (json['taken_longitude'] as num?)?.toDouble(),
+      city: json['location_city'] as String?,
+      district: json['location_district'] as String?,
+      locationSource: json['location_source'] as String? ?? 'none',
+      metadataSource: json['metadata_source'] as String? ?? 'none',
+      contentHash: json['content_hash'] as String?,
+      width: (json['width'] as num?)?.toInt(),
+      height: (json['height'] as num?)?.toInt(),
+      durationSec: (json['duration_sec'] as num?)?.toInt(),
       title: json['title'] as String?,
       description: json['description'] as String?,
       message: json['message'] as String?,
       caption: json['caption'] as String?,
-      tags: ((json['tags'] as List?) ?? const [])
-          .whereType<String>()
-          .toList(),
+      tags: ((json['tags'] as List?) ?? const []).whereType<String>().toList(),
       isFavorite: json['is_favorite'] as bool? ?? false,
       milestoneLinked: json['milestone_linked'] as bool? ?? false,
       version: (json['version'] as num?)?.toInt() ?? 1,
@@ -845,22 +852,44 @@ class ApiMapper {
     required String storageObjectId,
     required String mediaType,
     required DateTime takenAt,
+    int? takenOffsetMinutes,
+    double? latitude,
+    double? longitude,
+    String? city,
+    String? district,
+    String locationSource = 'none',
+    String metadataSource = 'none',
     String? title,
     String? description,
     String? message,
     List<String> tags = const [],
+    int? width,
+    int? height,
+    int? durationSec,
   }) {
     return <String, dynamic>{
       'id': id,
       'storage_object_id': storageObjectId,
       'media_type': mediaType,
       'taken_at': takenAt.toUtc().toIso8601String(),
+      if (takenOffsetMinutes != null)
+        'taken_offset_minutes': takenOffsetMinutes,
+      if (latitude != null && longitude != null) 'taken_latitude': latitude,
+      if (latitude != null && longitude != null) 'taken_longitude': longitude,
+      if (city != null && city.trim().isNotEmpty) 'location_city': city.trim(),
+      if (district != null && district.trim().isNotEmpty)
+        'location_district': district.trim(),
+      'location_source': locationSource,
+      'metadata_source': metadataSource,
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
       if (description != null && description.trim().isNotEmpty)
         'description': description.trim(),
       if (message != null && message.trim().isNotEmpty)
         'message': message.trim(),
       if (tags.isNotEmpty) 'tags': tags,
+      if (width != null) 'width': width,
+      if (height != null) 'height': height,
+      if (durationSec != null) 'duration_sec': durationSec,
     };
   }
 
@@ -871,9 +900,17 @@ class ApiMapper {
     String? message,
     List<String>? tags,
     bool? isFavorite,
+    String? city,
+    String? district,
+    String? locationSource,
   }) {
     return <String, dynamic>{
       'taken_at': takenAt.toUtc().toIso8601String(),
+      if (city != null)
+        'location_city': city.trim().isEmpty ? null : city.trim(),
+      if (district != null)
+        'location_district': district.trim().isEmpty ? null : district.trim(),
+      if (locationSource != null) 'location_source': locationSource,
       'title': (title ?? '').trim().isEmpty ? null : title!.trim(),
       'description':
           (description ?? '').trim().isEmpty ? null : description!.trim(),
@@ -887,20 +924,18 @@ class ApiMapper {
     final type = (json['entry_type'] as String?) == 'wish'
         ? DiaryEntryType.wish
         : DiaryEntryType.milestone;
-    final photos = ((json['photos'] as List?) ?? const [])
-        .whereType<Map>()
-        .map((m) {
-          final contentType = m['content_type'] as String? ?? '';
-          return DiaryPhoto(
-            storageObjectId: m['storage_object_id'] as String? ?? '',
-            contentType: contentType,
-            url: m['url'] as String? ?? '',
-            sizeBytes: (m['size_bytes'] as num?)?.toInt(),
-            mediaType: m['media_type'] as String? ??
-                (contentType.startsWith('video/') ? 'video' : 'image'),
-          );
-        })
-        .toList();
+    final photos =
+        ((json['photos'] as List?) ?? const []).whereType<Map>().map((m) {
+      final contentType = m['content_type'] as String? ?? '';
+      return DiaryPhoto(
+        storageObjectId: m['storage_object_id'] as String? ?? '',
+        contentType: contentType,
+        url: m['url'] as String? ?? '',
+        sizeBytes: (m['size_bytes'] as num?)?.toInt(),
+        mediaType: m['media_type'] as String? ??
+            (contentType.startsWith('video/') ? 'video' : 'image'),
+      );
+    }).toList();
     return DiaryEntry(
       id: json['id'] as String,
       babyId: json['baby_id'] as String? ?? '',

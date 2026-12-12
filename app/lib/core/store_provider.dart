@@ -20,4 +20,10 @@ class StoreProvider extends InheritedNotifier<AppStore> {
     assert(provider != null, 'StoreProvider was not found in the widget tree');
     return provider!.notifier!;
   }
+
+  /// Nullable lookup for low-level widgets that must also render in isolated
+  /// widget tests without the app-level provider.
+  static AppStore? maybeRead(BuildContext context) {
+    return context.getInheritedWidgetOfExactType<StoreProvider>()?.notifier;
+  }
 }

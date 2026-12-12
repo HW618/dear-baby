@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -14,6 +13,9 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/cdn_image.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/growth/album_import_controller.dart';
+import 'package:dear_baby/features/growth/album_import_sheet.dart';
+import 'package:dear_baby/features/growth/video_playback_page.dart';
 
 /// A camera or gallery pick that has not been uploaded yet. The bytes stay on
 /// the device until the user confirms the preview or the edit sheet.
@@ -42,12 +44,6 @@ class _LightboxAction {
 
   final _LightboxActionType type;
   final AlbumItem item;
-}
-
-String _guessMediaType(String name, {bool video = false}) {
-  if (video) return 'video';
-  final lower = name.toLowerCase();
-  return lower.endsWith('.mp4') || lower.endsWith('.mov') ? 'video' : 'image';
 }
 
 String _guessContentType(String name, {bool video = false}) {
@@ -145,9 +141,7 @@ Future<bool> _uploadDrafts(
         );
         uploaded.add(item);
       } on ApiException catch (e) {
-        failure = e.code == 'FILE_TOO_LARGE'
-            ? '这张照片过大，请换一张'
-            : e.message;
+        failure = e.code == 'FILE_TOO_LARGE' ? '这张照片过大，请换一张' : e.message;
         break;
       } catch (_) {
         failure = '上传失败，请重试';
@@ -160,9 +154,7 @@ Future<bool> _uploadDrafts(
     showToast(
       context,
       failure ??
-          (uploaded.length > 1
-              ? '已保存 ${uploaded.length} 张到相册'
-              : '已保存到相册'),
+          (uploaded.length > 1 ? '已保存 ${uploaded.length} 张到相册' : '已保存到相册'),
     );
   }
   return uploaded.isNotEmpty;
@@ -541,9 +533,37 @@ class AlbumSegmentState extends State<AlbumSegment> {
     final List<PendingAlbumMedia> drafts;
     try {
       if (source == 'gallery') {
+        final tusReady =
+            store.activeServerInfo?.capabilities.tusUpload ?? false;
+        if (tusReady) {
+          final controller = AlbumImportController(api: store.api);
+          final items = await _runBusy(
+            context,
+            () => controller.pick(limit: AlbumImportController.maxBatchSize),
+          );
+          if (!mounted) return;
+          if (items.isEmpty) {
+            if (controller.lastSkippedCount > 0) {
+              showToast(
+                context,
+                '已跳过 ${controller.lastSkippedCount} 个文件：仅支持 JPG/PNG/WebP 图片与 MP4/MOV 视频，且单个不超过 50MB',
+              );
+            }
+            return;
+          }
+          final queued = await showAlbumImportSheet(context, items);
+          if (queued) widget.onChanged?.call();
+          return;
+        }
+        // V1.2 servers have no resumable upload endpoint yet: keep the legacy
+        // presigned path and its 9-item batch limit instead of failing.
+        if (!store.hasServerProfile) {
+          showToast(context, '请先连接家庭服务器再上传相册');
+          return;
+        }
+        showToast(context, '当前服务器尚未启用断点续传，本批最多 9 张');
         final files = await ImagePicker().pickMultiImage(limit: 9);
-        drafts = await _toDrafts(files.take(9).toList(growable: false),
-            source: source);
+        drafts = await _toDrafts(files.take(9).toList(growable: false));
       } else {
         final draft = await _pickOne(source);
         drafts = draft == null ? const [] : [draft];
@@ -570,10 +590,8 @@ class AlbumSegmentState extends State<AlbumSegment> {
     if (saved) widget.onChanged?.call();
   }
 
-  Future<List<PendingAlbumMedia>> _toDrafts(
-    List<XFile> files, {
-    required String source,
-  }) async {
+  /// Legacy presigned batch for servers that do not advertise TUS yet.
+  Future<List<PendingAlbumMedia>> _toDrafts(List<XFile> files) async {
     final drafts = <PendingAlbumMedia>[];
     for (final file in files) {
       if (await file.length() > 50 * 1024 * 1024) {
@@ -582,14 +600,11 @@ class AlbumSegmentState extends State<AlbumSegment> {
       }
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) continue;
-      final contentType =
-          file.mimeType ?? _guessContentType(file.name, video: source == 'video');
+      final contentType = file.mimeType ?? _guessContentType(file.name);
       drafts.add(PendingAlbumMedia(
         bytes: bytes,
         contentType: contentType,
-        mediaType: contentType.startsWith('video/')
-            ? 'video'
-            : _guessMediaType(file.name),
+        mediaType: contentType.startsWith('video/') ? 'video' : 'image',
         takenAt: DateTime.now(),
       ));
     }
@@ -624,14 +639,13 @@ class AlbumSegmentState extends State<AlbumSegment> {
     }
     final bytes = await picked.readAsBytes();
     if (bytes.isEmpty) return null;
-    final contentType = picked.mimeType ??
-        _guessContentType(picked.name, video: isVideo);
+    final contentType =
+        picked.mimeType ?? _guessContentType(picked.name, video: isVideo);
     return PendingAlbumMedia(
       bytes: bytes,
       contentType: contentType,
-      mediaType: isVideo || contentType.startsWith('video/')
-          ? 'video'
-          : 'image',
+      mediaType:
+          isVideo || contentType.startsWith('video/') ? 'video' : 'image',
       takenAt: DateTime.now(),
     );
   }
@@ -769,9 +783,8 @@ class AlbumSegmentState extends State<AlbumSegment> {
               title: '相册还是空的',
               body: '上传第一张照片，把每个月的样子留在这里。',
               actionLabel: widget.canEdit ? '添加第一张照片' : null,
-              onAction: widget.canEdit
-                  ? () => pickLocal(source: 'gallery')
-                  : null,
+              onAction:
+                  widget.canEdit ? () => pickLocal(source: 'gallery') : null,
             ),
           ],
         ),
@@ -798,7 +811,17 @@ class AlbumSegmentState extends State<AlbumSegment> {
   Widget _buildGroupedGrid(AppPalette palette, List<AlbumItem> items) {
     final groups = <String, List<AlbumItem>>{};
     for (final item in items) {
-      final key = '${item.takenAt.year}年${item.takenAt.month}月';
+      // `taken_month` is computed by the server in the shooting location's
+      // time zone; fall back to the device-local date for older payloads.
+      final month = item.takenMonth;
+      final monthParts = month.split('-');
+      final serverYear =
+          monthParts.length == 2 ? int.tryParse(monthParts[0]) : null;
+      final serverMonth =
+          monthParts.length == 2 ? int.tryParse(monthParts[1]) : null;
+      final key = (serverYear != null && serverMonth != null)
+          ? '$serverYear年$serverMonth月'
+          : '${item.takenAt.year}年${item.takenAt.month}月';
       groups.putIfAbsent(key, () => []).add(item);
     }
     final keys = groups.keys.toList()
@@ -886,9 +909,8 @@ class AlbumSegmentState extends State<AlbumSegment> {
                     ),
                     const SizedBox(width: 6),
                     TextButton(
-                      onPressed: selectedCount == 0 || _busy
-                          ? null
-                          : _deleteSelected,
+                      onPressed:
+                          selectedCount == 0 || _busy ? null : _deleteSelected,
                       style: TextButton.styleFrom(
                         backgroundColor: palette.coralSoft,
                         foregroundColor: palette.coralInk,
@@ -1018,8 +1040,8 @@ class AlbumSegmentState extends State<AlbumSegment> {
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 1),
                       decoration: BoxDecoration(
                         color: const Color(0x942B1A12),
                         borderRadius: BorderRadius.circular(99),
@@ -1088,9 +1110,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
                 height: 22,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: selected
-                      ? palette.coral
-                      : const Color(0x382B1A12),
+                  color: selected ? palette.coral : const Color(0x382B1A12),
                   border: Border.all(
                     color: const Color(0xFFFFF9F2),
                     width: 2.5,
@@ -1187,7 +1207,8 @@ class _AlbumState extends StatelessWidget {
           Text(
             body,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11.5, height: 1.55, color: palette.muted),
+            style:
+                TextStyle(fontSize: 11.5, height: 1.55, color: palette.muted),
           ),
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: 12),
@@ -1265,8 +1286,7 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
   @override
   void initState() {
     super.initState();
-    _cachedPath =
-        StoreProvider.read(context).resolveCachedMediaPath(_item.url);
+    _cachedPath = StoreProvider.read(context).resolveCachedMediaPath(_item.url);
   }
 
   void _go(int delta) {
@@ -1280,24 +1300,19 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
   }
 
   Future<void> _play() async {
-    final cached = _cachedPath;
-    if (cached != null) {
-      try {
-        if (await launchUrl(
-          Uri.file(cached),
-          mode: LaunchMode.externalApplication,
-        )) {
-          return;
-        }
-      } catch (_) {}
+    if (_item.url.isEmpty) {
+      showToast(context, '视频地址尚未同步，请稍后重试');
+      return;
     }
-    final uri = Uri.tryParse(_item.url);
-    if (uri == null) return;
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (mounted) showToast(context, '无法打开视频链接');
-    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VideoPlaybackPage(
+          url: _item.url,
+          localPath: _cachedPath,
+          title: _item.title,
+        ),
+      ),
+    );
   }
 
   Future<void> _cacheVideo() async {
@@ -1380,8 +1395,10 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                           ),
                         )
                       : InteractiveViewer(
-                          child: Image.network(
-                            item.url,
+                          child: CdnThumbnail(
+                            url: item.url,
+                            logicalWidth: MediaQuery.sizeOf(context).width,
+                            maxWidth: 2048,
                             fit: BoxFit.contain,
                             cacheWidth: (MediaQuery.sizeOf(context).width *
                                     MediaQuery.devicePixelRatioOf(context))
@@ -1465,7 +1482,8 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                                 bottomRight: Radius.circular(10),
                               ),
                               border: Border(
-                                left: BorderSide(color: palette.coral, width: 3),
+                                left:
+                                    BorderSide(color: palette.coral, width: 3),
                               ),
                             ),
                             child: Text(
@@ -1496,7 +1514,11 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                   ),
                   Expanded(
                     child: Text(
-                      '${formatDateLabel(item.takenAt)} · ${item.displayTitle}',
+                      [
+                        formatDateLabel(item.takenAt),
+                        item.displayTitle,
+                        if (item.locationLabel.isNotEmpty) item.locationLabel,
+                      ].join(' · '),
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1507,9 +1529,8 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                     ),
                   ),
                   IconButton(
-                    onPressed: _index >= widget.items.length - 1
-                        ? null
-                        : () => _go(1),
+                    onPressed:
+                        _index >= widget.items.length - 1 ? null : () => _go(1),
                     style: IconButton.styleFrom(
                       backgroundColor: const Color(0x24FFF9F2),
                       foregroundColor: const Color(0xFFFFF9F2),
@@ -1650,6 +1671,8 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
   late final TextEditingController _description;
   late final TextEditingController _message;
   late final TextEditingController _customMilestone;
+  late final TextEditingController _city;
+  late final TextEditingController _district;
   late DateTime _takenAt;
   bool _milestoneOn = false;
   String? _milestoneCode;
@@ -1667,6 +1690,8 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
     _description = TextEditingController(text: item?.description ?? '');
     _message = TextEditingController(text: item?.message ?? '');
     _customMilestone = TextEditingController();
+    _city = TextEditingController(text: item?.city ?? '');
+    _district = TextEditingController(text: item?.district ?? '');
     _takenAt = item?.takenAt ?? widget.pending!.takenAt;
     _milestoneOn = item?.milestoneLinked ?? false;
   }
@@ -1677,6 +1702,8 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
     _description.dispose();
     _message.dispose();
     _customMilestone.dispose();
+    _city.dispose();
+    _district.dispose();
     super.dispose();
   }
 
@@ -1716,9 +1743,20 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
       showToast(context, '标题最多 40 字');
       return;
     }
-    final title =
-        typedTitle.isNotEmpty ? typedTitle : (wantsMilestone ? milestoneKey : '');
+    final title = typedTitle.isNotEmpty
+        ? typedTitle
+        : (wantsMilestone ? milestoneKey : '');
     final finalTitle = title.isNotEmpty ? title : '新照片';
+    final city = _city.text.trim();
+    final district = _district.text.trim();
+    final existingCity = _existing?.city?.trim() ?? '';
+    final existingDistrict = _existing?.district?.trim() ?? '';
+    final locationChanged = _existing == null ||
+        city != existingCity ||
+        district != existingDistrict;
+    final locationSource = !locationChanged
+        ? null
+        : ((city.isNotEmpty || district.isNotEmpty) ? 'manual' : 'none');
 
     setState(() => _busy = true);
     try {
@@ -1733,6 +1771,9 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
           title: finalTitle,
           description: _description.text.trim(),
           message: _message.text.trim(),
+          city: city,
+          district: district,
+          locationSource: locationSource ?? 'none',
         );
         if (wantsMilestone && milestoneKey.isNotEmpty) {
           final entry = await store.api.createDiaryEntry(
@@ -1758,6 +1799,9 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
           title: finalTitle,
           description: _description.text.trim(),
           message: _message.text.trim(),
+          city: city,
+          district: district,
+          locationSource: locationSource,
         );
         if (wantsMilestone && !linked && milestoneKey.isNotEmpty) {
           final entry = await store.api.createDiaryEntry(
@@ -1795,8 +1839,7 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
       store.mergeAlbumItems([updated]);
       if (!mounted) return;
       Navigator.pop(context, true);
-      showToast(context,
-          wantsMilestone ? '已保存，并同步到里程碑' : '照片信息已保存');
+      showToast(context, wantsMilestone ? '已保存，并同步到里程碑' : '照片信息已保存');
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     } catch (_) {
@@ -1949,15 +1992,16 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                                   backgroundColor: palette.bgDeep,
                                   foregroundColor: palette.coralInk,
                                   minimumSize: const Size(0, 36),
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 12),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12),
                                 ),
                                 child: Text(
                                   _showAllMilestones
                                       ? '收起'
                                       : '展开更多（${widget.milestones.length - 5}）',
                                   style: const TextStyle(
-                                      fontSize: 11, fontWeight: FontWeight.w700),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700),
                                 ),
                               ),
                             ],
@@ -1983,9 +2027,9 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                                 onTap: _pickDate,
                                 child: InputDecorator(
                                   decoration: const InputDecoration(
-                                    suffixIcon:
-                                        Icon(Icons.calendar_today_outlined,
-                                            size: 18),
+                                    suffixIcon: Icon(
+                                        Icons.calendar_today_outlined,
+                                        size: 18),
                                   ),
                                   child: Text(
                                     '${_takenAt.year}/${twoDigits(_takenAt.month)}/${twoDigits(_takenAt.day)}',
@@ -2010,6 +2054,38 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                           counterText: '',
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _LabeledField(
+                            label: '城市（可选）',
+                            child: TextField(
+                              controller: _city,
+                              maxLength: 40,
+                              decoration: const InputDecoration(
+                                hintText: '例如：杭州',
+                                counterText: '',
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _LabeledField(
+                            label: '区县（可选）',
+                            child: TextField(
+                              controller: _district,
+                              maxLength: 40,
+                              decoration: const InputDecoration(
+                                hintText: '例如：西湖区',
+                                counterText: '',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                     _LabeledField(
@@ -2078,8 +2154,7 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                           ? const SizedBox(
                               width: 20,
                               height: 20,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2),
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Text('保存'),
                     ),
@@ -2106,7 +2181,8 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
         child: isVideo
             ? const _VideoTile()
             : pending != null
-                ? Image.memory(pending.bytes, fit: BoxFit.contain, cacheWidth: 1080)
+                ? Image.memory(pending.bytes,
+                    fit: BoxFit.contain, cacheWidth: 1080)
                 : CdnThumbnail(
                     url: item!.url,
                     logicalWidth: MediaQuery.sizeOf(context).width,

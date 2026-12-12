@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/theme/app_theme.dart';
+import 'package:dear_baby/core/utils/cdn_image.dart';
 
 /// Painted orange-baby mark used across the app. Falls back to a photo when
 /// the family has uploaded an avatar.
@@ -24,9 +25,10 @@ class BabyAvatar extends StatelessWidget {
     Widget content;
     if (avatarPath != null && avatarPath!.isNotEmpty) {
       final path = avatarPath!;
-      if (path.startsWith('http://') || path.startsWith('https://')) {
+      final resolved = CdnImage.resolve(context, path);
+      if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
         content = Image.network(
-          path,
+          resolved,
           width: size,
           height: size,
           fit: BoxFit.cover,
@@ -216,10 +218,10 @@ class _HeroPainter extends CustomPainter {
 
     // Face.
     final eye = Paint()..color = const Color(0xFF4A2E1E);
-    canvas.drawCircle(Offset(base.dx - r * 0.33, base.dy - r * 0.06),
-        r * 0.075, eye);
-    canvas.drawCircle(Offset(base.dx + r * 0.33, base.dy - r * 0.06),
-        r * 0.075, eye);
+    canvas.drawCircle(
+        Offset(base.dx - r * 0.33, base.dy - r * 0.06), r * 0.075, eye);
+    canvas.drawCircle(
+        Offset(base.dx + r * 0.33, base.dy - r * 0.06), r * 0.075, eye);
     final smile = Paint()
       ..color = const Color(0xFF4A2E1E)
       ..style = PaintingStyle.stroke
@@ -255,10 +257,10 @@ class _HeroPainter extends CustomPainter {
 
     drawSparkle(Offset(w * 0.14, h * 0.32), 5.5);
     drawSparkle(Offset(w * 0.86, h * 0.25), 4.5);
-    canvas.drawCircle(Offset(w * 0.78, h * 0.53), 4.5,
-        Paint()..color = palette.blue);
-    canvas.drawCircle(Offset(w * 0.22, h * 0.62), 3.5,
-        Paint()..color = palette.amber);
+    canvas.drawCircle(
+        Offset(w * 0.78, h * 0.53), 4.5, Paint()..color = palette.blue);
+    canvas.drawCircle(
+        Offset(w * 0.22, h * 0.62), 3.5, Paint()..color = palette.amber);
   }
 
   @override
@@ -799,7 +801,8 @@ class _TextInputDialogState extends State<_TextInputDialog> {
         decoration: InputDecoration(
           hintText: widget.hintText.isEmpty ? null : widget.hintText,
           suffixText: widget.suffixText,
-          counterText: widget.maxLength != null && widget.maxLines == 1 ? '' : null,
+          counterText:
+              widget.maxLength != null && widget.maxLines == 1 ? '' : null,
         ),
       ),
       actions: [
@@ -846,7 +849,8 @@ class SquareIconButton extends StatelessWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: Icon(icon, size: size * 0.52, color: foreground ?? palette.ink),
+          child:
+              Icon(icon, size: size * 0.52, color: foreground ?? palette.ink),
         ),
       ),
     );

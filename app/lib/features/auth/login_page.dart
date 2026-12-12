@@ -13,6 +13,8 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/features/auth/qr_invite_scanner.dart';
+import 'package:dear_baby/features/server/server_connect_page.dart';
+import 'package:dear_baby/features/server/server_network_page.dart';
 
 enum _LoginMode { admin, family, link }
 
@@ -400,6 +402,103 @@ class _LoginPageState extends State<LoginPage> {
     await showQrInviteJoinFlow(context, store: store);
   }
 
+  Widget _serverEntry(AppPalette palette, AppStore store) {
+    final profile = store.serverProfile;
+    final connected = profile != null;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () async {
+          final changed = await Navigator.of(context).push<bool>(
+            MaterialPageRoute(
+              builder: (_) => connected
+                  ? const ServerNetworkPage()
+                  : const ServerConnectPage(),
+            ),
+          );
+          if (!mounted || changed != true) return;
+          showToast(
+            context,
+            '已连接 ${store.serverProfile?.displayName ?? '家庭服务器'}',
+          );
+        },
+        borderRadius: BorderRadius.circular(17),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isDark
+                ? palette.cardSoft
+                : (connected ? palette.sageSoft : palette.cardSoft),
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(
+              color: connected
+                  ? palette.sage.withValues(alpha: .4)
+                  : palette.line,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: connected ? palette.sage : palette.coral,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  connected ? Icons.dns_rounded : Icons.link_rounded,
+                  size: 20,
+                  color: const Color(0xFFFFF9F2),
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      connected
+                          ? (profile.displayName.isEmpty
+                              ? '家庭服务器'
+                              : profile.displayName)
+                          : '连接家庭服务器',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      connected
+                          ? store.serverConnectionLabel
+                          : '扫码或手动输入地址，连接你们家的私有服务器',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.4,
+                        color: connected ? palette.sageInk : palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: connected ? palette.sageInk : palette.coralInk,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _scanInviteEntry(AppPalette palette, AppStore store) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
@@ -602,6 +701,8 @@ class _LoginPageState extends State<LoginPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _serverEntry(palette, store),
+          const SizedBox(height: 10),
           _scanInviteEntry(palette, store),
           const SizedBox(height: 10),
           _loginDivider(palette),
