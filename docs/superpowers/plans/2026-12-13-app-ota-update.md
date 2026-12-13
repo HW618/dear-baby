@@ -515,7 +515,7 @@ CREATE TABLE IF NOT EXISTS app_releases (
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT clock_timestamp(),
     updated_at        TIMESTAMPTZ  NOT NULL DEFAULT clock_timestamp(),
     deleted_at        TIMESTAMPTZ,
-    CONSTRAINT chk_app_release_payload CHECK (
+    CONSTRAINT chk_app_releases_payload CHECK (
         (platform = 'android'
             AND storage_object_id IS NOT NULL
             AND file_name IS NOT NULL
@@ -540,7 +540,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_app_releases_current
     WHERE is_current AND deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_app_releases_list
-    ON app_releases (platform, channel, created_at DESC);
+    ON app_releases (platform, created_at DESC)
+    WHERE deleted_at IS NULL;
+
+CREATE TRIGGER trg_app_releases_updated_at
+    BEFORE UPDATE ON app_releases
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 INSERT INTO platform_settings (key, value, description)
 VALUES (
@@ -558,7 +563,9 @@ COMMIT;
 ```sql
 BEGIN;
 DROP TABLE IF EXISTS app_releases;
-DELETE FROM platform_settings WHERE key = 'app_update.policy';
+DELETE FROM platform_settings
+WHERE key = 'app_update.policy'
+  AND value = '{"min_supported_version":"1.3.0","download_enabled":true,"ios_store_url":null,"retention":5}'::jsonb;
 COMMIT;
 ```
 
@@ -586,7 +593,7 @@ CREATE TABLE IF NOT EXISTS app_releases (
     created_at        TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at        TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     deleted_at        TIMESTAMP,
-    CHECK (
+    CONSTRAINT chk_app_releases_payload CHECK (
         (platform = 'android'
             AND storage_object_id IS NOT NULL
             AND file_name IS NOT NULL
@@ -609,10 +616,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_app_releases_version
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_app_releases_current
     ON app_releases (platform, channel)
-    WHERE is_current = 1 AND deleted_at IS NULL;
+    WHERE is_current AND deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_app_releases_list
-    ON app_releases (platform, channel, created_at DESC);
+    ON app_releases (platform, created_at DESC)
+    WHERE deleted_at IS NULL;
+
+CREATE TRIGGER trg_app_releases_updated_at
+    BEFORE UPDATE ON app_releases
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 INSERT INTO platform_settings (key, value, description)
 VALUES (
@@ -644,7 +656,27 @@ ON CONFLICT (key) DO NOTHING;
 	}
 ```
 
-并在 `tables IN (...)` 列表中加入 `'app_releases'`，期望值从 `7` 改为 `8`。
+并在 `tables IN (...)` 列表中加入 `'app_releases'`，期望值从 `7` 改为 `8`。追加索引/触发器存在性断言：
+
+```go
+	for _, name := range []string{
+		"uq_app_releases_version",
+		"uq_app_releases_current",
+		"idx_app_releases_list",
+		"trg_app_releases_updated_at",
+	} {
+		var found int
+		if err := db.Pool.QueryRow(ctx,
+			`SELECT COUNT(*) FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		if found != 1 {
+			t.Fatalf("missing schema object %s", name)
+		}
+	}
+```
+
+再加一个行为断言：插入合法 Android 行后，插入第二条 `is_current = TRUE` 的同平台记录必须报错。
 
 - [ ] **Step 5：追加约束探针**
 
@@ -693,7 +725,11 @@ BEGIN
 END $$;
 ```
 
-同时把文件头注释的 `000001~000015` 更新为 `000001~000017`。（探针计数由脚本自动累计，无需修改脚本。）
+同时把文件头注释的 `000001~000015` 更新为 `000001~000017`。
+
+T57 还需覆盖以下反例（同样 `RAISE EXCEPTION 'FAILED: ...'` + `WHEN check_violation`，并用 `RAISE NOTICE 'PASS ...'` 让每个用例可见）：sha256 非小写十六进制、`size_bytes = 0`、Android 带 `external_url`、Android 缺 `file_name`、iOS 同时带 `external_url` 与 `storage_object_id`；以及软删除一条 current 记录后，同平台可再插入 current（验证 current 索引的 `deleted_at IS NULL` 谓词）。
+
+最后在 `server/tests/run_migration_tests.sh` 的 000017 回滚校验之后重放 `000017`，断言表与策略种子重新存在（同时证明受保护的 down 删除在干净库上仍然生效）。探针计数由脚本自动累计，无需修改脚本。
 
 - [ ] **Step 6：运行迁移测试**
 
