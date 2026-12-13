@@ -182,20 +182,29 @@ func (h *uploadHandler) getMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "对象存储未配置"))
 		return
 	}
-	info, err := storage.StatObject(r.Context(), obj.Bucket, obj.ObjectKey)
-	if err != nil {
-		writeError(w, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "媒体对象暂不可用"))
-		return
+	// storage_objects rows are immutable after TUS completion, so the stored
+	// size and content type are authoritative. Only fall back to a storage
+	// HEAD for legacy rows that predate that metadata, keeping the common
+	// media request to one DB query plus the ranged GET.
+	size := obj.SizeBytes
+	contentType := obj.ContentType
+	if size <= 0 || contentType == "" {
+		info, err := storage.StatObject(r.Context(), obj.Bucket, obj.ObjectKey)
+		if err != nil {
+			writeError(w, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "媒体对象暂不可用"))
+			return
+		}
+		if size <= 0 {
+			size = info.Size
+		}
+		if contentType == "" {
+			contentType = info.ContentType
+		}
 	}
-	size := info.Size
 	etag := `"` + mediaID + `"`
 	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
-	}
-	contentType := obj.ContentType
-	if contentType == "" {
-		contentType = info.ContentType
 	}
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)

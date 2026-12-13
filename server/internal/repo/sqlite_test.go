@@ -7,6 +7,47 @@ import (
 	"testing"
 )
 
+func TestRewriteSQLJSONBContainsTrue(t *testing.T) {
+	db, err := OpenSQLite(context.Background(), SQLiteConfig{Path: filepath.Join(t.TempDir(), "probe.db")})
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `CREATE TEMP TABLE payload_probe (id TEXT, detail_payload TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	for id, payload := range map[string]string{
+		"first-try": `{"is_first_try": true}`,
+		"repeated":  `{"is_first_try": false}`,
+		"legacy":    `{}`,
+	} {
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO payload_probe (id, detail_payload) VALUES ($1, $2)`, id, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := rewriteSQL(`SELECT id FROM payload_probe WHERE detail_payload @> '{"is_first_try": true}'::jsonb`)
+	rows, err := db.Pool.Query(ctx, query)
+	if err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "first-try" {
+		t.Fatalf("matched ids = %v, want [first-try]", ids)
+	}
+}
+
 func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dearbaby.db")
 	db, err := OpenSQLite(context.Background(), SQLiteConfig{Path: path})

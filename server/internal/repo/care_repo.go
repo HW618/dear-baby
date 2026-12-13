@@ -454,6 +454,11 @@ func (r *CareRepo) GetDayCareStats(ctx context.Context, familyID, babyID, dateSt
 		WHERE family_id = $1
 		  AND baby_id = $2
 		  AND is_deleted = FALSE
+		  -- Bound the scan to rows that can contribute to the day. Every
+		  -- aggregate above is zero for rows outside this predicate, so this
+		  -- only lets the timeline/sleep-end indexes skip unrelated history.
+		  AND ((category <> 'sleep' AND start_time >= $3 AND start_time < $4)
+		    OR (category = 'sleep' AND status = 'completed' AND end_time >= $3 AND end_time < $4))
 	`, familyID, babyID, dayStartUTC, dayEndUTC).Scan(
 		&stats.TotalMilkMl, &stats.PeeCount, &stats.PoopCount, &stats.TotalSleepMinutes, &stats.RecordCount,
 	)
@@ -587,7 +592,7 @@ func (r *CareRepo) GetHomeSummary(ctx context.Context, familyID, babyID, dateStr
 			FROM care_records
 			WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
 			  AND category = 'feeding' AND sub_type = 'food'
-			  AND COALESCE((detail_payload->>'is_first_try')::boolean, FALSE) = TRUE
+			  AND detail_payload @> '{"is_first_try": true}'::jsonb
 			  AND detail_payload->>'allergy_watch_until' IS NOT NULL
 			ORDER BY start_time DESC
 			LIMIT 3

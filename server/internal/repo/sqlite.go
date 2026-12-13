@@ -781,7 +781,10 @@ var (
 	reSQLiteColParam  = regexp.MustCompile(`(?is)([a-z_][a-z0-9_.]*)\s*=\s*ANY\s*\(\s*(\$\d+)\s*\)`)
 	reSQLiteArrowText = regexp.MustCompile(`([a-z_][a-z0-9_.]*)\s*->>\s*'([a-z0-9_]+)'`)
 	reSQLiteHashText  = regexp.MustCompile(`([a-z_][a-z0-9_.]*)\s*#>>\s*'\{\}'`)
-	reSQLiteILIKE     = regexp.MustCompile(`(?i)\bILIKE\b`)
+	// Top-level JSON boolean containment is the only @> shape the repositories
+	// use outside Postgres arrays; SQLite has no jsonb_ops GIN equivalent.
+	reSQLiteJSONBContainsTrue = regexp.MustCompile(`(?is)([a-z_][a-z0-9_.]*)\s*@>\s*'\{"([a-z0-9_]+)"\s*:\s*true\}'(?:::jsonb)?`)
+	reSQLiteILIKE             = regexp.MustCompile(`(?i)\bILIKE\b`)
 
 	reSQLiteClockPlusInterval  = regexp.MustCompile(`(?i)clock_timestamp\(\)\s*\+\s*interval\s*'(\d+)\s+([a-z]+)'`)
 	reSQLiteClockMinusInterval = regexp.MustCompile(`(?i)clock_timestamp\(\)\s*-\s*interval\s*'(\d+)\s+([a-z]+)'`)
@@ -808,6 +811,7 @@ var (
 // never branch on the dialect.
 func rewriteSQL(query string) string {
 	q := reSQLiteForUpdate.ReplaceAllString(query, "")
+	q = reSQLiteJSONBContainsTrue.ReplaceAllString(q, `json_extract($1, '$.$2') = 1`)
 	q = reSQLiteCast.ReplaceAllString(q, "")
 	q = reSQLiteArrayUnnest.ReplaceAllString(q, `COALESCE((SELECT json_group_array(value) FROM json_each($1) WHERE value NOT IN (SELECT value FROM json_each($2))), '[]')`)
 	q = reSQLiteArrayRemove.ReplaceAllString(q, `COALESCE((SELECT json_group_array(value) FROM json_each($1) WHERE value <> $2), '[]')`)
