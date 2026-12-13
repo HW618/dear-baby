@@ -1272,7 +1272,7 @@ func (r *AppReleaseRepo) ListPrunable(ctx context.Context, platform string, keep
 	rows, err := r.pg.Pool.Query(ctx, `
 		SELECT `+appReleaseColumns+` FROM app_releases
 		WHERE platform = $1 AND deleted_at IS NULL AND NOT is_current
-		ORDER BY created_at DESC, id DESC
+		ORDER BY COALESCE(published_at, created_at) DESC, created_at DESC, id DESC
 		LIMIT 9223372036854775807 OFFSET $2
 	`, platform, keep)
 	if err != nil {
@@ -1467,6 +1467,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1672,8 +1673,9 @@ func (s *ReleaseService) CreateIOS(ctx context.Context, p domain.AdminPrincipal,
 	if err := validateReleaseMeta(in.Version, in.BuildNumber, in.ReleaseNotes); err != nil {
 		return domain.AppRelease{}, err
 	}
-	url := strings.TrimSpace(in.ExternalURL)
-	if !strings.HasPrefix(url, "https://") || len(url) > 500 {
+	storeURL := strings.TrimSpace(in.ExternalURL)
+	parsed, urlErr := url.Parse(storeURL)
+	if urlErr != nil || parsed.Scheme != "https" || parsed.Host == "" || len(storeURL) > 500 {
 		return domain.AppRelease{}, domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接必须是 https 且不超过 500 字符")
 	}
 	exists, err := s.repo.VersionExists(ctx, domain.AppReleasePlatformIOS, domain.AppReleaseChannelStable, in.Version, in.BuildNumber)
@@ -1687,7 +1689,7 @@ func (s *ReleaseService) CreateIOS(ctx context.Context, p domain.AdminPrincipal,
 	rel := domain.AppRelease{
 		ID: uuid.NewString(), Platform: domain.AppReleasePlatformIOS, Channel: domain.AppReleaseChannelStable,
 		Version: in.Version, BuildNumber: in.BuildNumber, ReleaseNotes: strings.TrimSpace(in.ReleaseNotes),
-		ExternalURL: url, CreatedBy: &adminID,
+		ExternalURL: storeURL, CreatedBy: &adminID,
 	}
 	if err := s.repo.Create(ctx, &rel); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -1722,7 +1724,7 @@ func (s *ReleaseService) Publish(ctx context.Context, p domain.AdminPrincipal, i
 	}
 	reason := guard.Reason
 	s.audit(ctx, p, action, id, &reason, clientIP, map[string]any{
-		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber,
+		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber, "sha256": rel.SHA256,
 	})
 	updated, err := s.repo.ByID(ctx, id)
 	if err != nil {
@@ -1732,33 +1734,40 @@ func (s *ReleaseService) Publish(ctx context.Context, p domain.AdminPrincipal, i
 	return updated, nil
 }
 
-func (s *ReleaseService) SavePolicy(ctx context.Context, p domain.AdminPrincipal, guard domain.SensitiveActionGuard, pol domain.AppUpdatePolicy, clientIP string) (domain.AppUpdatePolicy, error) {
+func (s *ReleaseService) SavePolicy(ctx context.Context, p domain.AdminPrincipal, guard domain.SensitiveActionGuard, pol domain.AppUpdatePolicy, clientIP string) error {
 	if err := requireWriteRole(p); err != nil {
-		return domain.AppUpdatePolicy{}, err
+		return err
 	}
 	if err := s.verifyGuard(ctx, p, guard); err != nil {
-		return domain.AppUpdatePolicy{}, err
+		return err
 	}
 	pol.MinSupportedVersion = strings.TrimSpace(pol.MinSupportedVersion)
 	if !appVersionPattern.MatchString(pol.MinSupportedVersion) {
-		return domain.AppUpdatePolicy{}, domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "最低兼容版本必须是 x.y.z")
+		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "最低兼容版本必须是 x.y.z")
 	}
-	if pol.IOSStoreURL != "" && !strings.HasPrefix(pol.IOSStoreURL, "https://") {
-		return domain.AppUpdatePolicy{}, domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接必须是 https")
+	pol.IOSStoreURL = strings.TrimSpace(pol.IOSStoreURL)
+	if pol.IOSStoreURL != "" {
+		u, err := url.Parse(pol.IOSStoreURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接必须是 https 且包含主机名")
+		}
+		if len(pol.IOSStoreURL) > 500 {
+			return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接不能超过 500 字符")
+		}
 	}
 	if pol.Retention < 1 || pol.Retention > 20 {
-		return domain.AppUpdatePolicy{}, domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "保留数量需在 1–20 之间")
+		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "保留数量需在 1–20 之间")
 	}
 	if err := s.repo.SavePolicy(ctx, pol, p.AdminID); err != nil {
-		return domain.AppUpdatePolicy{}, err
+		return err
 	}
 	reason := guard.Reason
-	s.audit(ctx, p, "policy_update", "app_update.policy", &reason, clientIP, map[string]any{
+	s.audit(ctx, p, "policy_update", domain.SettingAppUpdatePolicy, &reason, clientIP, map[string]any{
 		"min_supported_version": pol.MinSupportedVersion,
 		"download_enabled":     pol.DownloadEnabled,
 		"retention":            pol.Retention,
 	})
-	return pol, nil
+	return nil
 }
 
 func (s *ReleaseService) Delete(ctx context.Context, p domain.AdminPrincipal, id string, guard domain.SensitiveActionGuard, clientIP string) error {
@@ -1783,7 +1792,7 @@ func (s *ReleaseService) Delete(ctx context.Context, p domain.AdminPrincipal, id
 	}
 	reason := guard.Reason
 	s.audit(ctx, p, "delete", id, &reason, clientIP, map[string]any{
-		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber,
+		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber, "sha256": rel.SHA256,
 	})
 	return nil
 }
@@ -1792,6 +1801,9 @@ func (s *ReleaseService) Content(ctx context.Context, id string) (domain.AppRele
 	rel, err := s.repo.ByID(ctx, id)
 	if err != nil {
 		return domain.AppRelease{}, err
+	}
+	if s.storage == nil {
+		return domain.AppRelease{}, domain.NewAppError(503, domain.ErrCodeAppReleaseStorage, "对象存储不可用")
 	}
 	if rel.Platform != domain.AppReleasePlatformAndroid || rel.StorageObjectID == "" {
 		return domain.AppRelease{}, domain.NewAppError(404, domain.ErrCodeAppReleaseFileNotFound, "该发布没有可下载的安装包")
@@ -1844,6 +1856,9 @@ func (s *ReleaseService) audit(ctx context.Context, p domain.AdminPrincipal, act
 func validateReleaseMeta(version string, build int64, notes string) error {
 	if !appVersionPattern.MatchString(strings.TrimSpace(version)) {
 		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "版本号必须是 x.y.z")
+	}
+	if len(strings.TrimSpace(version)) > 32 {
+		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "版本号不能超过 32 字符")
 	}
 	if build < 1 {
 		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "build_number 必须大于 0")
@@ -2253,12 +2268,16 @@ func (h *appReleaseHandler) adminPolicy(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
-	pol, err := h.svc.SavePolicy(r.Context(), adminFromCtx(r.Context()), body.SensitiveActionGuard, domain.AppUpdatePolicy{
+	if err := h.svc.SavePolicy(r.Context(), adminFromCtx(r.Context()), body.SensitiveActionGuard, domain.AppUpdatePolicy{
 		MinSupportedVersion: body.MinSupportedVersion,
 		DownloadEnabled:     body.DownloadEnabled,
 		IOSStoreURL:         body.IOSStoreURL,
 		Retention:           body.Retention,
-	}, extractClientIP(r))
+	}, extractClientIP(r)); err != nil {
+		writeError(w, err)
+		return
+	}
+	pol, err := h.svc.Policy(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
