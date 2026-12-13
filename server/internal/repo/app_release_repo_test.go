@@ -2,6 +2,8 @@ package repo
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -52,9 +54,67 @@ func TestAppReleasePolicyDefaultsAndSave(t *testing.T) {
 	}
 }
 
+func TestAppReleasePolicyFallbacks(t *testing.T) {
+	ctx := context.Background()
+	assertDefaults := func(r *AppReleaseRepo) {
+		t.Helper()
+		pol, err := r.GetPolicy(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pol.MinSupportedVersion != "1.3.0" || !pol.DownloadEnabled || pol.Retention != 5 {
+			t.Fatalf("unexpected defaults: %+v", pol)
+		}
+	}
+	setRaw := func(db *Postgres, raw string) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE platform_settings SET value = $1 WHERE key = $2`, raw, domain.SettingAppUpdatePolicy); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("missing setting", func(t *testing.T) {
+		r, db := newTestAppReleaseRepo(t)
+		if _, err := db.Pool.Exec(ctx,
+			`DELETE FROM platform_settings WHERE key = $1`, domain.SettingAppUpdatePolicy); err != nil {
+			t.Fatal(err)
+		}
+		assertDefaults(r)
+	})
+
+	t.Run("invalid json", func(t *testing.T) {
+		r, db := newTestAppReleaseRepo(t)
+		setRaw(db, `not-json`)
+		assertDefaults(r)
+	})
+
+	for _, retention := range []int{0, 21} {
+		retention := retention
+		t.Run(fmt.Sprintf("retention %d out of range", retention), func(t *testing.T) {
+			r, db := newTestAppReleaseRepo(t)
+			setRaw(db, fmt.Sprintf(
+				`{"min_supported_version":"1.3.2","download_enabled":false,"ios_store_url":"","retention":%d}`, retention))
+			pol, err := r.GetPolicy(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pol.Retention != 5 {
+				t.Fatalf("retention = %d want 5", pol.Retention)
+			}
+			if pol.MinSupportedVersion != "1.3.2" || pol.DownloadEnabled {
+				t.Fatalf("other fields must be preserved: %+v", pol)
+			}
+		})
+	}
+}
+
 func TestAppReleaseCreatePublishRollback(t *testing.T) {
 	r, _ := newTestAppReleaseRepo(t)
 	ctx := context.Background()
+	if cur, ok, err := r.Current(ctx, domain.AppReleasePlatformIOS, domain.AppReleaseChannelStable); err != nil || ok || cur.ID != "" {
+		t.Fatalf("empty current = %+v ok=%v err=%v", cur, ok, err)
+	}
 	mk := func(id, version string, build int64) *domain.AppRelease {
 		return &domain.AppRelease{
 			ID: id, Platform: domain.AppReleasePlatformAndroid,
@@ -78,6 +138,10 @@ func TestAppReleaseCreatePublishRollback(t *testing.T) {
 	if err != nil || !ok || cur.ID != first.ID {
 		t.Fatalf("current = %+v ok=%v err=%v", cur, ok, err)
 	}
+	if cur.PublishedAt == nil {
+		t.Fatal("published_at must be set")
+	}
+	firstPublished := *cur.PublishedAt
 	if err := r.Publish(ctx, second.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +152,8 @@ func TestAppReleaseCreatePublishRollback(t *testing.T) {
 	if !ok || cur.ID != first.ID {
 		t.Fatalf("rollback failed: %+v", cur)
 	}
-	if cur.PublishedAt == nil {
-		t.Fatal("published_at must be set")
+	if cur.PublishedAt == nil || !cur.PublishedAt.Equal(firstPublished) {
+		t.Fatalf("published_at must be set once: first=%v now=%v", firstPublished, cur.PublishedAt)
 	}
 }
 
@@ -116,6 +180,45 @@ func TestAppReleaseSoftDeleteReleasesUniqueVersion(t *testing.T) {
 	}
 	if _, err := r.ByID(ctx, rel.ID); err == nil {
 		t.Fatal("soft-deleted release must not be returned by ByID")
+	} else {
+		var appErr *domain.AppError
+		if !errors.As(err, &appErr) || appErr.Code != domain.ErrCodeAppReleaseNotFound {
+			t.Fatalf("ByID soft-deleted err = %v, want %s AppError", err, domain.ErrCodeAppReleaseNotFound)
+		}
+	}
+}
+
+func TestAppReleaseSoftDeleteFreesCurrentSlot(t *testing.T) {
+	r, _ := newTestAppReleaseRepo(t)
+	ctx := context.Background()
+	mk := func(id, version string, build int64) *domain.AppRelease {
+		return &domain.AppRelease{
+			ID: id, Platform: domain.AppReleasePlatformAndroid, Channel: domain.AppReleaseChannelStable,
+			Version: version, BuildNumber: build, FileName: "a.apk", SizeBytes: 1,
+			SHA256:          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			StorageObjectID: "obj-" + version,
+		}
+	}
+	live := mk("66666666-6666-6666-6666-666666666661", "1.3.1", 1)
+	if err := r.Create(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Publish(ctx, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SoftDelete(ctx, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	replacement := mk("66666666-6666-6666-6666-666666666662", "1.3.2", 2)
+	if err := r.Create(ctx, replacement); err != nil {
+		t.Fatalf("create replacement after soft delete: %v", err)
+	}
+	if err := r.Publish(ctx, replacement.ID); err != nil {
+		t.Fatalf("publish replacement after soft delete: %v", err)
+	}
+	cur, ok, err := r.Current(ctx, domain.AppReleasePlatformAndroid, domain.AppReleaseChannelStable)
+	if err != nil || !ok || cur.ID != replacement.ID {
+		t.Fatalf("current = %+v ok=%v err=%v", cur, ok, err)
 	}
 }
 

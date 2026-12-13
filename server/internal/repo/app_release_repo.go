@@ -37,7 +37,8 @@ func scanAppRelease(row interface{ Scan(dest ...any) error }) (domain.AppRelease
 // GetPolicy loads the update policy, falling back to defaults when the setting
 // is missing, unreadable, or has out-of-range values.
 func (r *AppReleaseRepo) GetPolicy(ctx context.Context) (domain.AppUpdatePolicy, error) {
-	pol := domain.DefaultAppUpdatePolicy()
+	defaults := domain.DefaultAppUpdatePolicy()
+	pol := defaults
 	var raw []byte
 	err := r.pg.Pool.QueryRow(ctx, `SELECT value FROM platform_settings WHERE key = $1`, domain.SettingAppUpdatePolicy).Scan(&raw)
 	if IsNoRows(err) {
@@ -47,13 +48,13 @@ func (r *AppReleaseRepo) GetPolicy(ctx context.Context) (domain.AppUpdatePolicy,
 		return pol, err
 	}
 	if err := json.Unmarshal(raw, &pol); err != nil {
-		return domain.DefaultAppUpdatePolicy(), nil
+		return defaults, nil
 	}
 	if pol.MinSupportedVersion == "" {
-		pol.MinSupportedVersion = "1.3.0"
+		pol.MinSupportedVersion = defaults.MinSupportedVersion
 	}
 	if pol.Retention < 1 || pol.Retention > 20 {
-		pol.Retention = 5
+		pol.Retention = defaults.Retention
 	}
 	return pol, nil
 }
