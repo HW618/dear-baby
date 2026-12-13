@@ -67,7 +67,7 @@ app/lib/
 
 ## 5. 客户端自检与联调清单
 
-提交客户端代码或开始双机联调前，必须完成：
+提交客户端代码或开始联调前，必须完成：
 1. 确保 `api/openapi.yaml` 与服务端保持同一 commit / 分支基准；
 2. 运行 `flutter analyze` 零 error / 零未处理 warning；
 3. 运行 `flutter test` 全部通过（核心逻辑如 `oz/ml` 换算、跨夜睡眠归属、离线队列重放需配单元测试）；
