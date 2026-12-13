@@ -123,6 +123,16 @@ class ApiClient {
 
   final String baseUrl;
   final Dio _dio;
+  // One retained client for byte transfers. The TUS protocol sends many
+  // PATCH chunks to the same host, so a per-request Dio would throw away the
+  // keep-alive connection and pay a fresh TCP/TLS handshake per chunk.
+  late final Dio _uploadClient = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(minutes: 5),
+      sendTimeout: const Duration(minutes: 5),
+    ),
+  );
   final BaseUrlProvider? _baseUrlProvider;
   final TokenPairReader? _readTokens;
   final TokenPairWriter? _writeTokens;
@@ -271,13 +281,7 @@ class ApiClient {
     Uint8List bytes,
     String contentType,
   ) async {
-    final uploadDio = Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 30),
-        sendTimeout: const Duration(seconds: 30),
-      ),
-    );
+    final uploadDio = _uploadClient;
     try {
       await uploadDio.put<void>(
         presignedUrl,
@@ -291,8 +295,6 @@ class ApiClient {
       );
     } on DioException catch (e) {
       throw _toApiException(e);
-    } finally {
-      uploadDio.close();
     }
   }
 
@@ -307,19 +309,11 @@ class ApiClient {
     return '$normalized$path';
   }
 
-  Dio _uploadDio() => Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(minutes: 5),
-          sendTimeout: const Duration(minutes: 5),
-        ),
-      );
-
   Future<Response<dynamic>> tusHead(
     String uploadUrl,
     String uploadToken,
   ) async {
-    final dio = _uploadDio();
+    final dio = _uploadClient;
     try {
       return await dio.head<dynamic>(
         resolveUploadUrl(uploadUrl),
@@ -332,8 +326,6 @@ class ApiClient {
       );
     } on DioException catch (e) {
       throw _toApiException(e);
-    } finally {
-      dio.close();
     }
   }
 
@@ -343,7 +335,7 @@ class ApiClient {
     int offsetBytes,
     Uint8List chunk,
   ) async {
-    final dio = _uploadDio();
+    final dio = _uploadClient;
     try {
       return await dio.patch<dynamic>(
         resolveUploadUrl(uploadUrl),
@@ -361,8 +353,6 @@ class ApiClient {
       );
     } on DioException catch (e) {
       throw _toApiException(e);
-    } finally {
-      dio.close();
     }
   }
 
@@ -371,7 +361,7 @@ class ApiClient {
     String uploadToken,
     String? sha256,
   ) async {
-    final dio = _uploadDio();
+    final dio = _uploadClient;
     try {
       final response = await dio.post<dynamic>(
         resolveUploadUrl('${uploadUrl.replaceAll(RegExp(r'/+$'), '')}/complete'),
@@ -388,13 +378,11 @@ class ApiClient {
       return _asMap(response.data);
     } on DioException catch (e) {
       throw _toApiException(e);
-    } finally {
-      dio.close();
     }
   }
 
   Future<void> tusDelete(String uploadUrl, String uploadToken) async {
-    final dio = _uploadDio();
+    final dio = _uploadClient;
     try {
       await dio.delete<dynamic>(
         resolveUploadUrl(uploadUrl),
@@ -407,8 +395,6 @@ class ApiClient {
       );
     } on DioException catch (e) {
       throw _toApiException(e);
-    } finally {
-      dio.close();
     }
   }
 

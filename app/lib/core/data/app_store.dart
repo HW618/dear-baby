@@ -237,14 +237,19 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    // Both reads are independent platform channels; start them together so the
+    // version lookup hides inside the prefs load instead of following it.
+    final packageInfoFuture = PackageInfo.fromPlatform()
+        .then<PackageInfo?>((info) => info)
+        .catchError((Object _) => null);
     _prefs = await SharedPreferences.getInstance();
-    try {
-      final info = await PackageInfo.fromPlatform();
+    final info = await packageInfoFuture;
+    if (info != null) {
       clientVersion = AppVersion(
         info.version.isEmpty ? AppConfig.appVersion : info.version,
         int.tryParse(info.buildNumber) ?? 0,
       );
-    } catch (_) {
+    } else {
       clientVersion = const AppVersion(AppConfig.appVersion, 0);
     }
     if (_enableRemote) {
@@ -283,7 +288,6 @@ class AppStore extends ChangeNotifier {
       );
       _customTagIds = _session?.readCustomTagIds() ?? {};
       _refreshPendingOfflineIds();
-      await _initUploadQueue();
     }
 
     final raw = _prefs?.getString(_storageKeyForActive);
@@ -559,6 +563,17 @@ class AppStore extends ChangeNotifier {
       mustChangePassword = false;
       _apply(_emptyOrDemoSnapshot());
     }
+  }
+
+  bool _deferredStartupStarted = false;
+
+  /// Starts work the first frame does not need: restoring upload tokens from
+  /// the secure store, resuming interrupted transfers, and listening for queue
+  /// changes. Call it after `runApp` so that work cannot delay the first paint.
+  void startDeferredStartup() {
+    if (_deferredStartupStarted) return;
+    _deferredStartupStarted = true;
+    unawaited(_initUploadQueue());
   }
 
   Future<void> _initUploadQueue() async {

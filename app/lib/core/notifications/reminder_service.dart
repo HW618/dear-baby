@@ -10,17 +10,10 @@ class ReminderService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _ready = false;
+  Future<void>? _timeZonesReady;
 
   Future<void> init() async {
     if (_ready) return;
-    tzdata.initializeTimeZones();
-    try {
-      final timezoneName = await FlutterTimezone.getLocalTimezone();
-      tz.setLocalLocation(tz.getLocation(timezoneName));
-    } catch (_) {
-      // 时区解析失败时退回默认本地时区，不阻塞启动。
-    }
-
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     const ios = DarwinInitializationSettings(
       requestAlertPermission: false,
@@ -31,6 +24,21 @@ class ReminderService {
       settings: const InitializationSettings(android: android, iOS: ios),
     );
     _ready = true;
+  }
+
+  /// The timezone database costs a few hundred milliseconds to build, and only
+  /// [schedule] needs it. Loading it lazily keeps that work off the first frame
+  /// while [init] stays cheap enough to overlap with the persisted-store load.
+  Future<void> _ensureTimeZones() {
+    return _timeZonesReady ??= () async {
+      tzdata.initializeTimeZones();
+      try {
+        final timezoneName = await FlutterTimezone.getLocalTimezone();
+        tz.setLocalLocation(tz.getLocation(timezoneName));
+      } catch (_) {
+        // 时区解析失败时退回默认本地时区，不阻塞启动。
+      }
+    }();
   }
 
   Future<bool> requestPermission() async {
@@ -89,6 +97,7 @@ class ReminderService {
     await init();
     if (!at.isAfter(DateTime.now())) return;
     try {
+      await _ensureTimeZones();
       await _plugin.zonedSchedule(
         id: id,
         title: title,
