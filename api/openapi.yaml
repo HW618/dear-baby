@@ -118,6 +118,7 @@ paths:
         - name: current_version
           in: query
           required: true
+          description: 当前客户端版本号；比较时容忍 `v` 前缀与 build 元数据（如 `v1.3.0+12`）
           schema: { type: string, example: "1.3.0" }
         - name: current_build
           in: query
@@ -143,10 +144,17 @@ paths:
       summary: 下载 Android 安装包（支持单区间 Range 断点续传）（V1.3.1）
       security: []
       parameters:
-        - name: releaseId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/AppReleaseIdPath"
+        - name: Range
+          in: header
+          required: false
+          description: 单区间字节范围请求头（如 `bytes=0-1048575`）
+          schema: { type: string }
+        - name: If-Range
+          in: header
+          required: false
+          description: 仅当 ETag/日期匹配时才返回区间内容
+          schema: { type: string }
       responses:
         "200":
           description: 完整安装包
@@ -160,6 +168,13 @@ paths:
               schema: { type: string, format: binary }
         "206":
           description: 区间内容
+          headers:
+            Content-Range:
+              schema: { type: string }
+            ETag:
+              schema: { type: string }
+            Accept-Ranges:
+              schema: { type: string, enum: [bytes] }
           content:
             application/vnd.android.package-archive:
               schema: { type: string, format: binary }
@@ -170,7 +185,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "416":
-          description: Range 非法（标准 416，无 JSON 体）
+          description: Range 请求范围越界或非法（`RANGE_NOT_SATISFIABLE`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "503":
@@ -4305,7 +4324,7 @@ paths:
                 platform: { type: string, enum: [android, ios] }
                 version: { type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$' }
                 build_number: { type: integer, format: int64, minimum: 1 }
-                release_notes: { type: string, maxLength: 2000 }
+                release_notes: { type: string, maxLength: 2000, default: "" }
                 file:
                   type: string
                   format: binary
@@ -4314,7 +4333,7 @@ paths:
                   type: string
                   format: uri
                   maxLength: 500
-                  description: iOS 必填，仅 https
+                  description: iOS 商店/TestFlight https 链接（仅 iOS 必填）
       responses:
         "201":
           description: 发布记录已创建
@@ -4382,10 +4401,7 @@ paths:
       security:
         - AdminBearerAuth: []
       parameters:
-        - name: releaseId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/AppReleaseIdPath"
       requestBody:
         required: true
         content:
@@ -4422,10 +4438,7 @@ paths:
       security:
         - AdminBearerAuth: []
       parameters:
-        - name: releaseId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/AppReleaseIdPath"
       requestBody:
         required: true
         content:
@@ -4438,10 +4451,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [deleted]
-                properties:
-                  deleted: { type: boolean, enum: [true] }
+                $ref: "#/components/schemas/MessageResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -6278,6 +6288,13 @@ components:
         format: uuid
     BackupIdPath:
       name: backupId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AppReleaseIdPath:
+      name: releaseId
       in: path
       required: true
       schema:
@@ -9016,15 +9033,21 @@ components:
           items:
             $ref: "#/components/schemas/ReverseGeocodeItem"
 
+    # --- V1.3.1 App OTA Schemas ---
     AppUpdatePolicy:
       type: object
       required: [min_supported_version, download_enabled, ios_store_url, retention]
       properties:
-        min_supported_version: { type: string, example: "1.3.0" }
+        min_supported_version:
+          type: string
+          pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+          example: "1.3.0"
         download_enabled: { type: boolean }
         ios_store_url:
           type: string
+          format: uri
           nullable: true
+          maxLength: 500
         retention: { type: integer, minimum: 1, maximum: 20 }
 
     AppReleaseInfo:
@@ -9034,16 +9057,20 @@ components:
         id: { type: string, format: uuid }
         version: { type: string }
         build_number: { type: integer, format: int64 }
-        size_bytes: { type: integer, format: int64 }
-        sha256: { type: string }
+        size_bytes: { type: integer, format: int64, nullable: true }
+        sha256: { type: string, nullable: true }
         release_notes: { type: string }
         published_at: { type: string, format: date-time }
         download_url:
           type: string
           nullable: true
+          description: 相对 API 路径 `/api/v1/public/app-releases/{id}/download`，绝不返回存储对象 key 或签名 URL
         external_url:
           type: string
+          format: uri
           nullable: true
+          maxLength: 500
+          description: iOS 商店/TestFlight https 链接
 
     AppReleaseStatus:
       type: object
@@ -9055,9 +9082,9 @@ components:
         mandatory: { type: boolean }
         update_available: { type: boolean }
         latest:
+          nullable: true
           allOf:
             - $ref: "#/components/schemas/AppReleaseInfo"
-          nullable: true
 
     AppReleaseItem:
       type: object
@@ -9072,7 +9099,12 @@ components:
         file_name: { type: string, nullable: true }
         size_bytes: { type: integer, format: int64 }
         sha256: { type: string, nullable: true }
-        external_url: { type: string, nullable: true }
+        external_url:
+          type: string
+          format: uri
+          nullable: true
+          maxLength: 500
+          description: iOS 商店/TestFlight https 链接
         is_current: { type: boolean }
         published_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
@@ -9093,9 +9125,11 @@ components:
       allOf:
         - $ref: "#/components/schemas/SensitiveActionGuard"
         - type: object
-          required: [min_supported_version, download_enabled, retention]
+          required: [min_supported_version, download_enabled, ios_store_url, retention]
           properties:
-            min_supported_version: { type: string }
+            min_supported_version:
+              type: string
+              pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
             download_enabled: { type: boolean }
-            ios_store_url: { type: string, nullable: true, maxLength: 500 }
+            ios_store_url: { type: string, format: uri, nullable: true, maxLength: 500 }
             retention: { type: integer, minimum: 1, maximum: 20 }

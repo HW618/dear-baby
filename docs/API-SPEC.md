@@ -178,6 +178,8 @@ LIMIT 1;
 | 管理员一次性设置密码 | `admin:setup:{token_hash}` | 24 小时 | 创建管理员后发送一次性 `setup_url`，`/admin/auth/setup` 消费即删除 |
 | 管理员当前初始化链接索引 | `admin:setup:current:{admin_id}` | 24 小时 | 重发链接时删除旧 `admin:setup:{token_hash}`，保证旧链接立即失效 |
 | 图形验证码 | `captcha:{captcha_id}` | 5 分钟 | 管理后台登录与防爆破兜底 |
+| App 版本清单限流 | `rl:apprel:ip:{ip}` | 1 分钟 | 同一 IP 每分钟最多 60 次 `GET /api/v1/public/app-releases/latest` |
+| App 安装包下载限流 | `rl:apprel:dl:{ip}` | 1 小时 | 同一 IP 每小时最多 20 次下载启动，并发 2 连接 |
 
 > 注意：后台「清理 Redis 缓存」接口（`POST /api/v1/admin/services/cache-clear`）**严禁删除 `auth:member_ver:*` 与 `auth:admin_ver:*`**，仅清理限流与查询缓存键。
 
@@ -575,9 +577,14 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 
 - `app_releases` 每个 `(platform, channel)` 至多一条 `is_current = true`；发布历史包即回滚。
 - Android 记录必须包含 `file_name`、`size_bytes`、`sha256` 与 `storage_object_id`；iOS 记录必须包含 `external_url`。
-- 软删除只允许非当前版本；删除时同步清理存储对象，保留最近 `retention` 个版本。
+- 软删除只允许非当前版本；删除时同步清理存储对象，保留最近 `retention` 个版本。存储对象清理为 best-effort：清理失败不阻塞软删除，也不返回 `503`。
 
 ### 11.2 升级策略
+
+接口清单：
+
+- 公开：`GET /api/v1/public/app-releases/latest`（版本检查）、`GET /api/v1/public/app-releases/{releaseId}/download`（Android 安装包下载）。
+- 管理：`GET|POST /api/v1/admin/system/app-releases`（列表/上传）、`PUT /api/v1/admin/system/app-releases/policy`（策略）、`POST /api/v1/admin/system/app-releases/{releaseId}/publish`（发布/回滚）、`POST /api/v1/admin/system/app-releases/{releaseId}/delete`（软删除）。
 
 `platform_settings['app_update.policy']`：
 
@@ -591,8 +598,23 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 
 - 公开下载不要求认证，只允许未删除的发布记录；服务端从 local/S3 流式代理，不返回对象 key 或签名 URL。
 - 支持单区间 `Range` 与 `If-Range`；`ETag` 固定为 `"sha256:<hash>"`；非法区间返回 `416`。
-- 清单按 IP 限流 60 次/分钟（`rl:apprel:ip:<ip>`）；下载启动按 IP 限流 20 次/小时（`rl:apprel:dl:<ip>`），并发 2 连接。
+- 清单按 IP 限流 60 次/分钟（`rl:apprel:ip:{ip}`）；下载启动按 IP 限流 20 次/小时（`rl:apprel:dl:{ip}`），并发 2 连接。
 
 ### 11.4 审计
 
 发布、回滚、策略更新、删除写入 `audit_logs`（`module=config`），记录发布 ID、版本、build、SHA-256 与操作原因。
+
+### 11.5 错误码
+
+| HTTP 状态 | `ErrorResponse.code` | 触发条件 | 客户端处理 |
+| :--- | :--- | :--- | :--- |
+| `400` | `INVALID_PLATFORM` | `platform` 缺失或非 `android`/`ios` | 修正请求参数后重试 |
+| `400` | `INVALID_APK` | 上传文件不是合法 ZIP 或缺少 `AndroidManifest.xml` | 提示重新选择正确 APK，不自动重试 |
+| `400` | `INVALID_RELEASE_METADATA` | 版本、build、链接等元数据非法或缺失 | 高亮错误字段，修正后重试 |
+| `404` | `RELEASE_NOT_FOUND` | `releaseId` 不存在或已删除 | 停止操作并刷新列表 |
+| `404` | `RELEASE_FILE_NOT_FOUND` | 发布记录存在但无可下载安装包文件 | 提示该版本不可下载，刷新版本信息 |
+| `409` | `RELEASE_VERSION_EXISTS` | 同平台同版本号已存在 | 提示更换版本号，不自动重试 |
+| `409` | `RELEASE_IS_CURRENT` | 尝试删除当前发布版本 | 提示先发布其他版本再删除 |
+| `413` | `RELEASE_UPLOAD_TOO_LARGE` | 安装包超过 300MB | 提示压缩或改用外部分发，不重试 |
+| `503` | `RELEASE_STORAGE_UNAVAILABLE` | 存储后端不可用导致上传/读取失败 | 允许退避重试；持续失败提示检查存储后端 |
+| `416` | `RANGE_NOT_SATISFIABLE` | `Range` 头非法或越界 | 回退为完整下载或修正区间后重试 |
