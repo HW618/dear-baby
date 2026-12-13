@@ -322,10 +322,7 @@
           content:
             application/json:
               schema:
-                type: object
-                required: [deleted]
-                properties:
-                  deleted: { type: boolean, enum: [true] }
+                $ref: "#/components/schemas/MessageResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2260,7 +2257,7 @@ func (h *appReleaseHandler) adminDelete(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "发布记录已删除"})
 }
 
 func (h *appReleaseHandler) allow(ctx context.Context, key string, limit int64, window time.Duration) bool {
@@ -4129,12 +4126,16 @@ git commit -m "test(app): cover OTA update flow"
 
 - [ ] **Step 2：API-SPEC 补充限流 Key**
 
-在 `### 11.3` 中补充：
+在 `## 11` 章节补充已实现语义（若 Task 1 已写入则只核对）：
 
 ```markdown
-- `rl:apprel:ip:<ip>`：清单检查，60 次/分钟；
-- `rl:apprel:dl:<ip>`：下载启动，20 次/小时；同 IP 并发 2 连接。
+- `rl:apprel:ip:{ip}`：清单检查，60 次/分钟；
+- `rl:apprel:dl:{ip}`：下载启动，20 次/小时；同 IP 并发 2 连接。
 ```
+
+- [ ] **Step 2b：同步数据表清单**
+
+`docs/API-SPEC.md` §2.1 的分域表增加 `app_releases`（归属“平台配置/发布”域），标题中的表数量由 33 改为 34；核对 `server/migrations` 实际表数一致。
 
 - [ ] **Step 3：最终门禁**
 
