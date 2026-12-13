@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,6 +97,13 @@ func TestReleaseServiceCreatePublishAndStatus(t *testing.T) {
 	}
 	if status.Latest.DownloadURL == "" || status.Mandatory {
 		t.Fatalf("unexpected latest/mandatory: %+v", status)
+	}
+	wantURL := "/api/v1/public/app-releases/" + rel.ID + "/download"
+	if status.Latest.DownloadURL != wantURL {
+		t.Fatalf("download url = %q want %q", status.Latest.DownloadURL, wantURL)
+	}
+	if strings.Contains(status.Latest.DownloadURL, rel.StorageObjectID) {
+		t.Fatalf("download url must not leak the storage object key: %q", status.Latest.DownloadURL)
 	}
 	// A client already on the same build must not be prompted.
 	status, err = svc.Status(ctx, domain.AppReleasePlatformAndroid, "1.3.1", 4)
@@ -191,6 +199,7 @@ func TestReleaseServicePruneKeepsRetention(t *testing.T) {
 	p := adminPrincipal(domain.AdminRolePlatformSuper)
 	seedAdmin(t, db, p)
 	apk := apkBytes(t)
+	var lastID string
 	for i := int64(1); i <= 7; i++ {
 		rel, err := svc.CreateAndroid(ctx, p, AndroidReleaseInput{
 			Version: "1.3." + string(rune('0'+i)), BuildNumber: i + 10,
@@ -199,6 +208,7 @@ func TestReleaseServicePruneKeepsRetention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		lastID = rel.ID
 		if _, err := svc.Publish(ctx, p, rel.ID, guard("发布"), "127.0.0.1"); err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +218,152 @@ func TestReleaseServicePruneKeepsRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Items) > 5 {
-		t.Fatalf("retention kept %d items, want <= 5", len(list.Items))
+	if len(list.Items) != 5 {
+		t.Fatalf("retention kept %d items, want exactly 5", len(list.Items))
+	}
+	var currentFound bool
+	for _, item := range list.Items {
+		if item.ID == lastID {
+			currentFound = true
+			if !item.IsCurrent {
+				t.Fatalf("latest release %s must remain current", lastID)
+			}
+		}
+	}
+	if !currentFound {
+		t.Fatalf("retention pruned the current release %s", lastID)
+	}
+}
+
+func TestReleaseServiceDownloadDisabled(t *testing.T) {
+	svc, db, _ := newReleaseServiceForTest(t)
+	ctx := context.Background()
+	p := adminPrincipal(domain.AdminRolePlatformSuper)
+	seedAdmin(t, db, p)
+	apk := apkBytes(t)
+	rel, err := svc.CreateAndroid(ctx, p, AndroidReleaseInput{
+		Version: "1.3.1", BuildNumber: 4, FileName: "a.apk", SizeBytes: int64(len(apk)),
+	}, bytes.NewReader(apk), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(ctx, p, rel.ID, guard("发布"), "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SavePolicy(ctx, p, guard("关闭自托管下载"),
+		domain.AppUpdatePolicy{MinSupportedVersion: "1.3.0", DownloadEnabled: false, Retention: 5}, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	status, err := svc.Status(ctx, domain.AppReleasePlatformAndroid, "1.3.0", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Latest != nil || status.UpdateAvailable {
+		t.Fatalf("download disabled must suppress the android update, got %+v", status)
+	}
+}
+
+func TestReleaseServiceIOSUsesSemverOnly(t *testing.T) {
+	svc, db, _ := newReleaseServiceForTest(t)
+	ctx := context.Background()
+	p := adminPrincipal(domain.AdminRolePlatformSuper)
+	seedAdmin(t, db, p)
+	rel, err := svc.CreateIOS(ctx, p, IOSReleaseInput{
+		Version: "1.3.1", BuildNumber: 9, ExternalURL: "https://apps.apple.com/app/id123",
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(ctx, p, rel.ID, guard("发布 iOS"), "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	// Same version with a much older build must not prompt: iOS ignores builds.
+	status, err := svc.Status(ctx, domain.AppReleasePlatformIOS, "1.3.1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.UpdateAvailable {
+		t.Fatalf("same iOS version must not report an update, got %+v", status)
+	}
+	status, err = svc.Status(ctx, domain.AppReleasePlatformIOS, "1.3.0", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.UpdateAvailable {
+		t.Fatalf("older iOS version must report an update, got %+v", status)
+	}
+}
+
+func TestReleaseServiceAuditActions(t *testing.T) {
+	svc, db, _ := newReleaseServiceForTest(t)
+	ctx := context.Background()
+	p := adminPrincipal(domain.AdminRolePlatformSuper)
+	seedAdmin(t, db, p)
+	apk := apkBytes(t)
+	first, err := svc.CreateAndroid(ctx, p, AndroidReleaseInput{
+		Version: "1.3.1", BuildNumber: 4, FileName: "a.apk", SizeBytes: int64(len(apk)),
+	}, bytes.NewReader(apk), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(ctx, p, first.ID, guard("发布"), "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SavePolicy(ctx, p, guard("策略"),
+		domain.AppUpdatePolicy{MinSupportedVersion: "1.3.0", DownloadEnabled: true, Retention: 5}, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.CreateAndroid(ctx, p, AndroidReleaseInput{
+		Version: "1.3.2", BuildNumber: 5, FileName: "a.apk", SizeBytes: int64(len(apk)),
+	}, bytes.NewReader(apk), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, p, second.ID, guard("清理历史包"), "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Pool.Query(ctx,
+		`SELECT action FROM audit_logs WHERE target_type = 'app_release' ORDER BY created_at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]bool{}
+	for rows.Next() {
+		var action string
+		if err := rows.Scan(&action); err != nil {
+			t.Fatal(err)
+		}
+		got[action] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"app_release.upload", "app_release.publish", "app_release.policy_update", "app_release.delete",
+	} {
+		if !got[want] {
+			t.Fatalf("audit actions missing %q, got %v", want, got)
+		}
+	}
+}
+
+func TestIsUniqueViolation(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"not null", errors.New("NOT NULL constraint failed: app_releases.version"), false},
+		{"check", errors.New("CHECK constraint failed: chk_app_releases_payload"), false},
+		{"foreign key", errors.New("FOREIGN KEY constraint failed"), false},
+		{"unique", errors.New("UNIQUE constraint failed: app_releases.platform, app_releases.channel"), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isUniqueViolation(tc.err); got != tc.want {
+				t.Fatalf("isUniqueViolation(%q) = %v want %v", tc.err, got, tc.want)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -139,8 +140,11 @@ func (s *ReleaseService) CreateAndroid(ctx context.Context, p domain.AdminPrinci
 	if err := validateReleaseMeta(in.Version, in.BuildNumber, in.ReleaseNotes); err != nil {
 		return domain.AppRelease{}, err
 	}
-	if in.SizeBytes <= 0 || in.SizeBytes > MaxAppReleaseBytes {
-		return domain.AppRelease{}, domain.NewAppError(413, domain.ErrCodeAppReleasePayloadTooLarge, "安装包大小需在 1 字节到 300MB 之间")
+	if in.SizeBytes <= 0 {
+		return domain.AppRelease{}, domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "安装包大小必须大于 0")
+	}
+	if in.SizeBytes > MaxAppReleaseBytes {
+		return domain.AppRelease{}, domain.NewAppError(413, domain.ErrCodeAppReleasePayloadTooLarge, "安装包超过 300MB")
 	}
 	exists, err := s.repo.VersionExists(ctx, domain.AppReleasePlatformAndroid, domain.AppReleaseChannelStable, strings.TrimSpace(in.Version), in.BuildNumber)
 	if err != nil {
@@ -216,8 +220,8 @@ func (s *ReleaseService) CreateIOS(ctx context.Context, p domain.AdminPrincipal,
 	if err := validateReleaseMeta(in.Version, in.BuildNumber, in.ReleaseNotes); err != nil {
 		return domain.AppRelease{}, err
 	}
-	url := strings.TrimSpace(in.ExternalURL)
-	if !strings.HasPrefix(url, "https://") || len(url) > 500 {
+	storeURL := strings.TrimSpace(in.ExternalURL)
+	if len(storeURL) > 500 || !isHTTPSURL(storeURL) {
 		return domain.AppRelease{}, domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接必须是 https 且不超过 500 字符")
 	}
 	version := strings.TrimSpace(in.Version)
@@ -232,7 +236,7 @@ func (s *ReleaseService) CreateIOS(ctx context.Context, p domain.AdminPrincipal,
 	rel := domain.AppRelease{
 		ID: uuid.NewString(), Platform: domain.AppReleasePlatformIOS, Channel: domain.AppReleaseChannelStable,
 		Version: version, BuildNumber: in.BuildNumber, ReleaseNotes: strings.TrimSpace(in.ReleaseNotes),
-		ExternalURL: url, CreatedBy: &adminID,
+		ExternalURL: storeURL, CreatedBy: &adminID,
 	}
 	if err := s.repo.Create(ctx, &rel); err != nil {
 		if isUniqueViolation(err) {
@@ -267,7 +271,7 @@ func (s *ReleaseService) Publish(ctx context.Context, p domain.AdminPrincipal, i
 	}
 	reason := guard.Reason
 	s.audit(ctx, p, action, id, &reason, clientIP, map[string]any{
-		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber,
+		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber, "sha256": rel.SHA256,
 	})
 	updated, err := s.repo.ByID(ctx, id)
 	if err != nil {
@@ -289,8 +293,13 @@ func (s *ReleaseService) SavePolicy(ctx context.Context, p domain.AdminPrincipal
 		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "最低兼容版本必须是 x.y.z")
 	}
 	pol.IOSStoreURL = strings.TrimSpace(pol.IOSStoreURL)
-	if pol.IOSStoreURL != "" && !strings.HasPrefix(pol.IOSStoreURL, "https://") {
-		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接必须是 https")
+	if pol.IOSStoreURL != "" {
+		if len(pol.IOSStoreURL) > 500 {
+			return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接不能超过 500 字符")
+		}
+		if !isHTTPSURL(pol.IOSStoreURL) {
+			return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "iOS 商店链接必须是 https")
+		}
 	}
 	if pol.Retention < 1 || pol.Retention > 20 {
 		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "保留数量需在 1–20 之间")
@@ -329,12 +338,15 @@ func (s *ReleaseService) Delete(ctx context.Context, p domain.AdminPrincipal, id
 	}
 	reason := guard.Reason
 	s.audit(ctx, p, "delete", id, &reason, clientIP, map[string]any{
-		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber,
+		"platform": rel.Platform, "version": rel.Version, "build_number": rel.BuildNumber, "sha256": rel.SHA256,
 	})
 	return nil
 }
 
 func (s *ReleaseService) Content(ctx context.Context, id string) (domain.AppRelease, error) {
+	if s.storage == nil {
+		return domain.AppRelease{}, domain.NewAppError(503, domain.ErrCodeAppReleaseStorage, "对象存储不可用")
+	}
 	rel, err := s.repo.ByID(ctx, id)
 	if err != nil {
 		return domain.AppRelease{}, err
@@ -388,7 +400,11 @@ func (s *ReleaseService) audit(ctx context.Context, p domain.AdminPrincipal, act
 }
 
 func validateReleaseMeta(version string, build int64, notes string) error {
-	if !appVersionPattern.MatchString(strings.TrimSpace(version)) {
+	version = strings.TrimSpace(version)
+	if len(version) > 32 {
+		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "版本号不能超过 32 字符")
+	}
+	if !appVersionPattern.MatchString(version) {
 		return domain.NewAppError(400, domain.ErrCodeAppReleaseInvalidMeta, "版本号必须是 x.y.z")
 	}
 	if build < 1 {
@@ -426,6 +442,15 @@ func isValidPlatform(platform string) bool {
 	return platform == domain.AppReleasePlatformAndroid || platform == domain.AppReleasePlatformIOS
 }
 
+// isHTTPSURL reports whether raw parses as an absolute https URL with a host.
+func isHTTPSURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "https" && u.Host != ""
+}
+
 func requireWriteRole(p domain.AdminPrincipal) error {
 	if p.Role != domain.AdminRolePlatformSuper && p.Role != domain.AdminRoleOps {
 		return domain.ErrForbidden("仅平台超管或运维可维护 App 发布")
@@ -434,8 +459,9 @@ func requireWriteRole(p domain.AdminPrincipal) error {
 }
 
 // isUniqueViolation keeps duplicate handling working on both dialects: pgx
-// exposes SQLSTATE 23505 through repo.IsUniqueViolation, while SQLite only
-// reports a constraint message.
+// exposes SQLSTATE 23505 through repo.IsUniqueViolation, while SQLite reports
+// UNIQUE constraint failures only in the error text. Other constraint failures
+// (NOT NULL, CHECK, FOREIGN KEY) must not be mistaken for duplicates.
 func isUniqueViolation(err error) bool {
 	if err == nil {
 		return false
@@ -443,6 +469,5 @@ func isUniqueViolation(err error) bool {
 	if _, ok := repo.IsUniqueViolation(err); ok {
 		return true
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique") || strings.Contains(msg, "constraint failed")
+	return strings.Contains(strings.ToLower(err.Error()), "unique constraint failed")
 }

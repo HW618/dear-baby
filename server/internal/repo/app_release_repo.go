@@ -203,8 +203,9 @@ func (r *AppReleaseRepo) SoftDelete(ctx context.Context, id string) error {
 // sqliteAllRows is the largest int64; SQLite requires LIMIT before OFFSET.
 const sqliteAllRows int64 = 9223372036854775807
 
-// ListPrunable returns non-current releases for a platform, newest first, after
-// skipping the newest keep rows.
+// ListPrunable returns non-current releases for a platform after skipping the
+// newest keep rows. Recency follows published_at so a recently published (for
+// example rolled-back-to) release is retained ahead of an older-created row.
 func (r *AppReleaseRepo) ListPrunable(ctx context.Context, platform string, keep int) ([]domain.AppRelease, error) {
 	if keep < 0 {
 		keep = 0
@@ -212,7 +213,7 @@ func (r *AppReleaseRepo) ListPrunable(ctx context.Context, platform string, keep
 	rows, err := r.pg.Pool.Query(ctx, `
 		SELECT `+appReleaseColumns+` FROM app_releases
 		WHERE platform = $1 AND deleted_at IS NULL AND NOT is_current
-		ORDER BY created_at DESC, id DESC
+		ORDER BY COALESCE(published_at, created_at) DESC, created_at DESC, id DESC
 		LIMIT $3 OFFSET $2
 	`, platform, keep, sqliteAllRows)
 	if err != nil {

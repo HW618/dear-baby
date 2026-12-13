@@ -261,3 +261,99 @@ func TestAppReleaseListPrunableExcludesCurrent(t *testing.T) {
 		t.Fatalf("prunable with keep=1 = %d want 1", len(items))
 	}
 }
+
+func TestAppReleaseListPrunableKeepsRecentlyPublishedPrevious(t *testing.T) {
+	r, _ := newTestAppReleaseRepo(t)
+	ctx := context.Background()
+	mk := func(id, version string, build int64) *domain.AppRelease {
+		return &domain.AppRelease{
+			ID: id, Platform: domain.AppReleasePlatformAndroid, Channel: domain.AppReleaseChannelStable,
+			Version: version, BuildNumber: build, FileName: "a.apk", SizeBytes: 1,
+			SHA256:          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			StorageObjectID: "obj-" + version,
+		}
+	}
+	rels := []*domain.AppRelease{
+		mk("77777777-7777-7777-7777-777777777771", "1.3.1", 1),
+		mk("77777777-7777-7777-7777-777777777772", "1.3.2", 2),
+		mk("77777777-7777-7777-7777-777777777773", "1.3.3", 3),
+	}
+	for _, rel := range rels {
+		if err := r.Create(ctx, rel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Publish(ctx, rels[2].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Roll back to the oldest-created release; it is now current, while the
+	// previously published newest release must not be pruned ahead of it.
+	if err := r.Publish(ctx, rels[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	items, err := r.ListPrunable(ctx, domain.AppReleasePlatformAndroid, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("prunable with keep=1 = %d want 1", len(items))
+	}
+	if items[0].ID == rels[2].ID {
+		t.Fatalf("recently published previous release %s must not be pruned first", rels[2].ID)
+	}
+}
+
+func TestAppReleaseListPrunablePrefersRecentPublish(t *testing.T) {
+	r, db := newTestAppReleaseRepo(t)
+	ctx := context.Background()
+	mk := func(id, version string, build int64) *domain.AppRelease {
+		return &domain.AppRelease{
+			ID: id, Platform: domain.AppReleasePlatformAndroid, Channel: domain.AppReleaseChannelStable,
+			Version: version, BuildNumber: build, FileName: "a.apk", SizeBytes: 1,
+			SHA256:          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			StorageObjectID: "obj-" + version,
+		}
+	}
+	// R1 is created before R2 but published most recently; recency must follow
+	// published_at, not created_at, so R1 survives while never-published R2 is
+	// pruned. R3 stays current and is excluded from the prunable set. Explicit
+	// created_at values keep the fixture independent of clock resolution.
+	r1 := mk("88888888-8888-8888-8888-888888888881", "1.3.1", 1)
+	r2 := mk("88888888-8888-8888-8888-888888888882", "1.3.2", 2)
+	r3 := mk("88888888-8888-8888-8888-888888888883", "1.3.3", 3)
+	if err := r.Create(ctx, r1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(ctx, r2); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(ctx, r3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE app_releases SET created_at = $1 WHERE id = $2`,
+		"2026-01-01T00:00:00.000Z", r1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE app_releases SET created_at = $1 WHERE id = $2`,
+		"2026-01-02T00:00:00.000Z", r2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Publish(ctx, r1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Publish(ctx, r3.ID); err != nil {
+		t.Fatal(err)
+	}
+	items, err := r.ListPrunable(ctx, domain.AppReleasePlatformAndroid, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("prunable with keep=1 = %d want 1", len(items))
+	}
+	if items[0].ID != r2.ID {
+		t.Fatalf("prunable = %s want never-published %s", items[0].ID, r2.ID)
+	}
+}
