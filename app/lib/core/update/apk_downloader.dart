@@ -4,18 +4,19 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
-class ApkChecksumException implements Exception {
-  const ApkChecksumException(this.message);
+class ApkDownloadException implements Exception {
+  const ApkDownloadException(this.message);
   final String message;
   @override
   String toString() => message;
 }
 
-class ApkSizeException implements Exception {
-  const ApkSizeException(this.message);
-  final String message;
-  @override
-  String toString() => message;
+class ApkChecksumException extends ApkDownloadException {
+  const ApkChecksumException(super.message);
+}
+
+class ApkSizeException extends ApkDownloadException {
+  const ApkSizeException(super.message);
 }
 
 class ApkDownloader {
@@ -51,6 +52,7 @@ class ApkDownloader {
       uri.toString(),
       options: Options(
         responseType: ResponseType.stream,
+        connectTimeout: const Duration(seconds: 20),
         receiveTimeout: const Duration(minutes: 30),
         headers: {
           if (start > 0) 'Range': 'bytes=$start-',
@@ -60,6 +62,10 @@ class ApkDownloader {
       ),
       cancelToken: cancelToken,
     );
+    final body = response.data;
+    if (body == null) {
+      throw const ApkDownloadException('安装包下载失败，请稍后重试');
+    }
     var status = response.statusCode ?? 0;
     if (status == 200) {
       start = 0;
@@ -70,7 +76,7 @@ class ApkDownloader {
     var received = start;
     onProgress?.call(received, sizeBytes);
     try {
-      await for (final chunk in response.data!.stream) {
+      await for (final chunk in body.stream) {
         await sink.writeFrom(chunk);
         received += chunk.length;
         onProgress?.call(received, sizeBytes);

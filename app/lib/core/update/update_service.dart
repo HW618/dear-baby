@@ -45,20 +45,24 @@ class UpdateService {
     return raw.replaceAll(RegExp(r'/+$'), '');
   }
 
-  Future<AppReleaseStatus?> check(
-      {String? baseUrl, String platform = 'android'}) async {
+  Future<AppReleaseStatus?> check({
+    String? baseUrl,
+    String? platform,
+  }) async {
     final base = _base(baseUrl);
     if (base.isEmpty) return null;
+    final target = platform ?? (Platform.isIOS ? 'ios' : 'android');
     final current = _currentVersion();
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '$base/api/v1/public/app-releases/latest',
         queryParameters: {
-          'platform': platform,
+          'platform': target,
           'current_version': current.version,
           'current_build': current.buildNumber,
         },
         options: Options(
+          connectTimeout: const Duration(seconds: 8),
           receiveTimeout: const Duration(seconds: 8),
           validateStatus: (code) => code == 200,
           headers: const {'Accept': 'application/json'},
@@ -69,13 +73,20 @@ class UpdateService {
       var status = AppReleaseStatus.fromJson(data);
       final latest = status.latest;
       if (latest != null &&
-          compareReleaseVersion(latest.version, latest.buildNumber,
-                  current.version, current.buildNumber) <=
+          compareReleaseVersionFor(
+                target,
+                latest.version,
+                latest.buildNumber,
+                current.version,
+                current.buildNumber,
+              ) <=
               0) {
         status = status.copyWith(updateAvailable: false);
       }
       return status;
-    } on DioException {
+    } catch (_) {
+      // A malformed manifest, timeout, or plugin error must degrade to "no
+      // update" instead of crashing the settings action.
       return null;
     }
   }
@@ -86,8 +97,26 @@ class UpdateService {
     CancelToken? cancelToken,
   }) async {
     final base = _base(null);
-    final raw = release.downloadUrl;
-    final uri = Uri.parse(raw.startsWith('http') ? raw : '$base$raw');
+    final raw = release.downloadUrl.trim();
+    if (raw.isEmpty) {
+      throw const ApkDownloadException('服务器未提供安装包地址');
+    }
+    final Uri? uri;
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      uri = Uri.tryParse(raw);
+    } else if (base.isNotEmpty) {
+      uri = Uri.parse('$base/').resolve(raw);
+    } else {
+      uri = null;
+    }
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      throw const ApkDownloadException('安装包地址无效，请稍后重试');
+    }
+    if (release.sizeBytes <= 0 || release.sha256.isEmpty) {
+      throw const ApkDownloadException('安装包信息不完整，请刷新后重试');
+    }
     final dir = await _updateDirectory();
     final fileName = 'dear-baby-${release.version}+${release.buildNumber}.apk';
     return _downloader.download(

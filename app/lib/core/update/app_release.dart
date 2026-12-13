@@ -22,6 +22,27 @@ int compareReleaseVersion(
   return compareAppVersions(candidateVersion, currentVersion);
 }
 
+/// Mirrors the server: Android's versionCode is authoritative, while iOS
+/// releases are compared by semantic version only (its CFBundleVersion is not
+/// part of the public manifest contract).
+int compareReleaseVersionFor(
+  String platform,
+  String candidateVersion,
+  int candidateBuild,
+  String currentVersion,
+  int currentBuild,
+) {
+  if (platform == 'ios') {
+    return compareAppVersions(candidateVersion, currentVersion);
+  }
+  return compareReleaseVersion(
+    candidateVersion,
+    candidateBuild,
+    currentVersion,
+    currentBuild,
+  );
+}
+
 class AppReleaseInfo {
   const AppReleaseInfo({
     required this.id,
