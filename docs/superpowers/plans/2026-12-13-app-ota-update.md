@@ -1166,7 +1166,7 @@ func (r *AppReleaseRepo) List(ctx context.Context, platform string) ([]domain.Ap
 		q += ` AND platform = $1`
 		args = append(args, platform)
 	}
-	q += ` ORDER BY created_at DESC`
+	q += ` ORDER BY created_at DESC, id DESC`
 	rows, err := r.pg.Pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -1272,8 +1272,8 @@ func (r *AppReleaseRepo) ListPrunable(ctx context.Context, platform string, keep
 	rows, err := r.pg.Pool.Query(ctx, `
 		SELECT `+appReleaseColumns+` FROM app_releases
 		WHERE platform = $1 AND deleted_at IS NULL AND NOT is_current
-		ORDER BY created_at DESC
-		OFFSET $2
+		ORDER BY created_at DESC, id DESC
+		LIMIT 9223372036854775807 OFFSET $2
 	`, platform, keep)
 	if err != nil {
 		return nil, err
@@ -2463,7 +2463,9 @@ git commit -m "feat(server): add public app release and download endpoints"
 Run: `cd server && go build ./...`
 Expected: 编译通过，无未定义符号。
 
-- [ ] **Step 3：运行服务端测试**
+- [ ] **Step 3：更新路由覆盖断言并运行服务端测试**
+
+`server/tests/v11_m2_m3_test.go` 的 `TestOpenAPI_AllOperationsRouted` 硬编码了 operation 总数 `168`，新增 7 个 operation 后改为 `176`；该测试会真实请求每条路由，发布 handler 返回业务 404 不含 `API endpoint not found:`，因此仍应通过。
 
 Run: `cd server && go test ./...`
 Expected: 全部通过。
