@@ -359,9 +359,11 @@ class UploadTaskStore {
   }
 
   Future<void> save(List<UploadTask> tasks) async {
+    // Persist from a snapshot: the caller's queue may enqueue another task
+    // while a secure-store write below is still in flight.
     final ids = <String>{};
     final json = <Map<String, dynamic>>[];
-    for (final task in tasks) {
+    for (final task in List<UploadTask>.of(tasks)) {
       ids.add(task.id);
       final map = task.toJson()..remove('upload_token');
       json.add(map);

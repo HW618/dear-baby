@@ -37,6 +37,7 @@ class _VoiceRecordSheetState extends State<VoiceRecordSheet> {
   bool _showDrafts = false;
   Timer? _limitTimer;
   int _elapsedSeconds = 0;
+  bool _serverFallbackToSystem = false;
   static const _maxRecordSeconds = 60;
 
   @override
@@ -45,7 +46,8 @@ class _VoiceRecordSheetState extends State<VoiceRecordSheet> {
     _store = StoreProvider.read(context);
   }
 
-  bool get _useSystemAsr => _store.settings.voiceAsrProvider != 'server';
+  bool get _useSystemAsr =>
+      _serverFallbackToSystem || _store.settings.voiceAsrProvider != 'server';
 
   @override
   void dispose() {
@@ -286,6 +288,27 @@ class _VoiceRecordSheetState extends State<VoiceRecordSheet> {
       await _safeSync();
       if (!mounted) return;
       await _applyResult(result);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 503 && !_serverFallbackToSystem) {
+        // The contract requires a fallback to system ASR when server-side
+        // transcription is unavailable. Audio cannot be transcribed on-device
+        // from the recording, so switch modes and ask the user to speak again.
+        setState(() {
+          _serverFallbackToSystem = true;
+          _status = '服务器语音暂不可用';
+          _error = '已切换本机语音，请再说一次';
+        });
+        await _startSystem();
+        if (mounted && _systemListening) {
+          setState(() => _error = '服务器语音暂不可用，已切换本机语音');
+        }
+        return;
+      }
+      setState(() {
+        _status = '点击开始说话';
+        _error = _voiceErrorText(e);
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -306,14 +329,10 @@ class _VoiceRecordSheetState extends State<VoiceRecordSheet> {
         case 'FEATURE_DISABLED':
           return '管理员已关闭语音快记，请改用文字记录';
         case 'PERMISSION_DENIED':
-        case 'FORBIDDEN':
           return '当前成员无记录权限';
       }
       if (error.isNetworkError) {
         return '网络连接失败，请重试或改用文字';
-      }
-      if (error.statusCode == 403) {
-        return '当前成员无记录权限，请改用文字查看';
       }
       return error.message.isNotEmpty ? error.message : '识别失败，请重试或改用文字';
     }
@@ -381,6 +400,11 @@ class _VoiceRecordSheetState extends State<VoiceRecordSheet> {
         SnackBar(
           content: Text(ids.length == 1 ? '已记录 1 条' : '已记录 ${ids.length} 条'),
           duration: const Duration(seconds: 5),
+          // Flutter defaults a SnackBar with an action to persist forever,
+          // which would leave this bar covering the bottom navigation until
+          // the user swipes it away. The undo action is a convenience, not a
+          // blocking confirmation, so it should time out like a normal toast.
+          persist: false,
           action: SnackBarAction(
             label: '撤销',
             onPressed: () async {

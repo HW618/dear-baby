@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/HW618/dear-baby/server/internal/domain"
 )
 
 func TestOpenAIWhisperAndLLMHTTPAdapters(t *testing.T) {
@@ -83,5 +85,23 @@ func TestOpenAIWhisperAndLLMHTTPAdapters(t *testing.T) {
 	})
 	if err != nil || fbProv != "builtin_rules" || len(fbDrafts) != 1 {
 		t.Fatalf("expected fallback parser success, got drafts=%+v prov=%q err=%v", fbDrafts, fbProv, err)
+	}
+}
+
+func TestASRConnectionFailureIsServiceUnavailable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	endpoint := srv.URL
+	srv.Close()
+
+	asr := &openAIWhisperASRClient{
+		endpoint: endpoint,
+		apiKey:   "asr-k",
+		model:    "whisper-1",
+		client:   &http.Client{Timeout: time.Second},
+	}
+	_, _, err := asr.Transcribe(context.Background(), []byte("audio"), "rec.m4a", "audio/m4a")
+	appErr, ok := err.(*domain.AppError)
+	if !ok || appErr.HTTPStatus != http.StatusServiceUnavailable || appErr.Code != domain.ErrCodeBackendUnavailable {
+		t.Fatalf("asr connection failure = %#v, want 503 %s", err, domain.ErrCodeBackendUnavailable)
 	}
 }

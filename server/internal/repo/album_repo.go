@@ -209,7 +209,7 @@ func (r *AlbumRepo) CreateAlbumItem(ctx context.Context, familyID, babyID, membe
 	return r.GetAlbumItemByID(ctx, familyID, babyID, req.ID)
 }
 
-func (r *AlbumRepo) ListAlbumItems(ctx context.Context, familyID, babyID string, favoriteOnly bool, tag, month string, limit int, cursor string) ([]domain.BabyAlbumItem, *string, error) {
+func (r *AlbumRepo) ListAlbumItems(ctx context.Context, familyID, babyID string, favoriteOnly bool, tag, month, tz string, limit int, cursor string) ([]domain.BabyAlbumItem, *string, error) {
 	if limit < 1 || limit > 100 {
 		limit = 30
 	}
@@ -224,14 +224,20 @@ func (r *AlbumRepo) ListAlbumItems(ctx context.Context, familyID, babyID string,
 		conds = append(conds, fmt.Sprintf("$%d = ANY(ba.tags)", len(args)))
 	}
 	if strings.TrimSpace(month) != "" {
-		mStart, err := time.ParseInLocation("2006-01", strings.TrimSpace(month), domain.LoadLocation(domain.DefaultTimeZone))
+		loc, err := time.LoadLocation(strings.TrimSpace(tz))
+		if err != nil {
+			return nil, nil, domain.ErrValidation("tz 须为合法 IANA 时区")
+		}
+		mStart, err := time.ParseInLocation("2006-01", strings.TrimSpace(month), loc)
 		if err != nil {
 			return nil, nil, domain.ErrValidation("month 须为 YYYY-MM")
 		}
 		mEnd := mStart.AddDate(0, 1, 0)
-		args = append(args, mStart.UTC(), mEnd.UTC())
+		args = append(args, strings.TrimSpace(month), mStart.UTC(), mEnd.UTC())
 		n := len(args)
-		conds = append(conds, fmt.Sprintf("ba.taken_at >= $%d AND ba.taken_at < $%d", n-1, n))
+		conds = append(conds, fmt.Sprintf(
+			"((ba.taken_offset_minutes IS NOT NULL AND ba.taken_month = $%d) OR (ba.taken_offset_minutes IS NULL AND ba.taken_at >= $%d AND ba.taken_at < $%d))",
+			n-2, n-1, n))
 	}
 	if cursor != "" {
 		if raw, err := base64.RawURLEncoding.DecodeString(cursor); err == nil {
@@ -278,7 +284,7 @@ func (r *AlbumRepo) ListAlbumItems(ctx context.Context, familyID, babyID string,
 	return items, nextCursor, nil
 }
 
-func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemID, editorID string, takenAt *time.Time, title, description, message, caption *string, tags *[]string, isFavorite *bool, clearTitle, clearDescription, clearMessage bool, expectedVersion *int64) (domain.BabyAlbumItem, error) {
+func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemID, editorID string, req domain.UpdateAlbumItemRequest, expectedVersion *int64) (domain.BabyAlbumItem, error) {
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		if IsCheckViolation(err) {
@@ -309,9 +315,9 @@ func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemI
 
 	var tagSlice []string
 	hasTags := false
-	if tags != nil {
+	if req.Tags != nil {
 		hasTags = true
-		tagSlice = *tags
+		tagSlice = *req.Tags
 		if tagSlice == nil {
 			tagSlice = []string{}
 		}
@@ -320,16 +326,26 @@ func (r *AlbumRepo) UpdateAlbumItem(ctx context.Context, familyID, babyID, itemI
 	_, err = tx.Exec(ctx, `
 		UPDATE baby_album_items
 		SET taken_at = COALESCE($4, taken_at),
-		    title = CASE WHEN $13 THEN NULL ELSE COALESCE($5, title) END,
-		    description = CASE WHEN $14 THEN NULL ELSE COALESCE($6, description) END,
-		    message = CASE WHEN $15 THEN NULL ELSE COALESCE($7, message) END,
-		    caption = COALESCE($8, caption),
-		    tags = CASE WHEN $9 THEN $10 ELSE tags END,
-		    is_favorite = COALESCE($11, is_favorite),
-		    updated_by_id = $12
+		    taken_offset_minutes = CASE WHEN $14 THEN NULL ELSE COALESCE($5, taken_offset_minutes) END,
+		    location_city = CASE WHEN $15 THEN NULL ELSE COALESCE($6, location_city) END,
+		    location_district = CASE WHEN $16 THEN NULL ELSE COALESCE($7, location_district) END,
+		    location_source = COALESCE(NULLIF($8, ''), location_source),
+		    metadata_source = COALESCE(NULLIF($9, ''), metadata_source),
+		    title = CASE WHEN $17 THEN NULL ELSE COALESCE($10, title) END,
+		    description = CASE WHEN $18 THEN NULL ELSE COALESCE($11, description) END,
+		    message = CASE WHEN $19 THEN NULL ELSE COALESCE($12, message) END,
+		    caption = COALESCE($13, caption),
+		    tags = CASE WHEN $20 THEN $21 ELSE tags END,
+		    is_favorite = COALESCE($22, is_favorite),
+		    updated_by_id = $23
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
-	`, itemID, familyID, babyID, takenAt, title, description, message, caption,
-		hasTags, tagSlice, isFavorite, editorID, clearTitle, clearDescription, clearMessage)
+	`, itemID, familyID, babyID,
+		req.TakenAt, req.TakenOffsetMinutes, req.LocationCity, req.LocationDistrict,
+		req.LocationSource, req.MetadataSource,
+		req.Title, req.Description, req.Message, req.Caption,
+		req.ClearTakenOffset, req.ClearLocationCity, req.ClearLocationDistrict,
+		req.ClearTitle, req.ClearDescription, req.ClearMessage,
+		hasTags, tagSlice, req.IsFavorite, editorID)
 	if err != nil {
 		if IsCheckViolation(err) {
 			return domain.BabyAlbumItem{}, domain.ErrValidation("相册条目字段或标签数量不符合约束")

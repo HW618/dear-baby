@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
@@ -499,8 +500,8 @@ class SettingsPage extends StatelessWidget {
                   Center(
                     child: Text(
                       store.isOnlineMode
-                          ? '亲亲宝贝 V1.0 · 多端协同版'
-                          : '亲亲宝贝 V1.0 · 本地演示版',
+                          ? '亲亲宝贝 V${AppConfig.appVersion} · 多端协同版'
+                          : '亲亲宝贝 V${AppConfig.appVersion} · 本地演示版',
                       style: TextStyle(fontSize: 10.5, color: palette.muted2),
                     ),
                   ),

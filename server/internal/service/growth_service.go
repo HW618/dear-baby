@@ -523,6 +523,9 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 	if req.Content != nil && utf8.RuneCountInString(*req.Content) > 500 {
 		return domain.GrowthDiaryEntry{}, domain.ErrValidation("日记正文最多 500 字")
 	}
+	if req.ClearContent {
+		req.Content = nil
+	}
 	if req.PhotoObjectIDs != nil {
 		if len(*req.PhotoObjectIDs) > 4 {
 			return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
@@ -543,7 +546,7 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 		}
 	}
 
-	updated, err := s.growthRepo.UpdateDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, parsedDate, req.Title, req.Content, req.PhotoObjectIDs, req.AlbumRefs, expectedVersion)
+	updated, err := s.growthRepo.UpdateDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, parsedDate, req.Title, req.Content, req.PhotoObjectIDs, req.AlbumRefs, req.ClearContent, expectedVersion)
 	if err != nil {
 		return domain.GrowthDiaryEntry{}, err
 	}

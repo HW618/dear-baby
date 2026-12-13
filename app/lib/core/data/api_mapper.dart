@@ -895,6 +895,7 @@ class ApiMapper {
 
   static Map<String, dynamic> albumUpdatePayload({
     required DateTime takenAt,
+    int? takenOffsetMinutes,
     String? title,
     String? description,
     String? message,
@@ -906,6 +907,8 @@ class ApiMapper {
   }) {
     return <String, dynamic>{
       'taken_at': takenAt.toUtc().toIso8601String(),
+      if (takenOffsetMinutes != null)
+        'taken_offset_minutes': takenOffsetMinutes,
       if (city != null)
         'location_city': city.trim().isEmpty ? null : city.trim(),
       if (district != null)

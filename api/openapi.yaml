@@ -1773,6 +1773,12 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: 服务端 ASR 不可用；客户端应自动回退到本机 `asr_provider=system`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   # ===========================================================================
   # V1.1 Growth Diary (Measurements, WHO Curves, Milestones & Wishes)

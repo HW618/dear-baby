@@ -313,7 +313,11 @@ class UploadCenterPage extends StatelessWidget {
         break;
       case UploadTaskState.failed:
       case UploadTaskState.expired:
-        add('重试', Icons.refresh_rounded, () => queue.retry(task.id));
+        // A task that lost its baby id fails the same way on every retry;
+        // only「清除记录」can resolve it, so no retry action is offered.
+        if (task.errorCode != 'MISSING_BABY') {
+          add('重试', Icons.refresh_rounded, () => queue.retry(task.id));
+        }
         break;
       case UploadTaskState.completed:
       case UploadTaskState.canceled:

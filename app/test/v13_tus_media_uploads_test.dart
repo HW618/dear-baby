@@ -74,6 +74,29 @@ void main() {
           'avatar_url': '/api/v1/media/avatar-1?exp=1&sig=x',
           'version': 2,
         }));
+      } else if (request.method == 'POST' &&
+          request.uri.path.endsWith('/babies/b1/album')) {
+        response.statusCode = 201;
+        response.write(jsonEncode({
+          'id': 'a1',
+          'baby_id': 'b1',
+          'uploader_id': 'm1',
+          'uploader_name': '妈妈',
+          'storage_object_id': 'obj-u1',
+          'media_type': 'image',
+          'content_type': 'image/png',
+          'size_bytes': 8,
+          'url': '/api/v1/media/obj-u1?exp=1&sig=x',
+          'taken_at': '2026-10-02T02:30:00Z',
+          'taken_month': '2026-10',
+          'location_source': 'none',
+          'metadata_source': 'none',
+          'tags': <String>[],
+          'is_favorite': false,
+          'version': 1,
+          'is_deleted': false,
+          'updated_at': '2026-10-02T02:30:00Z',
+        }));
       } else {
         response.statusCode = 201;
         response.write('{}');
@@ -118,6 +141,25 @@ void main() {
       seen.where((r) => r.path.endsWith('/avatar/upload-url')),
       isEmpty,
     );
+  });
+
+  test('album uploads send the capture offset for month grouping', () async {
+    final takenAt = DateTime(2026, 10, 2, 10, 30);
+    final item = await api.uploadAlbumItem(
+      babyId: 'b1',
+      bytes: Uint8List.fromList(List.filled(8, 1)),
+      contentType: 'image/png',
+      mediaType: 'image',
+      takenAt: takenAt,
+    );
+    expect(item.id, 'a1');
+
+    final create = seen.lastWhere(
+      (r) => r.method == 'POST' && r.path.endsWith('/babies/b1/album'),
+    );
+    expect(create.json['taken_offset_minutes'], takenAt.timeZoneOffset.inMinutes);
+    expect(create.json['taken_at'], takenAt.toUtc().toIso8601String());
+    expect(create.json['storage_object_id'], 'obj-u1');
   });
 
   test('care, diary, health and feedback all use TUS purposes', () async {

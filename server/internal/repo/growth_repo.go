@@ -522,7 +522,7 @@ func (r *GrowthRepo) CreateDiaryEntry(ctx context.Context, familyID, babyID, mem
 	return r.GetDiaryEntryByID(ctx, familyID, babyID, req.ID)
 }
 
-func (r *GrowthRepo) UpdateDiaryEntry(ctx context.Context, familyID, babyID, entryID, editorID string, entryDate *time.Time, title, content *string, photoObjectIDs, albumRefs *[]string, expectedVersion *int64) (domain.GrowthDiaryEntry, error) {
+func (r *GrowthRepo) UpdateDiaryEntry(ctx context.Context, familyID, babyID, entryID, editorID string, entryDate *time.Time, title, content *string, photoObjectIDs, albumRefs *[]string, clearContent bool, expectedVersion *int64) (domain.GrowthDiaryEntry, error) {
 	tx, err := r.pg.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return domain.GrowthDiaryEntry{}, err
@@ -549,11 +549,11 @@ func (r *GrowthRepo) UpdateDiaryEntry(ctx context.Context, familyID, babyID, ent
 		UPDATE growth_diary_entries
 		SET entry_date = COALESCE($4, entry_date),
 		    title = COALESCE($5, title),
-		    content = COALESCE($6, content),
+		    content = CASE WHEN $9 THEN NULL ELSE COALESCE($6, content) END,
 		    album_refs = COALESCE($8::uuid[], album_refs),
 		    updated_by_id = $7
 		WHERE id = $1 AND family_id = $2 AND baby_id = $3
-	`, entryID, familyID, babyID, entryDate, title, content, editorID, albumRefs)
+	`, entryID, familyID, babyID, entryDate, title, content, editorID, albumRefs, clearContent)
 	if err != nil {
 		return domain.GrowthDiaryEntry{}, err
 	}

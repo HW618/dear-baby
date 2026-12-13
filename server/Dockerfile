@@ -11,10 +11,15 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dearbab
 FROM alpine:3.21
 
 RUN apk add --no-cache ca-certificates tzdata wget \
-    && adduser -D -u 10001 dearbaby
+    && adduser -D -u 10001 dearbaby \
+    && mkdir -p /data \
+    && chown dearbaby:dearbaby /data
 
 COPY --from=builder /out/dearbaby-server /usr/local/bin/dearbaby-server
 
+# Runtime data (config.json, SQLite fallback DB, local media, TUS staging).
+# Mount a volume here so the server identity and uploads survive a restart.
+ENV DATA_DIR=/data
 USER dearbaby
 EXPOSE 8080
 

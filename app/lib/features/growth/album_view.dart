@@ -533,8 +533,14 @@ class AlbumSegmentState extends State<AlbumSegment> {
     final List<PendingAlbumMedia> drafts;
     try {
       if (source == 'gallery') {
-        final tusReady =
-            store.activeServerInfo?.capabilities.tusUpload ?? false;
+        var info = store.activeServerInfo;
+        if (info == null && store.hasServerProfile) {
+          // Capabilities are probed asynchronously at startup/login; wait for
+          // one probe instead of degrading to the legacy 9-image picker.
+          info = (await store.refreshActiveServer(silent: true))?.info;
+          if (!mounted) return;
+        }
+        final tusReady = info?.capabilities.tusUpload ?? false;
         if (tusReady) {
           final controller = AlbumImportController(api: store.api);
           final items = await _runBusy(
@@ -659,15 +665,20 @@ class AlbumSegmentState extends State<AlbumSegment> {
 
   Future<void> _deleteSelected() async {
     if (_selected.isEmpty) return;
+    final store = StoreProvider.read(context);
+    final hasVideo = store.albumItems
+        .where((item) => _selected.contains(item.id))
+        .any((item) => item.isVideo);
     final confirmed = await showConfirmDialog(
       context,
-      title: '删除 ${_selected.length} 张照片？',
+      title: hasVideo
+          ? '删除 ${_selected.length} 项？'
+          : '删除 ${_selected.length} 张照片？',
       message: '家人也将看不到，且无法恢复。已关联的里程碑文字会保留。',
       confirmText: '删除',
       danger: true,
     );
     if (!confirmed || !mounted) return;
-    final store = StoreProvider.read(context);
     final toDelete = _selected.toList();
     setState(() => _busy = true);
     try {
@@ -679,7 +690,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
       _exitSelection();
       store.removeAlbumItemsFromCache(toDelete);
       widget.onChanged?.call();
-      if (mounted) showToast(context, '已删除 $count 张');
+      if (mounted) showToast(context, '已删除 $count ${hasVideo ? '项' : '张'}');
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     } finally {
@@ -715,7 +726,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
   Future<void> _deleteOne(AlbumItem item) async {
     final confirmed = await showConfirmDialog(
       context,
-      title: '删除这张照片？',
+      title: item.isVideo ? '删除这个视频？' : '删除这张照片？',
       message: '家人也将看不到，且无法恢复。已关联的里程碑文字会保留。',
       confirmText: '删除',
       danger: true,
@@ -726,7 +737,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
       await store.api.deleteAlbumItem(store.baby.id, item.id);
       store.removeAlbumItemsFromCache([item.id]);
       widget.onChanged?.call();
-      if (mounted) showToast(context, '照片已删除');
+      if (mounted) showToast(context, item.isVideo ? '视频已删除' : '照片已删除');
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     }
@@ -827,6 +838,9 @@ class AlbumSegmentState extends State<AlbumSegment> {
     final keys = groups.keys.toList()
       ..sort((a, b) => _monthKey(b).compareTo(_monthKey(a)));
     final selectedCount = _selected.length;
+    // V1.3 albums mix photos and videos; 「张」 only fits a photo-only batch.
+    String countLabel(int count, List<AlbumItem> group) =>
+        '$count ${group.any((item) => item.mediaType == 'video') ? '项' : '张'}';
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
@@ -837,7 +851,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
               children: [
                 Expanded(
                   child: Text(
-                    '共 ${items.length} 张 · 点击看大图',
+                    '共 ${countLabel(items.length, items)} · 点击查看',
                     style: TextStyle(fontSize: 10.5, color: palette.muted),
                   ),
                 ),
@@ -875,7 +889,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
                   children: [
                     Expanded(
                       child: Text(
-                        '已选择 $selectedCount 张',
+                        '已选择 ${countLabel(selectedCount, items)}',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -947,7 +961,7 @@ class AlbumSegmentState extends State<AlbumSegment> {
                   ),
                   const SizedBox(width: 7),
                   Text(
-                    '${groups[key]!.length} 张',
+                    countLabel(groups[key]!.length, groups[key]!),
                     style: TextStyle(fontSize: 10, color: palette.muted),
                   ),
                 ],
@@ -1578,7 +1592,7 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                   children: [
                     Expanded(
                       child: _LightboxButton(
-                        label: '编辑照片',
+                        label: item.isVideo ? '编辑视频' : '编辑照片',
                         icon: Icons.edit_outlined,
                         onTap: () => Navigator.of(context).pop(
                           _LightboxAction(_LightboxActionType.edit, item),
@@ -1588,7 +1602,7 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: _LightboxButton(
-                        label: '删除照片',
+                        label: item.isVideo ? '删除视频' : '删除照片',
                         icon: Icons.close_rounded,
                         danger: true,
                         onTap: () => Navigator.of(context).pop(
@@ -1681,6 +1695,7 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
 
   AlbumItem? get _existing => widget.item;
   PendingAlbumMedia? get _pending => widget.pending;
+  bool get _isVideo => _existing?.isVideo ?? _pending?.mediaType == 'video';
 
   @override
   void initState() {
@@ -1746,7 +1761,7 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
     final title = typedTitle.isNotEmpty
         ? typedTitle
         : (wantsMilestone ? milestoneKey : '');
-    final finalTitle = title.isNotEmpty ? title : '新照片';
+    final finalTitle = title.isNotEmpty ? title : (_isVideo ? '新视频' : '新照片');
     final city = _city.text.trim();
     final district = _district.text.trim();
     final existingCity = _existing?.city?.trim() ?? '';
@@ -1796,6 +1811,8 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
           store.baby.id,
           _existing!,
           takenAt: _takenAt,
+          takenOffsetMinutes:
+              _existing!.takenOffsetMinutes ?? _takenAt.timeZoneOffset.inMinutes,
           title: finalTitle,
           description: _description.text.trim(),
           message: _message.text.trim(),
@@ -1839,7 +1856,12 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
       store.mergeAlbumItems([updated]);
       if (!mounted) return;
       Navigator.pop(context, true);
-      showToast(context, wantsMilestone ? '已保存，并同步到里程碑' : '照片信息已保存');
+      showToast(
+        context,
+        wantsMilestone
+            ? '已保存，并同步到里程碑'
+            : (_isVideo ? '视频信息已保存' : '照片信息已保存'),
+      );
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     } catch (_) {
@@ -1877,7 +1899,7 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '编辑这张照片',
+                          _isVideo ? '编辑这个视频' : '编辑这张照片',
                           style: TextStyle(
                             fontSize: 21,
                             fontWeight: FontWeight.w700,
@@ -1921,6 +1943,50 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                   children: [
                     _preview(palette),
                     const SizedBox(height: 12),
+                    _LabeledField(
+                      label: '拍摄时间',
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: _pickDate,
+                              child: InputDecorator(
+                                decoration: const InputDecoration(
+                                  suffixIcon: Icon(
+                                      Icons.calendar_today_outlined,
+                                      size: 18),
+                                ),
+                                child: Text(
+                                  '${_takenAt.year}/${twoDigits(_takenAt.month)}/${twoDigits(_takenAt.day)}',
+                                  style: TextStyle(
+                                      fontSize: 14, color: palette.ink),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: _pickTime,
+                              child: InputDecorator(
+                                decoration: const InputDecoration(
+                                  suffixIcon:
+                                      Icon(Icons.schedule_rounded, size: 18),
+                                ),
+                                child: Text(
+                                  '${twoDigits(_takenAt.hour)}:${twoDigits(_takenAt.minute)}',
+                                  style: TextStyle(
+                                      fontSize: 14, color: palette.ink),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -1947,7 +2013,7 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                                     ),
                                     const SizedBox(height: 1),
                                     Text(
-                                      '勾选后再选事件与日期；不勾选则只保存在相册',
+                                      '勾选后再选事件；不勾选则只保存在相册',
                                       style: TextStyle(
                                         fontSize: 10.5,
                                         color: palette.muted,
@@ -2017,26 +2083,6 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                                 ),
                                 onChanged: (_) =>
                                     setState(() => _milestoneCode = null),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            _LabeledField(
-                              label: '里程碑日期',
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: _pickDate,
-                                child: InputDecorator(
-                                  decoration: const InputDecoration(
-                                    suffixIcon: Icon(
-                                        Icons.calendar_today_outlined,
-                                        size: 18),
-                                  ),
-                                  child: Text(
-                                    '${_takenAt.year}/${twoDigits(_takenAt.month)}/${twoDigits(_takenAt.day)}',
-                                    style: TextStyle(
-                                        fontSize: 14, color: palette.ink),
-                                  ),
-                                ),
                               ),
                             ),
                           ],
@@ -2209,14 +2255,39 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
       lastDate: DateTime.now(),
     );
     if (picked != null) {
-      setState(() => _takenAt = DateTime(
-            picked.year,
-            picked.month,
-            picked.day,
-            _takenAt.hour,
-            _takenAt.minute,
-          ));
+      final next = DateTime(
+        picked.year,
+        picked.month,
+        picked.day,
+        _takenAt.hour,
+        _takenAt.minute,
+      );
+      if (next.isAfter(DateTime.now())) {
+        if (mounted) showToast(context, '拍摄时间不能晚于现在');
+        return;
+      }
+      setState(() => _takenAt = next);
     }
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_takenAt),
+    );
+    if (picked == null) return;
+    final next = DateTime(
+      _takenAt.year,
+      _takenAt.month,
+      _takenAt.day,
+      picked.hour,
+      picked.minute,
+    );
+    if (next.isAfter(DateTime.now())) {
+      if (mounted) showToast(context, '拍摄时间不能晚于现在');
+      return;
+    }
+    setState(() => _takenAt = next);
   }
 }
 

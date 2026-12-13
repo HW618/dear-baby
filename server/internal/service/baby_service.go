@@ -175,9 +175,18 @@ func (s *BabyService) RequestAvatarUploadURL(ctx context.Context, p domain.Membe
 	return uploadURL, objectKey, int(ttl.Seconds()), nil
 }
 
-func (s *BabyService) BindAvatar(ctx context.Context, p domain.MemberPrincipal, babyID string, objectKey *string) (domain.BabyProfile, error) {
+func (s *BabyService) BindAvatar(ctx context.Context, p domain.MemberPrincipal, babyID string, storageObjectID, objectKey *string) (domain.BabyProfile, error) {
 	if !isFamilyAdminRole(p.Role) {
 		return domain.BabyProfile{}, domain.ErrForbidden("仅家庭管理员可修改宝宝头像")
+	}
+	// V1.3 clients bind the TUS-uploaded object by storage_object_id. Older
+	// clients still send the presigned object_key, which stays supported.
+	if storageObjectID != nil && strings.TrimSpace(*storageObjectID) != "" {
+		meta, err := s.babyRepo.GetStorageObjectByID(ctx, strings.TrimSpace(*storageObjectID))
+		if err != nil {
+			return domain.BabyProfile{}, err
+		}
+		objectKey = &meta.ObjectKey
 	}
 	var actualSize *int64
 	if objectKey != nil && strings.TrimSpace(*objectKey) != "" {

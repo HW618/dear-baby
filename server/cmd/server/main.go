@@ -43,7 +43,6 @@ func main() {
 		os.Exit(1)
 	}
 	cfg := runtimeCfg.ApplyTo(baseCfg)
-	service.ConfigureMediaURLSigner(cfg)
 
 	// An existing V1.2 deployment configured entirely through environment
 	// variables skips the wizard and is upgraded in place.
@@ -75,6 +74,10 @@ func main() {
 		logger.Warn("persist runtime identity failed; continuing with environment secrets", "err", err)
 	}
 	cfg = runtimeCfg.ApplyTo(baseCfg)
+	// Configure after EnsureIdentity: a first boot generates the media signing
+	// secret, and the signer must use the same secret the upload service
+	// verifies with (otherwise every media URL 401s until the next restart).
+	service.ConfigureMediaURLSigner(cfg)
 
 	switch runtimeCfg.Database.Backend {
 	case config.BackendPostgres, config.BackendSQLite:

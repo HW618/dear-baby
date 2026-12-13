@@ -988,6 +988,11 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> _applyAuthSession(AuthSessionResult sess) async {
+    // Signing in can complete before the startup probe (or a session-expiry
+    // return to the login screen) has refreshed server capabilities. Without
+    // this, TUS-gated UI such as album import silently falls back to the
+    // legacy V1.2 presigned path even though the server advertises uploads.
+    unawaited(refreshActiveServer(silent: true).catchError((_) => null));
     await _session?.clearSession();
     // Avatar files live in the same media directory and can be swept
     // asynchronously; media metadata must be gone before new family data lands.

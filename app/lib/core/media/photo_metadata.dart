@@ -137,7 +137,11 @@ class AlbumMediaMetadataReader {
     } else {
       final video = await _readMp4(file.path);
       embedded = video.creationTime;
-      offsetMinutes = embedded == null ? null : 0;
+      // MP4 `mvhd` creation time is a UTC instant with no zone attached. The
+      // UI shows it in the device's local zone, so record that same offset —
+      // otherwise `taken_month` is derived in UTC and a video shot near
+      // midnight on the last day of a month lands in the wrong month.
+      offsetMinutes = embedded?.toLocal().timeZoneOffset.inMinutes;
       width = video.width;
       height = video.height;
       durationSec = video.durationSec;

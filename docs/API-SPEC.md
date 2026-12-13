@@ -363,7 +363,7 @@ LIMIT 1;
 
 - 请求参数新增 `asr_provider: system | server`（默认 `system`）：
   - `system` 模式：客户端完成本地/系统转写，通过 `application/json` 上传 `transcript`（≤500 字），不上传音频；
-  - `server` 模式：客户端通过 `multipart/form-data` 上传 `audio`（≤10MB）；若服务端未开启（`403`）、ASR 不可用（`503`）或超时，客户端自动回退 `system` 模式。
+  - `server` 模式：客户端通过 `multipart/form-data` 上传 `audio`（≤10MB）；若管理员未开启语音功能（`403`），客户端提示已关闭并引导改用文字记录，不绕过开关；ASR 不可用或超时（`503`），客户端自动回退 `system` 模式。
 - 响应 `VoiceQuickRecordResponse.provider` 明确返回 `system_asr` 或 `server_asr` 供客户端标注来源。
 
 ### 9.5 健康报告接口直接重命名
@@ -505,7 +505,7 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 ### 10.6 相册双媒体、去重、月分组与离线地理编码
 
 - **扩展字段（`baby_album_items`）**：`taken_offset_minutes`（`SMALLINT NULL`, `-720..840`）、`taken_month`（`CHAR(7) NOT NULL`, `YYYY-MM`）、`taken_latitude`/`taken_longitude`（必须成对写入或成对置空）、`location_city`/`location_district`（≤40 字）、`location_source`（`exif_gps|offline_geo|manual|none`）、`metadata_source`（`exif|file|manual|none`）、`content_hash`（`CHAR(64) NULL`, lowercase hex sha256，响应只读）。
-- **月分组与时区口径**：入库由服务端按 `taken_at + taken_offset_minutes`（当偏移缺失时按传入 IANA `tz`，缺省 `Asia/Shanghai`）计算 `taken_month`；`GET /api/v1/babies/{babyId}/album?month=YYYY-MM&tz=...` 直接命中索引 `(family_id, baby_id, taken_month, taken_at DESC, id DESC)`。
+- **月分组与时区口径**：入库由服务端按 `taken_at + taken_offset_minutes` 计算 `taken_month`（偏移缺失时按 UTC 兜底）；`GET /api/v1/babies/{babyId}/album?month=YYYY-MM&tz=...` 对有偏移条目直接匹配 `taken_month`，对无偏移条目按传入 IANA `tz`（缺省 `Asia/Shanghai`）换算的 UTC 区间兜底。
 - **两层 SHA-256 去重与部分唯一索引**：
   1. **上传前预检**：`POST /api/v1/babies/{babyId}/uploads`（`purpose=baby_album` + `sha256`）命中 `(family_id, baby_id, content_hash) WHERE is_deleted = FALSE` 时返回 `200` 与 `already_exists=true`、`existing_album_item`，客户端跳过上传。
   2. **并发兜底**：部分唯一索引 `uq_baby_album_dedup`（`(family_id, baby_id, content_hash) WHERE content_hash IS NOT NULL AND is_deleted = FALSE`）保证跨家庭/跨宝宝彼此独立、软删除后自动释放允许重新导入；若两台设备并发上传同图，先入库者胜出，后调用 `POST /album` 捕获唯一冲突后将本次多余 `storage_object_id` 转标 `orphan` 并幂等返回 `200`（带响应头 `X-Deduplicated: true`）。

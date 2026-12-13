@@ -193,9 +193,13 @@ func (h *growthAlbumHandler) patchDiary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req domain.UpdateDiaryEntryRequest
-	if err := decodeJSON(r, &req); err != nil {
+	rawFields, err := decodeJSONWithRawFields(r, &req)
+	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if rawVal, ok := rawFields["content"]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+		req.ClearContent = true
 	}
 	res, err := h.growthSvc.UpdateDiaryEntry(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), r.PathValue("entryId"), req, ver)
 	if err != nil {
@@ -273,7 +277,11 @@ func (h *growthAlbumHandler) listAlbum(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	favOnly := q.Get("favorite_only") == "true"
-	items, nextCursor, err := h.albumSvc.ListAlbumItems(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), favOnly, q.Get("tag"), q.Get("month"), limit, q.Get("cursor"))
+	tz := strings.TrimSpace(q.Get("tz"))
+	if tz == "" {
+		tz = domain.DefaultTimeZone
+	}
+	items, nextCursor, err := h.albumSvc.ListAlbumItems(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), favOnly, q.Get("tag"), q.Get("month"), tz, limit, q.Get("cursor"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -316,9 +324,12 @@ func (h *growthAlbumHandler) patchAlbum(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	for field, clear := range map[string]*bool{
-		"title":       &req.ClearTitle,
-		"description": &req.ClearDescription,
-		"message":     &req.ClearMessage,
+		"taken_offset_minutes": &req.ClearTakenOffset,
+		"location_city":        &req.ClearLocationCity,
+		"location_district":    &req.ClearLocationDistrict,
+		"title":                &req.ClearTitle,
+		"description":          &req.ClearDescription,
+		"message":              &req.ClearMessage,
 	} {
 		if rawVal, ok := rawFields[field]; ok && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
 			*clear = true

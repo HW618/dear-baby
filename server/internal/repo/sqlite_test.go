@@ -37,7 +37,7 @@ func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
 	if vaccines != 16 || milestones != 16 || settings == 0 {
 		t.Fatalf("seed counts = vaccines:%d milestones:%d settings:%d", vaccines, milestones, settings)
 	}
-	if got := db.CurrentMigrationVersion(ctx); got != "0002_seed" {
+	if got := db.CurrentMigrationVersion(ctx); got != "0003_album_taken_month_update" {
 		t.Fatalf("migration version = %q", got)
 	}
 }

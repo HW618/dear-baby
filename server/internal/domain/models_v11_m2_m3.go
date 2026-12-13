@@ -265,6 +265,7 @@ type UpdateDiaryEntryRequest struct {
 	Content        *string   `json:"content"`
 	PhotoObjectIDs *[]string `json:"photo_object_ids"`
 	AlbumRefs      *[]string `json:"album_refs"`
+	ClearContent   bool      `json:"-"`
 }
 
 // GrowthSyncResponse is returned by GET /babies/{babyId}/growth/sync.
@@ -345,16 +346,24 @@ type CreateAlbumItemRequest struct {
 
 // UpdateAlbumItemRequest represents PATCH /babies/{babyId}/album/{itemId}.
 type UpdateAlbumItemRequest struct {
-	TakenAt          *time.Time `json:"taken_at"`
-	Title            *string    `json:"title"`
-	Description      *string    `json:"description"`
-	Message          *string    `json:"message"`
-	Caption          *string    `json:"caption"`
-	Tags             *[]string  `json:"tags"`
-	IsFavorite       *bool      `json:"is_favorite"`
-	ClearTitle       bool       `json:"-"`
-	ClearDescription bool       `json:"-"`
-	ClearMessage     bool       `json:"-"`
+	TakenAt               *time.Time `json:"taken_at"`
+	TakenOffsetMinutes    *int       `json:"taken_offset_minutes"`
+	LocationCity          *string    `json:"location_city"`
+	LocationDistrict      *string    `json:"location_district"`
+	LocationSource        string     `json:"location_source"`
+	MetadataSource        string     `json:"metadata_source"`
+	Title                 *string    `json:"title"`
+	Description           *string    `json:"description"`
+	Message               *string    `json:"message"`
+	Caption               *string    `json:"caption"`
+	Tags                  *[]string  `json:"tags"`
+	IsFavorite            *bool      `json:"is_favorite"`
+	ClearTakenOffset      bool       `json:"-"`
+	ClearLocationCity     bool       `json:"-"`
+	ClearLocationDistrict bool       `json:"-"`
+	ClearTitle            bool       `json:"-"`
+	ClearDescription      bool       `json:"-"`
+	ClearMessage          bool       `json:"-"`
 }
 
 // BatchDeleteAlbumItemsRequest represents POST /babies/{babyId}/album/batch-delete.

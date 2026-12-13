@@ -164,6 +164,9 @@ services:
         condition: service_completed_successfully
     environment:
       SERVER_ADDR: 0.0.0.0:8080
+      # Runtime config.json, SQLite fallback DB, local media and TUS staging.
+      # Kept on a named volume so restarts retain the server identity/secrets.
+      DATA_DIR: /data
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       TZ: ${TZ:-Asia/Shanghai}
@@ -204,6 +207,8 @@ services:
       WECHAT_MINIAPP_SECRET: ${WECHAT_MINIAPP_SECRET:-}
     ports:
       - "${SERVER_PORT:-8080}:8080"
+    volumes:
+      - dearbaby_data:/data
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1"]
       interval: 10s
@@ -214,3 +219,4 @@ volumes:
   dearbaby_pgdata:
   dearbaby_redisdata:
   dearbaby_miniodata:
+  dearbaby_data:

@@ -283,11 +283,11 @@ func normalizeAlbumMetadata(req *domain.CreateAlbumItemRequest) error {
 	return nil
 }
 
-func (s *AlbumService) ListAlbumItems(ctx context.Context, p domain.MemberPrincipal, babyID string, favoriteOnly bool, tag, month string, limit int, cursor string) ([]domain.BabyAlbumItem, *string, error) {
+func (s *AlbumService) ListAlbumItems(ctx context.Context, p domain.MemberPrincipal, babyID string, favoriteOnly bool, tag, month, tz string, limit int, cursor string) ([]domain.BabyAlbumItem, *string, error) {
 	if err := s.careRepo.VerifyBabyInFamily(ctx, p.FamilyID, babyID); err != nil {
 		return nil, nil, err
 	}
-	items, nextCursor, err := s.albumRepo.ListAlbumItems(ctx, p.FamilyID, babyID, favoriteOnly, tag, month, limit, cursor)
+	items, nextCursor, err := s.albumRepo.ListAlbumItems(ctx, p.FamilyID, babyID, favoriteOnly, tag, month, tz, limit, cursor)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -352,10 +352,49 @@ func (s *AlbumService) UpdateAlbumItem(ctx context.Context, p domain.MemberPrinc
 	if req.ClearMessage {
 		message, clearMessage = nil, true
 	}
+	offset := req.TakenOffsetMinutes
+	if req.ClearTakenOffset {
+		offset = nil
+	} else if offset != nil && (*offset < -720 || *offset > 840) {
+		return domain.BabyAlbumItem{}, domain.ErrValidation("拍摄时区偏移需在 -720..840 分钟之间")
+	}
+	city, clearCity, err := normalizeAlbumField(req.LocationCity, 40, "城市最多 40 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, err
+	}
+	district, clearDistrict, err := normalizeAlbumField(req.LocationDistrict, 40, "区县最多 40 字")
+	if err != nil {
+		return domain.BabyAlbumItem{}, err
+	}
+	if req.ClearLocationCity {
+		city, clearCity = nil, true
+	}
+	if req.ClearLocationDistrict {
+		district, clearDistrict = nil, true
+	}
+	if req.LocationSource != "" {
+		switch req.LocationSource {
+		case "exif_gps", "offline_geo", "manual", "none":
+		default:
+			return domain.BabyAlbumItem{}, domain.ErrValidation("location_source 不合法")
+		}
+	}
+	if req.MetadataSource != "" {
+		switch req.MetadataSource {
+		case "exif", "file", "manual", "none":
+		default:
+			return domain.BabyAlbumItem{}, domain.ErrValidation("metadata_source 不合法")
+		}
+	}
 
-	updated, err := s.albumRepo.UpdateAlbumItem(ctx, p.FamilyID, babyID, itemID, p.MemberID,
-		req.TakenAt, title, description, message, req.Caption, req.Tags, req.IsFavorite,
-		clearTitle, clearDescription, clearMessage, expectedVersion)
+	req.Title, req.ClearTitle = title, clearTitle
+	req.Description, req.ClearDescription = description, clearDescription
+	req.Message, req.ClearMessage = message, clearMessage
+	req.TakenOffsetMinutes = offset
+	req.LocationCity, req.ClearLocationCity = city, clearCity
+	req.LocationDistrict, req.ClearLocationDistrict = district, clearDistrict
+
+	updated, err := s.albumRepo.UpdateAlbumItem(ctx, p.FamilyID, babyID, itemID, p.MemberID, req, expectedVersion)
 	if err != nil {
 		return domain.BabyAlbumItem{}, err
 	}

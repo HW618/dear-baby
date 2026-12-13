@@ -336,6 +336,64 @@ void main() {
     expect(queue.byId(task.id)!.errorCode, 'FILE_MISSING');
   });
 
+  test('album task without a baby id fails instead of retrying a bad URL',
+      () async {
+    final api = _FakeTusApi();
+    final queue = await buildQueue(api);
+
+    final task = await queue.enqueueAlbumFile(
+      babyId: '',
+      localPath: sample.path,
+      filename: 'photo.jpg',
+      contentType: 'image/jpeg',
+      sizeBytes: 8,
+      album: AlbumUploadMeta(
+        babyId: '',
+        mediaType: 'image',
+        takenAt: _fixedTakenAt,
+        metadataSource: 'file',
+        locationSource: 'none',
+      ),
+      sha256: 'f' * 64,
+    );
+    await waitUntil(() => queue.byId(task.id)!.state == UploadTaskState.failed);
+    expect(queue.byId(task.id)!.errorCode, 'MISSING_BABY');
+    expect(api.chunkCalls, 0);
+  });
+
+  test('back-to-back enqueues persist every task without interleaving saves',
+      () async {
+    final api = _FakeTusApi();
+    final queue = await buildQueue(api);
+    final second = File('${tempDir.path}/photo2.jpg')
+      ..writeAsBytesSync(<int>[8, 7, 6, 5, 4, 3, 2, 1]);
+
+    final tasks = await Future.wait(<Future<UploadTask>>[
+      queue.enqueueAlbumFile(
+        babyId: 'baby-1',
+        localPath: sample.path,
+        filename: 'photo.jpg',
+        contentType: 'image/jpeg',
+        sizeBytes: 8,
+        album: albumMeta(),
+        sha256: 'g' * 64,
+      ),
+      queue.enqueueAlbumFile(
+        babyId: 'baby-1',
+        localPath: second.path,
+        filename: 'photo2.jpg',
+        contentType: 'image/jpeg',
+        sizeBytes: 8,
+        album: albumMeta(),
+        sha256: 'h' * 64,
+      ),
+    ]);
+
+    await waitUntil(() => tasks.every(
+        (task) => queue.byId(task.id)!.state == UploadTaskState.completed));
+    expect(queue.tasks.length, 2);
+  });
+
   test('paused task does not transfer until resumed', () async {
     final api = _FakeTusApi();
     final queue = await buildQueue(api);

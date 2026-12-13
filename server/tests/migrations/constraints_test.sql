@@ -945,3 +945,24 @@ BEGIN
   DELETE FROM ephemeral_kv WHERE key='probe:kv';
   RAISE NOTICE 'PASS V1.3 runtime tables usable';
 END $$;
+
+\echo 'T56 album taken_month recomputes on capture offset update (000016)'
+DO $$
+DECLARE m CHAR(7);
+BEGIN
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES ('f0000000-0000-0000-0000-000000000030','22222222-2222-2222-2222-222222222222',
+          'album/month-refresh','bucket-b','baby_album','image/jpeg',10);
+  INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, taken_month)
+  VALUES ('f0000000-0000-0000-0000-000000000031','22222222-2222-2222-2222-222222222222',
+          'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+          'f0000000-0000-0000-0000-000000000030','image','2026-09-30T17:00:00Z','2026-09');
+  UPDATE baby_album_items SET taken_offset_minutes = 480
+  WHERE id = 'f0000000-0000-0000-0000-000000000031';
+  SELECT taken_month INTO m FROM baby_album_items
+  WHERE id = 'f0000000-0000-0000-0000-000000000031';
+  IF m <> '2026-10' THEN
+    RAISE EXCEPTION 'FAILED: taken_month not recomputed after offset update (got %)', m;
+  END IF;
+  RAISE NOTICE 'PASS taken_month recomputed after offset update';
+END $$;

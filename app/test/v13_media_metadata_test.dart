@@ -89,6 +89,12 @@ void main() {
     expect(item.height, 1080);
     expect(item.embeddedTakenAt, DateTime.utc(2026, 12, 1));
     expect(item.hasEmbeddedTime, isTrue);
+    // mvhd time is UTC; the recorded offset must match how the UI renders it
+    // locally so the server derives the same shooting month.
+    expect(
+      item.takenOffsetMinutes,
+      DateTime.utc(2026, 12, 1).toLocal().timeZoneOffset.inMinutes,
+    );
     expect(item.sha256, hasLength(64));
   });
 

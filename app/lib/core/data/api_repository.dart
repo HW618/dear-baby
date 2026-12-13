@@ -1462,6 +1462,7 @@ class ApiRepository implements TusUploadApi {
       storageObjectId: objectId,
       mediaType: mediaType,
       takenAt: takenAt,
+      takenOffsetMinutes: takenAt.timeZoneOffset.inMinutes,
       latitude: latitude,
       longitude: longitude,
       city: city,
@@ -1478,6 +1479,7 @@ class ApiRepository implements TusUploadApi {
     String babyId,
     AlbumItem item, {
     required DateTime takenAt,
+    int? takenOffsetMinutes,
     String? title,
     String? description,
     String? message,
@@ -1491,6 +1493,7 @@ class ApiRepository implements TusUploadApi {
       '/api/v1/babies/$babyId/album/${item.id}',
       body: ApiMapper.albumUpdatePayload(
         takenAt: takenAt,
+        takenOffsetMinutes: takenOffsetMinutes,
         title: title,
         description: description,
         message: message,

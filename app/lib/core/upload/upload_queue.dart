@@ -53,6 +53,7 @@ class UploadQueue extends ChangeNotifier {
 
   final List<UploadTask> _tasks = <UploadTask>[];
   final Set<String> _cancelRequested = <String>{};
+  Future<void> _saveChain = Future<void>.value();
   bool _running = false;
   bool _permissionChecked = false;
   bool notificationsDenied = false;
@@ -333,6 +334,15 @@ class UploadQueue extends ChangeNotifier {
   }
 
   Future<void> _ensureSession(UploadTask task) async {
+    final album = task.album;
+    if (task.purpose == 'baby_album' &&
+        (album == null || album.babyId.trim().isEmpty)) {
+      // Persisted tasks can outlive the login session that created them. A
+      // missing baby can never resolve to an upload endpoint, so fail with an
+      // actionable message instead of retrying a malformed URL.
+      await _fail(task, 'MISSING_BABY', '宝宝信息已失效，请重新选择照片上传');
+      return;
+    }
     if (task.uploadId.isNotEmpty) {
       try {
         final status = await _api.uploadHead(
@@ -503,7 +513,15 @@ class UploadQueue extends ChangeNotifier {
     unawaited(_notify(task, title: '上传失败', body: '${task.filename}：$message'));
   }
 
-  Future<void> _save() => _store.save(_tasks);
+  /// Persists a snapshot of the queue. Writes are serialized so a secure-store
+  /// write from one transition cannot interleave with (or overwrite) a newer
+  /// state written by another, which previously raced with concurrent enqueues.
+  Future<void> _save() {
+    final snapshot = List<UploadTask>.of(_tasks);
+    final next = _saveChain.then((_) => _store.save(snapshot));
+    _saveChain = next.catchError((Object _) {});
+    return next;
+  }
 
   /// Copies a picked file into app support storage and returns the new path.
   /// Falls back to the original path when path_provider is unavailable (unit
