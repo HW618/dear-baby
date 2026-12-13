@@ -27,12 +27,73 @@ import 'package:dear_baby/features/home/home_page.dart';
 import 'package:dear_baby/features/home/home_shell.dart';
 
 const _png1x1 = <int>[
-  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
-  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1F,
+  0x15,
+  0xC4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0A,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9C,
+  0x63,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x0D,
+  0x0A,
+  0x2D,
+  0xB4,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
 ];
 
 class _MockAdapter implements HttpClientAdapter {
@@ -157,7 +218,8 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('SettingsPage uses single dark switch and exposes reminder interval',
+  testWidgets(
+      'SettingsPage uses single dark switch and exposes reminder interval',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
@@ -204,7 +266,8 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('HomePage camera button opens HomePhotoPreviewSheet after capture',
+  testWidgets(
+      'HomePage camera button opens HomePhotoPreviewSheet after capture',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
@@ -298,7 +361,8 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('Album FAB opens circular radial menu with distinct arc positions',
+  testWidgets(
+      'Album FAB opens circular radial menu with distinct arc positions',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
@@ -401,7 +465,10 @@ void main() {
 
     final dio = Dio();
     dio.httpClientAdapter = adapter;
-    final api = ApiRepository(ApiClient(baseUrl: 'http://localhost', dio: dio));
+    final api = ApiRepository(
+      ApiClient(baseUrl: 'http://localhost', dio: dio),
+      tusUploadsEnabled: () => false,
+    );
 
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -469,8 +536,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();
   });
-  testWidgets(
-      'Album camera pick stays local until the preview is confirmed',
+  testWidgets('Album camera pick stays local until the preview is confirmed',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
@@ -534,7 +600,10 @@ void main() {
 
     final dio = Dio();
     dio.httpClientAdapter = adapter;
-    final api = ApiRepository(ApiClient(baseUrl: 'http://localhost', dio: dio));
+    final api = ApiRepository(
+      ApiClient(baseUrl: 'http://localhost', dio: dio),
+      tusUploadsEnabled: () => false,
+    );
 
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

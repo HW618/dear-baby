@@ -106,6 +106,47 @@ func TestSetupModeServerInfoAndGating(t *testing.T) {
 	}
 }
 
+func TestServerInfoAdvertisesConfiguredLANAndWANEndpoints(t *testing.T) {
+	h, rt := newSetupTestServer(t)
+	lan := "http://192.168.1.20:8080/"
+	wan := "https://baby.example.com/"
+	rt.Network = config.NetworkConfig{LANBaseURL: &lan, WANBaseURL: &wan}
+
+	rec := do(t, h, "GET", "/api/v1/public/server-info", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("server-info status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var info serverInfoResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Endpoints) != 2 {
+		t.Fatalf("endpoints = %+v, want lan and wan", info.Endpoints)
+	}
+	if got := info.Endpoints[0]; got.Type != "lan" || got.URL != "http://192.168.1.20:8080" || got.Priority != 10 {
+		t.Fatalf("unexpected lan endpoint: %+v", got)
+	}
+	if got := info.Endpoints[1]; got.Type != "wan" || got.URL != "https://baby.example.com" || got.Priority != 20 {
+		t.Fatalf("unexpected wan endpoint: %+v", got)
+	}
+}
+
+func TestServerInfoFallsBackToPublicRequestHostAsWAN(t *testing.T) {
+	h, _ := newSetupTestServer(t)
+
+	rec := do(t, h, "GET", "/api/v1/public/server-info", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("server-info status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var info serverInfoResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Endpoints) != 1 || info.Endpoints[0].Type != "wan" {
+		t.Fatalf("public request host must advertise wan: %+v", info.Endpoints)
+	}
+}
+
 func TestSetupTokenVerifyOptionsAndUnsupportedApply(t *testing.T) {
 	h, _ := newSetupTestServer(t)
 

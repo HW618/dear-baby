@@ -53,6 +53,33 @@ class ReminderService {
     return true;
   }
 
+  Future<void> showNow({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    await init();
+    try {
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'dear_baby_uploads',
+            '亲亲宝贝上传',
+            channelDescription: '相册与附件后台上传进度与结果',
+            importance: Importance.low,
+            priority: Priority.low,
+          ),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+    } catch (_) {
+      // 通知失败不阻断上传队列。
+    }
+  }
+
   Future<void> schedule({
     required int id,
     required String title,

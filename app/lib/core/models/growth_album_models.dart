@@ -14,6 +14,18 @@ class AlbumItem {
     required this.url,
     required this.takenAt,
     required this.ageLabel,
+    this.takenOffsetMinutes,
+    this.takenMonth = '',
+    this.latitude,
+    this.longitude,
+    this.city,
+    this.district,
+    this.locationSource = 'none',
+    this.metadataSource = 'none',
+    this.contentHash,
+    this.width,
+    this.height,
+    this.durationSec,
     this.title,
     this.description,
     this.message,
@@ -38,6 +50,21 @@ class AlbumItem {
   final String url;
   final DateTime takenAt;
   final String ageLabel;
+  final int? takenOffsetMinutes;
+
+  /// Server-computed `YYYY-MM` in the shooting location's time zone. Used for
+  /// month grouping so a photo taken abroad is filed under the local month.
+  final String takenMonth;
+  final double? latitude;
+  final double? longitude;
+  final String? city;
+  final String? district;
+  final String locationSource;
+  final String metadataSource;
+  final String? contentHash;
+  final int? width;
+  final int? height;
+  final int? durationSec;
   final String? title;
   final String? description;
   final String? message;
@@ -55,6 +82,14 @@ class AlbumItem {
   final Uint8List? localBytes;
 
   bool get isVideo => mediaType == 'video';
+
+  String get locationLabel {
+    final parts = <String>[
+      if (city?.trim().isNotEmpty ?? false) city!.trim(),
+      if (district?.trim().isNotEmpty ?? false) district!.trim(),
+    ];
+    return parts.join(' · ');
+  }
 
   String get displayTitle {
     final t = title?.trim() ?? '';
@@ -78,6 +113,18 @@ class AlbumItem {
         'url': url,
         'takenAt': takenAt.toIso8601String(),
         'ageLabel': ageLabel,
+        'takenOffsetMinutes': takenOffsetMinutes,
+        'takenMonth': takenMonth,
+        'latitude': latitude,
+        'longitude': longitude,
+        'city': city,
+        'district': district,
+        'locationSource': locationSource,
+        'metadataSource': metadataSource,
+        'contentHash': contentHash,
+        'width': width,
+        'height': height,
+        'durationSec': durationSec,
         'title': title,
         'description': description,
         'message': message,
@@ -103,11 +150,24 @@ class AlbumItem {
         takenAt: DateTime.tryParse(json['takenAt'] as String? ?? '') ??
             DateTime.fromMillisecondsSinceEpoch(0),
         ageLabel: json['ageLabel'] as String? ?? '',
+        takenOffsetMinutes: (json['takenOffsetMinutes'] as num?)?.toInt(),
+        takenMonth: json['takenMonth'] as String? ?? '',
+        latitude: (json['latitude'] as num?)?.toDouble(),
+        longitude: (json['longitude'] as num?)?.toDouble(),
+        city: json['city'] as String?,
+        district: json['district'] as String?,
+        locationSource: json['locationSource'] as String? ?? 'none',
+        metadataSource: json['metadataSource'] as String? ?? 'none',
+        contentHash: json['contentHash'] as String?,
+        width: (json['width'] as num?)?.toInt(),
+        height: (json['height'] as num?)?.toInt(),
+        durationSec: (json['durationSec'] as num?)?.toInt(),
         title: json['title'] as String?,
         description: json['description'] as String?,
         message: json['message'] as String?,
         caption: json['caption'] as String?,
-        tags: ((json['tags'] as List?) ?? const []).whereType<String>().toList(),
+        tags:
+            ((json['tags'] as List?) ?? const []).whereType<String>().toList(),
         isFavorite: json['isFavorite'] as bool? ?? false,
         milestoneLinked: json['milestoneLinked'] as bool? ?? false,
         version: (json['version'] as num?)?.toInt() ?? 1,
@@ -138,6 +198,18 @@ class AlbumItem {
       url: url ?? this.url,
       takenAt: takenAt,
       ageLabel: ageLabel,
+      takenOffsetMinutes: takenOffsetMinutes,
+      takenMonth: takenMonth,
+      latitude: latitude,
+      longitude: longitude,
+      city: city,
+      district: district,
+      locationSource: locationSource,
+      metadataSource: metadataSource,
+      contentHash: contentHash,
+      width: width,
+      height: height,
+      durationSec: durationSec,
       title: clearCopy ? null : (title ?? this.title),
       description: clearCopy ? null : (description ?? this.description),
       message: clearCopy ? null : (message ?? this.message),

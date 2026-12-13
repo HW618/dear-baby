@@ -487,8 +487,8 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
                           const SizedBox(height: 2),
                           Text(
                             entry.title,
-                            style: TextStyle(
-                                fontSize: 12.5, color: palette.muted),
+                            style:
+                                TextStyle(fontSize: 12.5, color: palette.muted),
                           ),
                         ],
                       ),
@@ -581,8 +581,7 @@ class MilestoneSegmentState extends State<MilestoneSegment> {
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, 'delete'),
-                style:
-                    FilledButton.styleFrom(backgroundColor: palette.danger),
+                style: FilledButton.styleFrom(backgroundColor: palette.danger),
                 child: const Text('同时删除照片'),
               ),
             ],
@@ -1012,7 +1011,7 @@ void _showOriginalPhoto(BuildContext context, String url) {
       insetPadding: const EdgeInsets.all(10),
       child: InteractiveViewer(
         child: Image.network(
-          url,
+          CdnImage.resolve(context, url),
           fit: BoxFit.contain,
           errorBuilder: (_, __, ___) => const Icon(
             Icons.broken_image_outlined,
@@ -1308,8 +1307,8 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
         result.add(photo);
         continue;
       }
-      final bytes = photo.localBytes ??
-          await XFile(photo.localPath ?? '').readAsBytes();
+      final bytes =
+          photo.localBytes ?? await XFile(photo.localPath ?? '').readAsBytes();
       if (bytes.isEmpty) {
         throw ApiException(
             statusCode: 0, code: 'EMPTY_MEDIA', message: '照片读取失败，请重试');
@@ -1450,7 +1449,8 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
     final existing = widget.existing;
     final catalog = <MilestoneItem>[
       ...widget.milestones.where((m) =>
-          !m.achieved || (existing?.catalogCode != null && m.code == existing!.catalogCode)),
+          !m.achieved ||
+          (existing?.catalogCode != null && m.code == existing!.catalogCode)),
     ];
     final visible = _showAll ? catalog : catalog.take(5).toList();
     return Container(
@@ -1538,8 +1538,7 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
                                     _customMilestone.clear();
                                   }),
                                   child: AnimatedContainer(
-                                    duration:
-                                        const Duration(milliseconds: 160),
+                                    duration: const Duration(milliseconds: 160),
                                     constraints:
                                         const BoxConstraints(minHeight: 48),
                                     alignment: Alignment.center,
@@ -1610,19 +1609,15 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
                       if (catalog.length > 5) ...[
                         const SizedBox(height: 8),
                         TextButton(
-                          onPressed: () =>
-                              setState(() => _showAll = !_showAll),
+                          onPressed: () => setState(() => _showAll = !_showAll),
                           style: TextButton.styleFrom(
                             backgroundColor: palette.bgDeep,
                             foregroundColor: palette.coralInk,
                             minimumSize: const Size(0, 36),
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
                           child: Text(
-                            _showAll
-                                ? '收起'
-                                : '展开更多（${catalog.length - 5}）',
+                            _showAll ? '收起' : '展开更多（${catalog.length - 5}）',
                             style: const TextStyle(
                                 fontSize: 11, fontWeight: FontWeight.w700),
                           ),
@@ -1667,8 +1662,7 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
                           ),
                           child: Text(
                             '${_date.year}/${twoDigits(_date.month)}/${twoDigits(_date.day)}',
-                            style:
-                                TextStyle(fontSize: 14, color: palette.ink),
+                            style: TextStyle(fontSize: 14, color: palette.ink),
                           ),
                         ),
                       ),
@@ -1758,10 +1752,8 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
                                             color: Colors.black54,
                                             shape: BoxShape.circle,
                                           ),
-                                          child: const Icon(
-                                              Icons.close_rounded,
-                                              size: 13,
-                                              color: Colors.white),
+                                          child: const Icon(Icons.close_rounded,
+                                              size: 13, color: Colors.white),
                                         ),
                                       ),
                                     ),
@@ -1824,8 +1816,7 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
                           ? const SizedBox(
                               width: 20,
                               height: 20,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2),
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Text('保存'),
                     ),
@@ -1991,8 +1982,8 @@ class _GrowthCenterMeasureSegmentState
                           const SizedBox(height: 2),
                           Text(
                             '身高、体重与头围 · 不含百分位参考带',
-                            style: TextStyle(
-                                fontSize: 10.5, color: palette.muted),
+                            style:
+                                TextStyle(fontSize: 10.5, color: palette.muted),
                           ),
                         ],
                       ),
@@ -2030,8 +2021,7 @@ class _GrowthCenterMeasureSegmentState
                             onTap: () => setState(() => _metric = metric),
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 150),
-                              constraints:
-                                  const BoxConstraints(minHeight: 40),
+                              constraints: const BoxConstraints(minHeight: 40),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: _metric == metric
@@ -2089,8 +2079,8 @@ class _GrowthCenterMeasureSegmentState
                     label: metricLabel,
                     count: points.length,
                     canRecord: store.canRecord,
-                    onRecord: () =>
-                        showAppSheet(context, const GrowthSheet(fromCurvePage: true)),
+                    onRecord: () => showAppSheet(
+                        context, const GrowthSheet(fromCurvePage: true)),
                   ),
                 if (points.length >= 2)
                   Align(
@@ -2102,10 +2092,9 @@ class _GrowthCenterMeasureSegmentState
                           GestureDetector(
                             onTap: () => setState(() => _range = range),
                             child: Container(
-                              constraints:
-                                  const BoxConstraints(minHeight: 34),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 11),
+                              constraints: const BoxConstraints(minHeight: 34),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 11),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: _range == range
@@ -2141,9 +2130,7 @@ class _GrowthCenterMeasureSegmentState
                                 .toStringAsFixed(2),
                         unit: latestWeight?.weightKg == null
                             ? ''
-                            : (weightUnit == GrowthWeightUnit.jin
-                                ? '斤'
-                                : 'kg'),
+                            : (weightUnit == GrowthWeightUnit.jin ? '斤' : 'kg'),
                         percentile: _percentile(latestWeight?.weightPercentile),
                       ),
                     ),
@@ -2155,8 +2142,7 @@ class _GrowthCenterMeasureSegmentState
                             ? '—'
                             : latestHeight!.heightCm!.toStringAsFixed(1),
                         unit: latestHeight?.heightCm == null ? '' : 'cm',
-                        percentile:
-                            _percentile(latestHeight?.heightPercentile),
+                        percentile: _percentile(latestHeight?.heightPercentile),
                       ),
                     ),
                     const SizedBox(width: 7),
@@ -2304,8 +2290,7 @@ class _MetricBox extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(fontSize: 10, color: palette.muted)),
+          Text(label, style: TextStyle(fontSize: 10, color: palette.muted)),
           const SizedBox(height: 2),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -2401,8 +2386,7 @@ class _ChartEmpty extends StatelessWidget {
                 foregroundColor: palette.onCoral,
                 minimumSize: const Size(0, 40),
               ),
-              child: const Text('记录测量',
-                  style: TextStyle(fontSize: 11.5)),
+              child: const Text('记录测量', style: TextStyle(fontSize: 11.5)),
             ),
           ],
         ],
@@ -2739,8 +2723,8 @@ class _RadialAlbumMenu extends StatelessWidget {
     );
     final fadeCurve = CurvedAnimation(
       parent: animation,
-      curve: Interval(start, math.min(1.0, start + 0.55),
-          curve: Curves.easeOut),
+      curve:
+          Interval(start, math.min(1.0, start + 0.55), curve: Curves.easeOut),
     );
     const boxWidth = 110.0;
     const circleSize = 52.0;
