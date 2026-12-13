@@ -1002,6 +1002,22 @@ BEGIN
     NULL;
   END;
 
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.5', 8, 'f.apk', repeat('f', 64), 'k6');
+    RAISE EXCEPTION 'FAILED: android release with NULL size_bytes accepted';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.6', 9, 'g.apk', 10, 'k7');
+    RAISE EXCEPTION 'FAILED: android release with NULL sha256 accepted';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
   UPDATE app_releases SET deleted_at = clock_timestamp() WHERE id = v_android;
   INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
   VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'a2.apk', 10, repeat('a', 64), 'k5');
