@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS app_releases (
     created_at        TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at        TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     deleted_at        TIMESTAMP,
-    CHECK (
+    CONSTRAINT chk_app_releases_payload CHECK (
         (platform = 'android'
             AND storage_object_id IS NOT NULL
             AND file_name IS NOT NULL
@@ -40,10 +40,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_app_releases_version
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_app_releases_current
     ON app_releases (platform, channel)
-    WHERE is_current = 1 AND deleted_at IS NULL;
+    WHERE is_current AND deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_app_releases_list
-    ON app_releases (platform, channel, created_at DESC);
+    ON app_releases (platform, created_at DESC)
+    WHERE deleted_at IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS trg_app_releases_updated_at AFTER UPDATE ON app_releases FOR EACH ROW
+BEGIN UPDATE app_releases SET updated_at = clock_timestamp() WHERE id = NEW.id; END;
 
 INSERT INTO platform_settings (key, value, description)
 VALUES (

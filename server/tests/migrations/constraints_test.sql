@@ -969,7 +969,7 @@ END $$;
 
 \echo 'T57 app_releases payload/version/current constraints (000017)'
 DO $$
-DECLARE v_android UUID;
+DECLARE v_android UUID; v_current UUID;
 BEGIN
   INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
   VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'a.apk', 10, repeat('a', 64), 'k1')
@@ -980,18 +980,19 @@ BEGIN
     VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'b.apk', 10, repeat('b', 64), 'k2');
     RAISE EXCEPTION 'FAILED: duplicate version accepted';
   EXCEPTION WHEN unique_violation THEN
-    NULL;
+    RAISE NOTICE 'PASS rejected duplicate (platform, channel, version, build_number)';
   END;
 
   INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
-  VALUES (gen_random_uuid(), 'android', '1.3.2', 5, 'c.apk', 10, repeat('c', 64), 'k3', TRUE);
+  VALUES (gen_random_uuid(), 'android', '1.3.2', 5, 'c.apk', 10, repeat('c', 64), 'k3', TRUE)
+  RETURNING id INTO v_current;
 
   BEGIN
     INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
     VALUES (gen_random_uuid(), 'android', '1.3.3', 6, 'd.apk', 10, repeat('d', 64), 'k4', TRUE);
     RAISE EXCEPTION 'FAILED: second current release accepted';
   EXCEPTION WHEN unique_violation THEN
-    NULL;
+    RAISE NOTICE 'PASS rejected second current release';
   END;
 
   BEGIN
@@ -999,7 +1000,7 @@ BEGIN
     VALUES (gen_random_uuid(), 'android', '1.3.4', 7, repeat('e', 64));
     RAISE EXCEPTION 'FAILED: android release without payload accepted';
   EXCEPTION WHEN check_violation THEN
-    NULL;
+    RAISE NOTICE 'PASS rejected android release without payload';
   END;
 
   BEGIN
@@ -1007,7 +1008,7 @@ BEGIN
     VALUES (gen_random_uuid(), 'android', '1.3.5', 8, 'f.apk', repeat('f', 64), 'k6');
     RAISE EXCEPTION 'FAILED: android release with NULL size_bytes accepted';
   EXCEPTION WHEN check_violation THEN
-    NULL;
+    RAISE NOTICE 'PASS rejected android release with NULL size_bytes';
   END;
 
   BEGIN
@@ -1015,8 +1016,53 @@ BEGIN
     VALUES (gen_random_uuid(), 'android', '1.3.6', 9, 'g.apk', 10, 'k7');
     RAISE EXCEPTION 'FAILED: android release with NULL sha256 accepted';
   EXCEPTION WHEN check_violation THEN
-    NULL;
+    RAISE NOTICE 'PASS rejected android release with NULL sha256';
   END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.7', 10, 'h.apk', 10, repeat('G', 64), 'k8');
+    RAISE EXCEPTION 'FAILED: android release with non-hex sha256 accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with non-hex sha256';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.8', 11, 'i.apk', 0, repeat('a', 64), 'k9');
+    RAISE EXCEPTION 'FAILED: android release with zero size_bytes accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with zero size_bytes';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, external_url)
+    VALUES (gen_random_uuid(), 'android', '1.3.9', 12, 'j.apk', 10, repeat('a', 64), 'k10', 'https://example.com/app.apk');
+    RAISE EXCEPTION 'FAILED: android release with external_url accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with external_url';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.10', 13, 10, repeat('a', 64), 'k11');
+    RAISE EXCEPTION 'FAILED: android release with NULL file_name accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with NULL file_name';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, external_url, storage_object_id)
+    VALUES (gen_random_uuid(), 'ios', '1.0.0', 1, 'https://apps.apple.com/app/id1', 'ios-key');
+    RAISE EXCEPTION 'FAILED: ios release with external_url and storage_object_id accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected ios release with external_url and storage_object_id';
+  END;
+
+  UPDATE app_releases SET deleted_at = clock_timestamp() WHERE id = v_current;
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
+  VALUES (gen_random_uuid(), 'android', '1.3.11', 14, 'k.apk', 10, repeat('a', 64), 'k12', TRUE);
+  RAISE NOTICE 'PASS current slot freed by soft delete';
 
   UPDATE app_releases SET deleted_at = clock_timestamp() WHERE id = v_android;
   INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)

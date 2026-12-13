@@ -239,6 +239,21 @@ if [[ "$ROLLBACK_APP_POLICY" != "0" ]]; then
 fi
 echo "000017 rollback OK"
 
+apply rollback 000017_app_releases.up.sql
+REAPPLY_APP_TABLE="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='app_releases';")"
+if [[ "$REAPPLY_APP_TABLE" != "1" ]]; then
+  echo "000017 re-apply did not recreate app_releases (count: $REAPPLY_APP_TABLE)" >&2
+  exit 1
+fi
+REAPPLY_APP_POLICY="$(docker exec "$CONTAINER" psql -U postgres -d rollback -tAc \
+  "SELECT count(*) FROM platform_settings WHERE key='app_update.policy';")"
+if [[ "$REAPPLY_APP_POLICY" != "1" ]]; then
+  echo "000017 re-apply did not restore app_update.policy (count: $REAPPLY_APP_POLICY)" >&2
+  exit 1
+fi
+echo "000017 re-apply OK"
+
 echo "all migration tests passed"
 
 echo "== verifying 000015 V1.3 rollback =="

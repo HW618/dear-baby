@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,5 +40,19 @@ func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
 	}
 	if got := db.CurrentMigrationVersion(ctx); got != "0004_app_releases" {
 		t.Fatalf("migration version = %q", got)
+	}
+	var objects int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE name IN ('uq_app_releases_version','uq_app_releases_current','idx_app_releases_list','trg_app_releases_updated_at')`).Scan(&objects); err != nil {
+		t.Fatal(err)
+	}
+	if objects != 4 {
+		t.Fatalf("app_releases schema objects = %d, want 4", objects)
+	}
+	sha := strings.Repeat("a", 64)
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO app_releases (platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current) VALUES ('android', '1.3.1', 4, 'a.apk', 10, $1, 'k1', TRUE)`, sha); err != nil {
+		t.Fatalf("insert first current release: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO app_releases (platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current) VALUES ('android', '1.3.2', 5, 'b.apk', 10, $1, 'k2', TRUE)`, sha); err == nil {
+		t.Fatal("second current release for the same platform/channel was accepted")
 	}
 }
