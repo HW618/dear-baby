@@ -59,22 +59,9 @@ func (r *AppReleaseRepo) GetPolicy(ctx context.Context) (domain.AppUpdatePolicy,
 }
 
 // SavePolicy persists the update policy and records the operating admin.
-// platform_settings.updated_by references admin_users, so an ID that does not
-// resolve to an admin row is omitted rather than failing the save (the audit
-// log already carries the actor).
 func (r *AppReleaseRepo) SavePolicy(ctx context.Context, pol domain.AppUpdatePolicy, adminID string) error {
-	var updatedBy *string
-	if adminID != "" {
-		var exists bool
-		if err := r.pg.Pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM admin_users WHERE id::text = $1)`, adminID).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
-			updatedBy = &adminID
-		}
-	}
-	return upsertPlatformSetting(ctx, r.pg.Pool, domain.SettingAppUpdatePolicy, pol, updatedBy)
+	id := adminID
+	return upsertPlatformSetting(ctx, r.pg.Pool, domain.SettingAppUpdatePolicy, pol, &id)
 }
 
 // Create inserts a new release and fills in its generated created_at.
@@ -212,20 +199,21 @@ func (r *AppReleaseRepo) SoftDelete(ctx context.Context, id string) error {
 	return nil
 }
 
+// sqliteAllRows is the largest int64; SQLite requires LIMIT before OFFSET.
+const sqliteAllRows int64 = 9223372036854775807
+
 // ListPrunable returns non-current releases for a platform, newest first, after
 // skipping the newest keep rows.
 func (r *AppReleaseRepo) ListPrunable(ctx context.Context, platform string, keep int) ([]domain.AppRelease, error) {
 	if keep < 0 {
 		keep = 0
 	}
-	// SQLite only accepts OFFSET after LIMIT; a max-int64 limit means "all" and
-	// is also valid in PostgreSQL.
 	rows, err := r.pg.Pool.Query(ctx, `
 		SELECT `+appReleaseColumns+` FROM app_releases
 		WHERE platform = $1 AND deleted_at IS NULL AND NOT is_current
 		ORDER BY created_at DESC, id DESC
-		LIMIT 9223372036854775807 OFFSET $2
-	`, platform, keep)
+		LIMIT $3 OFFSET $2
+	`, platform, keep, sqliteAllRows)
 	if err != nil {
 		return nil, err
 	}

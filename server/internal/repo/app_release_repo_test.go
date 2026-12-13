@@ -19,8 +19,13 @@ func newTestAppReleaseRepo(t *testing.T) (*AppReleaseRepo, *Postgres) {
 }
 
 func TestAppReleasePolicyDefaultsAndSave(t *testing.T) {
-	r, _ := newTestAppReleaseRepo(t)
+	r, db := newTestAppReleaseRepo(t)
 	ctx := context.Background()
+	adminID := "aaaaaaaa-1111-1111-1111-111111111111"
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO admin_users (id, name, email, role, password_hash) VALUES ($1,$2,$3,$4,$5)`,
+		adminID, "测试管理员", "ota-test@example.com", "platform_super", "x"); err != nil {
+		t.Fatal(err)
+	}
 	pol, err := r.GetPolicy(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -30,12 +35,20 @@ func TestAppReleasePolicyDefaultsAndSave(t *testing.T) {
 	}
 	pol.MinSupportedVersion = "1.3.1"
 	pol.DownloadEnabled = false
-	if err := r.SavePolicy(ctx, pol, "admin-1"); err != nil {
+	if err := r.SavePolicy(ctx, pol, adminID); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := r.GetPolicy(ctx)
 	if got.MinSupportedVersion != "1.3.1" || got.DownloadEnabled {
 		t.Fatalf("policy not persisted: %+v", got)
+	}
+	var updatedBy string
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT updated_by FROM platform_settings WHERE key = $1`, domain.SettingAppUpdatePolicy).Scan(&updatedBy); err != nil {
+		t.Fatal(err)
+	}
+	if updatedBy != adminID {
+		t.Fatalf("updated_by = %q want %q", updatedBy, adminID)
 	}
 }
 
