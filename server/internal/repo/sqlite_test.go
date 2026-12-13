@@ -18,11 +18,11 @@ func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
 	}
 	ctx := context.Background()
 	var tables int
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('families','members','babies','care_records','baby_album_items','upload_sessions','ephemeral_kv')`).Scan(&tables); err != nil {
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('families','members','babies','care_records','baby_album_items','upload_sessions','ephemeral_kv','app_releases')`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 7 {
-		t.Fatalf("core tables = %d, want 7", tables)
+	if tables != 8 {
+		t.Fatalf("core tables = %d, want 8", tables)
 	}
 	var vaccines, milestones, settings int
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM vaccine_catalog`).Scan(&vaccines); err != nil {
@@ -37,7 +37,7 @@ func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
 	if vaccines != 16 || milestones != 16 || settings == 0 {
 		t.Fatalf("seed counts = vaccines:%d milestones:%d settings:%d", vaccines, milestones, settings)
 	}
-	if got := db.CurrentMigrationVersion(ctx); got != "0003_album_taken_month_update" {
+	if got := db.CurrentMigrationVersion(ctx); got != "0004_app_releases" {
 		t.Fatalf("migration version = %q", got)
 	}
 }

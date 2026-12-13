@@ -1,6 +1,6 @@
 -- =============================================================================
 -- dear-baby 数据库约束/行为测试
--- 前置：已在空库按顺序执行 000001~000015 迁移。
+-- 前置：已在空库按顺序执行 000001~000017 迁移。
 -- 用法：psql -v ON_ERROR_STOP=0 -f constraints_test.sql
 -- 判定：输出全部为 PASS；出现 FAILED 或 ERROR 即失败。
 -- =============================================================================
@@ -965,4 +965,45 @@ BEGIN
     RAISE EXCEPTION 'FAILED: taken_month not recomputed after offset update (got %)', m;
   END IF;
   RAISE NOTICE 'PASS taken_month recomputed after offset update';
+END $$;
+
+\echo 'T57 app_releases payload/version/current constraints (000017)'
+DO $$
+DECLARE v_android UUID;
+BEGIN
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+  VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'a.apk', 10, repeat('a', 64), 'k1')
+  RETURNING id INTO v_android;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'b.apk', 10, repeat('b', 64), 'k2');
+    RAISE EXCEPTION 'FAILED: duplicate version accepted';
+  EXCEPTION WHEN unique_violation THEN
+    NULL;
+  END;
+
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
+  VALUES (gen_random_uuid(), 'android', '1.3.2', 5, 'c.apk', 10, repeat('c', 64), 'k3', TRUE);
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
+    VALUES (gen_random_uuid(), 'android', '1.3.3', 6, 'd.apk', 10, repeat('d', 64), 'k4', TRUE);
+    RAISE EXCEPTION 'FAILED: second current release accepted';
+  EXCEPTION WHEN unique_violation THEN
+    NULL;
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, sha256)
+    VALUES (gen_random_uuid(), 'android', '1.3.4', 7, repeat('e', 64));
+    RAISE EXCEPTION 'FAILED: android release without payload accepted';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  UPDATE app_releases SET deleted_at = clock_timestamp() WHERE id = v_android;
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+  VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'a2.apk', 10, repeat('a', 64), 'k5');
+  RAISE NOTICE 'PASS app_releases constraints and soft-delete uniqueness';
 END $$;
