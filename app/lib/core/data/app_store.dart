@@ -606,6 +606,9 @@ class AppStore extends ChangeNotifier {
   /// Fills in city/district after the album row exists. Failure is silent: the
   /// item remains valid with GPS coordinates and `location_source=exif_gps`.
   Future<void> _enrichAlbumLocation(AlbumItem item, UploadTask task) async {
+    // The upload just created the album row, so show it immediately instead of
+    // making the open album wait for the next manual refresh or sync.
+    mergeAlbumItems([item]);
     final api = _api;
     final album = task.album;
     if (api == null || album == null) return;
