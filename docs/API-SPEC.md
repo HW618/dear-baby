@@ -592,7 +592,7 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 {"min_supported_version":"1.3.0","download_enabled":true,"ios_store_url":null,"retention":5}
 ```
 
-`GET /api/v1/public/server-info` 的 `min_app_version` 读取该策略；缺失时回退 `1.3.0`。
+`GET /api/v1/public/server-info` 的 `min_app_version` 读取该策略；缺失时回退 `1.3.0`。`ios_store_url` 为 `null` 或空字符串均表示未配置，服务端读取时统一归一化为空字符串。
 
 ### 11.3 下载语义
 
