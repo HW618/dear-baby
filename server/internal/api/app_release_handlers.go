@@ -63,12 +63,6 @@ func (h *appReleaseHandler) getLatest(w http.ResponseWriter, r *http.Request) {
 		MinSupportedVersion: "1.3.0",
 	}
 	if h.svc != nil {
-		pol, err := h.svc.Policy(r.Context())
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		status.MinSupportedVersion = pol.MinSupportedVersion
 		full, err := h.svc.Status(r.Context(), platform, currentVersion, currentBuild)
 		if err != nil {
 			writeError(w, err)
@@ -113,42 +107,52 @@ func (h *appReleaseHandler) download(w http.ResponseWriter, r *http.Request) {
 	}
 	size := info.Size
 	etag := `"sha256:` + rel.SHA256 + `"`
-	header := w.Header()
-	header.Set("Accept-Ranges", "bytes")
-	header.Set("ETag", etag)
-	header.Set("X-Content-Type-Options", "nosniff")
 
 	start, end := int64(0), size-1
 	status := http.StatusOK
 	if raw := strings.TrimSpace(r.Header.Get("Range")); raw != "" && ifRangeMatches(r.Header.Get("If-Range"), etag) {
 		s, e, ok := parseSingleRange(raw, size)
 		if !ok {
-			header.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 			writeError(w, domain.NewAppError(http.StatusRequestedRangeNotSatisfiable, domain.ErrCodeAppReleaseRange, "请求的字节范围不可满足"))
 			return
 		}
 		start, end, status = s, e, http.StatusPartialContent
-		header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	}
-	// APK content and immutable caching apply only to successful payloads; error
-	// responses above must stay uncached JSON.
-	header.Set("Content-Type", "application/vnd.android.package-archive")
-	header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", rel.FileName))
-	header.Set("Cache-Control", "public, max-age=31536000, immutable")
-	if size <= 0 {
-		// An empty object has no bytes to stream and OpenObjectRange cannot open
-		// the range 0--1, so answer with an empty body and a zero length.
-		header.Set("Content-Length", "0")
+
+	header := w.Header()
+	header.Set("Accept-Ranges", "bytes")
+	header.Set("ETag", etag)
+	header.Set("X-Content-Type-Options", "nosniff")
+
+	// payloadHeaders are written only once the response is guaranteed to carry
+	// APK bytes (or a HEAD response describing them), so error paths stay as
+	// uncached JSON without an APK Content-Length or immutable caching.
+	payloadHeaders := func() {
+		header.Set("Content-Type", "application/vnd.android.package-archive")
+		header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", rel.FileName))
+		header.Set("Cache-Control", "public, max-age=31536000, immutable")
+		if status == http.StatusPartialContent {
+			header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+		}
+		header.Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+	}
+
+	// Empty objects and HEAD requests have no bytes to stream. GET opens the
+	// object before committing payload headers so a storage failure still
+	// returns a clean JSON 503.
+	if size <= 0 || r.Method == http.MethodHead {
+		payloadHeaders()
 		w.WriteHeader(status)
 		return
 	}
-	header.Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 	rc, err := storage.OpenObjectRange(r.Context(), storage.Bucket(), rel.StorageObjectID, start, end)
 	if err != nil {
 		writeError(w, domain.NewAppError(503, domain.ErrCodeAppReleaseStorage, "安装包读取失败"))
 		return
 	}
 	defer rc.Close()
+	payloadHeaders()
 	w.WriteHeader(status)
 	_, _ = io.Copy(w, rc)
 }

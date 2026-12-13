@@ -251,6 +251,10 @@ func (s *ReleaseService) CreateIOS(ctx context.Context, p domain.AdminPrincipal,
 }
 
 func (s *ReleaseService) Publish(ctx context.Context, p domain.AdminPrincipal, id string, guard domain.SensitiveActionGuard, clientIP string) (domain.AppRelease, error) {
+	id, err := parseReleaseID(id)
+	if err != nil {
+		return domain.AppRelease{}, err
+	}
 	if err := requireWriteRole(p); err != nil {
 		return domain.AppRelease{}, err
 	}
@@ -317,6 +321,10 @@ func (s *ReleaseService) SavePolicy(ctx context.Context, p domain.AdminPrincipal
 }
 
 func (s *ReleaseService) Delete(ctx context.Context, p domain.AdminPrincipal, id string, guard domain.SensitiveActionGuard, clientIP string) error {
+	id, err := parseReleaseID(id)
+	if err != nil {
+		return err
+	}
 	if err := requireWriteRole(p); err != nil {
 		return err
 	}
@@ -344,6 +352,10 @@ func (s *ReleaseService) Delete(ctx context.Context, p domain.AdminPrincipal, id
 }
 
 func (s *ReleaseService) Content(ctx context.Context, id string) (domain.AppRelease, error) {
+	id, err := parseReleaseID(id)
+	if err != nil {
+		return domain.AppRelease{}, err
+	}
 	if s.storage == nil {
 		return domain.AppRelease{}, domain.NewAppError(503, domain.ErrCodeAppReleaseStorage, "对象存储不可用")
 	}
@@ -440,6 +452,17 @@ func sanitizeFileName(name string) string {
 
 func isValidPlatform(platform string) bool {
 	return platform == domain.AppReleasePlatformAndroid || platform == domain.AppReleasePlatformIOS
+}
+
+// parseReleaseID rejects malformed release IDs with the same 404 the repo
+// returns for an unknown ID, keeping PostgreSQL and SQLite behavior identical
+// and preventing invalid UUID syntax (SQLSTATE 22P02) from surfacing as 500.
+func parseReleaseID(id string) (string, error) {
+	parsed, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return "", domain.NewAppError(404, domain.ErrCodeAppReleaseNotFound, "发布记录不存在")
+	}
+	return parsed.String(), nil
 }
 
 // isHTTPSURL reports whether raw parses as an absolute https URL with a host.
