@@ -11,6 +11,7 @@
     storage: '对象存储',
     backend: '后端设置',
     backup: '备份',
+    apprelease: '应用升级',
     messaging: '邮件与短信',
     families: '家庭管理',
     registration: '注册与准入',
@@ -570,6 +571,8 @@
         return loadBackend();
       case 'backup':
         return loadBackups();
+      case 'apprelease':
+        return loadReleases();
       case 'messaging':
         return loadMessaging();
       case 'families':
@@ -1108,6 +1111,132 @@
     } catch (err) {
       showToast(err.message, 'warn');
     }
+  }
+
+  async function loadReleases() {
+    const d = await apiFetch('/api/v1/admin/system/app-releases');
+    const pol = d.policy || {};
+    $('#releaseMinVersion').value = pol.min_supported_version || '1.3.0';
+    $('#releaseRetention').value = String(pol.retention || 5);
+    $('#releaseIosUrl').value = pol.ios_store_url || '';
+    $('#releaseDownloadEnabled').checked = pol.download_enabled !== false;
+    const items = d.items || [];
+    $('#releaseCountBadge').textContent = `${items.length} 个`;
+    $('#releaseTbody').innerHTML = items.map((r) => {
+      const badge = r.is_current
+        ? '<span class="badge badge-sage">当前</span>'
+        : '<span class="badge badge-muted">历史</span>';
+      const actions = r.is_current
+        ? ''
+        : `<button class="text-btn" type="button" data-action="release-publish" data-id="${esc(r.id)}">设为当前</button>
+           <button class="text-btn" type="button" data-action="release-delete" data-id="${esc(r.id)}">删除</button>`;
+      const size = r.size_bytes ? `${(r.size_bytes / 1024 / 1024).toFixed(1)} MB` : '—';
+      return `<tr>
+        <td>${badge}</td>
+        <td>${esc(r.platform)}</td>
+        <td class="mono">${esc(r.version)}</td>
+        <td class="mono">${esc(r.build_number)}</td>
+        <td>${size}</td>
+        <td class="mono truncate">${esc((r.sha256 || '').slice(0, 12))}</td>
+        <td>${esc((r.created_at || '').slice(0, 19).replace('T', ' '))}</td>
+        <td>${actions}</td>
+      </tr>`;
+    }).join('') || emptyRow(8, '暂无发布记录');
+  }
+
+  function openReleaseUploadModal() {
+    openModal(
+      '上传 App 发布',
+      'Android 上传 APK；iOS 仅登记商店链接',
+      `<form id="releaseUploadForm" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+        <div class="field"><label class="field-label">平台</label><select class="select" name="platform" id="releasePlatform"><option value="android">Android</option><option value="ios">iOS</option></select></div>
+        <div class="field"><label class="field-label">版本 (x.y.z)</label><input class="input mono" name="version" required placeholder="1.3.1" /></div>
+        <div class="field"><label class="field-label">Build number</label><input class="input mono" name="build_number" type="number" min="1" required /></div>
+        <div class="field"><label class="field-label">更新说明</label><input class="input" name="release_notes" maxlength="2000" /></div>
+        <div class="field" style="grid-column:1/-1"><label class="field-label">Android APK（≤300MB）</label><input class="input" type="file" name="file" id="releaseFile" accept=".apk,application/vnd.android.package-archive" /></div>
+        <div class="field" style="grid-column:1/-1"><label class="field-label">iOS 商店链接</label><input class="input" name="external_url" id="releaseExternalUrl" placeholder="https://testflight.apple.com/..." /></div>
+        <div class="inline-error" id="modalErr" hidden style="grid-column:1/-1"></div>
+      </form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+       <button class="btn btn-primary" type="submit" form="releaseUploadForm">上传</button>`,
+    );
+    const form = $('#releaseUploadForm');
+    const sync = () => {
+      const android = $('#releasePlatform').value === 'android';
+      $('#releaseFile').disabled = !android;
+      $('#releaseExternalUrl').disabled = android;
+    };
+    $('#releasePlatform').addEventListener('change', sync);
+    sync();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = $('#modalErr');
+      errEl.hidden = true;
+      try {
+        await apiFetch('/api/v1/admin/system/app-releases', { method: 'POST', body: new FormData(form) });
+        closeModal();
+        showToast('发布记录已上传');
+        loadReleases();
+      } catch (err) {
+        errEl.textContent = err.message || '上传失败';
+        errEl.hidden = false;
+      }
+    });
+  }
+
+  function saveReleasePolicy() {
+    openSensitiveModal({
+      title: '保存升级策略',
+      subtitle: '影响全部客户端连接与升级判断',
+      warnText: '调高最低兼容版本会阻断旧客户端；变更将记入审计日志。',
+      submitLabel: '保存策略',
+      onSubmit: async ({ reason, admin_password, ack }) => {
+        await apiFetch('/api/v1/admin/system/app-releases/policy', {
+          method: 'PUT',
+          body: {
+            reason, admin_password, ack,
+            min_supported_version: $('#releaseMinVersion').value.trim(),
+            download_enabled: $('#releaseDownloadEnabled').checked,
+            ios_store_url: $('#releaseIosUrl').value.trim(),
+            retention: Number($('#releaseRetention').value || 5),
+          },
+        });
+        showToast('升级策略已保存');
+        loadReleases();
+      },
+    });
+  }
+
+  function publishRelease(id) {
+    openSensitiveModal({
+      title: '切换当前版本',
+      subtitle: '发布或回滚到该安装包',
+      warnText: '切换后新连接客户端将收到该版本；回滚不会删除较新版本。',
+      submitLabel: '确认切换',
+      onSubmit: async ({ reason, admin_password, ack }) => {
+        await apiFetch(`/api/v1/admin/system/app-releases/${encodeURIComponent(id)}/publish`, {
+          method: 'POST', body: { reason, admin_password, ack },
+        });
+        showToast('当前版本已切换');
+        loadReleases();
+      },
+    });
+  }
+
+  function deleteRelease(id) {
+    openSensitiveModal({
+      title: '删除历史安装包',
+      subtitle: '软删除并清理存储对象',
+      warnText: '当前版本不可删除；删除后无法恢复该历史包。',
+      submitLabel: '确认删除',
+      onSubmit: async ({ reason, admin_password, ack }) => {
+        await apiFetch(`/api/v1/admin/system/app-releases/${encodeURIComponent(id)}/delete`, {
+          method: 'POST', body: { reason, admin_password, ack },
+        });
+        showToast('历史安装包已删除');
+        loadReleases();
+      },
+    });
   }
 
   async function loadMessaging() {
@@ -2956,6 +3085,14 @@
         return openTestMessagingModal('email');
       case 'test-sms':
         return openTestMessagingModal('sms');
+      case 'release-upload':
+        return openReleaseUploadModal();
+      case 'release-policy-save':
+        return saveReleasePolicy();
+      case 'release-publish':
+        return publishRelease(el.dataset.id);
+      case 'release-delete':
+        return deleteRelease(el.dataset.id);
     }
   }
 
