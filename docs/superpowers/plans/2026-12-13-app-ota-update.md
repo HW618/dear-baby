@@ -519,7 +519,9 @@ CREATE TABLE IF NOT EXISTS app_releases (
         (platform = 'android'
             AND storage_object_id IS NOT NULL
             AND file_name IS NOT NULL
+            AND size_bytes IS NOT NULL
             AND size_bytes > 0
+            AND sha256 IS NOT NULL
             AND sha256 ~ '^[0-9a-f]{64}$'
             AND external_url IS NULL)
         OR
@@ -543,7 +545,7 @@ CREATE INDEX IF NOT EXISTS idx_app_releases_list
 INSERT INTO platform_settings (key, value, description)
 VALUES (
     'app_update.policy',
-    '{"min_supported_version":"1.3.0","download_enabled":true,"ios_store_url":"","retention":5}'::jsonb,
+    '{"min_supported_version":"1.3.0","download_enabled":true,"ios_store_url":null,"retention":5}'::jsonb,
     'V1.3.1 App OTA 升级策略'
 )
 ON CONFLICT (key) DO NOTHING;
@@ -588,7 +590,9 @@ CREATE TABLE IF NOT EXISTS app_releases (
         (platform = 'android'
             AND storage_object_id IS NOT NULL
             AND file_name IS NOT NULL
+            AND size_bytes IS NOT NULL
             AND size_bytes > 0
+            AND sha256 IS NOT NULL
             AND length(sha256) = 64
             AND sha256 NOT GLOB '*[^0-9a-f]*'
             AND external_url IS NULL)
@@ -613,7 +617,7 @@ CREATE INDEX IF NOT EXISTS idx_app_releases_list
 INSERT INTO platform_settings (key, value, description)
 VALUES (
     'app_update.policy',
-    '{"min_supported_version":"1.3.0","download_enabled":true,"ios_store_url":"","retention":5}',
+    '{"min_supported_version":"1.3.0","download_enabled":true,"ios_store_url":null,"retention":5}',
     'V1.3.1 App OTA 升级策略'
 )
 ON CONFLICT (key) DO NOTHING;
