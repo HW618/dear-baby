@@ -508,6 +508,7 @@
     const canRegWrite = hasRole('platform_super', 'ops');
     const canVaccineWrite = hasRole('platform_super', 'ops');
     const canInfraWrite = hasRole('platform_super', 'ops');
+    const canAppWrite = hasRole('platform_super', 'ops');
     if ($('#addAdmin')) $('#addAdmin').hidden = !canManageAdmins;
     if ($('#saveRegistration')) $('#saveRegistration').hidden = !canRegWrite;
     if ($('#createRegInvite')) $('#createRegInvite').hidden = !canRegWrite;
@@ -520,6 +521,12 @@
     });
     $$('[data-action="request-restart"],[data-action="clean-orphans"],[data-action="clear-cache"],[data-action="backup-db"],#testMessaging,[data-action="test-email"],[data-action="test-sms"],[data-action="test-redis"],#redisDeletePrefixBtn').forEach((el) => {
       el.disabled = !canInfraWrite;
+    });
+    if ($('[data-action="release-upload"]')) $('[data-action="release-upload"]').hidden = !canAppWrite;
+    if ($('[data-action="release-policy-save"]')) $('[data-action="release-policy-save"]').hidden = !canAppWrite;
+    ['#releaseMinVersion', '#releaseRetention', '#releaseIosUrl', '#releaseDownloadEnabled'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.disabled = !canAppWrite;
     });
   }
 
@@ -1114,34 +1121,41 @@
   }
 
   async function loadReleases() {
-    const d = await apiFetch('/api/v1/admin/system/app-releases');
-    const pol = d.policy || {};
-    $('#releaseMinVersion').value = pol.min_supported_version || '1.3.0';
-    $('#releaseRetention').value = String(pol.retention || 5);
-    $('#releaseIosUrl').value = pol.ios_store_url || '';
-    $('#releaseDownloadEnabled').checked = pol.download_enabled !== false;
-    const items = d.items || [];
-    $('#releaseCountBadge').textContent = `${items.length} 个`;
-    $('#releaseTbody').innerHTML = items.map((r) => {
-      const badge = r.is_current
-        ? '<span class="badge badge-sage">当前</span>'
-        : '<span class="badge badge-muted">历史</span>';
-      const actions = r.is_current
-        ? ''
-        : `<button class="text-btn" type="button" data-action="release-publish" data-id="${esc(r.id)}">设为当前</button>
-           <button class="text-btn" type="button" data-action="release-delete" data-id="${esc(r.id)}">删除</button>`;
-      const size = r.size_bytes ? `${(r.size_bytes / 1024 / 1024).toFixed(1)} MB` : '—';
-      return `<tr>
-        <td>${badge}</td>
-        <td>${esc(r.platform)}</td>
-        <td class="mono">${esc(r.version)}</td>
-        <td class="mono">${esc(r.build_number)}</td>
-        <td>${size}</td>
-        <td class="mono truncate">${esc((r.sha256 || '').slice(0, 12))}</td>
-        <td>${esc((r.created_at || '').slice(0, 19).replace('T', ' '))}</td>
-        <td>${actions}</td>
-      </tr>`;
-    }).join('') || emptyRow(8, '暂无发布记录');
+    try {
+      const d = await apiFetch('/api/v1/admin/system/app-releases');
+      const pol = d.policy || {};
+      $('#releaseMinVersion').value = pol.min_supported_version || '1.3.0';
+      $('#releaseRetention').value = String(pol.retention || 5);
+      $('#releaseIosUrl').value = pol.ios_store_url || '';
+      $('#releaseDownloadEnabled').checked = pol.download_enabled !== false;
+      const items = d.items || [];
+      $('#releaseCountBadge').textContent = `${items.length} 个`;
+      const canWrite = hasRole('platform_super', 'ops');
+      $('#releaseTbody').innerHTML = items.map((r) => {
+        const badge = r.is_current
+          ? '<span class="badge badge-sage">当前</span>'
+          : '<span class="badge badge-muted">历史</span>';
+        const actions = !canWrite || r.is_current
+          ? ''
+          : `<button class="text-btn" type="button" data-action="release-publish" data-id="${esc(r.id)}">设为当前</button>
+             <button class="text-btn" type="button" data-action="release-delete" data-id="${esc(r.id)}">删除</button>`;
+        const external = r.external_url
+          ? ` <a class="text-btn" href="${esc(r.external_url)}" target="_blank" rel="noopener noreferrer">链接</a>`
+          : '';
+        return `<tr>
+          <td>${badge}</td>
+          <td>${esc(r.platform)}${external}</td>
+          <td class="mono">${esc(r.version)}</td>
+          <td class="mono">${esc(r.build_number)}</td>
+          <td>${esc(fmtBytes(r.size_bytes))}</td>
+          <td class="mono truncate">${esc((r.sha256 || '').slice(0, 12))}</td>
+          <td>${esc(fmtDateTime(r.created_at))}</td>
+          <td>${actions}</td>
+        </tr>`;
+      }).join('') || emptyRow(8, '暂无发布记录');
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
   }
 
   function openReleaseUploadModal() {
@@ -1185,6 +1199,11 @@
   }
 
   function saveReleasePolicy() {
+    const retention = Number($('#releaseRetention').value);
+    if (!Number.isInteger(retention) || retention < 1 || retention > 20) {
+      showToast('保留版本数需为 1–20', 'warn');
+      return;
+    }
     openSensitiveModal({
       title: '保存升级策略',
       subtitle: '影响全部客户端连接与升级判断',
@@ -1198,7 +1217,7 @@
             min_supported_version: $('#releaseMinVersion').value.trim(),
             download_enabled: $('#releaseDownloadEnabled').checked,
             ios_store_url: $('#releaseIosUrl').value.trim(),
-            retention: Number($('#releaseRetention').value || 5),
+            retention,
           },
         });
         showToast('升级策略已保存');
