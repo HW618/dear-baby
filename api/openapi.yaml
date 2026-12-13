@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 亲亲宝贝（Qinqin Baby / dear-baby）API 契约
-  version: 3.1.0
+  version: 3.2.0
   description: |
     「亲亲宝贝（Qinqin Baby）」V1.0–V1.3 移动端（Flutter iOS/Android）与管理后台（v3.0 / V1.3）统一 RESTful OpenAPI 3.0 契约。
     - 技术栈：Go Backend + 可插拔数据库/缓存/对象存储（默认 SQLite + 无 Redis + 本地文件系统，可选 PostgreSQL 16+ / Redis 7+ / S3 兼容存储）
@@ -60,7 +60,7 @@ tags:
   - name: AdminAuth
     description: 管理后台员工登录、验证码与平台概览
   - name: AdminInfra
-    description: V1.3 服务健康（6 节点含 backend）、后端插件切换、数据库/缓存/对象存储监控、备份与消息通道维护
+    description: V1.3 服务健康（6 节点含 backend）、后端插件切换、数据库/缓存/对象存储监控、备份、消息通道与 App 发布维护
   - name: AdminFamilies
     description: 家庭管理、停用恢复、超管密码重置（账号救援）与成员邀请监控
   - name: AdminRegistration
@@ -99,6 +99,82 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ServerInfoResponse"
+
+  /api/v1/public/app-releases/latest:
+    get:
+      operationId: getPublicAppReleaseLatest
+      tags: [Public]
+      summary: 检查客户端新版本与最低兼容版本（V1.3.1 OTA）
+      description: |
+        - 无已发布版本时返回 `200`，`latest=null`、`update_available=false`。
+        - `mandatory` 仅由 `current_version` 与 `min_supported_version` 比较决定。
+        - 客户端与服务端都必须拒绝低于本机版本的结果。
+      security: []
+      parameters:
+        - name: platform
+          in: query
+          required: true
+          schema: { type: string, enum: [android, ios] }
+        - name: current_version
+          in: query
+          required: true
+          schema: { type: string, example: "1.3.0" }
+        - name: current_build
+          in: query
+          required: false
+          description: Android 客户端应传运行时 versionCode
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: 当前版本状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppReleaseStatus"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/public/app-releases/{releaseId}/download:
+    get:
+      operationId: downloadPublicAppRelease
+      tags: [Public]
+      summary: 下载 Android 安装包（支持单区间 Range 断点续传）（V1.3.1）
+      security: []
+      parameters:
+        - name: releaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 完整安装包
+          headers:
+            ETag:
+              schema: { type: string }
+            Accept-Ranges:
+              schema: { type: string, enum: [bytes] }
+          content:
+            application/vnd.android.package-archive:
+              schema: { type: string, format: binary }
+        "206":
+          description: 区间内容
+          content:
+            application/vnd.android.package-archive:
+              schema: { type: string, format: binary }
+        "404":
+          description: 发布记录不存在或无可下载文件（`RELEASE_NOT_FOUND` / `RELEASE_FILE_NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "416":
+          description: Range 非法（标准 416，无 JSON 体）
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/setup/status:
     get:
@@ -4191,6 +4267,199 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/system/app-releases:
+    get:
+      operationId: listAdminAppReleases
+      tags: [AdminInfra]
+      summary: 查看 App 发布记录与升级策略（V1.3.1）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 发布记录与策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppReleaseListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createAdminAppRelease
+      tags: [AdminInfra]
+      summary: 上传 Android APK 或登记 iOS 商店链接（V1.3.1）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [platform, version, build_number]
+              properties:
+                platform: { type: string, enum: [android, ios] }
+                version: { type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$' }
+                build_number: { type: integer, format: int64, minimum: 1 }
+                release_notes: { type: string, maxLength: 2000 }
+                file:
+                  type: string
+                  format: binary
+                  description: Android 必填，≤300MB，ZIP 且含 AndroidManifest.xml
+                external_url:
+                  type: string
+                  format: uri
+                  maxLength: 500
+                  description: iOS 必填，仅 https
+      responses:
+        "201":
+          description: 发布记录已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppReleaseItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 同平台版本重复（`RELEASE_VERSION_EXISTS`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: 安装包超过 300MB（`RELEASE_UPLOAD_TOO_LARGE`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/admin/system/app-releases/policy:
+    put:
+      operationId: updateAdminAppReleasePolicy
+      tags: [AdminInfra]
+      summary: 更新最低兼容版本、下载开关、iOS 链接与保留数量（需 SensitiveActionGuard）（V1.3.1）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAppReleasePolicyRequest"
+      responses:
+        "200":
+          description: 更新后的策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppUpdatePolicy"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/system/app-releases/{releaseId}/publish:
+    post:
+      operationId: publishAdminAppRelease
+      tags: [AdminInfra]
+      summary: 发布或将历史版本切回当前（回滚），需 SensitiveActionGuard（V1.3.1）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: releaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "200":
+          description: 已切换当前版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppReleaseItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: 发布记录不存在（`RELEASE_NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/system/app-releases/{releaseId}/delete:
+    post:
+      operationId: deleteAdminAppRelease
+      tags: [AdminInfra]
+      summary: 软删除历史安装包并清理存储对象（当前版本拒绝），需 SensitiveActionGuard（V1.3.1）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: releaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted: { type: boolean, enum: [true] }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: 发布记录不存在（`RELEASE_NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: 当前版本不可删除（`RELEASE_IS_CURRENT`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -8746,3 +9015,87 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReverseGeocodeItem"
+
+    AppUpdatePolicy:
+      type: object
+      required: [min_supported_version, download_enabled, ios_store_url, retention]
+      properties:
+        min_supported_version: { type: string, example: "1.3.0" }
+        download_enabled: { type: boolean }
+        ios_store_url:
+          type: string
+          nullable: true
+        retention: { type: integer, minimum: 1, maximum: 20 }
+
+    AppReleaseInfo:
+      type: object
+      required: [id, version, build_number, release_notes, published_at]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: string }
+        build_number: { type: integer, format: int64 }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        release_notes: { type: string }
+        published_at: { type: string, format: date-time }
+        download_url:
+          type: string
+          nullable: true
+        external_url:
+          type: string
+          nullable: true
+
+    AppReleaseStatus:
+      type: object
+      required: [platform, channel, min_supported_version, mandatory, update_available, latest]
+      properties:
+        platform: { type: string, enum: [android, ios] }
+        channel: { type: string, enum: [stable] }
+        min_supported_version: { type: string }
+        mandatory: { type: boolean }
+        update_available: { type: boolean }
+        latest:
+          allOf:
+            - $ref: "#/components/schemas/AppReleaseInfo"
+          nullable: true
+
+    AppReleaseItem:
+      type: object
+      required: [id, platform, channel, version, build_number, release_notes, is_current, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        platform: { type: string, enum: [android, ios] }
+        channel: { type: string, enum: [stable] }
+        version: { type: string }
+        build_number: { type: integer, format: int64 }
+        release_notes: { type: string }
+        file_name: { type: string, nullable: true }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string, nullable: true }
+        external_url: { type: string, nullable: true }
+        is_current: { type: boolean }
+        published_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string, format: uuid, nullable: true }
+
+    AppReleaseListResponse:
+      type: object
+      required: [items, policy]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppReleaseItem"
+        policy:
+          $ref: "#/components/schemas/AppUpdatePolicy"
+
+    UpdateAppReleasePolicyRequest:
+      allOf:
+        - $ref: "#/components/schemas/SensitiveActionGuard"
+        - type: object
+          required: [min_supported_version, download_enabled, retention]
+          properties:
+            min_supported_version: { type: string }
+            download_enabled: { type: boolean }
+            ios_store_url: { type: string, nullable: true, maxLength: 500 }
+            retention: { type: integer, minimum: 1, maximum: 20 }

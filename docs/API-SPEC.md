@@ -568,3 +568,31 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 | `503` | `BACKEND_UNAVAILABLE` | 依赖后端异常（如缺少 `pg_dump`、S3 临时不可达） | `{ "backend": string, "missing_tool"?: string }` | 读/TUS complete 允许退避重试；缺工具不自动重试 |
 | `503` | `GEO_NOT_AVAILABLE` | 离线 GeoNames 库缺失或损坏 | `{}` | 静默降级留空城市/区县，允许相册正常导入 |
 | `0` *(本地)* | `NETWORK_ERROR` / `SERVER_ID_MISMATCH` | 网络超时/TLS 失败（500 不切换）或探测返回错误 `server_id` | `{ "expected_server_id"?: string, "actual_server_id"?: string }` | `NETWORK_ERROR` 退避并重探 LAN/WAN；`SERVER_ID_MISMATCH` 立即全屏阻断 |
+
+## 11. V1.3.1 App OTA 升级契约
+
+### 11.1 发布模型
+
+- `app_releases` 每个 `(platform, channel)` 至多一条 `is_current = true`；发布历史包即回滚。
+- Android 记录必须包含 `file_name`、`size_bytes`、`sha256` 与 `storage_object_id`；iOS 记录必须包含 `external_url`。
+- 软删除只允许非当前版本；删除时同步清理存储对象，保留最近 `retention` 个版本。
+
+### 11.2 升级策略
+
+`platform_settings['app_update.policy']`：
+
+```json
+{"min_supported_version":"1.3.0","download_enabled":true,"ios_store_url":null,"retention":5}
+```
+
+`GET /api/v1/public/server-info` 的 `min_app_version` 读取该策略；缺失时回退 `1.3.0`。
+
+### 11.3 下载语义
+
+- 公开下载不要求认证，只允许未删除的发布记录；服务端从 local/S3 流式代理，不返回对象 key 或签名 URL。
+- 支持单区间 `Range` 与 `If-Range`；`ETag` 固定为 `"sha256:<hash>"`；非法区间返回 `416`。
+- 清单按 IP 限流 60 次/分钟（`rl:apprel:ip:<ip>`）；下载启动按 IP 限流 20 次/小时（`rl:apprel:dl:<ip>`），并发 2 连接。
+
+### 11.4 审计
+
+发布、回滚、策略更新、删除写入 `audit_logs`（`module=config`），记录发布 ID、版本、build、SHA-256 与操作原因。
