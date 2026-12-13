@@ -117,7 +117,7 @@ func (r *FamilyRepo) PurgeFamily(ctx context.Context, familyID, actorID, actorLa
 // cleanup. actorType is "member", "admin", or "system".
 func purgeFamilyTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx Tx,
 	familyID, actorType, actorID, actorLabel, action, reason, clientIP string,
 ) ([]string, []StorageObjectRef, string, string, error) {
 	var famName, famCode string

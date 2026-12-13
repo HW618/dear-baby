@@ -14,8 +14,8 @@ import (
 // exposed on GET /api/v1/admin/services.
 type CronScheduler struct {
 	pg            *repo.Postgres
-	storage       *repo.Storage
-	redis         *repo.Redis
+	storage       repo.ObjectStore
+	redis         repo.EphemeralStore
 	adminOpsRepo  *repo.AdminOpsRepo
 	retentionDays int
 	lastRetention time.Time
@@ -26,7 +26,7 @@ type CronScheduler struct {
 	wg            sync.WaitGroup
 }
 
-func NewCronScheduler(pg *repo.Postgres, storage *repo.Storage) *CronScheduler {
+func NewCronScheduler(pg *repo.Postgres, storage repo.ObjectStore) *CronScheduler {
 	now := time.Now().UTC()
 	nextSoon := now.Add(15 * time.Minute)
 	nextDaily := now.Add(24 * time.Hour)
@@ -70,7 +70,7 @@ func (c *CronScheduler) Start(ctx context.Context) {
 }
 
 // SetRetentionDeps wires the disabled-family retention job. Call before Start.
-func (c *CronScheduler) SetRetentionDeps(redis *repo.Redis, ops *repo.AdminOpsRepo, days int) {
+func (c *CronScheduler) SetRetentionDeps(redis repo.EphemeralStore, ops *repo.AdminOpsRepo, days int) {
 	c.redis = redis
 	c.adminOpsRepo = ops
 	if days <= 0 {

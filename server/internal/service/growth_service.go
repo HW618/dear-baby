@@ -17,7 +17,7 @@ type GrowthService struct {
 	careRepo   *repo.CareRepo
 	familyRepo *repo.FamilyRepo
 	albumRepo  *repo.AlbumRepo
-	storage    *repo.Storage
+	storage    repo.ObjectStore
 }
 
 func NewGrowthService(
@@ -26,7 +26,7 @@ func NewGrowthService(
 	careRepo *repo.CareRepo,
 	familyRepo *repo.FamilyRepo,
 	albumRepo *repo.AlbumRepo,
-	storage *repo.Storage,
+	storage repo.ObjectStore,
 ) *GrowthService {
 	return &GrowthService{
 		growthRepo: growthRepo,
@@ -378,11 +378,11 @@ func (s *GrowthService) RequestDiaryPhotoUploadURL(ctx context.Context, p domain
 	}
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "diary", contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
-	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	uploadURL, err := presignUploadURL(ctx, s.storage, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	objID, err := s.growthRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, domain.StoragePurposeDiaryPhoto, contentType, sizeBytes, "growth_diary_entry", nil)
+	objID, err := s.growthRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), s.storage.Backend(), objectKey, domain.StoragePurposeDiaryPhoto, contentType, sizeBytes, "growth_diary_entry", nil)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}

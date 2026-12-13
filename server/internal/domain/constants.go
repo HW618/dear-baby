@@ -194,6 +194,25 @@ const (
 	ErrCodeWeChatNotBound      = "WECHAT_NOT_BOUND"
 	ErrCodeNotImplemented      = "NOT_IMPLEMENTED"
 	ErrCodeInternal            = "INTERNAL_ERROR"
+
+	// V1.3 setup, backend and media contract error codes (API-SPEC §10.9).
+	ErrCodeSetupRequired                  = "SETUP_REQUIRED"
+	ErrCodeSetupTokenInvalid              = "SETUP_TOKEN_INVALID"
+	ErrCodeSetupTokenExpired              = "SETUP_TOKEN_EXPIRED"
+	ErrCodeSetupAlreadyCompleted          = "SETUP_ALREADY_COMPLETED"
+	ErrCodeSetupEnvOverride               = "SETUP_ENV_OVERRIDE"
+	ErrCodeBackendTestFailed              = "BACKEND_TEST_FAILED"
+	ErrCodeBackendSwitchRequiresMigration = "BACKEND_SWITCH_REQUIRES_MIGRATION"
+	ErrCodeRestartRequired                = "RESTART_REQUIRED"
+	ErrCodeBackupInProgress               = "BACKUP_IN_PROGRESS"
+	ErrCodeUploadOffsetMismatch           = "UPLOAD_OFFSET_MISMATCH"
+	ErrCodeUploadHashMismatch             = "UPLOAD_HASH_MISMATCH"
+	ErrCodeUploadSessionExpired           = "UPLOAD_SESSION_EXPIRED"
+	ErrCodeUploadSessionNotFound          = "UPLOAD_SESSION_NOT_FOUND"
+	ErrCodeMediaSignatureInvalid          = "MEDIA_SIGNATURE_INVALID"
+	ErrCodeGeoNotAvailable                = "GEO_NOT_AVAILABLE"
+	ErrCodeBackendUnavailable             = "BACKEND_UNAVAILABLE"
+	ErrCodeServerIDMismatch               = "SERVER_ID_MISMATCH"
 )
 
 // DefaultTimeZone is the default calendar day timezone for aggregations.

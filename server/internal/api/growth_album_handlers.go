@@ -80,6 +80,7 @@ func (h *growthAlbumHandler) createMeasurement(w http.ResponseWriter, r *http.Re
 	status := http.StatusCreated
 	if replayed {
 		status = http.StatusOK
+		w.Header().Set("X-Deduplicated", "true")
 	}
 	writeJSON(w, status, res)
 }
@@ -180,6 +181,7 @@ func (h *growthAlbumHandler) createDiary(w http.ResponseWriter, r *http.Request)
 	status := http.StatusCreated
 	if replayed {
 		status = http.StatusOK
+		w.Header().Set("X-Deduplicated", "true")
 	}
 	writeJSON(w, status, res)
 }
@@ -296,6 +298,7 @@ func (h *growthAlbumHandler) createAlbum(w http.ResponseWriter, r *http.Request)
 	status := http.StatusCreated
 	if replayed {
 		status = http.StatusOK
+		w.Header().Set("X-Deduplicated", "true")
 	}
 	writeJSON(w, status, res)
 }

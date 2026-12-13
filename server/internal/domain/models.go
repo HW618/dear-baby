@@ -104,29 +104,30 @@ type MemberSummary struct {
 
 // BabyProfile matches components.schemas.BabyProfile.
 type BabyProfile struct {
-	ID               string    `json:"id"`
-	FamilyID         string    `json:"family_id"`
-	Nickname         string    `json:"nickname"`
-	FullName         *string   `json:"full_name"`
-	AvatarURL        *string   `json:"avatar_url"`
-	AvatarBucket     string    `json:"-"`
-	AvatarObjectKey  string    `json:"-"`
-	Gender           string    `json:"gender"`
-	Birthday         string    `json:"birthday"`
-	ExpectedBirthday *string   `json:"expected_birthday"`
-	AgeMonths        int       `json:"age_months"`
-	AgeLabel         string    `json:"age_label"`
-	BloodType        *string   `json:"blood_type"`
-	Allergies        *string   `json:"allergies"`
-	BirthWeightKg    *float64  `json:"birth_weight_kg"`
-	BirthLengthCm    *float64  `json:"birth_length_cm"`
-	FeedingMode      *string   `json:"feeding_mode"`
-	Note             *string   `json:"note"`
-	IsDefault        bool      `json:"is_default"`
-	IsArchived       bool      `json:"is_archived"`
-	DisplayOrder     int       `json:"display_order"`
-	Version          int64     `json:"version"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ID                    string    `json:"id"`
+	FamilyID              string    `json:"family_id"`
+	Nickname              string    `json:"nickname"`
+	FullName              *string   `json:"full_name"`
+	AvatarURL             *string   `json:"avatar_url"`
+	AvatarBucket          string    `json:"-"`
+	AvatarObjectKey       string    `json:"-"`
+	AvatarStorageObjectID string    `json:"-"`
+	Gender                string    `json:"gender"`
+	Birthday              string    `json:"birthday"`
+	ExpectedBirthday      *string   `json:"expected_birthday"`
+	AgeMonths             int       `json:"age_months"`
+	AgeLabel              string    `json:"age_label"`
+	BloodType             *string   `json:"blood_type"`
+	Allergies             *string   `json:"allergies"`
+	BirthWeightKg         *float64  `json:"birth_weight_kg"`
+	BirthLengthCm         *float64  `json:"birth_length_cm"`
+	FeedingMode           *string   `json:"feeding_mode"`
+	Note                  *string   `json:"note"`
+	IsDefault             bool      `json:"is_default"`
+	IsArchived            bool      `json:"is_archived"`
+	DisplayOrder          int       `json:"display_order"`
+	Version               int64     `json:"version"`
+	UpdatedAt             time.Time `json:"updated_at"`
 }
 
 // UpdateBabyRequest matches components.schemas.UpdateBabyRequest.
@@ -439,6 +440,7 @@ type FamilyPurgeRequest struct {
 type ServiceHealthNode struct {
 	Key       string `json:"key"`
 	Name      string `json:"name"`
+	Backend   string `json:"backend"`
 	State     string `json:"state"`
 	Meta      string `json:"meta"`
 	LatencyMs *int   `json:"latency_ms,omitempty"`
@@ -561,43 +563,70 @@ type DatabaseBackup struct {
 
 // AdminStorageResponse matches components.schemas.AdminStorageResponse.
 type AdminStorageResponse struct {
-	Config  StorageConfigView  `json:"config"`
-	Metrics StorageMetricsView `json:"metrics"`
+	Backend      string             `json:"backend,omitempty"`
+	Status       string             `json:"status,omitempty"`
+	ConfigSource string             `json:"config_source,omitempty"`
+	EnvOverrides []string           `json:"env_overrides,omitempty"`
+	Config       StorageConfigView  `json:"config"`
+	Metrics      StorageMetricsView `json:"metrics"`
 }
 
 type StorageConfigView struct {
-	Vendor              string  `json:"vendor"`
-	Bucket              string  `json:"bucket"`
+	Local               *StorageLocalView `json:"local,omitempty"`
+	S3                  *StorageS3View    `json:"s3,omitempty"`
+	Vendor              string            `json:"vendor"`
+	Bucket              string            `json:"bucket"`
+	Endpoint            string            `json:"endpoint"`
+	PublicEndpoint      string            `json:"public_endpoint"`
+	Region              string            `json:"region"`
+	UsePathStyle        bool              `json:"use_path_style"`
+	CDNDomain           *string           `json:"cdn_domain"`
+	SignedURLTTLMinutes int               `json:"signed_url_ttl_minutes"`
+	MaxFileMB           int               `json:"max_file_mb"`
+	AllowedTypes        string            `json:"allowed_types"`
+	AccessKeyMasked     string            `json:"access_key_masked"`
+	AccessKeyConfigured bool              `json:"access_key_configured"`
+	SecretConfigured    bool              `json:"secret_configured"`
+	SecretSource        string            `json:"secret_source"`
+	UpdatedSummary      string            `json:"updated_summary,omitempty"`
+}
+
+type StorageLocalView struct {
+	RootDir             string `json:"root_dir"`
+	MaxFileMB           int    `json:"max_file_mb"`
+	SignedURLTTLMinutes int    `json:"signed_url_ttl_minutes"`
+}
+
+type StorageS3View struct {
+	Vendor              *string `json:"vendor"`
 	Endpoint            string  `json:"endpoint"`
-	PublicEndpoint      string  `json:"public_endpoint"`
+	BucketMasked        string  `json:"bucket_masked"`
 	Region              string  `json:"region"`
 	UsePathStyle        bool    `json:"use_path_style"`
-	CDNDomain           *string `json:"cdn_domain"`
-	SignedURLTTLMinutes int     `json:"signed_url_ttl_minutes"`
-	MaxFileMB           int     `json:"max_file_mb"`
-	AllowedTypes        string  `json:"allowed_types"`
-	AccessKeyMasked     string  `json:"access_key_masked"`
-	AccessKeyConfigured bool    `json:"access_key_configured"`
+	AccessKeyMasked     *string `json:"access_key_masked"`
 	SecretConfigured    bool    `json:"secret_configured"`
-	SecretSource        string  `json:"secret_source"`
-	UpdatedSummary      string  `json:"updated_summary,omitempty"`
+	MaxFileMB           int     `json:"max_file_mb"`
+	SignedURLTTLMinutes int     `json:"signed_url_ttl_minutes"`
 }
 
 type StorageMetricsView struct {
-	UsedBytes        int64 `json:"used_bytes"`
-	QuotaBytes       int64 `json:"quota_bytes"`
-	TotalFiles       int   `json:"total_files"`
-	Uploads24hOK     int   `json:"uploads_24h_ok"`
-	Uploads24hErr    int   `json:"uploads_24h_fail"`
-	AvatarFiles      int   `json:"avatar_files"`
-	ExportFiles      int   `json:"export_files"`
-	DiaperPhotoFiles int   `json:"diaper_photo_files"`
-	DiaryPhotoFiles  int   `json:"diary_photo_files"`
-	AlbumFiles       int   `json:"album_files"`
-	HealthPhotoFiles int   `json:"health_photo_files"`
-	HealthDocFiles   int   `json:"health_document_files"`
-	OrphanCount      int   `json:"orphan_count"`
-	OrphanBytes      int64 `json:"orphan_bytes"`
+	UsedBytes        int64  `json:"used_bytes"`
+	QuotaBytes       int64  `json:"quota_bytes"`
+	TotalFiles       int    `json:"total_files"`
+	Uploads24hOK     int    `json:"uploads_24h_ok"`
+	Uploads24hErr    int    `json:"uploads_24h_fail"`
+	AvatarFiles      int    `json:"avatar_files"`
+	ExportFiles      int    `json:"export_files"`
+	DiaperPhotoFiles int    `json:"diaper_photo_files"`
+	DiaryPhotoFiles  int    `json:"diary_photo_files"`
+	AlbumFiles       int    `json:"album_files"`
+	HealthPhotoFiles int    `json:"health_photo_files"`
+	HealthDocFiles   int    `json:"health_document_files"`
+	OrphanCount      int    `json:"orphan_count"`
+	OrphanBytes      int64  `json:"orphan_bytes"`
+	FreeDiskBytes    *int64 `json:"free_disk_bytes"`
+	LocalFiles       int    `json:"local_files"`
+	S3Files          int    `json:"s3_files"`
 }
 
 // StorageOrphanItem represents an orphan storage object in GET /admin/storage/orphans.
@@ -923,25 +952,34 @@ type SitePublicSettings struct {
 
 // AdminSystemSettings matches components.schemas.AdminSystemSettings.
 type AdminSystemSettings struct {
-	NotifyFeedback              bool   `json:"notify_feedback"`
-	NotifyInvite                bool   `json:"notify_invite"`
-	NotifyFamily                bool   `json:"notify_family"`
-	DisabledFamilyRetentionDays int    `json:"disabled_family_retention_days"`
-	AdminPath                   string `json:"admin_path"`
-	SiteBrandTitle              string `json:"site_brand_title"`
-	SiteHeroSubtitle            string `json:"site_hero_subtitle"`
-	SiteIOSDownloadURL          string `json:"site_ios_download_url"`
-	SiteAndroidDownloadURL      string `json:"site_android_download_url"`
-	SiteAppVersion              string `json:"site_app_version"`
-	SiteReleaseNotes            string `json:"site_release_notes"`
-	SiteWeChatMiniappTip        string `json:"site_wechat_miniapp_tip"`
-	SiteICPRecord               string `json:"site_icp_record"`
-	SitePoliceRecord            string `json:"site_police_record"`
-	SiteContactEmail            string `json:"site_contact_email"`
+	ServerID                    string   `json:"server_id,omitempty"`
+	DisplayName                 string   `json:"display_name,omitempty"`
+	LANBaseURL                  *string  `json:"lan_base_url"`
+	WANBaseURL                  *string  `json:"wan_base_url"`
+	ConnectQRPayload            string   `json:"connect_qr_payload,omitempty"`
+	EnvOverrides                []string `json:"env_overrides,omitempty"`
+	NotifyFeedback              bool     `json:"notify_feedback"`
+	NotifyInvite                bool     `json:"notify_invite"`
+	NotifyFamily                bool     `json:"notify_family"`
+	DisabledFamilyRetentionDays int      `json:"disabled_family_retention_days"`
+	AdminPath                   string   `json:"admin_path"`
+	SiteBrandTitle              string   `json:"site_brand_title"`
+	SiteHeroSubtitle            string   `json:"site_hero_subtitle"`
+	SiteIOSDownloadURL          string   `json:"site_ios_download_url"`
+	SiteAndroidDownloadURL      string   `json:"site_android_download_url"`
+	SiteAppVersion              string   `json:"site_app_version"`
+	SiteReleaseNotes            string   `json:"site_release_notes"`
+	SiteWeChatMiniappTip        string   `json:"site_wechat_miniapp_tip"`
+	SiteICPRecord               string   `json:"site_icp_record"`
+	SitePoliceRecord            string   `json:"site_police_record"`
+	SiteContactEmail            string   `json:"site_contact_email"`
 }
 
 // UpdateAdminSystemSettingsRequest matches components.schemas.UpdateAdminSystemSettingsRequest.
 type UpdateAdminSystemSettingsRequest struct {
+	DisplayName                 *string `json:"display_name"`
+	LANBaseURL                  *string `json:"lan_base_url"`
+	WANBaseURL                  *string `json:"wan_base_url"`
 	NotifyFeedback              *bool   `json:"notify_feedback"`
 	NotifyInvite                *bool   `json:"notify_invite"`
 	NotifyFamily                *bool   `json:"notify_family"`

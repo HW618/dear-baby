@@ -31,6 +31,7 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 	if mutateCfg != nil {
 		mutateCfg(&cfg)
 	}
+	service.ConfigureMediaURLSigner(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -83,6 +84,7 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
+	uploadSvc := service.NewUploadService(cfg, repo.NewUploadRepo(pg), babyRepo, repo.NewAlbumRepo(pg), authRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
 	webHandler, err := web.NewHandler(cfg, authSvc)
@@ -102,6 +104,7 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 		CareSvc:      careSvc,
 		VaccineSvc:   vaccineSvc,
 		FeedbackSvc:  feedbackSvc,
+		UploadSvc:    uploadSvc,
 		AdminAuthSvc: adminAuthSvc,
 		AdminSvc:     adminSvc,
 		RegisterWeb:  webHandler.RegisterRoutes,
@@ -374,11 +377,10 @@ func TestFinding3And6_AvatarDynamicSignAndStorageLimits(t *testing.T) {
 	if fetched.AvatarURL == nil || *fetched.AvatarURL == "" {
 		t.Fatalf("expected fresh avatar_url on GET /babies/{id}")
 	}
-	dlResp, err := http.Get(*fetched.AvatarURL)
-	if err != nil || dlResp.StatusCode != 200 {
-		t.Fatalf("expected 200 fetching fresh avatar_url from MinIO, err=%v resp=%v", err, dlResp)
+	dlRec := h.doReq("GET", *fetched.AvatarURL, nil, nil)
+	if dlRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 fetching fresh avatar_url via media proxy, got %d %s", dlRec.Code, dlRec.Body.String())
 	}
-	_ = dlResp.Body.Close()
 
 	// Clean up object from MinIO via reset + orphan clean
 	h.mustJSON(h.doReq("PUT", "/api/v1/babies/"+babyID+"/avatar", map[string]any{"object_key": nil}, authMom), 200, nil)

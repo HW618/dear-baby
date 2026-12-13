@@ -1,0 +1,43 @@
+package repo
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dearbaby.db")
+	db, err := OpenSQLite(context.Background(), SQLiteConfig{Path: path})
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer db.Close()
+	if db.Dialect() != DialectSQLite {
+		t.Fatalf("dialect = %q", db.Dialect())
+	}
+	ctx := context.Background()
+	var tables int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('families','members','babies','care_records','baby_album_items','upload_sessions','ephemeral_kv')`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if tables != 7 {
+		t.Fatalf("core tables = %d, want 7", tables)
+	}
+	var vaccines, milestones, settings int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM vaccine_catalog`).Scan(&vaccines); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM milestone_catalog`).Scan(&milestones); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM platform_settings`).Scan(&settings); err != nil {
+		t.Fatal(err)
+	}
+	if vaccines != 16 || milestones != 16 || settings == 0 {
+		t.Fatalf("seed counts = vaccines:%d milestones:%d settings:%d", vaccines, milestones, settings)
+	}
+	if got := db.CurrentMigrationVersion(ctx); got != "0002_seed" {
+		t.Fatalf("migration version = %q", got)
+	}
+}

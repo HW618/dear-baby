@@ -23,8 +23,8 @@ func (r *AlbumRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signed
 	return getActiveStorageLimits(ctx, r.pg.Pool)
 }
 
-func (r *AlbumRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
-	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, objectKey, purpose, contentType, sizeBytes, refType, refID)
+func (r *AlbumRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
 func (r *AlbumRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
@@ -63,7 +63,9 @@ func (r *AlbumRepo) GetStorageObjectMetas(ctx context.Context, familyID string, 
 const albumSelectCols = `
 	ba.id, ba.baby_id, ba.uploader_id, u.username, ba.storage_object_id,
 	so.bucket, so.object_key, so.content_type, so.size_bytes,
-	ba.media_type, ba.taken_at, ba.title, ba.description, ba.message, ba.caption, ba.tags,
+	ba.media_type, ba.taken_at, ba.taken_offset_minutes, ba.taken_month, ba.taken_latitude, ba.taken_longitude,
+	ba.location_city, ba.location_district, ba.location_source, ba.metadata_source, ba.content_hash,
+	ba.title, ba.description, ba.message, ba.caption, ba.tags,
 	ba.width, ba.height, ba.duration_sec, ba.is_favorite,
 	ba.version, ba.is_deleted, ba.updated_at, b.birthday,
 	EXISTS (
@@ -87,7 +89,9 @@ func scanAlbumItem(row pgx.Row) (domain.BabyAlbumItem, error) {
 	err := row.Scan(
 		&it.ID, &it.BabyID, &it.UploaderID, &it.UploaderName, &it.StorageObjectID,
 		&it.Bucket, &it.ObjectKey, &it.ContentType, &it.SizeBytes,
-		&it.MediaType, &it.TakenAt, &it.Title, &it.Description, &it.Message, &it.Caption, &tags,
+		&it.MediaType, &it.TakenAt, &it.TakenOffsetMinutes, &it.TakenMonth, &it.TakenLatitude, &it.TakenLongitude,
+		&it.LocationCity, &it.LocationDistrict, &it.LocationSource, &it.MetadataSource, &it.ContentHash,
+		&it.Title, &it.Description, &it.Message, &it.Caption, &tags,
 		&it.Width, &it.Height, &it.DurationSec, &it.IsFavorite,
 		&it.Version, &it.IsDeleted, &it.UpdatedAt, &bday,
 		&it.MilestoneLinked,
@@ -152,16 +156,22 @@ func (r *AlbumRepo) CreateAlbumItem(ctx context.Context, familyID, babyID, membe
 		INSERT INTO baby_album_items (
 			id, family_id, baby_id, uploader_id, updated_by_id,
 			storage_object_id, media_type, taken_at,
+			taken_offset_minutes, taken_latitude, taken_longitude, location_city, location_district,
+			location_source, metadata_source, content_hash,
 			title, description, message, caption, tags,
 			width, height, duration_sec, is_favorite, created_at, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $4,
 			$5, $6, $7,
 			$8, $9, $10, $11, $12,
-			$13, $14, $15, $16, clock_timestamp(), clock_timestamp()
+			$13, $14, $15,
+			$16, $17, $18, $19, $20,
+			$21, $22, $23, $24, clock_timestamp(), clock_timestamp()
 		)
 	`, req.ID, familyID, babyID, memberID,
 		req.StorageObjectID, req.MediaType, req.TakenAt.UTC(),
+		req.TakenOffsetMinutes, req.TakenLatitude, req.TakenLongitude, req.LocationCity, req.LocationDistrict,
+		req.LocationSource, req.MetadataSource, nullableString(derefStringPtr(req.ContentHash)),
 		req.Title, req.Description, req.Message, req.Caption, tags,
 		req.Width, req.Height, req.DurationSec, req.IsFavorite)
 	if err != nil {
@@ -514,4 +524,48 @@ func (r *AlbumRepo) SyncAlbumItems(ctx context.Context, familyID, babyID string,
 		}
 	}
 	return res, nil
+}
+
+// GetStorageObjectContentHash returns the stored SHA-256 for an object.
+func (r *AlbumRepo) GetStorageObjectContentHash(ctx context.Context, objectID string) (string, error) {
+	var hash *string
+	if err := r.pg.Pool.QueryRow(ctx, `SELECT content_hash FROM storage_objects WHERE id = $1`, objectID).Scan(&hash); err != nil {
+		if IsNoRows(err) {
+			return "", domain.ErrNotFound("存储对象不存在")
+		}
+		return "", err
+	}
+	if hash == nil {
+		return "", nil
+	}
+	return *hash, nil
+}
+
+// FindAlbumByContentHash returns an active album item with the same hash.
+func (r *AlbumRepo) FindAlbumByContentHash(ctx context.Context, familyID, babyID, contentHash string) (string, bool, error) {
+	var id string
+	err := r.pg.Pool.QueryRow(ctx, `
+		SELECT id FROM baby_album_items
+		WHERE family_id = $1 AND baby_id = $2 AND content_hash = $3 AND is_deleted = FALSE
+		LIMIT 1
+	`, familyID, babyID, contentHash).Scan(&id)
+	if IsNoRows(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return id, true, nil
+}
+
+func derefStringPtr(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+// MarkStorageObjectOrphan flags a redundant object so orphan cleanup can reclaim it.
+func (r *AlbumRepo) MarkStorageObjectOrphan(ctx context.Context, familyID, objectID string) {
+	_, _ = r.pg.Pool.Exec(ctx, `UPDATE storage_objects SET status = 'orphan' WHERE id = $1 AND family_id = $2 AND status = 'active'`, objectID, familyID)
 }

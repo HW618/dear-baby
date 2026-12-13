@@ -101,7 +101,7 @@ func (r *FeedbackRepo) GetStorageObjectByID(ctx context.Context, objectID string
 	return m, err
 }
 
-func (r *FeedbackRepo) CreateScreenshotObject(ctx context.Context, familyID, memberID, bucket, objectKey, contentType string, sizeBytes int64) (string, error) {
+func (r *FeedbackRepo) CreateScreenshotObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, contentType string, sizeBytes int64) (string, error) {
 	var id string
 	err := r.pg.Pool.QueryRow(ctx, `
 		INSERT INTO storage_objects (
@@ -122,7 +122,7 @@ func (r *FeedbackRepo) CreateFeedbackTicket(ctx context.Context, familyID, membe
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var seq int64
-	if err := tx.QueryRow(ctx, `SELECT nextval('feedback_ticket_no_seq')`).Scan(&seq); err != nil {
+	if seq, err = r.pg.NextSequence(ctx, tx, "feedback_ticket_no_seq"); err != nil {
 		return t, err
 	}
 	ticketNo := fmt.Sprintf("FB-%d-%04d", now.Year(), seq)

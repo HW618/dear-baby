@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="robots" content="noindex,nofollow" />
+<title>首次设置 · 亲亲宝贝</title>
+<link rel="stylesheet" href="/static/admin.css" />
+<link rel="stylesheet" href="/static/setup.css" />
+</head>
+<body class="setup-body">
+<main class="setup-shell">
+  <header class="setup-head">
+    <div class="brand-top">
+      <span class="brand-mark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="6.8" fill="#2B1A12"/><path d="M12 6.8c0-3 2-4.8 5-4.8 0 3-2 4.8-5 4.8z" fill="#9CB380"/></svg>
+      </span>
+      <div class="brand-name"><strong>亲亲宝贝</strong><span>QINQIN BABY · FIRST RUN</span></div>
+    </div>
+    <div class="setup-head-meta">
+      <span class="badge badge-blue" id="setupServerId">正在读取服务器身份…</span>
+      <span class="badge badge-muted" id="setupVersion">{{.ServerVersion}}</span>
+    </div>
+  </header>
+
+  <section class="setup-card" id="tokenGate">
+    <span class="setup-eyebrow">Step 0 · 控制台令牌</span>
+    <h1>验证设置令牌</h1>
+    <p class="setup-lead">首次启动时，宿主机控制台输出了 24 小时有效的一次性设置令牌（也可以通过 <code>SETUP_TOKEN</code> 环境变量注入）。令牌只保存在服务端哈希文件中，不会写入浏览器。</p>
+    <form id="tokenForm" autocomplete="off">
+      <label class="field">
+        <span class="field-label">设置令牌 <span class="req">*</span></span>
+        <input class="input" id="setupToken" type="password" minlength="16" maxlength="128" required placeholder="粘贴控制台输出的令牌" autocomplete="one-time-code" />
+      </label>
+      <div class="setup-actions">
+        <button class="btn btn-primary btn-lg" type="submit" id="tokenBtn">验证并开始设置</button>
+      </div>
+      <div class="inline-error" id="tokenError" hidden></div>
+    </form>
+  </section>
+
+  <section class="setup-card" id="wizard" hidden>
+    <ol class="stepper" id="stepper">
+      <li data-step="1"><span>1</span><em>数据库</em></li>
+      <li data-step="2"><span>2</span><em>缓存</em></li>
+      <li data-step="3"><span>3</span><em>对象存储</em></li>
+      <li data-step="4"><span>4</span><em>管理员</em></li>
+      <li data-step="5"><span>5</span><em>测试与确认</em></li>
+      <li data-step="6"><span>6</span><em>应用</em></li>
+    </ol>
+
+    <div class="wizard-body">
+      <!-- Step 1 -->
+      <div class="wizard-step" data-panel="1">
+        <span class="setup-eyebrow">Step 1 · 数据库</span>
+        <h2>选择数据库后端</h2>
+        <p class="setup-lead">默认 SQLite 适合单机零外部依赖部署；已有 PostgreSQL 16+ 可直接复用。SQLite 与 PostgreSQL 迁移目录独立，不会混用。</p>
+        <div class="choice-grid" id="dbChoices" role="radiogroup" aria-label="数据库后端"></div>
+        <div class="backend-form" id="dbForm"></div>
+        <div class="env-note" id="dbEnvNote" hidden></div>
+      </div>
+
+      <!-- Step 2 -->
+      <div class="wizard-step" data-panel="2" hidden>
+        <span class="setup-eyebrow">Step 2 · 缓存 / 临时态</span>
+        <h2>选择缓存后端</h2>
+        <p class="setup-lead">无 Redis 时，限流、验证码、OTP 与临时票据写入当前数据库的 <code>ephemeral_kv</code>。启用 Redis 后连接失败会直接启动失败，不会静默降级。</p>
+        <div class="choice-grid" id="cacheChoices" role="radiogroup" aria-label="缓存后端"></div>
+        <div class="backend-form" id="cacheForm"></div>
+        <div class="env-note" id="cacheEnvNote" hidden></div>
+      </div>
+
+      <!-- Step 3 -->
+      <div class="wizard-step" data-panel="3" hidden>
+        <span class="setup-eyebrow">Step 3 · 对象存储</span>
+        <h2>选择对象存储后端</h2>
+        <p class="setup-lead">媒体始终经服务端 <code>/api/v1/media/{mediaId}</code> 代理读取，客户端不会接触 Bucket、object_key 或任何 S3 凭据。</p>
+        <div class="choice-grid" id="storageChoices" role="radiogroup" aria-label="对象存储后端"></div>
+        <div class="backend-form" id="storageForm"></div>
+        <div class="env-note" id="storageEnvNote" hidden></div>
+      </div>
+
+      <!-- Step 4 -->
+      <div class="wizard-step" data-panel="4" hidden>
+        <span class="setup-eyebrow">Step 4 · 管理员</span>
+        <h2 id="adminHeading">创建首个平台超级管理员</h2>
+        <p class="setup-lead" id="adminLead">密码 12–64 位。新建的首个超级管理员默认不强制改密与两步验证（可通过 <code>FORCE_ADMIN_2FA=true</code> 开启）。</p>
+        <div class="note-strip" id="adminExistsNote" hidden><div>目标库已存在管理员，应用设置时将自动跳过创建并沿用现有账号。</div></div>
+        <div class="backend-form" id="adminForm">
+          <label class="field"><span class="field-label">管理员邮箱 <span class="req">*</span></span><input class="input" id="adminEmail" type="email" autocomplete="off" placeholder="owner@example.com" /></label>
+          <label class="field"><span class="field-label">显示名称 <span class="req">*</span></span><input class="input" id="adminName" type="text" maxlength="20" autocomplete="off" placeholder="例如：周敏" /></label>
+          <label class="field"><span class="field-label">登录密码 <span class="req">*</span></span><input class="input" id="adminPassword" type="password" minlength="12" maxlength="64" autocomplete="new-password" placeholder="12–64 位" /></label>
+          <label class="field"><span class="field-label">确认密码 <span class="req">*</span></span><input class="input" id="adminPassword2" type="password" minlength="12" maxlength="64" autocomplete="new-password" placeholder="再次输入" /></label>
+        </div>
+        <label class="field" style="margin-top:14px"><span class="field-label">服务器显示名（可选）</span><input class="input" id="displayName" type="text" maxlength="40" placeholder="亲亲宝贝家庭服务器" /></label>
+      </div>
+
+      <!-- Step 5 -->
+      <div class="wizard-step" data-panel="5" hidden>
+        <span class="setup-eyebrow">Step 5 · 测试与确认</span>
+        <h2>逐项测试连接并确认配置摘要</h2>
+        <p class="setup-lead">测试只用于当前会话，不会写入配置。摘要中的密钥、密码与 Bucket 均已脱敏。</p>
+        <div class="setup-actions">
+          <button class="btn btn-soft" type="button" id="runTest">运行连接测试</button>
+          <span class="badge badge-muted" id="testBadge">未测试</span>
+        </div>
+        <div class="test-results" id="testResults"></div>
+        <h3 class="setup-subhead">将要写入的配置摘要</h3>
+        <div class="summary-grid" id="configSummary"></div>
+        <div class="note-strip is-warn" style="margin-top:14px"><div><strong>保存不会自动迁移数据。</strong>目标非空时必须先运行迁移工具或显式确认；切换后旧后端数据不会被删除，可切回。应用后必须重启宿主机服务。</div></div>
+        <label class="check-row"><input type="checkbox" id="ackExisting" /> <span>我确认目标数据库 / 对象存储为空，或已完成迁移；不需要额外迁移确认。</span></label>
+      </div>
+
+      <!-- Step 6 -->
+      <div class="wizard-step" data-panel="6" hidden>
+        <span class="setup-eyebrow">Step 6 · 应用并重启</span>
+        <h2>写入配置并完成设置</h2>
+        <p class="setup-lead">服务端将执行目标数据库迁移、按需创建首个管理员、原子写入 <code>config.json</code>（0600）并删除设置令牌。<strong>不会在线重启服务。</strong></p>
+        <div class="inline-error" id="applyError" hidden></div>
+        <div class="apply-result" id="applyResult" hidden></div>
+        <div class="setup-actions" id="applyActions">
+          <button class="btn btn-primary btn-lg" type="button" id="applyBtn">应用设置</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="wizard-foot">
+      <button class="btn btn-ghost" type="button" id="prevBtn" disabled>上一步</button>
+      <div class="wizard-progress"><span id="stepLabel">第 1 步 / 共 6 步</span></div>
+      <button class="btn btn-primary" type="button" id="nextBtn">下一步</button>
+    </footer>
+  </section>
+
+  <footer class="setup-foot">
+    <span>亲亲宝贝 · 私有化部署 {{.ServerVersion}}</span>
+    <span>令牌与密钥不会出现在浏览器或接口响应中</span>
+  </footer>
+</main>
+<script src="/static/setup.js" defer></script>
+</body>
+</html>

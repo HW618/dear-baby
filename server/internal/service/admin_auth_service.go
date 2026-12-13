@@ -19,7 +19,7 @@ type AdminAuthService struct {
 	cfg               config.Config
 	adminAuthRepo     *repo.AdminAuthRepo
 	pg                *repo.Postgres
-	redis             *repo.Redis
+	redis             repo.EphemeralStore
 	jwt               *JWTService
 	adminPathResolver func(context.Context) string
 }
@@ -28,7 +28,7 @@ func (s *AdminAuthService) SetAdminPathResolver(fn func(context.Context) string)
 	s.adminPathResolver = fn
 }
 
-func NewAdminAuthService(cfg config.Config, adminAuthRepo *repo.AdminAuthRepo, pg *repo.Postgres, redis *repo.Redis, jwt *JWTService) *AdminAuthService {
+func NewAdminAuthService(cfg config.Config, adminAuthRepo *repo.AdminAuthRepo, pg *repo.Postgres, redis repo.EphemeralStore, jwt *JWTService) *AdminAuthService {
 	return &AdminAuthService{
 		cfg:           cfg,
 		adminAuthRepo: adminAuthRepo,

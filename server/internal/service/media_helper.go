@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -31,7 +32,7 @@ type mediaStatResult struct {
 
 // statMediaObjectsConcurrently HEADs every target in parallel and returns the
 // results keyed by target index so callers can keep deterministic error order.
-func statMediaObjectsConcurrently(ctx context.Context, storage *repo.Storage, targets []mediaStatTarget) map[int]mediaStatResult {
+func statMediaObjectsConcurrently(ctx context.Context, storage repo.ObjectStore, targets []mediaStatTarget) map[int]mediaStatResult {
 	results := make(map[int]mediaStatResult, len(targets))
 	if storage == nil || len(targets) == 0 {
 		return results
@@ -55,14 +56,14 @@ func statMediaObjectsConcurrently(ctx context.Context, storage *repo.Storage, ta
 	return results
 }
 
-func ensureStorageAvailable(storage *repo.Storage) error {
+func ensureStorageAvailable(storage repo.ObjectStore) error {
 	if storage == nil {
 		return domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "对象存储服务尚未配置")
 	}
 	return nil
 }
 
-func resolvePresignedTTL(storage *repo.Storage, ttlMin int) time.Duration {
+func resolvePresignedTTL(storage repo.ObjectStore, ttlMin int) time.Duration {
 	ttl := time.Duration(ttlMin) * time.Minute
 	if ttl <= 0 && storage != nil {
 		ttl = time.Duration(storage.SignedTTLSeconds()) * time.Second
@@ -73,15 +74,28 @@ func resolvePresignedTTL(storage *repo.Storage, ttlMin int) time.Duration {
 	return ttl
 }
 
-func resolveMediaAttachmentURLs(ctx context.Context, storage *repo.Storage, attachments []domain.MediaAttachment) {
+// presignUploadURL wraps PresignPutObject so a local backend reports the V1.3
+// contract instead of a leaked driver error: direct signed uploads are
+// abolished and clients must use TUS.
+func presignUploadURL(ctx context.Context, storage repo.ObjectStore, objectKey, contentType string, sizeBytes int64, ttl time.Duration) (string, error) {
+	uploadURL, err := storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	if err != nil {
+		if errors.Is(err, repo.ErrPresignUnsupported) {
+			return "", domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable,
+				"当前对象存储后端不支持直传签名，请使用 /api/v1/uploads TUS 上传")
+		}
+		return "", err
+	}
+	return uploadURL, nil
+}
+
+func resolveMediaAttachmentURLs(ctx context.Context, storage repo.ObjectStore, attachments []domain.MediaAttachment) {
 	if storage == nil {
 		return
 	}
 	for i := range attachments {
-		if attachments[i].ObjectKey != "" {
-			if u, err := storage.PresignGetObject(ctx, attachments[i].Bucket, attachments[i].ObjectKey, 0); err == nil {
-				attachments[i].URL = u
-			}
+		if attachments[i].StorageObjectID != "" {
+			attachments[i].URL = MediaURL(attachments[i].StorageObjectID)
 		}
 	}
 }
@@ -90,7 +104,7 @@ func isAllowedMediaMIME(ct string, allowImage, allowVideo bool) bool {
 	return (allowImage && domain.IsAllowedImageMIME(ct)) || (allowVideo && domain.IsAllowedAlbumVideoMIME(ct))
 }
 
-func verifyUploadedMediaObject(ctx context.Context, storage *repo.Storage, bucket, objectKey string, declaredSize, maxBytes int64, allowImage, allowVideo bool) (int64, string, error) {
+func verifyUploadedMediaObject(ctx context.Context, storage repo.ObjectStore, bucket, objectKey string, declaredSize, maxBytes int64, allowImage, allowVideo bool) (int64, string, error) {
 	if storage == nil {
 		return declaredSize, "", nil
 	}
@@ -130,7 +144,7 @@ func buildMediaObjectKey(familyID, babyID, scope, contentType string) string {
 
 func validateOwnedActiveObjects(
 	ctx context.Context,
-	storage *repo.Storage,
+	storage repo.ObjectStore,
 	lookup func(context.Context, string) (repo.StorageObjectMeta, error),
 	familyID, expectedPurpose string,
 	maxBytes int64,

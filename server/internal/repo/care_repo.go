@@ -41,8 +41,8 @@ func (r *CareRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signedT
 	return getActiveStorageLimits(ctx, r.pg.Pool)
 }
 
-func (r *CareRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
-	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, objectKey, purpose, contentType, sizeBytes, refType, refID)
+func (r *CareRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
 func (r *CareRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
@@ -197,7 +197,7 @@ type CreateCareParams struct {
 	PhotoObjectIDs      []string
 }
 
-func bindCarePhotosTx(ctx context.Context, tx pgx.Tx, familyID, recordID string, objectIDs []string) error {
+func bindCarePhotosTx(ctx context.Context, tx Tx, familyID, recordID string, objectIDs []string) error {
 	for i, oid := range objectIDs {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO care_record_photos (record_id, storage_object_id, family_id, sort_order)

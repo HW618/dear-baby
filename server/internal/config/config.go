@@ -61,6 +61,23 @@ type Config struct {
 	VoiceLLMModel             string
 	WeChatMiniAppID           string
 	WeChatMiniAppSecret       string
+
+	// V1.3 runtime identity, backend selection and setup state.
+	ServerID           string
+	DisplayName        string
+	DataDir            string
+	ConfigPath         string
+	ConfigSource       string
+	EnvOverrides       []string
+	DatabaseBackend    string
+	CacheBackend       string
+	StorageBackend     string
+	SetupCompleted     bool
+	LANBaseURL         string
+	WANBaseURL         string
+	LocalStorageRoot   string
+	MediaSigningSecret string
+	Runtime            *Runtime
 }
 
 // LoadFromEnv reads configuration from environment variables with local dev defaults.
@@ -112,7 +129,7 @@ func LoadFromEnv() Config {
 		BootstrapAdminPassword:    bootstrapPassword,
 		BootstrapAdminName:        getEnv("BOOTSTRAP_ADMIN_NAME", "周敏"),
 		BootstrapPasswordProvided: bootstrapPasswordProvided,
-		ServerVersion:             getEnv("SERVER_VERSION", "v1.2.1"),
+		ServerVersion:             getEnv("SERVER_VERSION", "v1.3.0"),
 		BuildTime:                 getEnv("BUILD_TIME", "2026-12-08T20:00:00+08:00"),
 		LastDeployer:              getEnv("LAST_DEPLOYER", "dear-baby-ci"),
 		IOSAppID:                  getEnv("IOS_APP_ID", "TEAMID.com.dearbaby.app"),

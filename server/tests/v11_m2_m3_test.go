@@ -1068,7 +1068,7 @@ func (f funcASR) Transcribe(ctx context.Context, audio []byte, fn, ct string) (s
 
 var _ service.ASRClient = (funcASR)(nil)
 
-func TestOpenAPI_All138OperationsRouted(t *testing.T) {
+func TestOpenAPI_AllOperationsRouted(t *testing.T) {
 	h := setupHarness(t)
 	raw, err := os.ReadFile(filepath.Join("..", "..", "api", "openapi.yaml"))
 	if err != nil {
@@ -1115,8 +1115,8 @@ func TestOpenAPI_All138OperationsRouted(t *testing.T) {
 			}
 		}
 	}
-	if checked != 160 {
-		t.Fatalf("expected 160 OpenAPI operations checked, got %d", checked)
+	if checked != 168 {
+		t.Fatalf("expected 168 OpenAPI operations checked, got %d", checked)
 	}
 }
 

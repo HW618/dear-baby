@@ -25,8 +25,8 @@ func (r *GrowthRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signe
 	return getActiveStorageLimits(ctx, r.pg.Pool)
 }
 
-func (r *GrowthRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
-	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, objectKey, purpose, contentType, sizeBytes, refType, refID)
+func (r *GrowthRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
 func (r *GrowthRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
@@ -661,7 +661,7 @@ func (r *GrowthRepo) SoftDeleteDiaryEntry(ctx context.Context, familyID, babyID,
 	return tx.Commit(ctx)
 }
 
-func bindDiaryPhotosTx(ctx context.Context, tx pgx.Tx, familyID, entryID string, objectIDs []string) error {
+func bindDiaryPhotosTx(ctx context.Context, tx Tx, familyID, entryID string, objectIDs []string) error {
 	for i, oid := range objectIDs {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO diary_entry_photos (entry_id, storage_object_id, family_id, sort_order)

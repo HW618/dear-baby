@@ -21,10 +21,10 @@ type HealthDocumentService struct {
 	healthRepo *repo.HealthDocumentRepo
 	careRepo   *repo.CareRepo
 	familyRepo *repo.FamilyRepo
-	storage    *repo.Storage
+	storage    repo.ObjectStore
 }
 
-func NewHealthDocumentService(healthRepo *repo.HealthDocumentRepo, careRepo *repo.CareRepo, familyRepo *repo.FamilyRepo, storage *repo.Storage) *HealthDocumentService {
+func NewHealthDocumentService(healthRepo *repo.HealthDocumentRepo, careRepo *repo.CareRepo, familyRepo *repo.FamilyRepo, storage repo.ObjectStore) *HealthDocumentService {
 	return &HealthDocumentService{healthRepo: healthRepo, careRepo: careRepo, familyRepo: familyRepo, storage: storage}
 }
 
@@ -35,10 +35,8 @@ func (s *HealthDocumentService) resolveFileURLs(ctx context.Context, docs []doma
 	for i := range docs {
 		for j := range docs[i].Files {
 			f := &docs[i].Files[j]
-			if f.ObjectKey != "" {
-				if u, err := s.storage.PresignGetObject(ctx, f.Bucket, f.ObjectKey, 0); err == nil {
-					f.URL = u
-				}
+			if f.StorageObjectID != "" {
+				f.URL = MediaURL(f.StorageObjectID)
 			}
 		}
 	}
@@ -87,11 +85,11 @@ func (s *HealthDocumentService) RequestUploadURL(ctx context.Context, p domain.M
 	}
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "health-document", ct)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
-	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, ct, sizeBytes, ttl)
+	uploadURL, err := presignUploadURL(ctx, s.storage, objectKey, ct, sizeBytes, ttl)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	objID, err := s.healthRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey,
+	objID, err := s.healthRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), s.storage.Backend(), objectKey,
 		domain.StoragePurposeHealthDocument, ct, sizeBytes, "health_document", nil)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err

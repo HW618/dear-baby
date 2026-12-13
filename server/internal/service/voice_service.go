@@ -49,7 +49,7 @@ type VoiceService struct {
 	babyRepo  *repo.BabyRepo
 	careRepo  *repo.CareRepo
 	careSvc   *CareService
-	redis     *repo.Redis
+	redis     repo.EphemeralStore
 	asr       ASRClient
 	parser    VoiceIntentParser
 }
@@ -60,7 +60,7 @@ func NewVoiceService(
 	babyRepo *repo.BabyRepo,
 	careRepo *repo.CareRepo,
 	careSvc *CareService,
-	redis *repo.Redis,
+	redis repo.EphemeralStore,
 ) *VoiceService {
 	var asr ASRClient = unavailableASRClient{}
 	if strings.TrimSpace(cfg.VoiceASREndpoint) != "" && strings.TrimSpace(cfg.VoiceASRAPIKey) != "" {

@@ -1,6 +1,6 @@
 -- =============================================================================
 -- dear-baby 数据库约束/行为测试
--- 前置：已在空库按顺序执行 000001~000004 迁移。
+-- 前置：已在空库按顺序执行 000001~000015 迁移。
 -- 用法：psql -v ON_ERROR_STOP=0 -f constraints_test.sql
 -- 判定：输出全部为 PASS；出现 FAILED 或 ERROR 即失败。
 -- =============================================================================
@@ -553,8 +553,8 @@ BEGIN
   INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
   VALUES ('22222222-2222-2222-2222-222222222222','album/wrong','bucket-a','diaper_photo','image/png',10) RETURNING id INTO o_wrong;
   BEGIN
-    INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at)
-    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o_wrong,'image',NOW());
+    INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at,taken_month)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o_wrong,'image',NOW(),'2026-01');
     RAISE EXCEPTION 'FAILED: wrong purpose album item accepted';
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected wrong-purpose album item';
   END;
@@ -741,17 +741,17 @@ DO $$ BEGIN
           'test/album-title','test-bucket','baby_album','image/jpeg',10,
           'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
 
-  INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, title, description, message)
+  INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, taken_month, title, description, message)
   VALUES ('f0000000-0000-0000-0000-000000000011','22222222-2222-2222-2222-222222222222',
           'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-          'f0000000-0000-0000-0000-000000000010','image', now(),
+          'f0000000-0000-0000-0000-000000000010','image', now(), '2026-01',
           '第一次去公园', '趴在窗边看雨', '愿你永远好奇');
 
   BEGIN
-    INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, title)
+    INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, taken_month, title)
     VALUES ('f0000000-0000-0000-0000-000000000012','22222222-2222-2222-2222-222222222222',
             'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-            'f0000000-0000-0000-0000-000000000010','image', now(), repeat('长', 41));
+            'f0000000-0000-0000-0000-000000000010','image', now(), '2026-01', repeat('长', 41));
     RAISE EXCEPTION 'FAILED: 41-char album title accepted';
   EXCEPTION WHEN check_violation OR string_data_right_truncation THEN
     RAISE NOTICE 'PASS rejected 41-char album title';
@@ -880,4 +880,68 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS rejected 2nd diary video';
   END;
+END $$;
+
+
+\echo 'T52 upload_sessions enforces baby_id per purpose (000015)'
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO upload_sessions
+      (id, family_id, baby_id, member_id, purpose, filename, content_type, size_bytes,
+       upload_token_hash, staging_path, expires_at)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222',NULL,
+            'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','baby_album','a.jpg','image/jpeg',10,
+            repeat('a',64),'/tmp/staging/clip-a',now()+interval '1 day');
+    RAISE EXCEPTION 'FAILED: album upload accepted without baby_id';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected album upload without baby_id';
+  END;
+
+  INSERT INTO upload_sessions
+    (id, family_id, baby_id, member_id, purpose, filename, content_type, size_bytes,
+     upload_token_hash, staging_path, expires_at, status)
+  VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222',NULL,
+          'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','feedback_screenshot','f.png','image/png',10,
+          repeat('b',64),'/tmp/staging/clip-b',now()+interval '1 day','cancelled');
+  RAISE NOTICE 'PASS accepted member-scoped feedback upload';
+END $$;
+
+\echo 'T53 album content_hash dedup is partial-unique (000015)'
+DO $$
+DECLARE o UUID;
+BEGIN
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','album/dedup','bucket-b','baby_album','image/jpeg',10)
+  RETURNING id INTO o;
+  INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at,taken_month,content_hash)
+  VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o,'image',now(),'2026-01',repeat('c',64));
+  BEGIN
+    INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at,taken_month,content_hash)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o,'image',now(),'2026-01',repeat('c',64));
+    RAISE EXCEPTION 'FAILED: duplicate active content_hash accepted';
+  EXCEPTION WHEN unique_violation THEN
+    RAISE NOTICE 'PASS rejected duplicate active content_hash';
+  END;
+END $$;
+
+\echo 'T54 storage_objects uniqueness includes storage_backend (000015)'
+DO $$
+BEGIN
+  INSERT INTO storage_objects (family_id, object_key, bucket, purpose, content_type, size_bytes, storage_backend)
+  VALUES ('22222222-2222-2222-2222-222222222222','same/key','bucket-b','baby_album','image/jpeg',10,'s3');
+  INSERT INTO storage_objects (family_id, object_key, bucket, purpose, content_type, size_bytes, storage_backend)
+  VALUES ('22222222-2222-2222-2222-222222222222','same/key','bucket-b','baby_album','image/jpeg',10,'local');
+  RAISE NOTICE 'PASS same object_key allowed across storage backends';
+END $$;
+
+\echo 'T55 V1.3 runtime tables seeded (000015)'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_flags WHERE key='audit_retention_purge' AND value='off') THEN
+    RAISE EXCEPTION 'FAILED: app_flags seed missing';
+  END IF;
+  INSERT INTO ephemeral_kv (key, value, expires_at) VALUES ('probe:kv','1',now()+interval '1 minute');
+  DELETE FROM ephemeral_kv WHERE key='probe:kv';
+  RAISE NOTICE 'PASS V1.3 runtime tables usable';
 END $$;

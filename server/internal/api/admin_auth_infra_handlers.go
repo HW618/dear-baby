@@ -6,8 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/HW618/dear-baby/server/internal/config"
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/service"
+	"github.com/HW618/dear-baby/server/internal/setup"
 )
 
 type adminAuthInfraHandler struct {
@@ -15,7 +17,7 @@ type adminAuthInfraHandler struct {
 	adminSvc *service.AdminService
 }
 
-func registerAdminAuthAndInfraRoutes(mux *http.ServeMux, jwtSvc *service.JWTService, authSvc *service.AdminAuthService, adminSvc *service.AdminService) {
+func registerAdminAuthAndInfraRoutes(mux *http.ServeMux, jwtSvc *service.JWTService, authSvc *service.AdminAuthService, adminSvc *service.AdminService, setupSvc *setup.Service, rt *config.Runtime) {
 	h := &adminAuthInfraHandler{authSvc: authSvc, adminSvc: adminSvc}
 	auth := func(fn func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return requireAdminAuth(jwtSvc, authSvc, fn)
@@ -57,6 +59,8 @@ func registerAdminAuthAndInfraRoutes(mux *http.ServeMux, jwtSvc *service.JWTServ
 	mux.HandleFunc("POST /api/v1/admin/redis/test", auth(h.postRedisTest))
 	mux.HandleFunc("GET /api/v1/admin/redis/keys", auth(h.getRedisKeys))
 	mux.HandleFunc("POST /api/v1/admin/redis/keys/delete", auth(h.postRedisKeysDelete))
+
+	registerAdminSystemRoutes(mux, jwtSvc, authSvc, adminSvc, setupSvc, rt)
 }
 
 func (h *adminAuthInfraHandler) getCaptcha(w http.ResponseWriter, r *http.Request) {

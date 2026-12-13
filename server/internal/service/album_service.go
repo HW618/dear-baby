@@ -15,10 +15,10 @@ type AlbumService struct {
 	albumRepo  *repo.AlbumRepo
 	careRepo   *repo.CareRepo
 	familyRepo *repo.FamilyRepo
-	storage    *repo.Storage
+	storage    repo.ObjectStore
 }
 
-func NewAlbumService(albumRepo *repo.AlbumRepo, careRepo *repo.CareRepo, familyRepo *repo.FamilyRepo, storage *repo.Storage) *AlbumService {
+func NewAlbumService(albumRepo *repo.AlbumRepo, careRepo *repo.CareRepo, familyRepo *repo.FamilyRepo, storage repo.ObjectStore) *AlbumService {
 	return &AlbumService{
 		albumRepo:  albumRepo,
 		careRepo:   careRepo,
@@ -28,10 +28,8 @@ func NewAlbumService(albumRepo *repo.AlbumRepo, careRepo *repo.CareRepo, familyR
 }
 
 func (s *AlbumService) resolveAlbumURL(ctx context.Context, it *domain.BabyAlbumItem) {
-	if s.storage != nil && it.ObjectKey != "" && !it.IsDeleted {
-		if u, err := s.storage.PresignGetObject(ctx, it.Bucket, it.ObjectKey, 0); err == nil {
-			it.URL = u
-		}
+	if !it.IsDeleted {
+		it.URL = MediaURL(it.StorageObjectID)
 	}
 }
 
@@ -88,15 +86,16 @@ func (s *AlbumService) ResolveMediaURLs(ctx context.Context, p domain.MemberPrin
 		if meta.Bucket == "" || meta.ObjectKey == "" {
 			continue
 		}
-		url, err := s.storage.PresignGetObject(ctx, meta.Bucket, meta.ObjectKey, 0)
-		if err != nil || url == "" {
+		url := MediaURL(id)
+		if url == "" {
 			continue
 		}
 		resp.Items = append(resp.Items, domain.BatchMediaURLItem{
 			StorageObjectID:  id,
 			URL:              url,
-			ExpiresInSeconds: int(ttl.Seconds()),
+			ExpiresInSeconds: MediaURLTTLSeconds(),
 		})
+		_ = ttl
 	}
 	return resp, nil
 }
@@ -126,11 +125,11 @@ func (s *AlbumService) RequestUploadURL(ctx context.Context, p domain.MemberPrin
 
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "album", contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
-	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	uploadURL, err := presignUploadURL(ctx, s.storage, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	objID, err := s.albumRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, domain.StoragePurposeBabyAlbum, contentType, sizeBytes, "baby_album_item", nil)
+	objID, err := s.albumRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), s.storage.Backend(), objectKey, domain.StoragePurposeBabyAlbum, contentType, sizeBytes, "baby_album_item", nil)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
@@ -203,6 +202,9 @@ func (s *AlbumService) CreateAlbumItem(ctx context.Context, p domain.MemberPrinc
 	if len(req.Tags) > domain.MaxAlbumTags {
 		return domain.BabyAlbumItem{}, false, domain.ErrValidation("每张照片/视频最多 5 个标签")
 	}
+	if err := normalizeAlbumMetadata(&req); err != nil {
+		return domain.BabyAlbumItem{}, false, err
+	}
 
 	allowImg := req.MediaType == "image"
 	allowVid := req.MediaType == "video"
@@ -210,12 +212,75 @@ func (s *AlbumService) CreateAlbumItem(ctx context.Context, p domain.MemberPrinc
 		return domain.BabyAlbumItem{}, false, err
 	}
 
+	if hash, hashErr := s.albumRepo.GetStorageObjectContentHash(ctx, req.StorageObjectID); hashErr == nil && hash != "" {
+		req.ContentHash = &hash
+		if existingID, found, findErr := s.albumRepo.FindAlbumByContentHash(ctx, p.FamilyID, babyID, hash); findErr == nil && found {
+			existing, getErr := s.albumRepo.GetAlbumItemByID(ctx, p.FamilyID, babyID, existingID)
+			if getErr != nil {
+				return domain.BabyAlbumItem{}, false, getErr
+			}
+			s.albumRepo.MarkStorageObjectOrphan(ctx, p.FamilyID, req.StorageObjectID)
+			s.resolveAlbumURL(ctx, &existing)
+			return existing, true, nil
+		}
+	}
+
 	created, err := s.albumRepo.CreateAlbumItem(ctx, p.FamilyID, babyID, p.MemberID, req)
 	if err != nil {
+		if constraint, ok := repo.IsUniqueViolation(err); ok && constraint == "uq_baby_album_dedup" {
+			if req.ContentHash != nil {
+				if existingID, found, findErr := s.albumRepo.FindAlbumByContentHash(ctx, p.FamilyID, babyID, *req.ContentHash); findErr == nil && found {
+					existing, getErr := s.albumRepo.GetAlbumItemByID(ctx, p.FamilyID, babyID, existingID)
+					if getErr == nil {
+						s.albumRepo.MarkStorageObjectOrphan(ctx, p.FamilyID, req.StorageObjectID)
+						s.resolveAlbumURL(ctx, &existing)
+						return existing, true, nil
+					}
+				}
+			}
+		}
 		return domain.BabyAlbumItem{}, false, err
 	}
 	s.resolveAlbumURL(ctx, &created)
 	return created, false, nil
+}
+
+// normalizeAlbumMetadata validates capture offset, GPS pairs and source enums.
+func normalizeAlbumMetadata(req *domain.CreateAlbumItemRequest) error {
+	if req.TakenOffsetMinutes != nil && (*req.TakenOffsetMinutes < -720 || *req.TakenOffsetMinutes > 840) {
+		return domain.ErrValidation("拍摄时区偏移需在 -720..840 分钟之间")
+	}
+	if (req.TakenLatitude == nil) != (req.TakenLongitude == nil) {
+		return domain.ErrValidation("经纬度必须成对传入")
+	}
+	if req.TakenLatitude != nil {
+		if *req.TakenLatitude < -90 || *req.TakenLatitude > 90 || *req.TakenLongitude < -180 || *req.TakenLongitude > 180 {
+			return domain.ErrValidation("经纬度超出范围")
+		}
+	}
+	if req.LocationCity != nil && utf8.RuneCountInString(*req.LocationCity) > 40 {
+		return domain.ErrValidation("城市最多 40 字")
+	}
+	if req.LocationDistrict != nil && utf8.RuneCountInString(*req.LocationDistrict) > 40 {
+		return domain.ErrValidation("区县最多 40 字")
+	}
+	switch req.LocationSource {
+	case "", "exif_gps", "offline_geo", "manual", "none":
+		if req.LocationSource == "" {
+			req.LocationSource = "none"
+		}
+	default:
+		return domain.ErrValidation("location_source 不合法")
+	}
+	switch req.MetadataSource {
+	case "", "exif", "file", "manual", "none":
+		if req.MetadataSource == "" {
+			req.MetadataSource = "none"
+		}
+	default:
+		return domain.ErrValidation("metadata_source 不合法")
+	}
+	return nil
 }
 
 func (s *AlbumService) ListAlbumItems(ctx context.Context, p domain.MemberPrincipal, babyID string, favoriteOnly bool, tag, month string, limit int, cursor string) ([]domain.BabyAlbumItem, *string, error) {

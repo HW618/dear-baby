@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,8 +38,8 @@ func validateHTTPURL(raw string) error {
 type AdminService struct {
 	cfg                   config.Config
 	pg                    *repo.Postgres
-	redis                 *repo.Redis
-	storage               *repo.Storage
+	redis                 repo.EphemeralStore
+	storage               repo.ObjectStore
 	adminAuthRepo         *repo.AdminAuthRepo
 	adminInfraRepo        *repo.AdminInfraRepo
 	adminOpsRepo          *repo.AdminOpsRepo
@@ -45,6 +47,7 @@ type AdminService struct {
 	cron                  *CronScheduler
 	backupRunner          func(ctx context.Context, databaseURL string) ([]byte, error)
 	onSiteSettingsChanged func()
+	runtime               *config.Runtime
 }
 
 func (s *AdminService) SetVoiceRepo(v *repo.VoiceRepo) {
@@ -55,6 +58,10 @@ func (s *AdminService) SetOnSiteSettingsChanged(fn func()) {
 	s.onSiteSettingsChanged = fn
 }
 
+// SetRuntime injects the V1.3 runtime so settings pages can expose the stable
+// server identity, LAN/WAN candidates and connection QR payload.
+func (s *AdminService) SetRuntime(rt *config.Runtime) { s.runtime = rt }
+
 func (s *AdminService) GetSitePublicSettings(ctx context.Context) (domain.SitePublicSettings, error) {
 	return s.adminOpsRepo.GetSitePublicSettings(ctx)
 }
@@ -62,14 +69,14 @@ func (s *AdminService) GetSitePublicSettings(ctx context.Context) (domain.SitePu
 func NewAdminService(
 	cfg config.Config,
 	pg *repo.Postgres,
-	redis *repo.Redis,
-	storage *repo.Storage,
+	redis repo.EphemeralStore,
+	storage repo.ObjectStore,
 	adminAuthRepo *repo.AdminAuthRepo,
 	adminInfraRepo *repo.AdminInfraRepo,
 	adminOpsRepo *repo.AdminOpsRepo,
 	cron *CronScheduler,
 ) *AdminService {
-	return &AdminService{
+	svc := &AdminService{
 		cfg:            cfg,
 		pg:             pg,
 		redis:          redis,
@@ -80,6 +87,25 @@ func NewAdminService(
 		cron:           cron,
 		backupRunner:   defaultPGDumpRunner,
 	}
+	if cfg.DatabaseBackend == "sqlite" {
+		svc.backupRunner = svc.sqliteDumpRunner
+	}
+	return svc
+}
+
+// sqliteDumpRunner snapshots the SQLite database with VACUUM INTO and returns
+// the dump bytes, mirroring the pg_dump runner contract.
+func (s *AdminService) sqliteDumpRunner(ctx context.Context, _ string) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "dearbaby-sqlite-dump-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "dearbaby.db")
+	if err := s.pg.SQLiteBackup(ctx, path); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
 }
 
 // SetBackupRunner overrides the database dump runner (used in tests).
@@ -129,12 +155,19 @@ func (s *AdminService) verifySensitiveGuard(ctx context.Context, p domain.AdminP
 
 func (s *AdminService) collectServiceNodes(ctx context.Context) []domain.ServiceHealthNode {
 	zero := 1
+	dbBackend := nonEmptyString(s.cfg.DatabaseBackend, "postgres")
+	cacheBackend := nonEmptyString(s.cfg.CacheBackend, "redis")
+	storageBackend := nonEmptyString(s.cfg.StorageBackend, "s3")
 	nodes := []domain.ServiceHealthNode{
-		{Key: "api", Name: "Go API 服务", State: "healthy", Meta: s.cfg.ServerVersion, LatencyMs: &zero},
+		{Key: "api", Name: "Go API 服务", Backend: "internal", State: "healthy", Meta: s.cfg.ServerVersion, LatencyMs: &zero},
 	}
 
 	pgLat, pgErr := s.pg.Ping(ctx)
-	pgNode := domain.ServiceHealthNode{Key: "postgres", Name: "PostgreSQL 16.2", State: "healthy", Meta: "16.2 · 主库连接正常", LatencyMs: &pgLat}
+	pgName := "PostgreSQL 16+"
+	if dbBackend == "sqlite" {
+		pgName = "SQLite"
+	}
+	pgNode := domain.ServiceHealthNode{Key: "database", Name: pgName, Backend: dbBackend, State: "healthy", Meta: "数据库连接正常", LatencyMs: &pgLat}
 	if pgErr != nil {
 		pgNode.State = "down"
 		pgNode.Meta = pgErr.Error()
@@ -142,7 +175,11 @@ func (s *AdminService) collectServiceNodes(ctx context.Context) []domain.Service
 	nodes = append(nodes, pgNode)
 
 	rdLat, rdErr := s.redis.Ping(ctx)
-	rdNode := domain.ServiceHealthNode{Key: "redis", Name: "Redis 7.2", State: "healthy", Meta: "7.2 · 限流与会话正常", LatencyMs: &rdLat}
+	cacheName := "Redis 7+"
+	if cacheBackend == "none" {
+		cacheName = "数据库临时态（ephemeral_kv）"
+	}
+	rdNode := domain.ServiceHealthNode{Key: "cache", Name: cacheName, Backend: cacheBackend, State: "healthy", Meta: "限流、验证码与临时票据正常", LatencyMs: &rdLat}
 	if rdErr != nil {
 		rdNode.State = "down"
 		rdNode.Meta = rdErr.Error()
@@ -150,7 +187,11 @@ func (s *AdminService) collectServiceNodes(ctx context.Context) []domain.Service
 	nodes = append(nodes, rdNode)
 
 	s3Lat, s3Err := s.storage.Ping(ctx)
-	s3Node := domain.ServiceHealthNode{Key: "storage", Name: "对象存储 S3 / MinIO", State: "healthy", Meta: "Bucket: " + s.storage.Bucket(), LatencyMs: &s3Lat}
+	storageName := "对象存储 S3 / MinIO"
+	if storageBackend == "local" {
+		storageName = "本地对象存储"
+	}
+	s3Node := domain.ServiceHealthNode{Key: "storage", Name: storageName, Backend: storageBackend, State: "healthy", Meta: "读写通道正常", LatencyMs: &s3Lat}
 	if s3Err != nil {
 		s3Node.State = "down"
 		s3Node.Meta = s3Err.Error()
@@ -158,7 +199,13 @@ func (s *AdminService) collectServiceNodes(ctx context.Context) []domain.Service
 	nodes = append(nodes, s3Node)
 
 	msgData, _ := s.adminInfraRepo.GetMessagingData(ctx, s.cfg.SMTPPassword, s.cfg.SMSAccessKey, 1, 1, time.Now().UTC())
-	msgNode := domain.ServiceHealthNode{Key: "messaging", Name: "邮件与短信通道", State: "healthy", Meta: "通道已配置", LatencyMs: &zero}
+	msgBackend := "internal"
+	if msgData.SMTP.Configured {
+		msgBackend = "smtp"
+	} else if msgData.SMS.Configured {
+		msgBackend = "sms"
+	}
+	msgNode := domain.ServiceHealthNode{Key: "messaging", Name: "邮件与短信通道", Backend: msgBackend, State: "healthy", Meta: "通道已配置", LatencyMs: &zero}
 	if !msgData.SMTP.Configured && !msgData.SMS.Configured {
 		msgNode.State = "warning"
 		msgNode.Meta = "未配置通道密钥（测试模式）"
@@ -179,7 +226,7 @@ func (s *AdminService) collectServiceNodes(ctx context.Context) []domain.Service
 			cronMeta = j.Name + " 警告"
 		}
 	}
-	nodes = append(nodes, domain.ServiceHealthNode{Key: "cron", Name: "定时任务调度", State: cronState, Meta: cronMeta, LatencyMs: &zero})
+	nodes = append(nodes, domain.ServiceHealthNode{Key: "cron", Name: "定时任务调度", Backend: "internal", State: cronState, Meta: cronMeta, LatencyMs: &zero})
 	return nodes
 }
 
@@ -473,12 +520,56 @@ func (s *AdminService) GetStorage(ctx context.Context, p domain.AdminPrincipal) 
 	if err != nil {
 		return domain.AdminStorageResponse{}, err
 	}
-	return domain.AdminStorageResponse{Config: cfgView, Metrics: metrics}, nil
+	backend := nonEmptyString(s.cfg.StorageBackend, "s3")
+	resp := domain.AdminStorageResponse{
+		Backend: backend, Status: "healthy",
+		ConfigSource: nonEmptyString(s.cfg.ConfigSource, "defaults"),
+		EnvOverrides: append([]string{}, s.cfg.EnvOverrides...),
+		Config:       cfgView, Metrics: metrics,
+	}
+	if s.runtime != nil {
+		resp.ConfigSource = s.runtime.Source
+		resp.EnvOverrides = append([]string{}, s.runtime.Overrides...)
+	}
+	var ak *string
+	if masked := domain.MaskAccessKey(cfgView.AccessKeyMasked); masked != "" {
+		ak = &masked
+	}
+	bucketMasked := cfgView.Bucket
+	if len(bucketMasked) > 4 {
+		bucketMasked = bucketMasked[:2] + "••••" + bucketMasked[len(bucketMasked)-2:]
+	} else if bucketMasked != "" {
+		bucketMasked = "••••"
+	}
+	resp.Config.Local = &domain.StorageLocalView{
+		RootDir: s.cfg.LocalStorageRoot, MaxFileMB: cfgView.MaxFileMB, SignedURLTTLMinutes: cfgView.SignedURLTTLMinutes,
+	}
+	vendor := cfgView.Vendor
+	resp.Config.S3 = &domain.StorageS3View{
+		Vendor: &vendor, Endpoint: cfgView.Endpoint, BucketMasked: bucketMasked, Region: cfgView.Region,
+		UsePathStyle: cfgView.UsePathStyle, AccessKeyMasked: ak, SecretConfigured: cfgView.SecretConfigured,
+		MaxFileMB: cfgView.MaxFileMB, SignedURLTTLMinutes: cfgView.SignedURLTTLMinutes,
+	}
+	_ = s.pg.Pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE storage_backend = 'local')::int,
+		       count(*) FILTER (WHERE storage_backend = 's3')::int
+		FROM storage_objects WHERE status <> 'deleted'
+	`).Scan(&resp.Metrics.LocalFiles, &resp.Metrics.S3Files)
+	if lat, err := s.storage.Ping(ctx); err == nil {
+		_ = lat
+	} else {
+		resp.Status = "down"
+	}
+	return resp, nil
 }
 
 // ApplyPersistedStorageConfig applies DB-persisted storage overrides onto the live Storage client on startup.
 func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
 	if s.storage == nil || s.adminInfraRepo == nil {
+		return nil
+	}
+	if s.runtime != nil && s.runtime.Storage.Backend != config.BackendS3 {
+		// Local storage has no S3 runtime settings to apply.
 		return nil
 	}
 	rec, ok, err := s.adminInfraRepo.GetStorageRuntimeRecord(ctx)
@@ -994,7 +1085,13 @@ func (s *AdminService) GetRedisStatus(ctx context.Context, p domain.AdminPrincip
 		res.ErrorMessage = &msg
 		return res, nil
 	}
-	info, stats, err := s.redis.InspectInfo(ctx)
+	inspector, ok := s.redis.(repo.EphemeralInspector)
+	if !ok {
+		msg := "当前缓存后端不支持键级检查"
+		res.ErrorMessage = &msg
+		return res, nil
+	}
+	info, stats, err := inspector.InspectInfo(ctx)
 	if err != nil {
 		msg := err.Error()
 		res.ErrorMessage = &msg
@@ -1011,13 +1108,17 @@ func (s *AdminService) TestRedis(ctx context.Context, p domain.AdminPrincipal) (
 		return domain.InfraTestResult{}, domain.ErrForbidden("仅平台超管或运维可测试 Redis 连接")
 	}
 	if s.redis == nil {
-		return domain.InfraTestResult{OK: false, LatencyMs: 0, Message: "Redis 客户端未初始化"}, nil
+		return domain.InfraTestResult{OK: false, LatencyMs: 0, Message: "缓存后端未初始化"}, nil
 	}
 	lat, err := s.redis.Ping(ctx)
 	if err != nil {
 		return domain.InfraTestResult{OK: false, LatencyMs: lat, Message: err.Error()}, nil
 	}
-	return domain.InfraTestResult{OK: true, LatencyMs: lat, Message: "Redis 7.2 连接测试通过"}, nil
+	message := "Redis 7.2 连接测试通过"
+	if s.redis.Backend() == "none" {
+		message = "数据库临时态（ephemeral_kv）读写正常"
+	}
+	return domain.InfraTestResult{OK: true, LatencyMs: lat, Message: message}, nil
 }
 
 func (s *AdminService) ListRedisKeys(ctx context.Context, p domain.AdminPrincipal, prefix, q string, limit int) (domain.AdminRedisKeysResponse, error) {
@@ -1032,7 +1133,11 @@ func (s *AdminService) ListRedisKeys(ctx context.Context, p domain.AdminPrincipa
 	default:
 		return domain.AdminRedisKeysResponse{}, domain.ErrValidation("不支持的 Redis 键前缀筛选")
 	}
-	scanned, items, err := s.redis.ListKeysMeta(ctx, prefix, q, limit)
+	inspector, ok := s.redis.(repo.EphemeralInspector)
+	if !ok {
+		return domain.AdminRedisKeysResponse{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "当前缓存后端不支持键级检索")
+	}
+	scanned, items, err := inspector.ListKeysMeta(ctx, prefix, q, limit)
 	if err != nil {
 		return domain.AdminRedisKeysResponse{}, err
 	}
@@ -1049,7 +1154,11 @@ func (s *AdminService) DeleteRedisKeys(ctx context.Context, p domain.AdminPrinci
 	if err := s.verifySensitiveGuard(ctx, p, guard); err != nil {
 		return 0, err
 	}
-	deleted, err := s.redis.DeleteSafeKeys(ctx, keys, strings.TrimSpace(prefix))
+	inspector, ok := s.redis.(repo.EphemeralInspector)
+	if !ok {
+		return 0, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeInternal, "当前缓存后端不支持键级清理")
+	}
+	deleted, err := inspector.DeleteSafeKeys(ctx, keys, strings.TrimSpace(prefix))
 	if err != nil {
 		return 0, err
 	}
@@ -1951,7 +2060,43 @@ func (s *AdminService) ExportAuditLogsCSV(ctx context.Context, p domain.AdminPri
 }
 
 func (s *AdminService) GetSettings(ctx context.Context) (domain.AdminSystemSettings, error) {
-	return s.adminOpsRepo.GetSystemSettings(ctx)
+	out, err := s.adminOpsRepo.GetSystemSettings(ctx)
+	if err != nil {
+		return out, err
+	}
+	s.applyRuntimeSettings(&out)
+	return out, nil
+}
+
+func (s *AdminService) applyRuntimeSettings(out *domain.AdminSystemSettings) {
+	if s.runtime == nil {
+		return
+	}
+	out.ServerID = s.runtime.ServerID
+	if strings.TrimSpace(s.runtime.DisplayName) != "" {
+		out.DisplayName = s.runtime.DisplayName
+	}
+	out.LANBaseURL = s.runtime.Network.LANBaseURL
+	out.WANBaseURL = s.runtime.Network.WANBaseURL
+	out.EnvOverrides = append([]string{}, s.runtime.Overrides...)
+	out.ConnectQRPayload = buildConnectQRPayload(s.runtime)
+}
+
+func buildConnectQRPayload(rt *config.Runtime) string {
+	if rt == nil || strings.TrimSpace(rt.ServerID) == "" {
+		return ""
+	}
+	parts := []string{"v=1", "id=" + url.QueryEscape(rt.ServerID)}
+	if name := strings.TrimSpace(rt.DisplayName); name != "" {
+		parts = append(parts, "name="+url.QueryEscape(name))
+	}
+	if rt.Network.LANBaseURL != nil && strings.TrimSpace(*rt.Network.LANBaseURL) != "" {
+		parts = append(parts, "lan="+url.QueryEscape(strings.TrimRight(*rt.Network.LANBaseURL, "/")))
+	}
+	if rt.Network.WANBaseURL != nil && strings.TrimSpace(*rt.Network.WANBaseURL) != "" {
+		parts = append(parts, "wan="+url.QueryEscape(strings.TrimRight(*rt.Network.WANBaseURL, "/")))
+	}
+	return "dearbaby://server?" + strings.Join(parts, "&")
 }
 
 func (s *AdminService) UpdateSettings(ctx context.Context, p domain.AdminPrincipal, req domain.UpdateAdminSystemSettingsRequest, clientIP string) (domain.AdminSystemSettings, error) {
@@ -2046,9 +2191,15 @@ func (s *AdminService) UpdateSettings(ctx context.Context, p domain.AdminPrincip
 		}
 		req.SiteContactEmail = &em
 	}
+	if err := s.validateRuntimeSettingsInput(req); err != nil {
+		return domain.AdminSystemSettings{}, err
+	}
 
 	settings, err := s.adminOpsRepo.UpdateSystemSettings(ctx, req, p.AdminID)
 	if err != nil {
+		return domain.AdminSystemSettings{}, err
+	}
+	if err := s.updateRuntimeSettings(req); err != nil {
 		return domain.AdminSystemSettings{}, err
 	}
 	if s.onSiteSettingsChanged != nil {
@@ -2065,7 +2216,143 @@ func (s *AdminService) UpdateSettings(ctx context.Context, p domain.AdminPrincip
 		RiskLevel:   domain.RiskMedium,
 		IPAddress:   clientIP,
 	})
+	s.applyRuntimeSettings(&settings)
 	return settings, nil
+}
+
+// validateRuntimeSettingsInput checks display name and LAN/WAN candidates
+// before the database-backed settings are written.
+func (s *AdminService) validateRuntimeSettingsInput(req domain.UpdateAdminSystemSettingsRequest) error {
+	if s.runtime == nil {
+		return nil
+	}
+	if req.DisplayName != nil {
+		name := strings.TrimSpace(*req.DisplayName)
+		if name == "" || utf8.RuneCountInString(name) > 40 {
+			return domain.ErrValidation("服务器显示名需在 1–40 字之间")
+		}
+	}
+	if req.LANBaseURL != nil {
+		norm, err := normalizeBaseURL(*req.LANBaseURL)
+		if err != nil {
+			return err
+		}
+		if err := s.checkNetworkOverride("network.lan_base_url", "LAN_BASE_URL", norm); err != nil {
+			return err
+		}
+	}
+	if req.WANBaseURL != nil {
+		norm, err := normalizeBaseURL(*req.WANBaseURL)
+		if err != nil {
+			return err
+		}
+		if err := s.checkNetworkOverride("network.wan_base_url", "WAN_BASE_URL", norm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// updateRuntimeSettings persists display name and LAN/WAN candidates to
+// config.json. It rejects writes that conflict with environment overrides.
+func (s *AdminService) updateRuntimeSettings(req domain.UpdateAdminSystemSettingsRequest) error {
+	if s.runtime == nil {
+		return nil
+	}
+	changed := false
+	if req.DisplayName != nil {
+		name := strings.TrimSpace(*req.DisplayName)
+		if name == "" || utf8.RuneCountInString(name) > 40 {
+			return domain.ErrValidation("服务器显示名需在 1–40 字之间")
+		}
+		s.runtime.DisplayName = name
+		changed = true
+	}
+	if req.LANBaseURL != nil {
+		norm, err := normalizeBaseURL(*req.LANBaseURL)
+		if err != nil {
+			return err
+		}
+		if err := s.checkNetworkOverride("network.lan_base_url", "LAN_BASE_URL", norm); err != nil {
+			return err
+		}
+		if norm == "" {
+			s.runtime.Network.LANBaseURL = nil
+		} else {
+			v := norm
+			s.runtime.Network.LANBaseURL = &v
+		}
+		changed = true
+	}
+	if req.WANBaseURL != nil {
+		norm, err := normalizeBaseURL(*req.WANBaseURL)
+		if err != nil {
+			return err
+		}
+		if err := s.checkNetworkOverride("network.wan_base_url", "WAN_BASE_URL", norm); err != nil {
+			return err
+		}
+		if norm == "" {
+			s.runtime.Network.WANBaseURL = nil
+		} else {
+			v := norm
+			s.runtime.Network.WANBaseURL = &v
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if err := s.runtime.Save(); err != nil {
+		return domain.ErrInternal("写入 config.json 失败：" + err.Error())
+	}
+	return nil
+}
+
+func normalizeBaseURL(raw string) (string, error) {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if s == "" {
+		return "", nil
+	}
+	if len(s) > 500 {
+		return "", domain.ErrValidation("候选地址长度不能超过 500 个字符")
+	}
+	low := strings.ToLower(s)
+	if !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "http://") {
+		return "", domain.ErrValidation("候选地址须以 https:// 或 http:// 开头")
+	}
+	if _, err := url.Parse(s); err != nil {
+		return "", domain.ErrValidation("候选地址格式不正确")
+	}
+	return s, nil
+}
+
+func (s *AdminService) checkNetworkOverride(field, envKey, requested string) error {
+	for _, key := range s.runtime.Overrides {
+		if key != field {
+			continue
+		}
+		effective := ""
+		switch field {
+		case "network.lan_base_url":
+			if s.runtime.Network.LANBaseURL != nil {
+				effective = *s.runtime.Network.LANBaseURL
+			}
+		case "network.wan_base_url":
+			if s.runtime.Network.WANBaseURL != nil {
+				effective = *s.runtime.Network.WANBaseURL
+			}
+		}
+		if requested != effective {
+			return domain.NewAppError(http.StatusConflict, domain.ErrCodeSetupEnvOverride,
+				"候选地址由环境变量锁定，页面修改不会生效", map[string]any{
+					"conflicts": []map[string]string{{
+						"field": field, "env_key": envKey, "requested": requested, "effective": effective,
+					}},
+				})
+		}
+	}
+	return nil
 }
 
 func isOpsOrSuper(role string) bool {
@@ -2198,4 +2485,34 @@ func (s *AdminService) UpdateVoiceSettings(ctx context.Context, p domain.AdminPr
 		IPAddress:   clientIP,
 	})
 	return s.voiceRepo.GetVoiceStats24h(ctx, time.Now().UTC())
+}
+
+func nonEmptyString(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}
+
+// VerifySensitiveAction exposes guard verification to infra handlers that own
+// their own orchestration (backend switching).
+func (s *AdminService) VerifySensitiveAction(ctx context.Context, p domain.AdminPrincipal, guard domain.SensitiveActionGuard) error {
+	return s.verifySensitiveGuard(ctx, p, guard)
+}
+
+// RecordConfigAudit appends an audit row for a sensitive configuration change.
+func (s *AdminService) RecordConfigAudit(ctx context.Context, p domain.AdminPrincipal, action string, reason *string, clientIP string, metadata map[string]any) {
+	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
+		ActorType:  "admin",
+		ActorID:    &p.AdminID,
+		ActorLabel: p.Name,
+		Module:     domain.AuditModuleConfig,
+		TargetType: "system_backends",
+		TargetID:   "backends",
+		Action:     action,
+		RiskLevel:  domain.RiskHigh,
+		Reason:     reason,
+		Metadata:   metadata,
+		IPAddress:  clientIP,
+	})
 }

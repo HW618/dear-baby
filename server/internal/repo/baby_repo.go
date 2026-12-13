@@ -100,7 +100,7 @@ func (r *BabyRepo) UpdateBaby(
 }
 
 // CreateStorageObject registers an uploaded object metadata row (avatar or screenshot).
-func (r *BabyRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+func (r *BabyRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
 	var id string
 	err := r.pg.Pool.QueryRow(ctx, `
 		INSERT INTO storage_objects (

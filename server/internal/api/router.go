@@ -11,15 +11,18 @@ import (
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
+	"github.com/HW618/dear-baby/server/internal/setup"
 	"github.com/HW618/dear-baby/server/internal/web"
 )
 
 // AppDeps holds wired dependencies for the production HTTP router.
 type AppDeps struct {
 	Config       config.Config
+	Runtime      *config.Runtime
+	SetupSvc     *setup.Service
 	PG           *repo.Postgres
-	Redis        *repo.Redis
-	Storage      *repo.Storage
+	Redis        repo.EphemeralStore
+	Storage      repo.ObjectStore
 	JWT          *service.JWTService
 	AuthSvc      *service.AuthService
 	FamilySvc    *service.FamilyService
@@ -31,6 +34,7 @@ type AppDeps struct {
 	HealthDocSvc *service.HealthDocumentService
 	VaccineSvc   *service.VaccineService
 	FeedbackSvc  *service.FeedbackService
+	UploadSvc    *service.UploadService
 	AdminAuthSvc *service.AdminAuthService
 	AdminSvc     *service.AdminService
 	RegisterWeb  func(mux *http.ServeMux)
@@ -39,6 +43,18 @@ type AppDeps struct {
 // NewRouter constructs a minimal router without DB dependencies (used by lightweight health tests).
 func NewRouter(cfg config.Config) http.Handler {
 	return NewRouterWithDeps(AppDeps{Config: cfg})
+}
+
+// NewSetupRouter serves the first-run wizard only: public discovery, setup
+// APIs and static assets. Every other API path returns SETUP_REQUIRED and
+// browser paths are redirected to /setup.
+func NewSetupRouter(cfg config.Config, rt *config.Runtime, setupSvc *setup.Service, registerWeb func(mux *http.ServeMux)) http.Handler {
+	return NewRouterWithDeps(AppDeps{
+		Config:      cfg,
+		Runtime:     rt,
+		SetupSvc:    setupSvc,
+		RegisterWeb: registerWeb,
+	})
 }
 
 // NewRouterWithDeps constructs the full HTTP handler for API, SSR, and .well-known routes.
@@ -71,6 +87,18 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{
 					Code:    domain.ErrCodeInternal,
 					Message: "Redis 未就绪",
+				})
+				return
+			}
+		}
+		if deps.SetupSvc != nil && deps.Runtime != nil && deps.Runtime.SetupRequired() {
+			// Setup mode has no business backends to probe; a configured token
+			// means the wizard can be served.
+			status := deps.SetupSvc.Status()
+			if !status.TokenConfigured {
+				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{
+					Code:    domain.ErrCodeInternal,
+					Message: "设置令牌尚未生成",
 				})
 				return
 			}
@@ -119,6 +147,11 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	}
 
+	registerSetupRoutes(mux, cfg, deps.Runtime, deps.SetupSvc)
+	if deps.RegisterWeb != nil {
+		deps.RegisterWeb(mux)
+	}
+
 	if deps.AuthSvc != nil && deps.JWT != nil {
 		registerPublicAndAuthRoutes(mux, deps.AuthSvc, deps.JWT)
 		registerFamilyAndBabyRoutes(mux, deps.JWT, deps.AuthSvc, deps.FamilySvc, deps.BabySvc)
@@ -129,12 +162,11 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 		if deps.HealthDocSvc != nil {
 			registerHealthDocumentRoutes(mux, deps.JWT, deps.AuthSvc, deps.HealthDocSvc)
 		}
-		registerAdminAuthAndInfraRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)
-		registerAdminOpsRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)
-
-		if deps.RegisterWeb != nil {
-			deps.RegisterWeb(mux)
+		if deps.UploadSvc != nil {
+			registerUploadRoutes(mux, deps.JWT, deps.AuthSvc, deps.UploadSvc, cfg)
 		}
+		registerAdminAuthAndInfraRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc, deps.SetupSvc, deps.Runtime)
+		registerAdminOpsRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)
 
 		mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, ErrorResponse{
@@ -142,6 +174,8 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 				Message: "API endpoint not found: " + r.Method + " " + r.URL.Path,
 			})
 		})
+	} else if deps.Runtime != nil && deps.SetupSvc != nil {
+		registerSetupModeFallbacks(mux)
 	} else {
 		mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotImplemented, ErrorResponse{
@@ -193,14 +227,21 @@ func withCORS(allowedOrigins []string, next http.Handler) http.Handler {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
 			}
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", strings.Join([]string{
 				"Authorization",
 				"Content-Type",
 				"If-Match",
+				"If-None-Match",
 				"Idempotency-Key",
 				"X-Request-Id",
+				"X-Setup-Token",
+				"Upload-Token",
+				"Upload-Offset",
+				"Tus-Resumable",
+				"Range",
 			}, ", "))
+			w.Header().Set("Access-Control-Expose-Headers", "Tus-Resumable, Upload-Offset, Upload-Length, Upload-Status, Upload-Expires, Content-Range, Accept-Ranges, ETag, X-Deduplicated")
 		}
 
 		if r.Method == http.MethodOptions {

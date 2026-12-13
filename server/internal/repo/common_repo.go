@@ -113,7 +113,7 @@ const babySelectCols = `
 	b.id, b.family_id, b.nickname, b.full_name, b.avatar_url, b.gender, b.birthday,
 	b.expected_birthday, b.blood_type, b.allergies, b.birth_weight_kg, b.birth_length_cm,
 	b.feeding_mode, b.note, b.is_default, b.is_archived, b.display_order, b.version, b.updated_at,
-	COALESCE(so.bucket, ''), COALESCE(so.object_key, '')
+	COALESCE(so.bucket, ''), COALESCE(so.object_key, ''), COALESCE(so.id::text, '')
 `
 
 func scanBabyProfile(row pgx.Row, now time.Time) (domain.BabyProfile, error) {
@@ -125,7 +125,7 @@ func scanBabyProfile(row pgx.Row, now time.Time) (domain.BabyProfile, error) {
 		&b.Gender, &birthday, &expected, &b.BloodType, &b.Allergies,
 		&b.BirthWeightKg, &b.BirthLengthCm, &b.FeedingMode, &b.Note,
 		&b.IsDefault, &b.IsArchived, &b.DisplayOrder,
-		&b.Version, &b.UpdatedAt, &b.AvatarBucket, &b.AvatarObjectKey,
+		&b.Version, &b.UpdatedAt, &b.AvatarBucket, &b.AvatarObjectKey, &b.AvatarStorageObjectID,
 	)
 	if err != nil {
 		return b, err
@@ -184,15 +184,15 @@ func scanCareRecord(row pgx.Row) (domain.CareRecord, error) {
 	return rec, nil
 }
 
-func insertStorageObject(ctx context.Context, db DBTX, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+func insertStorageObject(ctx context.Context, db DBTX, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
 	var id string
 	err := db.QueryRow(ctx, `
 		INSERT INTO storage_objects (
 			family_id, object_key, bucket, purpose, content_type, size_bytes,
-			ref_entity_type, ref_entity_id, status, uploaded_by_member_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9)
+			ref_entity_type, ref_entity_id, status, uploaded_by_member_id, storage_backend
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10)
 		RETURNING id
-	`, familyID, objectKey, bucket, purpose, contentType, sizeBytes, refType, refID, memberID).Scan(&id)
+	`, familyID, objectKey, bucket, purpose, contentType, sizeBytes, refType, refID, memberID, storageBackend).Scan(&id)
 	return id, err
 }
 

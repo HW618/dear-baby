@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/HW618/dear-baby/server/internal/domain"
@@ -12,9 +13,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Postgres wraps a pgxpool.Pool and shared query helpers.
+// Postgres is the process-wide database handle. Despite the historical name it
+// serves either PostgreSQL (pgx pool) or SQLite (database/sql adapter); the
+// dialect is reported by Dialect.
 type Postgres struct {
-	Pool *pgxpool.Pool
+	Pool    QueryPool
+	raw     *pgxpool.Pool
+	dialect string
+	lockMu  sync.Mutex
+	sqlite  *sqliteHandle
 }
 
 // NewPostgres opens and verifies a PostgreSQL 16 connection pool.
@@ -38,12 +45,25 @@ func NewPostgres(ctx context.Context, databaseURL string) (*Postgres, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	return &Postgres{Pool: pool}, nil
+	return &Postgres{Pool: pgxAdapter{pool: pool}, raw: pool, dialect: DialectPostgres}, nil
 }
+
+// Dialect identifies the active database backend: "postgres" or "sqlite".
+func (p *Postgres) Dialect() string { return p.dialect }
+
+// IsSQLite reports whether the SQLite backend is active.
+func (p *Postgres) IsSQLite() bool { return p != nil && p.dialect == DialectSQLite }
 
 // Close releases the underlying pool.
 func (p *Postgres) Close() {
-	if p != nil && p.Pool != nil {
+	if p == nil {
+		return
+	}
+	if p.raw != nil {
+		p.raw.Close()
+		return
+	}
+	if p.Pool != nil {
 		p.Pool.Close()
 	}
 }
@@ -59,6 +79,9 @@ func (p *Postgres) Ping(ctx context.Context) (int, error) {
 // QueryDBMetrics returns runtime connection/size metrics for GET /api/v1/admin/database.
 func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsView, error) {
 	var m domain.DatabaseMetricsView
+	if p.dialect == DialectSQLite {
+		return p.sqliteMetrics(ctx)
+	}
 	start := time.Now()
 	err := p.Pool.QueryRow(ctx, `
 		SELECT
@@ -76,6 +99,14 @@ func (p *Postgres) QueryDBMetrics(ctx context.Context) (domain.DatabaseMetricsVi
 
 // CurrentMigrationVersion reports the highest detected migration baseline.
 func (p *Postgres) CurrentMigrationVersion(ctx context.Context) string {
+	if p.dialect == DialectSQLite {
+		return p.sqliteMigrationVersion(ctx)
+	}
+	// V1.3 deployments record the applied version directly.
+	var recorded string
+	if err := p.Pool.QueryRow(ctx, `SELECT name FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&recorded); err == nil && recorded != "" {
+		return recorded
+	}
 	var has012 bool
 	_ = p.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'baby_album_items' AND column_name = 'title')`).Scan(&has012)
 	if has012 {
@@ -199,7 +230,14 @@ func IsNoRows(err error) bool {
 // WithAdvisoryLock runs fn while holding a session-level PostgreSQL advisory
 // lock. It returns locked=false when another instance already holds the lock.
 func (p *Postgres) WithAdvisoryLock(ctx context.Context, key int64, fn func(context.Context) error) (bool, error) {
-	conn, err := p.Pool.Acquire(ctx)
+	if p.dialect != DialectPostgres {
+		// SQLite is single-instance with serialized writes; an in-process lock
+		// provides the same mutual exclusion.
+		p.lockMu.Lock()
+		defer p.lockMu.Unlock()
+		return true, fn(ctx)
+	}
+	conn, err := p.raw.Acquire(ctx)
 	if err != nil {
 		return false, err
 	}

@@ -40,6 +40,11 @@ type adminPageData struct {
 	AdminBasePath string
 }
 
+type setupPageData struct {
+	ServerVersion string
+	AdminBasePath string
+}
+
 type invitePageData struct {
 	Valid          bool
 	ErrorMessage   string
@@ -156,7 +161,28 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /invite/{token}", h.handleInvitePage)
 	mux.HandleFunc("GET /join/{code}", h.handleJoinPage)
 	mux.HandleFunc("GET /reset/{token}", h.handleResetPage)
+	mux.HandleFunc("GET /setup", h.handleCompletedSetupPage)
 	mux.HandleFunc("/", h.handleDynamicAdminOrNotFound)
+}
+
+// RegisterSetupRoutes serves the first-run wizard. It intentionally does not
+// register "/" so the API router can redirect every other browser path.
+func (h *Handler) RegisterSetupRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /setup", h.handleSetupWizard)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/setup", http.StatusFound)
+	})
+}
+
+func (h *Handler) handleSetupWizard(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	h.renderTemplate(w, http.StatusOK, "setup.html", setupPageData{
+		ServerVersion: nonEmptyString(h.cfg.ServerVersion, "v1.3.0"),
+	})
+}
+
+func (h *Handler) handleCompletedSetupPage(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, h.EffectiveAdminPath(r.Context()), http.StatusFound)
 }
 
 func (h *Handler) handleHomePage(w http.ResponseWriter, r *http.Request) {
@@ -342,4 +368,11 @@ func firstCharOrDefault(s, fallback string) string {
 		return fallback
 	}
 	return string(r)
+}
+
+func nonEmptyString(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
 }
