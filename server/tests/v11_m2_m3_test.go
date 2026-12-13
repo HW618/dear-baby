@@ -1100,7 +1100,7 @@ func TestOpenAPI_AllOperationsRouted(t *testing.T) {
 		for method := range methods {
 			mUpper := strings.ToUpper(method)
 			switch mUpper {
-			case "GET", "POST", "PUT", "PATCH", "DELETE":
+			case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD":
 			default:
 				continue
 			}

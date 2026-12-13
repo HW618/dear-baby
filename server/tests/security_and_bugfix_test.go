@@ -92,6 +92,9 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 		t.Fatalf("web handler failed: %v", err)
 	}
 
+	releaseSvc := service.NewReleaseService(repo.NewAppReleaseRepo(pg), storage, cfg.DataDir)
+	releaseSvc.SetSensitiveGuard(adminSvc)
+
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,
 		PG:           pg,
@@ -107,6 +110,7 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 		UploadSvc:    uploadSvc,
 		AdminAuthSvc: adminAuthSvc,
 		AdminSvc:     adminSvc,
+		ReleaseSvc:   releaseSvc,
 		RegisterWeb:  webHandler.RegisterRoutes,
 	})
 

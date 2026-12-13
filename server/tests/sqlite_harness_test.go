@@ -116,11 +116,15 @@ func setupSQLiteHarness(t *testing.T) *testHarness {
 		t.Fatalf("prepare setup service: %v", err)
 	}
 
+	releaseSvc := service.NewReleaseService(repo.NewAppReleaseRepo(pg), storage, cfg.DataDir)
+	releaseSvc.SetSensitiveGuard(adminSvc)
+
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config: cfg, Runtime: setupRuntime, SetupSvc: setupSvc, PG: pg, Redis: rdb, Storage: storage, JWT: jwtSvc,
 		AuthSvc: authSvc, FamilySvc: familySvc, BabySvc: babySvc, CareSvc: careSvc, VoiceSvc: voiceSvc,
 		GrowthSvc: growthSvc, AlbumSvc: albumSvc, HealthDocSvc: healthDocSvc, VaccineSvc: vaccineSvc,
 		FeedbackSvc: feedbackSvc, UploadSvc: uploadSvc, AdminAuthSvc: adminAuthSvc, AdminSvc: adminSvc,
+		ReleaseSvc:  releaseSvc,
 		RegisterWeb: webHandler.RegisterRoutes,
 	})
 	h := &testHarness{
