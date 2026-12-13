@@ -1115,8 +1115,8 @@ func TestOpenAPI_AllOperationsRouted(t *testing.T) {
 			}
 		}
 	}
-	if checked != 168 {
-		t.Fatalf("expected 168 OpenAPI operations checked, got %d", checked)
+	if checked != 176 {
+		t.Fatalf("expected 176 OpenAPI operations checked, got %d", checked)
 	}
 }
 

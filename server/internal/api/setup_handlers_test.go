@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -219,5 +220,12 @@ func clearAPITestEnv(t *testing.T) {
 		"FAMILY_CODE_FEISTEL_KEY",
 	} {
 		t.Setenv(key, "")
+	}
+}
+
+func TestServerInfoMinAppVersionDefaultsWithoutReleaseService(t *testing.T) {
+	h := &setupHandler{}
+	if got := h.minAppVersion(context.Background()); got != "1.3.0" {
+		t.Fatalf("default min_app_version = %q", got)
 	}
 }

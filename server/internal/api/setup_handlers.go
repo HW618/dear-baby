@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"strings"
@@ -63,6 +64,17 @@ type serverInfoCapabilities struct {
 	LANDiscovery bool `json:"lan_discovery"`
 }
 
+// minAppVersion keeps the public server-info gate in sync with the release
+// policy; setup mode has no release service and falls back to the default.
+func (h *setupHandler) minAppVersion(ctx context.Context) string {
+	if h.releaseSvc != nil {
+		if pol, err := h.releaseSvc.Policy(ctx); err == nil && strings.TrimSpace(pol.MinSupportedVersion) != "" {
+			return pol.MinSupportedVersion
+		}
+	}
+	return "1.3.0"
+}
+
 func (h *setupHandler) getServerInfo(w http.ResponseWriter, r *http.Request) {
 	required := h.rt.SetupRequired()
 	resp := serverInfoResponse{
@@ -70,7 +82,7 @@ func (h *setupHandler) getServerInfo(w http.ResponseWriter, r *http.Request) {
 		DisplayName:   h.rt.DisplayName,
 		ServerVersion: nonEmpty(h.cfg.ServerVersion, "v1.3.0"),
 		APIVersion:    "v1",
-		MinAppVersion: "1.3.0",
+		MinAppVersion: h.minAppVersion(r.Context()),
 		SetupRequired: required,
 		Backends: serverInfoBackends{
 			Database: h.rt.Database.Backend,
