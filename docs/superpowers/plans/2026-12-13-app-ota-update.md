@@ -1710,6 +1710,11 @@ func (s *ReleaseService) Publish(ctx context.Context, p domain.AdminPrincipal, i
 	if err := s.verifyGuard(ctx, p, guard); err != nil {
 		return domain.AppRelease{}, err
 	}
+	normalized, err := parseReleaseID(id)
+	if err != nil {
+		return domain.AppRelease{}, err
+	}
+	id = normalized
 	rel, err := s.repo.ByID(ctx, id)
 	if err != nil {
 		return domain.AppRelease{}, err
@@ -1777,6 +1782,11 @@ func (s *ReleaseService) Delete(ctx context.Context, p domain.AdminPrincipal, id
 	if err := s.verifyGuard(ctx, p, guard); err != nil {
 		return err
 	}
+	normalized, err := parseReleaseID(id)
+	if err != nil {
+		return err
+	}
+	id = normalized
 	rel, err := s.repo.ByID(ctx, id)
 	if err != nil {
 		return err
@@ -1797,8 +1807,22 @@ func (s *ReleaseService) Delete(ctx context.Context, p domain.AdminPrincipal, id
 	return nil
 }
 
+// parseReleaseID keeps malformed ids on the documented 404 path instead of
+// letting Postgres raise an invalid-UUID error.
+func parseReleaseID(id string) (string, error) {
+	parsed, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return "", domain.NewAppError(404, domain.ErrCodeAppReleaseNotFound, "发布记录不存在")
+	}
+	return parsed.String(), nil
+}
+
 func (s *ReleaseService) Content(ctx context.Context, id string) (domain.AppRelease, error) {
-	rel, err := s.repo.ByID(ctx, id)
+	normalized, err := parseReleaseID(id)
+	if err != nil {
+		return domain.AppRelease{}, err
+	}
+	rel, err := s.repo.ByID(ctx, normalized)
 	if err != nil {
 		return domain.AppRelease{}, err
 	}
@@ -2150,12 +2174,9 @@ func (h *appReleaseHandler) download(w http.ResponseWriter, r *http.Request) {
 	}
 	etag := `"sha256:` + rel.SHA256 + `"`
 	header := w.Header()
-	header.Set("Content-Type", "application/vnd.android.package-archive")
-	header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", rel.FileName))
 	header.Set("Accept-Ranges", "bytes")
 	header.Set("ETag", etag)
 	header.Set("X-Content-Type-Options", "nosniff")
-	header.Set("Cache-Control", "public, max-age=31536000, immutable")
 
 	start, end := int64(0), info.Size-1
 	status := http.StatusOK
@@ -2169,14 +2190,20 @@ func (h *appReleaseHandler) download(w http.ResponseWriter, r *http.Request) {
 		start, end, status = s, e, http.StatusPartialContent
 		header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, info.Size))
 	}
-	header.Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 	rc, err := h.svc.Storage().OpenObjectRange(r.Context(), h.svc.Storage().Bucket(), rel.StorageObjectID, start, end)
 	if err != nil {
 		writeError(w, domain.NewAppError(503, domain.ErrCodeAppReleaseStorage, "安装包读取失败"))
 		return
 	}
 	defer rc.Close()
+	header.Set("Content-Type", "application/vnd.android.package-archive")
+	header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", rel.FileName))
+	header.Set("Cache-Control", "public, max-age=31536000, immutable")
+	header.Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 	w.WriteHeader(status)
+	if r.Method == http.MethodHead {
+		return
+	}
 	_, _ = io.Copy(w, rc)
 }
 
