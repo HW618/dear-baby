@@ -395,6 +395,9 @@ class _AlbumImportSheetState extends State<_AlbumImportSheet> {
   }
 
   String _sizeText(int bytes) {
+    if (bytes < 1024) {
+      return '<1KB';
+    }
     if (bytes >= 1024 * 1024) {
       return '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
     }
