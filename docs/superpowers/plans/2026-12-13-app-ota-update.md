@@ -784,6 +784,7 @@ const (
 	ErrCodeAppReleaseVersionExists   = "RELEASE_VERSION_EXISTS"
 	ErrCodeAppReleaseIsCurrent       = "RELEASE_IS_CURRENT"
 	ErrCodeAppReleaseStorage         = "RELEASE_STORAGE_UNAVAILABLE"
+	ErrCodeAppReleaseRange           = "RANGE_NOT_SATISFIABLE"
 )
 
 // AppUpdatePolicy is the persisted platform_settings['app_update.policy'] document.
@@ -2107,7 +2108,7 @@ func (h *appReleaseHandler) download(w http.ResponseWriter, r *http.Request) {
 		s, e, ok := parseSingleRange(raw, info.Size)
 		if !ok {
 			header.Set("Content-Range", fmt.Sprintf("bytes */%d", info.Size))
-			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			writeError(w, domain.NewAppError(http.StatusRequestedRangeNotSatisfiable, domain.ErrCodeAppReleaseRange, "请求的字节范围不可满足"))
 			return
 		}
 		start, end, status = s, e, http.StatusPartialContent
