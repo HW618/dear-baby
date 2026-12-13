@@ -13,17 +13,19 @@ import (
 // CronScheduler executes lightweight background maintenance jobs and tracks runtime telemetry
 // exposed on GET /api/v1/admin/services.
 type CronScheduler struct {
-	pg            *repo.Postgres
-	storage       repo.ObjectStore
-	redis         repo.EphemeralStore
-	adminOpsRepo  *repo.AdminOpsRepo
-	retentionDays int
-	lastRetention time.Time
-	retentionMu   sync.Mutex
-	mu            sync.RWMutex
-	jobs          []domain.CronJobItem
-	stopCh        chan struct{}
-	wg            sync.WaitGroup
+	pg               *repo.Postgres
+	storage          repo.ObjectStore
+	redis            repo.EphemeralStore
+	adminOpsRepo     *repo.AdminOpsRepo
+	retentionDays    int
+	lastRetention    time.Time
+	retentionMu      sync.Mutex
+	releaseSvc       *ReleaseService
+	lastReleasePrune time.Time
+	mu               sync.RWMutex
+	jobs             []domain.CronJobItem
+	stopCh           chan struct{}
+	wg               sync.WaitGroup
 }
 
 func NewCronScheduler(pg *repo.Postgres, storage repo.ObjectStore) *CronScheduler {
@@ -62,6 +64,7 @@ func (c *CronScheduler) Start(ctx context.Context) {
 			case <-ticker.C:
 				c.runMaintenancePass(context.Background())
 				c.runRetentionPass(context.Background())
+				c.runReleasePrunePass(context.Background())
 			case <-c.stopCh:
 				return
 			}
@@ -131,6 +134,23 @@ func (c *CronScheduler) runRetentionPass(ctx context.Context) {
 	if ran {
 		c.lastRetention = time.Now().UTC()
 	}
+}
+
+// SetReleaseDeps wires the daily app release retention job. Call before Start.
+func (c *CronScheduler) SetReleaseDeps(svc *ReleaseService) {
+	c.releaseSvc = svc
+	c.lastReleasePrune = time.Now().UTC()
+}
+
+func (c *CronScheduler) runReleasePrunePass(ctx context.Context) {
+	if c.releaseSvc == nil {
+		return
+	}
+	if time.Since(c.lastReleasePrune) < 24*time.Hour {
+		return
+	}
+	c.lastReleasePrune = time.Now().UTC()
+	c.releaseSvc.PruneAll(ctx)
 }
 
 // RunMaintenanceOnce executes a single maintenance pass. Exposed so tests and

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
@@ -233,6 +234,98 @@ func TestReleaseServicePruneKeepsRetention(t *testing.T) {
 	if !currentFound {
 		t.Fatalf("retention pruned the current release %s", lastID)
 	}
+}
+
+func TestCronSchedulerRunReleasePrunePass(t *testing.T) {
+	// A scheduler whose release dependency was never wired must be a no-op,
+	// not a panic.
+	(&CronScheduler{}).runReleasePrunePass(context.Background())
+
+	svc, db, _ := newReleaseServiceForTest(t)
+	ctx := context.Background()
+	p := adminPrincipal(domain.AdminRolePlatformSuper)
+	seedAdmin(t, db, p)
+	apk := apkBytes(t)
+	publish := func(version string, build int64) {
+		t.Helper()
+		rel, err := svc.CreateAndroid(ctx, p, AndroidReleaseInput{
+			Version: version, BuildNumber: build,
+			FileName: "a.apk", SizeBytes: int64(len(apk)),
+		}, bytes.NewReader(apk), "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Publish(ctx, p, rel.ID, guard("发布"), "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := int64(1); i <= 7; i++ {
+		publish("1.3."+string(rune('0'+i)), i+10)
+	}
+	// Publish prunes synchronously, so seven published releases leave the
+	// retention limit (5). Upload-only releases do not prune; they give the
+	// scheduler pass something real to remove.
+	if got := releaseItemCount(t, svc); got != 5 {
+		t.Fatalf("setup left %d releases, want 5", got)
+	}
+	upload := func(version string, build int64) {
+		t.Helper()
+		if _, err := svc.CreateAndroid(ctx, p, AndroidReleaseInput{
+			Version: version, BuildNumber: build,
+			FileName: "a.apk", SizeBytes: int64(len(apk)),
+		}, bytes.NewReader(apk), "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload("1.3.9", 29)
+	if got := releaseItemCount(t, svc); got != 6 {
+		t.Fatalf("expected 6 releases before the startup pass, got %d", got)
+	}
+
+	c := &CronScheduler{}
+	c.SetReleaseDeps(svc)
+
+	// SetReleaseDeps stamps the last run at wiring time, so the first pass on
+	// the 15-minute ticker must not prune at startup.
+	c.runReleasePrunePass(ctx)
+	if got := releaseItemCount(t, svc); got != 6 {
+		t.Fatalf("startup pass pruned to %d releases, want 6", got)
+	}
+
+	// Once the 24h window has elapsed the pass prunes down to the retention
+	// limit (5 for the default policy).
+	c.lastReleasePrune = time.Now().UTC().Add(-25 * time.Hour)
+	c.runReleasePrunePass(ctx)
+	if got := releaseItemCount(t, svc); got != 5 {
+		t.Fatalf("pass after 24h kept %d releases, want 5", got)
+	}
+
+	// A release uploaded right after a real pass must survive the next tick:
+	// the cadence gate returns before touching the service.
+	upload("1.3.10", 30)
+	if got := releaseItemCount(t, svc); got != 6 {
+		t.Fatalf("expected 6 releases before the cadence check, got %d", got)
+	}
+	c.runReleasePrunePass(ctx)
+	if got := releaseItemCount(t, svc); got != 6 {
+		t.Fatalf("second pass within 24h pruned to %d releases, want 6 (cadence gate)", got)
+	}
+
+	// After the next window expires the pass prunes again.
+	c.lastReleasePrune = time.Now().UTC().Add(-25 * time.Hour)
+	c.runReleasePrunePass(ctx)
+	if got := releaseItemCount(t, svc); got != 5 {
+		t.Fatalf("pass after the second 24h window kept %d releases, want 5", got)
+	}
+}
+
+func releaseItemCount(t *testing.T, svc *ReleaseService) int {
+	t.Helper()
+	list, err := svc.List(context.Background(), domain.AppReleasePlatformAndroid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(list.Items)
 }
 
 func TestReleaseServiceDownloadDisabled(t *testing.T) {

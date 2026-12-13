@@ -237,6 +237,7 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 	releaseSvc := service.NewReleaseService(repo.NewAppReleaseRepo(pg), storage, cfg.DataDir)
 	cronSched := service.NewCronScheduler(pg, storage)
 	cronSched.SetRetentionDeps(ephemeral, adminOpsRepo, 180)
+	cronSched.SetReleaseDeps(releaseSvc)
 	cronSched.Start(bootCtx)
 	defer cronSched.Stop()
 
