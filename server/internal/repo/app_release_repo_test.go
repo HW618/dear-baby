@@ -188,37 +188,45 @@ func TestAppReleaseSoftDeleteReleasesUniqueVersion(t *testing.T) {
 	}
 }
 
-func TestAppReleaseSoftDeleteFreesCurrentSlot(t *testing.T) {
-	r, _ := newTestAppReleaseRepo(t)
+func TestAppReleaseSoftDeleteRefusesCurrent(t *testing.T) {
+	r, db := newTestAppReleaseRepo(t)
 	ctx := context.Background()
-	mk := func(id, version string, build int64) *domain.AppRelease {
-		return &domain.AppRelease{
-			ID: id, Platform: domain.AppReleasePlatformAndroid, Channel: domain.AppReleaseChannelStable,
-			Version: version, BuildNumber: build, FileName: "a.apk", SizeBytes: 1,
-			SHA256:          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			StorageObjectID: "obj-" + version,
-		}
+	live := &domain.AppRelease{
+		ID: "66666666-6666-6666-6666-666666666661", Platform: domain.AppReleasePlatformAndroid,
+		Channel: domain.AppReleaseChannelStable, Version: "1.3.1", BuildNumber: 1,
+		FileName: "a.apk", SizeBytes: 1,
+		SHA256:          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		StorageObjectID: "obj-1.3.1",
 	}
-	live := mk("66666666-6666-6666-6666-666666666661", "1.3.1", 1)
 	if err := r.Create(ctx, live); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Publish(ctx, live.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SoftDelete(ctx, live.ID); err != nil {
+	// A concurrent publish (for example a rollback) must not lose the current
+	// row to a prune that raced ListPrunable.
+	err := r.SoftDelete(ctx, live.ID)
+	if err == nil {
+		t.Fatal("soft deleting the current release must fail")
+	}
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) || appErr.Code != domain.ErrCodeAppReleaseNotFound {
+		t.Fatalf("SoftDelete current err = %v, want %s AppError", err, domain.ErrCodeAppReleaseNotFound)
+	}
+	got, err := r.ByID(ctx, live.ID)
+	if err != nil {
+		t.Fatalf("current release must survive: %v", err)
+	}
+	if !got.IsCurrent {
+		t.Fatal("current release lost its is_current flag")
+	}
+	var deletedAt *string
+	if err := db.Pool.QueryRow(ctx, `SELECT deleted_at FROM app_releases WHERE id = $1`, live.ID).Scan(&deletedAt); err != nil {
 		t.Fatal(err)
 	}
-	replacement := mk("66666666-6666-6666-6666-666666666662", "1.3.2", 2)
-	if err := r.Create(ctx, replacement); err != nil {
-		t.Fatalf("create replacement after soft delete: %v", err)
-	}
-	if err := r.Publish(ctx, replacement.ID); err != nil {
-		t.Fatalf("publish replacement after soft delete: %v", err)
-	}
-	cur, ok, err := r.Current(ctx, domain.AppReleasePlatformAndroid, domain.AppReleaseChannelStable)
-	if err != nil || !ok || cur.ID != replacement.ID {
-		t.Fatalf("current = %+v ok=%v err=%v", cur, ok, err)
+	if deletedAt != nil {
+		t.Fatalf("current release must not be tombstoned, deleted_at = %v", *deletedAt)
 	}
 }
 

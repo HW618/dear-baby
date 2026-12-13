@@ -184,12 +184,14 @@ func (r *AppReleaseRepo) Publish(ctx context.Context, id string) error {
 	return tx.Commit(ctx)
 }
 
-// SoftDelete tombstones a release and clears its current flag.
+// SoftDelete tombstones a non-current release. The NOT is_current guard keeps
+// a concurrent publish (for example a rollback) from losing its current row
+// between ListPrunable and this update.
 func (r *AppReleaseRepo) SoftDelete(ctx context.Context, id string) error {
 	tag, err := r.pg.Pool.Exec(ctx, `
 		UPDATE app_releases
 		SET deleted_at = clock_timestamp(), is_current = FALSE, updated_at = clock_timestamp()
-		WHERE id = $1 AND deleted_at IS NULL
+		WHERE id = $1 AND deleted_at IS NULL AND NOT is_current
 	`, id)
 	if err != nil {
 		return err

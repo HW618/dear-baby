@@ -150,7 +150,11 @@ func (c *CronScheduler) runReleasePrunePass(ctx context.Context) {
 		return
 	}
 	c.lastReleasePrune = time.Now().UTC()
-	c.releaseSvc.PruneAll(ctx)
+	// Bound the pass so a stalled object store (minio-go retries/header
+	// timeouts) cannot block the 15-minute ticker or Stop's wg.Wait.
+	pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	c.releaseSvc.PruneAll(pruneCtx)
 }
 
 // RunMaintenanceOnce executes a single maintenance pass. Exposed so tests and
