@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/network/api_error.dart';
@@ -15,6 +14,7 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/features/server/server_connect_page.dart';
 import 'package:dear_baby/features/server/server_network_page.dart';
+import 'package:dear_baby/features/update/update_dialog.dart';
 import 'package:dear_baby/features/upload/upload_center_page.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -440,6 +440,49 @@ class SettingsPage extends StatelessWidget {
                   _TagsEditor(store: store),
                   _sectionTitle('存储', palette),
                   _card(palette, _MediaCacheRow(store: store)),
+                  _sectionTitle('关于与更新', palette),
+                  _card(
+                    palette,
+                    Column(
+                      children: [
+                        _navRow(
+                          palette,
+                          title: '当前版本',
+                          subtitle: store.clientVersionLabel,
+                          icon: Icons.info_outline_rounded,
+                          onTap: () {},
+                        ),
+                        _navRow(
+                          palette,
+                          title: '检查更新',
+                          subtitle: '从当前服务器获取最新安装包',
+                          icon: Icons.system_update_alt_rounded,
+                          onTap: () async {
+                            final status = await store.checkForUpdate();
+                            if (!context.mounted) return;
+                            await presentUpdateStatus(
+                              context,
+                              service: store.updateService,
+                              status: status,
+                            );
+                          },
+                        ),
+                        SwitchListTile(
+                          value:
+                              store.updateService?.preferences.autoCheck ?? true,
+                          title: const Text('自动检查更新'),
+                          subtitle: const Text('启动时检查一次，强制更新会提示'),
+                          onChanged: (value) async {
+                            await store.updateService?.preferences
+                                .setAutoCheck(value);
+                            if (context.mounted) {
+                              (context as Element).markNeedsBuild();
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                   _sectionTitle('账号', palette),
                   _card(
                     palette,
@@ -500,8 +543,8 @@ class SettingsPage extends StatelessWidget {
                   Center(
                     child: Text(
                       store.isOnlineMode
-                          ? '亲亲宝贝 V${AppConfig.appVersion} · 多端协同版'
-                          : '亲亲宝贝 V${AppConfig.appVersion} · 本地演示版',
+                          ? '亲亲宝贝 V${store.clientVersionLabel} · 多端协同版'
+                          : '亲亲宝贝 V${store.clientVersionLabel} · 本地演示版',
                       style: TextStyle(fontSize: 10.5, color: palette.muted2),
                     ),
                   ),

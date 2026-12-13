@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -25,6 +27,9 @@ import 'package:dear_baby/core/notifications/reminder_service.dart';
 import 'package:dear_baby/core/storage/media_cache.dart';
 import 'package:dear_baby/core/storage/server_token_store.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
+import 'package:dear_baby/core/update/app_release.dart';
+import 'package:dear_baby/core/update/update_preferences.dart';
+import 'package:dear_baby/core/update/update_service.dart';
 import 'package:dear_baby/core/upload/upload_queue.dart';
 import 'package:dear_baby/core/upload/upload_task.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
@@ -94,6 +99,12 @@ class AppStore extends ChangeNotifier {
   UploadQueue? _uploadQueue;
   Timer? _ticker;
   int _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+
+  AppVersion? clientVersion;
+  UpdateService? updateService;
+
+  String get clientVersionLabel =>
+      clientVersion == null ? AppConfig.appVersion : clientVersion.toString();
 
   /// Ticks for live countdown widgets (active sleep, elapsed feed time).
   /// Kept separate from [notifyListeners] so a running sleep does not rebuild
@@ -227,6 +238,15 @@ class AppStore extends ChangeNotifier {
 
   Future<void> load() async {
     _prefs = await SharedPreferences.getInstance();
+    try {
+      final info = await PackageInfo.fromPlatform();
+      clientVersion = AppVersion(
+        info.version.isEmpty ? AppConfig.appVersion : info.version,
+        int.tryParse(info.buildNumber) ?? 0,
+      );
+    } catch (_) {
+      clientVersion = const AppVersion(AppConfig.appVersion, 0);
+    }
     if (_enableRemote) {
       _profileStore = ServerProfileStore(_prefs!);
       await _profileStore!.load();
@@ -253,6 +273,14 @@ class AppStore extends ChangeNotifier {
             tusUploadsEnabled: () =>
                 _serverInfo?.capabilities.tusUpload ?? false,
           );
+      updateService = UpdateService(
+        dio: Dio(),
+        baseUrlProvider: () =>
+            _endpointResolver?.activeBaseUrl ?? AppConfig.apiBaseUrl,
+        preferences: UpdatePreferences(_prefs!),
+        currentVersion: () =>
+            clientVersion ?? const AppVersion(AppConfig.appVersion, 0),
+      );
       _customTagIds = _session?.readCustomTagIds() ?? {};
       _refreshPendingOfflineIds();
       await _initUploadQueue();
@@ -319,6 +347,10 @@ class AppStore extends ChangeNotifier {
         unawaited(refreshFromServer().catchError((_) {}));
       }
     }
+  }
+
+  Future<AppReleaseStatus?> checkForUpdate() async {
+    return updateService?.check();
   }
 
   AppSnapshot _emptyOrDemoSnapshot() {

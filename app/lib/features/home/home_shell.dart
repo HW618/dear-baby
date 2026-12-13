@@ -12,6 +12,7 @@ import 'package:dear_baby/features/growth/album_view.dart';
 import 'package:dear_baby/features/growth/growth_center_page.dart';
 import 'package:dear_baby/features/growth/home_photo_preview.dart';
 import 'package:dear_baby/features/home/home_page.dart';
+import 'package:dear_baby/features/update/update_dialog.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -31,7 +32,27 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     homeShellTabRequest.addListener(_onTabRequest);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostMedia());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _recoverLostMedia();
+      _autoCheckUpdate();
+    });
+  }
+
+  Future<void> _autoCheckUpdate() async {
+    if (!mounted) return;
+    final store = StoreProvider.read(context);
+    final service = store.updateService;
+    if (!store.loggedIn || service == null) return;
+    if (!service.preferences.autoCheck) return;
+    final status = await store.checkForUpdate();
+    if (!mounted) return;
+    await presentUpdateStatus(
+      context,
+      service: service,
+      status: status,
+      onlyMandatory: true,
+      silentWhenUpToDate: true,
+    );
   }
 
   Future<void> _recoverLostMedia() async {
