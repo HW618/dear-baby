@@ -7,20 +7,22 @@ import (
 
 	"github.com/HW618/dear-baby/server/internal/config"
 	"github.com/HW618/dear-baby/server/internal/domain"
+	"github.com/HW618/dear-baby/server/internal/service"
 	"github.com/HW618/dear-baby/server/internal/setup"
 )
 
 type setupHandler struct {
-	cfg config.Config
-	rt  *config.Runtime
-	svc *setup.Service
+	cfg        config.Config
+	rt         *config.Runtime
+	svc        *setup.Service
+	releaseSvc *service.ReleaseService
 }
 
-func registerSetupRoutes(mux *http.ServeMux, cfg config.Config, rt *config.Runtime, svc *setup.Service) {
+func registerSetupRoutes(mux *http.ServeMux, cfg config.Config, rt *config.Runtime, svc *setup.Service, releaseSvc *service.ReleaseService) {
 	if svc == nil || rt == nil {
 		return
 	}
-	h := &setupHandler{cfg: cfg, rt: rt, svc: svc}
+	h := &setupHandler{cfg: cfg, rt: rt, svc: svc, releaseSvc: releaseSvc}
 	mux.HandleFunc("GET /api/v1/public/server-info", h.getServerInfo)
 	mux.HandleFunc("GET /api/v1/setup/status", h.getStatus)
 	mux.HandleFunc("POST /api/v1/setup/verify", h.postVerify)

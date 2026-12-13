@@ -234,6 +234,7 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 	persistServerIdentity(bootCtx, pg, runtimeCfg, logger)
 
 	jwtSvc := service.NewJWTService(cfg)
+	releaseSvc := service.NewReleaseService(repo.NewAppReleaseRepo(pg), storage, cfg.DataDir)
 	cronSched := service.NewCronScheduler(pg, storage)
 	cronSched.SetRetentionDeps(ephemeral, adminOpsRepo, 180)
 	cronSched.Start(bootCtx)
@@ -255,6 +256,7 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 	adminSvc := service.NewAdminService(cfg, pg, ephemeral, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
 	adminSvc.SetVoiceRepo(voiceRepo)
 	adminSvc.SetRuntime(runtimeCfg)
+	releaseSvc.SetSensitiveGuard(adminSvc)
 	if err := adminSvc.ApplyPersistedStorageConfig(bootCtx); err != nil {
 		logger.Warn("apply persisted storage config failed", "err", err)
 	}
@@ -277,6 +279,7 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 		PG:           pg,
 		Redis:        ephemeral,
 		Storage:      storage,
+		ReleaseSvc:   releaseSvc,
 		JWT:          jwtSvc,
 		AuthSvc:      authSvc,
 		FamilySvc:    familySvc,

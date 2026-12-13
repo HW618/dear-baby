@@ -23,6 +23,7 @@ type AppDeps struct {
 	PG           *repo.Postgres
 	Redis        repo.EphemeralStore
 	Storage      repo.ObjectStore
+	ReleaseSvc   *service.ReleaseService
 	JWT          *service.JWTService
 	AuthSvc      *service.AuthService
 	FamilySvc    *service.FamilyService
@@ -147,7 +148,9 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	}
 
-	registerSetupRoutes(mux, cfg, deps.Runtime, deps.SetupSvc)
+	registerSetupRoutes(mux, cfg, deps.Runtime, deps.SetupSvc, deps.ReleaseSvc)
+	releaseHandler := newAppReleaseHandler(deps.ReleaseSvc, deps.Redis)
+	registerPublicAppReleaseRoutes(mux, releaseHandler)
 	if deps.RegisterWeb != nil {
 		deps.RegisterWeb(mux)
 	}
@@ -167,6 +170,12 @@ func NewRouterWithDeps(deps AppDeps) http.Handler {
 		}
 		registerAdminAuthAndInfraRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc, deps.SetupSvc, deps.Runtime)
 		registerAdminOpsRoutes(mux, deps.JWT, deps.AdminAuthSvc, deps.AdminSvc)
+		if deps.ReleaseSvc != nil {
+			adminAuth := func(fn func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
+				return requireAdminAuth(deps.JWT, deps.AdminAuthSvc, fn)
+			}
+			registerAdminAppReleaseRoutes(mux, adminAuth, releaseHandler)
+		}
 
 		mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, ErrorResponse{
