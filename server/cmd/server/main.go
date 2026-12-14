@@ -16,6 +16,7 @@ import (
 
 	"github.com/HW618/dear-baby/server/internal/api"
 	"github.com/HW618/dear-baby/server/internal/config"
+	"github.com/HW618/dear-baby/server/internal/migrate"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
 	"github.com/HW618/dear-baby/server/internal/setup"
@@ -23,8 +24,15 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "restore" {
-		os.Exit(runRestoreCLI(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "restore":
+			os.Exit(runRestoreCLI(os.Args[2:]))
+		case "archive":
+			os.Exit(migrate.RunArchiveCLI(os.Args[2:], os.Stdout, os.Stderr))
+		case "migrate":
+			os.Exit(migrate.RunMigrateCLI(os.Args[2:], os.Stdout, os.Stderr))
+		}
 	}
 	configFlag := flag.String("config", "", "path to config.json (defaults to DATA_DIR/config.json)")
 	flag.Parse()
