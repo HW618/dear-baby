@@ -622,7 +622,7 @@ sequenceDiagram
 - 运行指标：活跃连接、库大小、平均查询耗时、24h 慢查询、存储与连接占用条。
 - 备份：最近备份、保留 14 天、备份位置、最近恢复演练；备份记录可申请下载（需审批）。
 - **受控修改**：仅平台超管 / 运维；修改主机、端口、库名、账号、密码需重新认证 + 二次确认 + 变更原因；保存后测试连接并标记「待重启生效」。
-- **不支持在线切换数据库类型**（部署固定 PostgreSQL 16.2）；更换类型或迁移实例走部署变更流程。
+- **不支持在线切换数据库类型**（运行时固定一种引擎）；更换类型或迁移实例走停机维护 + 离线 CLI：`dearbaby-server migrate --from postgres|sqlite --from-dsn <dsn> --to postgres|sqlite --to-dsn <dsn>`。v1 仅导入空目标、不合并、不支持热迁移/双写；媒体字节不搬迁，`--drop-media` 用于「只迁记录」，图片/视频需另行迁移存储目录或对象桶。
 - 密钥不回显，统一放环境变量或密钥管理。
 
 ### 12.8 对象存储
@@ -717,7 +717,7 @@ sequenceDiagram
 ### 17.1 服务端开箱即用与可插拔后端（单二进制零外部依赖启动）
 - **默认零依赖架构**：新增 SQLite 3（WAL 模式、纯 Go 驱动）作为默认数据库、进程内滑动限流 + DB `ephemeral_kv`（`cache=none`）作为默认缓存、本地磁盘（`storage=local`）作为默认对象存储；同时保留 PostgreSQL 16+、Redis 7+、S3/MinIO 插件作为可选升级后端。
 - **Web 首次设置向导（`/setup`）**：空环境无有效配置时自动进入 setup 模式，控制台打印一次性 24 小时 Setup Token；仅开放 `/setup`、`/healthz`、`/api/v1/public/server-info` 与 `/api/v1/setup/*`，业务接口与默认超管初始化关闭；支持逐项连通性测试与非空库检测。若从已有 `admin_users` 的 V1.2 环境升级，自动跳过新建管理员；首个新建超管默认不强制改密与 2FA（可通过 `FORCE_ADMIN_2FA=true` 开启）。配置以 `0600` 原子写入 `<data_dir>/config.json`，受环境变量覆盖限制时给出 `SETUP_ENV_OVERRIDE` 提示并提示宿主机重启生效。
-- **后台集中配置与安全备份**：原「Redis/数据库/存储在线直改」与 `ops-requests` 基础设施编辑收敛为平台超管受控页面 `后端配置` 与 `备份恢复`；数据库与存储不提供在线热切换（目标非空须先跑离线迁移工具 `dear-baby migrate-pg-to-sqlite` / `migrate-media` 或二次确认覆盖）。备份采用 `SensitiveActionGuard`（事由最短 4 字），支持本地 SQLite/PG 快照打包（不含 `config.json` 与任何密钥，S3 仅导媒体清单），下载强制两步一次性票据（`POST .../download-ticket` → `GET .../download`），删除走 `POST .../delete`，宿主机 `dear-baby restore` 恢复后强制全端失效重登。
+- **后台集中配置与安全备份**：原「Redis/数据库/存储在线直改」与 `ops-requests` 基础设施编辑收敛为平台超管受控页面 `后端配置` 与 `备份恢复`；数据库与存储不提供在线热切换（目标非空须先跑离线迁移工具 `dearbaby-server migrate`；媒体字节另迁，`--drop-media` 只迁记录）。备份采用 `SensitiveActionGuard`（事由最短 4 字），支持本地 SQLite/PG 快照打包（不含 `config.json` 与任何密钥，S3 仅导媒体清单），下载强制两步一次性票据（`POST .../download-ticket` → `GET .../download`），删除走 `POST .../delete`，宿主机 `dear-baby restore` 恢复后强制全端失效重登。
 
 ### 17.2 客户端多服务器档案与 LAN / WAN 无感连接
 - **运行时配置入口**：App 支持连接多个私有服务器，登录页「添加 / 切换服务器」支持**扫码接入**（`dearbaby://server?v=1&id=<server_id>&name=...&lan=...&wan=...`）与**手动地址输入**；局域网 mDNS 自动发现（`lan_discovery=false`）延后至 V1.3.1。

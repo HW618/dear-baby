@@ -78,6 +78,8 @@ docker compose -f docker-compose.nas.yml logs -f server   # 复制日志里的 s
 
 数据在 `./nas-data`（备份该目录即可）。局域网地址、密钥与后端切换均在 `/setup` 与管理后台完成；一般无需环境变量（可选模板见 `.env.nas.example`）。
 
+从云上 PostgreSQL 迁移到 NAS SQLite（或反向迁移）使用离线归档命令，支持 `--drop-media` 只迁记录；完整步骤、校验与回滚见 [私有化部署：数据库迁移运维](docs/operations/private-deployment.md)。
+
 > **提示**：
 > - 宿主机 `127.0.0.1:5432` 在部分环境下已被占用，因此 [docker-compose.yml](docker-compose.yml) 默认将 PostgreSQL 映射至 **`5433`**；
 > - 若宿主机 `6379` 已被其他 Redis 实例占用（导致 `NOAUTH` 等异常），请在 `.env` 中设置 `REDIS_PORT=6380` 与 `REDIS_ADDR=127.0.0.1:6380`；
