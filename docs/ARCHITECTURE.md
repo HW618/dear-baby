@@ -95,5 +95,6 @@ dear-baby/
 │       ├── core/                  # 多服务器 ServerProfile、BaseUrlProvider、TUS 客户端、安全存储
 │       ├── features/              # server_connect / care / growth(album) / vaccine / family
 │       └── generated/             # OpenAPI 契约衍生模型
-└── docker-compose.yml             # 可选完整 PG + Redis + MinIO 编排环境
+├── docker-compose.yml             # 可选完整 PG + Redis + MinIO 编排环境
+└── docker-compose.nas.yml         # NAS/单机零依赖：SQLite + 本地目录
 ```

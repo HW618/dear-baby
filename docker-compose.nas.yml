@@ -1,0 +1,43 @@
+# =============================================================================
+# 亲亲宝贝 — NAS / 单机零依赖（免配置启动）
+#
+# 单容器，默认 SQLite + 本地媒体目录，不启动 PostgreSQL / Redis / MinIO。
+# 首次启动进入 /setup 向导；完成后可在管理后台改地址、密钥与后端。
+#
+#   docker compose -f docker-compose.nas.yml up -d --build
+#   docker compose -f docker-compose.nas.yml logs -f server   # 查看 setup_token
+#   浏览器打开 http://<NAS-IP>:8080/setup
+#
+# 数据目录 ./nas-data（可改下方 volumes）：config.json / dearbaby.db / media/
+# =============================================================================
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: dearbaby-server:nas
+    container_name: dearbaby-server
+    restart: unless-stopped
+    # 免配置：以 root 写入任意挂载目录，避免 NAS 共享盘权限问题。
+    # 若需固定 uid，改为例如 "1026:100" 并保证 ./nas-data 可写。
+    user: "0:0"
+    stop_grace_period: 30s
+    environment:
+      SERVER_ADDR: 0.0.0.0:8080
+      DATA_DIR: /data
+      APP_ENV: production
+      LOG_LEVEL: info
+      TZ: Asia/Shanghai
+      # 故意不设置 DB_BACKEND / DATABASE_URL / REDIS_ADDR / S3_*：
+      # 使用内置默认（sqlite + cache=none + local），并进入首次设置向导。
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./nas-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s

@@ -12,6 +12,7 @@ PG_CONTAINER ?= dearbaby-postgres
 OPENAPI_SPEC ?= api/openapi.yaml
 
 .PHONY: help infra-up infra-down infra-ps infra-logs docker-up docker-down \
+        docker-nas-up docker-nas-down \
         migrate-up migrate-down test-migrations \
         validate-openapi server-build server-run server-test server-vet server-fmt \
         design-sync design-check check-all
@@ -27,6 +28,13 @@ docker-up: ## 通过 docker-compose 构建并启动完整服务端与依赖栈
 
 docker-down: ## 停止全部 docker-compose 容器
 	docker compose down
+
+docker-nas-up: ## NAS/零依赖免配置：仅 server（首次进 /setup，数据在 ./nas-data）
+	@mkdir -p ./nas-data
+	docker compose -f docker-compose.nas.yml up -d --build
+
+docker-nas-down: ## 停止 NAS 精简栈（保留 ./nas-data）
+	docker compose -f docker-compose.nas.yml down
 
 infra-down: ## 停止本地依赖容器（保留数据卷）
 	docker compose down
