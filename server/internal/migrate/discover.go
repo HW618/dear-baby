@@ -156,6 +156,9 @@ func sqliteKind(table, column, declType string) ColumnKind {
 	if kind, ok := jsonColumns[table][column]; ok {
 		return kind
 	}
+	if column == "id" || strings.HasSuffix(column, "_id") {
+		return KindUUID
+	}
 	t := strings.ToUpper(declType)
 	switch {
 	case strings.Contains(t, "TIMESTAMP"), strings.Contains(t, "DATETIME"):

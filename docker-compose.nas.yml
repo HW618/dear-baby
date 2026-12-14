@@ -11,13 +11,15 @@
 # 数据目录 ./nas-data（可改下方 volumes）：config.json / dearbaby.db / media/
 # =============================================================================
 
+name: dear-baby-nas
+
 services:
   server:
     build:
       context: .
       dockerfile: server/Dockerfile
     image: dearbaby-server:nas
-    container_name: dearbaby-server
+    container_name: dearbaby-server-nas
     restart: unless-stopped
     # 免配置：以 root 写入任意挂载目录，避免 NAS 共享盘权限问题。
     # 若需固定 uid，改为例如 "1026:100" 并保证 ./nas-data 可写。
@@ -28,11 +30,12 @@ services:
       DATA_DIR: /data
       APP_ENV: production
       LOG_LEVEL: info
-      TZ: Asia/Shanghai
+      TZ: ${TZ:-Asia/Shanghai}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
       # 故意不设置 DB_BACKEND / DATABASE_URL / REDIS_ADDR / S3_*：
       # 使用内置默认（sqlite + cache=none + local），并进入首次设置向导。
     ports:
-      - "8080:8080"
+      - "${SERVER_PORT:-8080}:8080"
     volumes:
       - ./nas-data:/data
     healthcheck:

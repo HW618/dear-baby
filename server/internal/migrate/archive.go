@@ -160,9 +160,17 @@ func (w *archiveWriter) finish(sequences map[string]int64, manifest Manifest) (M
 	if manifest.SnapshotAt == "" {
 		manifest.SnapshotAt = time.Now().UTC().Format(timeLayout)
 	}
-	if sequences == nil {
-		sequences = map[string]int64{}
+	filled := make(map[string]int64, len(sequenceNames))
+	for _, name := range sequenceNames {
+		if sequences != nil {
+			if v, ok := sequences[name]; ok {
+				filled[name] = v
+				continue
+			}
+		}
+		filled[name] = 0
 	}
+	sequences = filled
 	if err := w.writeJSON("schema.json", w.schema); err != nil {
 		return manifest, err
 	}
@@ -361,9 +369,17 @@ func openArchive(path string) (*Reader, error) {
 			return nil, fmt.Errorf("%w: %s has %d JSONL rows, schema row_count %d", ErrArchiveInvalid, table.Name, lines, table.RowCount)
 		}
 	}
-	sequences := map[string]int64{}
+	var sequences map[string]int64
 	if err := readJSONFile(filepath.Join(dir, "sequences.json"), &sequences); err != nil {
 		return nil, fmt.Errorf("%w: sequences.json: %v", ErrArchiveInvalid, err)
+	}
+	if sequences == nil {
+		return nil, fmt.Errorf("%w: sequences.json missing %s", ErrArchiveInvalid, sequenceNames[0])
+	}
+	for _, name := range sequenceNames {
+		if _, ok := sequences[name]; !ok {
+			return nil, fmt.Errorf("%w: sequences.json missing %s", ErrArchiveInvalid, name)
+		}
 	}
 	ok = true
 	return &Reader{dir: dir, manifest: manifest, schema: schema, sequences: sequences}, nil

@@ -168,8 +168,21 @@ func normalizeValue(kind ColumnKind, v any) (any, error) {
 		return toInt64(v)
 	case KindFloat:
 		return toFloat64(v)
+	case KindUUID:
+		parsed, err := uuid.Parse(toString(v))
+		if err != nil {
+			return nil, fmt.Errorf("invalid uuid: %w", err)
+		}
+		return parsed.String(), nil
 	case KindJSON, KindJSONArray:
-		return normalizeJSON(kind, v)
+		out, err := normalizeJSON(kind, v)
+		if err != nil {
+			return nil, err
+		}
+		if kind == KindJSONArray {
+			return canonicalizeJSONArrayUUIDs(out)
+		}
+		return out, nil
 	case KindBytes:
 		switch b := v.(type) {
 		case []byte:
@@ -224,6 +237,28 @@ func checkJSONShape(kind ColumnKind, v any) (any, error) {
 		}
 	}
 	return v, nil
+}
+
+// canonicalizeJSONArrayUUIDs lowercases string elements that parse as UUIDs
+// (e.g. album_refs). Non-UUID strings and non-string elements are unchanged.
+func canonicalizeJSONArrayUUIDs(v any) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return v, nil
+	}
+	for i, item := range list {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		if parsed, err := uuid.Parse(s); err == nil {
+			list[i] = parsed.String()
+		}
+	}
+	return list, nil
 }
 
 // encodeValue converts a canonical value into the driver argument for the

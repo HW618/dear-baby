@@ -212,6 +212,51 @@ func TestOpenArchiveRejectsNegativeRowCount(t *testing.T) {
 	}
 }
 
+func TestArchiveRejectsMissingSequence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.tar.gz")
+	w, err := createArchive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := Table{Name: "families", PrimaryKey: []string{"id"}, Columns: []Column{{Name: "id", Kind: KindText}}}
+	if _, err := w.writeTable(table, func(emit func(map[string]any) error) error {
+		return emit(map[string]any{"id": "x"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeRemainingRequiredTables(t, w)
+	if _, err := w.finish(nil, Manifest{}); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := filepath.Join(t.TempDir(), "extract")
+	if err := extractTarGz(path, dir); err != nil {
+		t.Fatal(err)
+	}
+	// Drop one required sequence key so openArchive rejects the archive.
+	partial := map[string]int64{}
+	for _, name := range sequenceNames {
+		if name == "pwd_reset_no_seq" {
+			continue
+		}
+		partial[name] = 0
+	}
+	raw, err := json.MarshalIndent(partial, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sequences.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	rewriteChecksums(t, dir)
+	repacked := filepath.Join(t.TempDir(), "missing-seq.tar.gz")
+	repack(t, dir, repacked)
+	_, err = openArchive(repacked)
+	if err == nil || !errors.Is(err, ErrArchiveInvalid) || !strings.Contains(err.Error(), "sequences.json missing pwd_reset_no_seq") {
+		t.Fatalf("err = %v, want ErrArchiveInvalid with sequences.json missing pwd_reset_no_seq", err)
+	}
+}
+
 func TestOpenArchiveRejectsMissingTables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.tar.gz")
 	w, err := createArchive(path)

@@ -224,7 +224,7 @@ func TestImportRestoreBatching(t *testing.T) {
 	for i := 0; i < orphanCount; i++ {
 		mustExec(t, ctx, src,
 			`INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes, status) VALUES ($1,$2,$3,'local','baby_album','image/jpeg',10,'orphan')`,
-			fmt.Sprintf("0b0b%036d", i), minimalFamilyID, fmt.Sprintf("orphans/%03d.jpg", i))
+			fmt.Sprintf("0b0b0b0b-0b0b-4b0b-8b0b-%012d", i), minimalFamilyID, fmt.Sprintf("orphans/%03d.jpg", i))
 	}
 	archivePath := filepath.Join(t.TempDir(), "a.tar.gz")
 	if _, err := Export(ctx, Options{SourceBackend: BackendSQLite, SourceDSN: src.dsn, ArchivePath: archivePath}); err != nil {

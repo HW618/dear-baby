@@ -97,10 +97,13 @@ func TestSortTablesRejectsDuplicateTable(t *testing.T) {
 
 func TestDateAndJSONOverrides(t *testing.T) {
 	wantDates := map[string]map[string]ColumnKind{
-		"babies":               {"birthday": KindDate, "expected_birthday": KindDate},
-		"vaccine_records":      {"scheduled_date": KindDate, "actual_date": KindDate},
-		"growth_diary_entries": {"entry_date": KindDate},
-		"health_documents":     {"document_date": KindDate},
+		"babies":                {"birthday": KindDate, "expected_birthday": KindDate},
+		"vaccine_records":       {"scheduled_date": KindDate, "actual_date": KindDate},
+		"growth_diary_entries":  {"entry_date": KindDate},
+		"health_documents":      {"document_date": KindDate},
+		"audit_logs":            {"target_id": KindText},
+		"ops_requests":          {"target_id": KindText},
+		"member_oauth_bindings": {"app_id": KindText, "open_id": KindText, "union_id": KindText},
 	}
 	if !reflect.DeepEqual(kindOverrides, wantDates) {
 		t.Fatalf("kindOverrides = %#v", kindOverrides)
@@ -185,5 +188,24 @@ func TestBoolColumnsMatchSQLiteSchema(t *testing.T) {
 	}
 	if got := sqliteKind("care_records", "version", "INTEGER"); got != KindInt {
 		t.Fatalf("sqliteKind(care_records.version) = %q, want %q", got, KindInt)
+	}
+}
+
+func TestSQLiteKindPinsUUIDColumns(t *testing.T) {
+	if got := sqliteKind("families", "id", "TEXT"); got != KindUUID {
+		t.Fatalf("families.id = %q, want %q", got, KindUUID)
+	}
+	if got := sqliteKind("care_records", "family_id", "TEXT"); got != KindUUID {
+		t.Fatalf("care_records.family_id = %q, want %q", got, KindUUID)
+	}
+	if got := sqliteKind("care_records", "version", "INTEGER"); got != KindInt {
+		t.Fatalf("care_records.version = %q, want %q", got, KindInt)
+	}
+	if got := sqliteKind("audit_logs", "target_id", "TEXT"); got != KindText {
+		t.Fatalf("audit_logs.target_id = %q, want %q", got, KindText)
+	}
+	// jsonColumns wins over the id/_id UUID pin (album_refs ends with _refs).
+	if got := sqliteKind("growth_diary_entries", "album_refs", "TEXT"); got != KindJSONArray {
+		t.Fatalf("album_refs = %q, want %q", got, KindJSONArray)
 	}
 }

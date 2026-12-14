@@ -465,7 +465,7 @@
           '<p>' + esc(res.message || '') + '</p>' +
           '<p>server_id <code>' + esc(res.server_id) + '</code> · 迁移版本 <code>' + esc(res.migration_version) + '</code> · 管理员：' +
           esc(res.admin_skipped_existing ? '沿用现有' : (res.admin_created ? '已创建' : '未变更')) + '</p>' +
-          '<p>请在宿主机执行 <code>docker compose restart server</code> 或重启 dearbaby-server 进程后访问管理后台。</p>';
+          '<p>请用与启动时相同的 compose 文件重启，例如 <code>docker compose -f docker-compose.nas.yml restart server</code> 或 <code>docker compose restart server</code>；也可直接重启 dearbaby-server / dearbaby-server-nas 进程后访问管理后台。</p>';
         $$('.wizard-step').forEach(function (p) { p.hidden = Number(p.dataset.panel) !== 6; });
         $$('#stepper li').forEach(function (li) { li.classList.add('is-done'); li.classList.remove('is-active'); });
         $('#prevBtn').disabled = true;

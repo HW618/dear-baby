@@ -73,6 +73,10 @@ var kindOverrides = map[string]map[string]ColumnKind{
 	"vaccine_records":      {"scheduled_date": KindDate, "actual_date": KindDate},
 	"growth_diary_entries": {"entry_date": KindDate},
 	"health_documents":     {"document_date": KindDate},
+	// Non-UUID *_id columns: keep as text despite the id/_id UUID pin.
+	"audit_logs":             {"target_id": KindText},
+	"ops_requests":           {"target_id": KindText},
+	"member_oauth_bindings":  {"app_id": KindText, "open_id": KindText, "union_id": KindText},
 }
 
 // boolColumns lists the PostgreSQL BOOLEAN columns, which SQLite declares as

@@ -154,6 +154,7 @@ func TestEncodePostgresJSONArrayRejectsNullElement(t *testing.T) {
 
 func TestNormalizeUUIDStringRoundTrip(t *testing.T) {
 	const id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+	const upper = "3F2504E0-4F89-41D3-9A0C-0305E82C3301"
 	norm, err := normalizeValue(KindUUID, id)
 	if err != nil {
 		t.Fatal(err)
@@ -161,12 +162,48 @@ func TestNormalizeUUIDStringRoundTrip(t *testing.T) {
 	if norm != id {
 		t.Fatalf("normalize got %v", norm)
 	}
+	upperNorm, err := normalizeValue(KindUUID, upper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upperNorm != id {
+		t.Fatalf("uppercase normalize got %v, want %v", upperNorm, id)
+	}
 	enc, err := encodeValue(BackendPostgres, KindUUID, "", norm)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if enc != id {
 		t.Fatalf("encode got %v", enc)
+	}
+}
+
+func TestNormalizeUUIDUppercaseCanonicalizes(t *testing.T) {
+	const upper = "3F2504E0-4F89-41D3-9A0C-0305E82C3301"
+	const want = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+	got, err := normalizeValue(KindUUID, upper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if _, err := normalizeValue(KindUUID, "not-a-uuid"); err == nil {
+		t.Fatal("expected error for invalid uuid")
+	}
+	arr, err := normalizeValue(KindJSONArray, `["3F2504E0-4F89-41D3-9A0C-0305E82C3301","not-uuid"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, ok := arr.([]any)
+	if !ok || len(list) != 2 {
+		t.Fatalf("got %#v", arr)
+	}
+	if list[0] != want {
+		t.Fatalf("uuid element = %v, want %v", list[0], want)
+	}
+	if list[1] != "not-uuid" {
+		t.Fatalf("non-uuid element = %v", list[1])
 	}
 }
 
