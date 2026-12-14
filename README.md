@@ -93,12 +93,12 @@ make server-build      # 编译 Go 单体二进制到 bin/dearbaby-server
 
 ### 4.1 配置机制与持久化说明
 
-- **进程配置全部使用环境变量**（见 [server/internal/config/config.go](server/internal/config/config.go) 与 [.env.example](.env.example)），**没有**单独的 YAML/TOML/JSON 本地配置文件。
+- **进程配置以环境变量为主**（见 [server/internal/config/config.go](server/internal/config/config.go) 与 [.env.example](.env.example)）；V1.3 私有化部署在 `DATA_DIR` 下保存一个 `config.json`，记录首次启动生成的 `server_id`、媒体签名密钥、后台选择的数据库/缓存/存储后端等运行时配置，环境变量中的显式值始终优先。
 - **后台动态参数存放在 PostgreSQL**：注册准入策略、SMTP/SMS 非密钥配置、后台通知偏好存于 `platform_settings` 表；对象存储（`max_file_mb`、`signed_url_ttl_minutes`、`bucket` 等）与数据库展示配置分别存于 `storage_configs` 和 `db_connection_configs` 表。
-- **服务端进程无本地持久化文件**：Go 服务本身无状态，模板和静态资源通过 `embed.FS` 编译进二进制，日志输出到标准输出 `stdout`。所有持久化数据均保存在三个依赖服务中（本地由 [docker-compose.yml](docker-compose.yml) 的 Docker 命名卷持久化）：
+- **服务端进程的本地数据集中在 `DATA_DIR`**（容器内固定 `/data`，由 [docker-compose.yml](docker-compose.yml) 的命名卷 `dearbaby_data` 持久化）：`config.json`、零依赖模式下的 SQLite 兜底库、本地媒体目录以及 TUS 上传暂存分片。模板和静态资源通过 `embed.FS` 编译进二进制，日志输出到标准输出 `stdout`。业务数据仍主要保存在三个依赖服务中：
   - **PostgreSQL 16.2**（卷 `dearbaby_pgdata`）：家庭、成员、宝宝、护理记录、疫苗、反馈、审计日志与系统配置；
   - **Redis 7.2**（卷 `dearbaby_redisdata`，开启 AOF）：限流计数器、图形验证码、OTP、管理员初始化 Token 与 JWT 吊销版本号；
-  - **MinIO / S3 兼容存储**（卷 `dearbaby_miniodata`，桶默认 `dear-baby-dev`）：宝宝头像、反馈截图与数据库手动备份包。
+  - **MinIO / S3 兼容存储**（卷 `dearbaby_miniodata`，桶默认 `dear-baby-dev`）：宝宝头像、反馈截图、成长相册媒体与数据库手动备份包。
 
 ### 4.2 必须配置的变量（按部署场景区分）
 
@@ -131,6 +131,7 @@ make server-build      # 编译 Go 单体二进制到 bin/dearbaby-server
 | `S3_REGION` / `S3_USE_PATH_STYLE` | `us-east-1` / `true` | 对接阿里云 OSS / AWS S3 / 虚拟主机风格时 | 区域与是否使用 Path-Style 寻址 |
 | `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` / `ADMIN_REFRESH_TTL` | `2h` / `720h` / `168h` | 需要调整令牌有效期时 | Go `duration` 格式（如 `30m`、`24h`） |
 | `SMTP_PASSWORD` | 空 | **开启邮箱验证码或后台发测试邮件/重置通知时必填** | SMTP 密码。未配置时：发信接口与测试发送会失败并记 `failed` 日志，且后台不允许开启「邮箱验证」开关；默认关闭验证时可忽略 |
+| `DATA_DIR` | 容器内 `/data`；本地 `.env.example` 为 `./.data` | 自定义运行时数据位置时必须可写 | `config.json`、SQLite 兜底库、本地媒体与 TUS 暂存目录。本地 `make server-run` 从 `server/` 启动，相对路径即 `server/.data`；Docker 部署请挂载卷到 `/data` |
 | `SMS_ACCESS_KEY` | 空 | 预留变量，当前可忽略 | 当前未接入真实短信网关，短信发送会返回不可用且禁止开启「短信验证」开关 |
 | `BOOTSTRAP_ADMIN_NAME` | `周敏` | 仅首次初始化库前需要自定义超管姓名时 | 引导超管显示名称 |
 | `SERVER_VERSION` / `BUILD_TIME` / `LAST_DEPLOYER` | `v1.2.1` / `2026-12-08T20:00:00+08:00` / `dear-baby-ci` | CI/CD 构建注入版本卡信息时 | 仅用于后台「服务状态」页面展示 |
@@ -200,4 +201,38 @@ make server-build      # 编译 Go 单体二进制到 bin/dearbaby-server
 cd app
 flutter pub get
 flutter run --dart-define=API_BASE_URL=http://<服务端IP或SSH隧道地址>:8080
+```
+
+## 7. CI/CD：Release 构建（GitHub Actions + instabox）
+
+[.github/workflows/release-build.yml](.github/workflows/release-build.yml) 在**发布 GitHub Release**（`release: published`）或**手动触发**（`workflow_dispatch`）时执行，任务运行在 instabox 的 GitHub App Runner（`runs-on: instabox-medium`）上：
+
+| 任务 | 产物 | 说明 |
+| :--- | :--- | :--- |
+| `server-image` | `ghcr.io/hw618/dear-baby-server` | `linux/amd64` + `linux/arm64` 多架构镜像；Release 事件打 `<tag>` 与非预发布 `latest`，手动触发打 `sha-<短哈希>` |
+| `android` | `dear-baby-<ref>-android.apk` | Flutter 3.50.1 Release APK；Release 事件自动附加到该 Release，手动触发上传为 workflow artifact |
+
+前置条件：
+
+1. 在 instabox 控制台 **CI → Connect GitHub** 安装 instabox GitHub App 并授权本仓库；否则任务会一直排队。
+2. 工作流文件必须位于默认分支 `main`：`workflow_dispatch` 按钮要求文件存在于默认分支；`release` 事件读取被打标签提交中的工作流。
+3. GHCR 首次推送后，在包的设置中把 `dear-baby-server` 可见性改为 public（如需匿名拉取）。
+
+可选配置（Settings → Secrets and variables → Actions）：
+
+| 名称 | 类型 | 用途 |
+| :--- | :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Secret | 正式签名 keystore 的 base64；未设置时回退 debug 签名 |
+| `ANDROID_KEYSTORE_PASSWORD` | Secret | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | Secret | 密钥别名 |
+| `ANDROID_KEY_PASSWORD` | Secret | 密钥密码 |
+| `APP_API_BASE_URL` | Variable | 可选，作为 `--dart-define=API_BASE_URL=...` 注入；V1.3 首次启动已有服务器配置向导，通常无需设置 |
+
+生成正式签名 keystore 并写入 Secret（keystore 与 `key.properties` 均已被 `.gitignore` 忽略）：
+
+```bash
+keytool -genkeypair -v -keystore release.jks -alias dearbaby \
+  -keyalg RSA -keysize 2048 -validity 10000
+# macOS: base64 -i release.jks；Linux: base64 -w0 release.jks
+base64 -i release.jks | gh secret set ANDROID_KEYSTORE_BASE64
 ```

@@ -265,6 +265,7 @@ type UpdateDiaryEntryRequest struct {
 	Content        *string   `json:"content"`
 	PhotoObjectIDs *[]string `json:"photo_object_ids"`
 	AlbumRefs      *[]string `json:"album_refs"`
+	ClearContent   bool      `json:"-"`
 }
 
 // GrowthSyncResponse is returned by GET /babies/{babyId}/growth/sync.
@@ -281,63 +282,88 @@ type GrowthSyncResponse struct {
 
 // BabyAlbumItem represents an M3 baby album photo or video.
 type BabyAlbumItem struct {
-	ID              string    `json:"id"`
-	BabyID          string    `json:"baby_id"`
-	UploaderID      string    `json:"uploader_id"`
-	UploaderName    string    `json:"uploader_name"`
-	StorageObjectID string    `json:"storage_object_id"`
-	Bucket          string    `json:"-"`
-	ObjectKey       string    `json:"-"`
-	MediaType       string    `json:"media_type"`
-	ContentType     string    `json:"content_type"`
-	SizeBytes       int64     `json:"size_bytes"`
-	URL             string    `json:"url"`
-	TakenAt         time.Time `json:"taken_at"`
-	AgeLabelAtTaken string    `json:"age_label_at_taken"`
-	Title           *string   `json:"title"`
-	Description     *string   `json:"description"`
-	Message         *string   `json:"message"`
-	Caption         *string   `json:"caption"`
-	Tags            []string  `json:"tags"`
-	Width           *int      `json:"width"`
-	Height          *int      `json:"height"`
-	DurationSec     *int      `json:"duration_sec"`
-	IsFavorite      bool      `json:"is_favorite"`
-	MilestoneLinked bool      `json:"milestone_linked"`
-	Version         int64     `json:"version"`
-	IsDeleted       bool      `json:"is_deleted"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID                 string    `json:"id"`
+	BabyID             string    `json:"baby_id"`
+	UploaderID         string    `json:"uploader_id"`
+	UploaderName       string    `json:"uploader_name"`
+	StorageObjectID    string    `json:"storage_object_id"`
+	Bucket             string    `json:"-"`
+	ObjectKey          string    `json:"-"`
+	MediaType          string    `json:"media_type"`
+	ContentType        string    `json:"content_type"`
+	SizeBytes          int64     `json:"size_bytes"`
+	URL                string    `json:"url"`
+	TakenAt            time.Time `json:"taken_at"`
+	TakenOffsetMinutes *int      `json:"taken_offset_minutes"`
+	TakenMonth         string    `json:"taken_month"`
+	AgeLabelAtTaken    string    `json:"age_label_at_taken"`
+	TakenLatitude      *float64  `json:"taken_latitude"`
+	TakenLongitude     *float64  `json:"taken_longitude"`
+	LocationCity       *string   `json:"location_city"`
+	LocationDistrict   *string   `json:"location_district"`
+	LocationSource     string    `json:"location_source"`
+	MetadataSource     string    `json:"metadata_source"`
+	ContentHash        *string   `json:"content_hash"`
+	Title              *string   `json:"title"`
+	Description        *string   `json:"description"`
+	Message            *string   `json:"message"`
+	Caption            *string   `json:"caption"`
+	Tags               []string  `json:"tags"`
+	Width              *int      `json:"width"`
+	Height             *int      `json:"height"`
+	DurationSec        *int      `json:"duration_sec"`
+	IsFavorite         bool      `json:"is_favorite"`
+	MilestoneLinked    bool      `json:"milestone_linked"`
+	Version            int64     `json:"version"`
+	IsDeleted          bool      `json:"is_deleted"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 // CreateAlbumItemRequest represents POST /babies/{babyId}/album.
 type CreateAlbumItemRequest struct {
-	ID              string    `json:"id"`
-	StorageObjectID string    `json:"storage_object_id"`
-	MediaType       string    `json:"media_type"`
-	TakenAt         time.Time `json:"taken_at"`
-	Title           *string   `json:"title"`
-	Description     *string   `json:"description"`
-	Message         *string   `json:"message"`
-	Caption         *string   `json:"caption"`
-	Tags            []string  `json:"tags"`
-	Width           *int      `json:"width"`
-	Height          *int      `json:"height"`
-	DurationSec     *int      `json:"duration_sec"`
-	IsFavorite      bool      `json:"is_favorite"`
+	ID                 string    `json:"id"`
+	StorageObjectID    string    `json:"storage_object_id"`
+	MediaType          string    `json:"media_type"`
+	TakenAt            time.Time `json:"taken_at"`
+	TakenOffsetMinutes *int      `json:"taken_offset_minutes"`
+	TakenLatitude      *float64  `json:"taken_latitude"`
+	TakenLongitude     *float64  `json:"taken_longitude"`
+	LocationCity       *string   `json:"location_city"`
+	LocationDistrict   *string   `json:"location_district"`
+	LocationSource     string    `json:"location_source"`
+	MetadataSource     string    `json:"metadata_source"`
+	ContentHash        *string   `json:"-"`
+	Title              *string   `json:"title"`
+	Description        *string   `json:"description"`
+	Message            *string   `json:"message"`
+	Caption            *string   `json:"caption"`
+	Tags               []string  `json:"tags"`
+	Width              *int      `json:"width"`
+	Height             *int      `json:"height"`
+	DurationSec        *int      `json:"duration_sec"`
+	IsFavorite         bool      `json:"is_favorite"`
 }
 
 // UpdateAlbumItemRequest represents PATCH /babies/{babyId}/album/{itemId}.
 type UpdateAlbumItemRequest struct {
-	TakenAt          *time.Time `json:"taken_at"`
-	Title            *string    `json:"title"`
-	Description      *string    `json:"description"`
-	Message          *string    `json:"message"`
-	Caption          *string    `json:"caption"`
-	Tags             *[]string  `json:"tags"`
-	IsFavorite       *bool      `json:"is_favorite"`
-	ClearTitle       bool       `json:"-"`
-	ClearDescription bool       `json:"-"`
-	ClearMessage     bool       `json:"-"`
+	TakenAt               *time.Time `json:"taken_at"`
+	TakenOffsetMinutes    *int       `json:"taken_offset_minutes"`
+	LocationCity          *string    `json:"location_city"`
+	LocationDistrict      *string    `json:"location_district"`
+	LocationSource        string     `json:"location_source"`
+	MetadataSource        string     `json:"metadata_source"`
+	Title                 *string    `json:"title"`
+	Description           *string    `json:"description"`
+	Message               *string    `json:"message"`
+	Caption               *string    `json:"caption"`
+	Tags                  *[]string  `json:"tags"`
+	IsFavorite            *bool      `json:"is_favorite"`
+	ClearTakenOffset      bool       `json:"-"`
+	ClearLocationCity     bool       `json:"-"`
+	ClearLocationDistrict bool       `json:"-"`
+	ClearTitle            bool       `json:"-"`
+	ClearDescription      bool       `json:"-"`
+	ClearMessage          bool       `json:"-"`
 }
 
 // BatchDeleteAlbumItemsRequest represents POST /babies/{babyId}/album/batch-delete.

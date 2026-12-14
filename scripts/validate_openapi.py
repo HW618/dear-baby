@@ -44,7 +44,7 @@ UniqueKeyLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping
 )
 
-METHODS = {"get", "post", "put", "patch", "delete"}
+METHODS = {"get", "post", "put", "patch", "delete", "head"}
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
 
 

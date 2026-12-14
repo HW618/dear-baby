@@ -22,6 +22,7 @@ import (
 	"github.com/HW618/dear-baby/server/internal/domain"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
+	"github.com/HW618/dear-baby/server/internal/setup"
 	"github.com/HW618/dear-baby/server/internal/web"
 	"github.com/google/uuid"
 )
@@ -31,7 +32,9 @@ type testHarness struct {
 	cfg          config.Config
 	pg           *repo.Postgres
 	rdb          *repo.Redis
-	storage      *repo.Storage
+	kv           repo.EphemeralStore
+	storage      repo.ObjectStore
+	sqlitePath   string
 	handler      http.Handler
 	cron         *service.CronScheduler
 	adminAuthSvc *service.AdminAuthService
@@ -64,6 +67,10 @@ func normalizeBootstrapAdmin(ctx context.Context, t *testing.T, pg *repo.Postgre
 func setupHarness(t *testing.T) *testHarness {
 	t.Helper()
 	cfg := config.LoadFromEnv()
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		cfg.DataDir = t.TempDir()
+	}
+	service.ConfigureMediaURLSigner(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -129,6 +136,7 @@ func setupHarness(t *testing.T) *testHarness {
 	healthDocSvc := service.NewHealthDocumentService(healthDocRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
+	uploadSvc := service.NewUploadService(cfg, repo.NewUploadRepo(pg), babyRepo, albumRepo, authRepo, storage)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminOpsRepo.SetDefaultAdminPath(cfg.AdminPath)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
@@ -141,8 +149,26 @@ func setupHarness(t *testing.T) *testHarness {
 	adminSvc.SetOnSiteSettingsChanged(webHandler.InvalidateSiteCache)
 	adminAuthSvc.SetAdminPathResolver(webHandler.EffectiveAdminPath)
 
+	setupDir := t.TempDir()
+	setupRuntime, err := config.LoadRuntime(config.RuntimeOptions{
+		DataDir:    setupDir,
+		ConfigPath: setupDir + "/config.json",
+	})
+	if err != nil {
+		t.Fatalf("load runtime for setup routes: %v", err)
+	}
+	setupSvc := setup.NewService(setupRuntime, nil, cfg.ServerVersion)
+	if err := setupSvc.Prepare(); err != nil {
+		t.Fatalf("prepare setup service: %v", err)
+	}
+
+	releaseSvc := service.NewReleaseService(repo.NewAppReleaseRepo(pg), storage, cfg.DataDir)
+	releaseSvc.SetSensitiveGuard(adminSvc)
+
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,
+		Runtime:      setupRuntime,
+		SetupSvc:     setupSvc,
 		PG:           pg,
 		Redis:        rdb,
 		Storage:      storage,
@@ -157,8 +183,10 @@ func setupHarness(t *testing.T) *testHarness {
 		HealthDocSvc: healthDocSvc,
 		VaccineSvc:   vaccineSvc,
 		FeedbackSvc:  feedbackSvc,
+		UploadSvc:    uploadSvc,
 		AdminAuthSvc: adminAuthSvc,
 		AdminSvc:     adminSvc,
+		ReleaseSvc:   releaseSvc,
 		RegisterWeb:  webHandler.RegisterRoutes,
 	})
 

@@ -1,6 +1,6 @@
 # server/AGENTS.md — Go 服务端开发与数据库规范
 
-> 本文件是对根目录 [AGENTS.md](../AGENTS.md) 的服务端专项补充，在本 Linux 服务器开发 `server/` 时必须遵守。
+> 本文件是对根目录 [AGENTS.md](../AGENTS.md) 的服务端专项补充，在开发 `server/` 时必须遵守。
 
 ---
 

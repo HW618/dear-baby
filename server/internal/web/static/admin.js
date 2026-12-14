@@ -7,8 +7,11 @@
     dashboard: '平台概览',
     services: '服务状态',
     database: '数据库',
-    redis: 'Redis 缓存',
+    redis: '缓存',
     storage: '对象存储',
+    backend: '后端设置',
+    backup: '备份',
+    apprelease: '应用升级',
     messaging: '邮件与短信',
     families: '家庭管理',
     registration: '注册与准入',
@@ -505,6 +508,7 @@
     const canRegWrite = hasRole('platform_super', 'ops');
     const canVaccineWrite = hasRole('platform_super', 'ops');
     const canInfraWrite = hasRole('platform_super', 'ops');
+    const canAppWrite = hasRole('platform_super', 'ops');
     if ($('#addAdmin')) $('#addAdmin').hidden = !canManageAdmins;
     if ($('#saveRegistration')) $('#saveRegistration').hidden = !canRegWrite;
     if ($('#createRegInvite')) $('#createRegInvite').hidden = !canRegWrite;
@@ -517,6 +521,12 @@
     });
     $$('[data-action="request-restart"],[data-action="clean-orphans"],[data-action="clear-cache"],[data-action="backup-db"],#testMessaging,[data-action="test-email"],[data-action="test-sms"],[data-action="test-redis"],#redisDeletePrefixBtn').forEach((el) => {
       el.disabled = !canInfraWrite;
+    });
+    if ($('[data-action="release-upload"]')) $('[data-action="release-upload"]').hidden = !canAppWrite;
+    if ($('[data-action="release-policy-save"]')) $('[data-action="release-policy-save"]').hidden = !canAppWrite;
+    ['#releaseMinVersion', '#releaseRetention', '#releaseIosUrl', '#releaseDownloadEnabled'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.disabled = !canAppWrite;
     });
   }
 
@@ -564,6 +574,12 @@
         return loadRedis();
       case 'storage':
         return loadStorage();
+      case 'backend':
+        return loadBackend();
+      case 'backup':
+        return loadBackups();
+      case 'apprelease':
+        return loadReleases();
       case 'messaging':
         return loadMessaging();
       case 'families':
@@ -597,7 +613,7 @@
       ]);
       state.dashData = dash;
       const top4 = (dash.services || []).slice(0, 4);
-      const iconMap = { api: 'activity', postgres: 'database', redis: 'refresh', storage: 'cloud' };
+      const iconMap = { api: 'activity', database: 'database', cache: 'refresh', storage: 'cloud' };
       $('#dashHealthStrip').innerHTML = top4
         .map((n) => {
           const cls = n.state === 'down' ? 'is-down' : n.state === 'warning' ? 'is-warn' : '';
@@ -826,7 +842,7 @@
         .map(
           (n) =>
             `<div class="member-row">` +
-            `<div class="member-main"><strong>${esc(n.name)}</strong><span>${esc(n.meta)}${typeof n.latency_ms === 'number' ? ` · ${n.latency_ms}ms` : ''}</span></div>` +
+            `<div class="member-main"><strong>${esc(n.name)}${n.backend ? ` · <span class="mono">${esc(n.backend)}</span>` : ''}</strong><span>${esc(n.meta)}${typeof n.latency_ms === 'number' ? ` · ${n.latency_ms}ms` : ''}</span></div>` +
             `${statusBadge(n.state)}</div>`,
         )
         .join('');
@@ -912,184 +928,336 @@
   }
 
   /* ============ Database ============ */
+  function renderBackendStrip(el, data) {
+    if (!el) return;
+    const active = data.active || data;
+    const items = [
+      ['数据库', data.backend || (active.database && active.database.backend), active.database && active.database.backend],
+      ['缓存', data.backend || (active.cache && active.cache.backend), active.cache && active.cache.backend],
+      ['对象存储', data.backend || (active.storage && active.storage.backend), active.storage && active.storage.backend],
+    ];
+    el.innerHTML = items
+      .filter((it) => it[2])
+      .map((it) => `<span class="cs-pill">${esc(it[0])} · <span class="mono">${esc(it[2])}</span></span>`)
+      .join('');
+    const meta = [];
+    if (data.config_source) meta.push(`来源 ${esc(data.config_source)}`);
+    if (data.restart_required) meta.push('有待重启配置');
+    if (meta.length) el.innerHTML += `<span class="cs-pill">${meta.join(' · ')}</span>`;
+  }
+
   async function loadDatabase() {
-    if (!hasRole('platform_super', 'ops')) {
-      $('#dbConfigKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看数据库配置</dd></div>';
-      return;
-    }
     try {
-      const data = await apiFetch('/api/v1/admin/database');
-      state.dbData = data;
-      const c = data.config;
-      $('#dbStateBadge').className = 'badge ' + (c.pending_restart ? 'badge-amber' : 'badge-sage');
-      $('#dbStateBadge').innerHTML = `<i class="dot"></i>${c.pending_restart ? '配置已改 · 待重启生效' : '连接正常'}`;
-      $('#dbConfigKV').innerHTML =
-        `<div class="kv-item"><dt>数据库引擎</dt><dd class="mono">${esc(c.engine)} ${esc(c.engine_version)}</dd></div>` +
-        `<div class="kv-item"><dt>主机 / 端口</dt><dd class="mono">${esc(c.host)}:${c.port}</dd></div>` +
-        `<div class="kv-item"><dt>数据库名</dt><dd class="mono">${esc(c.db_name)}</dd></div>` +
-        `<div class="kv-item"><dt>账号</dt><dd class="mono">${esc(c.db_user)}</dd></div>` +
-        `<div class="kv-item"><dt>SSL 模式</dt><dd class="mono">${esc(c.ssl_mode || 'disable')}</dd></div>` +
-        `<div class="kv-item"><dt>密码</dt><dd><span class="secret">${icon('lock')}${esc(secretSourceLabel(c.secret_source, c.password_configured))}</span></dd></div>` +
-        `<div class="kv-item"><dt>连接池</dt><dd class="mono">${esc(c.pool_summary)}</dd></div>` +
-        `<div class="kv-item"><dt>迁移版本</dt><dd class="mono">${esc(c.migration_version)}</dd></div>` +
-        `<div class="kv-item"><dt>最近修改</dt><dd>${esc(c.updated_summary || '—')}</dd></div>`;
-
-      const m = data.metrics;
-      $('#dbMetricsGrid').innerHTML =
-        `<div class="stat-mini"><strong>${m.active_connections} / ${m.max_connections}</strong><span>活跃连接</span></div>` +
-        `<div class="stat-mini"><strong>${fmtBytes(m.db_size_bytes)}</strong><span>数据库大小</span></div>` +
-        `<div class="stat-mini"><strong>${m.avg_query_ms} ms</strong><span>探活耗时</span></div>` +
-        `<div class="stat-mini"><strong>${m.slow_queries_24h}</strong><span>24h 慢查询</span></div>`;
-      const pct = m.max_connections ? Math.min(100, Math.round((m.active_connections / m.max_connections) * 100)) : 0;
-      $('#dbConnBar').style.width = `${pct}%`;
-      $('#dbMetricsMeter').innerHTML = `<span>连接占用 ${pct}%</span><span>PostgreSQL ${esc(c.engine_version)}</span>`;
-
-      const backups = data.backups || [];
-      $('#backupTbody').innerHTML = backups.length
-        ? backups
-            .map(
-              (b) =>
-                `<tr><td class="cell-muted mono">${fmtDateTime(b.started_at)}</td><td>${b.backup_type === 'manual' ? '手动备份' : '自动全量'}</td>` +
-                `<td class="mono">${fmtBytes(b.size_bytes)}</td><td class="mono">${b.duration_ms} ms</td>` +
-                `<td>${statusBadge(b.status === 'success' ? 'ok' : b.status)}</td>` +
-                `<td style="text-align:right"><button class="text-btn" type="button" data-backup-dl="${esc(b.id)}">申请下载</button></td></tr>`,
-            )
-            .join('')
-        : emptyRow(6, '暂无备份记录');
-    } catch (err) {
-      showToast(err.message, 'warn');
-    }
-  }
-
-  /* ============ Redis ============ */
-  async function loadRedis() {
-    if (!hasRole('platform_super', 'ops')) {
-      $('#redisConfigKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看 Redis 监控</dd></div>';
-      return;
-    }
-    try {
-      const data = await apiFetch('/api/v1/admin/redis');
-      state.redisData = data;
-      const ok = data.status === 'healthy';
-      $('#redisStateBadge').className = 'badge ' + (ok ? 'badge-sage' : 'badge-danger');
-      $('#redisStateBadge').innerHTML = `<i class="dot"></i>${ok ? `连接正常 · ${data.latency_ms}ms` : '连接异常'}`;
-
-      const cfg = data.config || {};
-      const info = data.info || {};
-      $('#redisConfigKV').innerHTML =
-        `<div class="kv-item"><dt>实例版本</dt><dd class="mono">${esc(info.version || '7.2')}</dd></div>` +
-        `<div class="kv-item"><dt>运行模式 / 角色</dt><dd class="mono">${esc(info.mode || 'standalone')} · ${esc(info.role || 'master')}</dd></div>` +
-        `<div class="kv-item"><dt>连接地址</dt><dd class="mono">${esc(cfg.addr || '—')}</dd></div>` +
-        `<div class="kv-item"><dt>逻辑库 (DB)</dt><dd class="mono">DB ${cfg.db ?? 0}</dd></div>` +
-        `<div class="kv-item"><dt>访问密码</dt><dd><span class="secret">${icon('lock')}${cfg.password_configured ? '已配置 · 不可查看' : '未启用密码'}</span></dd></div>` +
-        `<div class="kv-item"><dt>连续运行时长</dt><dd>${esc(fmtUptime(info.uptime_seconds))}</dd></div>`;
-
-      $('#redisMetricsGrid').innerHTML =
-        `<div class="stat-mini"><strong>${esc(info.used_memory_human || fmtBytes(info.used_memory_bytes))}</strong><span>已用内存 (RSS ${fmtBytes(info.used_memory_rss_bytes)})</span></div>` +
-        `<div class="stat-mini"><strong>${info.total_keys ?? 0}</strong><span>当前库键总数</span></div>` +
-        `<div class="stat-mini"><strong>${info.connected_clients ?? 0}</strong><span>客户端连接数 (阻塞 ${info.blocked_clients ?? 0})</span></div>` +
-        `<div class="stat-mini"><strong>${info.hit_rate_percent ?? 0}%</strong><span>命中率 (${info.ops_per_sec ?? 0} ops/s)</span></div>`;
-
-      const memPct = info.maxmemory_bytes > 0 ? Math.min(100, (info.used_memory_bytes / info.maxmemory_bytes) * 100) : 12;
-      $('#redisMemBar').style.width = `${memPct.toFixed(1)}%`;
-      $('#redisMetricsMeter').innerHTML =
-        `<span>${info.maxmemory_bytes > 0 ? `内存上限 ${fmtBytes(info.maxmemory_bytes)} (占比 ${memPct.toFixed(1)}%)` : `碎片率 ${info.mem_fragmentation_ratio || 1}`}</span>` +
-        `<span>累计过期 ${info.expired_keys || 0} · 驱逐 ${info.evicted_keys || 0}</span>`;
-
-      $('#redisPrefixList').innerHTML = (data.prefix_stats || [])
-        .map(
-          (ps) =>
-            `<div class="member-row">` +
-            `<div class="member-main"><strong>${esc(ps.label)}</strong><span class="mono">${esc(ps.prefix)}</span></div>` +
-            `<span class="badge ${ps.protected ? 'badge-amber' : 'badge-muted'} mono">${ps.count} 键</span></div>`,
-        )
-        .join('');
-
-      await loadRedisKeys();
-    } catch (err) {
-      showToast(err.message, 'warn');
-    }
-  }
-
-  async function loadRedisKeys() {
-    if (!hasRole('platform_super', 'ops')) return;
-    try {
-      const f = state.redisKeyFilter;
-      const data = await apiFetch(`/api/v1/admin/redis/keys?prefix=${encodeURIComponent(f.prefix)}&q=${encodeURIComponent(f.q)}&limit=${f.limit}`);
-      const items = data.items || [];
-      const canDelPrefix = f.prefix !== 'all' && f.prefix !== 'auth:';
-      const delPrefixBtn = $('#redisDeletePrefixBtn');
-      if (delPrefixBtn) {
-        delPrefixBtn.hidden = !canDelPrefix;
-        delPrefixBtn.textContent = `清理 ${f.prefix}* 键`;
+      const d = await apiFetch('/api/v1/admin/system/database');
+      state.dbData = d;
+      renderBackendStrip($('#dbBackendStrip'), d);
+      const badge = $('#dbStateBadge');
+      if (badge) {
+        badge.className = 'badge ' + (d.status === 'healthy' ? 'badge-sage' : d.status === 'warning' ? 'badge-amber' : 'badge-danger');
+        badge.innerHTML = `<i class="dot"></i>${d.status === 'healthy' ? '连接正常' : d.status === 'warning' ? '注意' : '异常'}`;
       }
-      $('#redisKeyCount').textContent = `扫描 ${data.total_scanned} 键 · 展示 ${items.length} 条`;
-      $('#redisKeyTbody').innerHTML = items.length
-        ? items
-            .map((it) => {
-              const ttlTxt = it.ttl_seconds === -1 ? '永不过期' : it.ttl_seconds < 0 ? '已过期' : `${it.ttl_seconds}s`;
-              return `<tr>` +
-                `<td class="mono">${esc(it.key)}</td>` +
-                `<td>${it.deletable ? badgeHTML('muted', it.category) : badgeHTML('amber', '受保护')}</td>` +
-                `<td class="mono cell-muted">${esc(it.type)}</td>` +
-                `<td class="mono cell-muted">${esc(ttlTxt)}</td>` +
-                `<td style="text-align:right">${
-                  it.deletable
-                    ? `<button class="btn btn-danger btn-sm" type="button" data-redis-del="${esc(it.key)}">删除</button>`
-                    : `<span class="cell-muted">禁止删除</span>`
-                }</td></tr>`;
-            })
-            .join('')
-        : emptyRow(5, '未检索到匹配的 Redis 键');
-      $('#redisKeyFoot').textContent = `仅展示前 ${f.limit} 条元数据（不读取键值）`;
+      const cfg = d.config || {};
+      const pg = cfg.postgres;
+      const lite = cfg.sqlite;
+      const kv = [];
+      if (d.backend === 'postgres' && pg) {
+        kv.push(['主机', `${pg.host}:${pg.port}`], ['数据库', pg.db_name], ['用户', pg.db_user], ['SSL', pg.ssl_mode],
+          ['连接池', pg.pool_summary || `${pg.pool_min}/${pg.pool_max}`], ['密码', pg.password_configured ? '已配置' : '未配置']);
+      } else if (lite) {
+        kv.push(['路径', lite.path], ['WAL', lite.journal_mode || 'WAL'], ['synchronous', lite.synchronous], ['busy_timeout', `${lite.busy_timeout_ms} ms`]);
+      }
+      kv.push(['迁移版本', d.migration_version || '—']);
+      $('#dbConfigKV').innerHTML = kv.map(([k, v]) => `<div class="kv-item"><dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd></div>`).join('');
+      const m = (d.metrics && (d.metrics.postgres || d.metrics.sqlite)) || {};
+      const rows = d.backend === 'postgres'
+        ? [['活跃连接', m.active_connections], ['最大连接', m.max_connections], ['库大小', fmtBytes(m.db_size_bytes)], ['平均查询', `${m.avg_query_ms || 0} ms`], ['复制角色', m.replication_role || 'primary']]
+        : [['文件大小', fmtBytes(m.db_size_bytes)], ['WAL 大小', fmtBytes(m.wal_size_bytes)], ['页数', m.page_count], ['完整性', m.integrity_status || '—']];
+      $('#dbMetricsGrid').innerHTML = rows.map(([k, v]) => `<div class="stat-mini"><strong>${esc(v == null ? '—' : v)}</strong><span>${esc(k)}</span></div>`).join('');
+      $('#dbMetricsMeter').innerHTML = `<span>后端 ${esc(d.backend)}</span><span>配置来源 ${esc(d.config_source)}</span>`;
     } catch (err) {
       showToast(err.message, 'warn');
     }
   }
 
-  /* ============ Storage ============ */
-  async function loadStorage() {
-    if (!hasRole('platform_super', 'ops')) {
-      $('#storageConfigKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看对象存储</dd></div>';
-      return;
-    }
+  async function loadRedis() {
     try {
-      const data = await apiFetch('/api/v1/admin/storage');
-      state.storageData = data;
-      const c = data.config;
-      const m = data.metrics;
-      $('#storageConfigKV').innerHTML =
-        `<div class="kv-item"><dt>存储类型</dt><dd>${esc(c.vendor)}</dd></div>` +
-        `<div class="kv-item"><dt>Bucket</dt><dd class="mono">${esc(c.bucket)}</dd></div>` +
-        `<div class="kv-item"><dt>内网 Endpoint</dt><dd class="mono">${esc(c.endpoint)}</dd></div>` +
-        `<div class="kv-item"><dt>公网签名 Endpoint</dt><dd class="mono">${esc(c.public_endpoint || c.endpoint)}</dd></div>` +
-        `<div class="kv-item"><dt>Region / 访问风格</dt><dd class="mono">${esc(c.region)} · ${c.use_path_style ? 'Path-Style' : 'Virtual-Hosted'}</dd></div>` +
-        `<div class="kv-item"><dt>CDN 域名</dt><dd class="mono">${esc(c.cdn_domain || '未配置')}</dd></div>` +
-        `<div class="kv-item"><dt>签名有效期 / 单文件上限</dt><dd>${c.signed_url_ttl_minutes} 分钟 / ${c.max_file_mb} MB</dd></div>` +
-        `<div class="kv-item"><dt>允许类型</dt><dd>${esc(c.allowed_types)}</dd></div>` +
-        `<div class="kv-item"><dt>Access Key</dt><dd class="mono">${esc(c.access_key_configured ? (c.access_key_masked || '已配置') : '未配置')}</dd></div>` +
-        `<div class="kv-item"><dt>Secret Key</dt><dd><span class="secret">${icon('lock')}${esc(secretSourceLabel(c.secret_source, c.secret_configured))}</span></dd></div>` +
-        `<div class="kv-item"><dt>最近修改</dt><dd>${esc(c.updated_summary || '—')}</dd></div>`;
+      const d = await apiFetch('/api/v1/admin/system/cache');
+      state.cacheData = d;
+      renderBackendStrip($('#cacheBackendStrip'), d);
+      const badge = $('#cacheStateBadge');
+      if (badge) {
+        badge.className = 'badge ' + (d.status === 'healthy' ? 'badge-sage' : d.status === 'warning' ? 'badge-amber' : 'badge-danger');
+        badge.innerHTML = `<i class="dot"></i>${d.status === 'healthy' ? '连接正常' : d.status === 'warning' ? '注意' : '异常'}`;
+      }
+      const cfg = d.config || {};
+      const kv = [['后端', d.backend], ['配置来源', d.config_source], ['延迟', d.latency_ms != null ? `${d.latency_ms} ms` : '—']];
+      if (d.backend === 'redis' && cfg.redis) {
+        kv.push(['地址', cfg.redis.addr], ['DB', cfg.redis.db], ['密码', cfg.redis.password_configured ? '已配置' : '无']);
+      } else if (cfg.none) {
+        kv.push(['临时态表', cfg.none.storage_table]);
+      }
+      if (d.env_overrides && d.env_overrides.length) kv.push(['环境变量锁定', d.env_overrides.join('、')]);
+      $('#cacheConfigKV').innerHTML = kv.map(([k, v]) => `<div class="kv-item"><dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd></div>`).join('');
+      if (d.backend === 'redis' && d.metrics && d.metrics.redis) {
+        const m = d.metrics.redis;
+        const rows = [['版本', m.version], ['连接客户端', m.connected_clients], ['内存', m.used_memory_human || fmtBytes(m.used_memory_bytes)], ['命中率', `${(m.hit_rate_percent || 0).toFixed(1)}%`], ['键总数', m.total_keys], ['OPS', m.ops_per_sec]];
+        $('#cacheMetricsGrid').innerHTML = rows.map(([k, v]) => `<div class="stat-mini"><strong>${esc(v == null ? '—' : v)}</strong><span>${esc(k)}</span></div>`).join('');
+        $('#cacheMetricsMeter').innerHTML = `<span>uptime ${esc(m.uptime_seconds)}s</span><span>${esc(m.version || '')}</span>`;
+      } else {
+        const m = (d.metrics && d.metrics.none) || {};
+        const rows = [['活跃键', m.active_keys], ['待清理', m.expired_pending_keys], ['后端', '数据库临时态']];
+        $('#cacheMetricsGrid').innerHTML = rows.map(([k, v]) => `<div class="stat-mini"><strong>${esc(v == null ? '—' : v)}</strong><span>${esc(k)}</span></div>`).join('');
+        $('#cacheMetricsMeter').innerHTML = '<span>ephemeral_kv</span><span>会话吊销仍以数据库为准</span>';
+      }
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
 
-      $('#storageMetricsGrid').innerHTML =
-        `<div class="stat-mini"><strong>${fmtBytes(m.used_bytes)}</strong><span>已用 / ${fmtBytes(m.quota_bytes)}</span></div>` +
-        `<div class="stat-mini"><strong>${m.total_files}</strong><span>文件总数</span></div>` +
-        `<div class="stat-mini"><strong>${m.uploads_24h_ok}</strong><span>24h 上传</span></div>` +
-        `<div class="stat-mini"><strong>${m.avatar_files}</strong><span>头像文件</span></div>` +
-        `<div class="stat-mini"><strong>${(m.diaper_photo_files || 0) + (m.diary_photo_files || 0)}</strong><span>尿布 / 日记图</span></div>` +
-        `<div class="stat-mini"><strong>${m.album_files || 0}</strong><span>宝贝相册</span></div>` +
-        `<div class="stat-mini"><strong>${(m.health_photo_files || 0) + (m.health_document_files || 0)}</strong><span>健康照片 / 档案</span></div>`;
+  async function loadStorage() {
+    try {
+      const d = await apiFetch('/api/v1/admin/storage');
+      state.storageData = d;
+      renderBackendStrip($('#storageBackendStrip'), d);
+      const cfg = d.config || {};
+      const s3 = cfg.s3 || {};
+      const local = cfg.local || {};
+      const kv = [['后端', d.backend], ['配置来源', d.config_source], ['状态', d.status]];
+      if (d.backend === 's3') {
+        kv.push(['Endpoint', s3.endpoint], ['Bucket', s3.bucket_masked], ['Region', s3.region], ['Path-Style', s3.use_path_style ? '是' : '否'], ['Access Key', s3.access_key_masked || '—'], ['Secret', s3.secret_configured ? '已配置' : '未配置'], ['单文件上限', `${s3.max_file_mb || '—'} MB`]);
+      } else {
+        kv.push(['目录', local.root_dir], ['单文件上限', `${local.max_file_mb || '—'} MB`]);
+      }
+      if (d.env_overrides && d.env_overrides.length) kv.push(['环境变量锁定', d.env_overrides.join('、')]);
+      $('#storageConfigKV').innerHTML = kv.map(([k, v]) => `<div class="kv-item"><dt>${esc(k)}</dt><dd class="mono">${esc(v == null ? '—' : v)}</dd></div>`).join('');
+      const m = d.metrics || {};
+      const rows = [['已用容量', fmtBytes(m.used_bytes)], ['文件总数', m.total_files], ['本机文件', m.local_files], ['S3 文件', m.s3_files], ['孤儿文件', m.orphan_count], ['孤儿容量', fmtBytes(m.orphan_bytes)]];
+      $('#storageMetricsGrid').innerHTML = rows.map(([k, v]) => `<div class="stat-mini"><strong>${esc(v == null ? '—' : v)}</strong><span>${esc(k)}</span></div>`).join('');
       const pct = m.quota_bytes ? Math.min(100, (m.used_bytes / m.quota_bytes) * 100) : 0;
       $('#storageUsageBar').style.width = `${pct.toFixed(1)}%`;
-      $('#storageMetricsMeter').innerHTML = `<span>容量占用 ${pct.toFixed(2)}%</span><span>孤儿文件 ${m.orphan_count} 个</span>`;
-      $('#orphanBadge').innerHTML = `<i class="dot"></i>${m.orphan_count} 个待清理`;
-      $('#orphanNote').textContent = `当前扫描到 ${m.orphan_count} 个无引用孤儿对象（共 ${fmtBytes(m.orphan_bytes)}）。点击清理前可查看清单并二次确认。`;
+      $('#storageMetricsMeter').innerHTML = `<span>容量占用 ${pct.toFixed(2)}%</span><span>孤儿 ${m.orphan_count || 0} 个</span>`;
+      const badge = $('#orphanBadge');
+      if (badge) badge.innerHTML = `<i class="dot"></i>${m.orphan_count || 0} 个`;
+      const note = $('#orphanNote');
+      if (note) note.textContent = m.orphan_count ? `发现 ${m.orphan_count} 个无引用对象，清理需二次确认并写审计日志。` : '未发现孤儿对象。';
+      const label = $('#storageBackendLabel');
+      if (label) label.textContent = d.backend === 's3' ? 'S3 兼容 / MinIO' : '本地文件系统';
     } catch (err) {
       showToast(err.message, 'warn');
     }
   }
 
-  /* ============ Messaging ============ */
+  async function loadBackend() {
+    try {
+      const d = await apiFetch('/api/v1/admin/system/backends');
+      state.backendData = d;
+      renderBackendStrip($('#backendBackendStrip'), d);
+      $('#backendSourceBadge').textContent = d.config_source;
+      const overrides = d.env_overrides || [];
+      $('#backendConfigSource').innerHTML = [
+        `<span class="cs-pill">server_id · <span class="mono">${esc(d.server_id)}</span></span>`,
+        `<span class="cs-pill">来源 · ${esc(d.config_source)}</span>`,
+        `<span class="cs-pill">待重启 · ${d.restart_required ? '是' : '否'}</span>`,
+        overrides.length ? `<span class="cs-pill">env 覆盖 · ${esc(overrides.join('、'))}</span>` : '<span class="cs-pill">无环境变量覆盖</span>',
+      ].join('');
+      $('#backendPendingBanner').hidden = !d.restart_required;
+      $('#backendDbCurrent').textContent = `当前：${d.active.database.backend}`;
+      $('#backendCacheCurrent').textContent = `当前：${d.active.cache.backend}`;
+      $('#backendStorageCurrent').textContent = `当前：${d.active.storage.backend}`;
+      renderBackendSelect('#backendDbChoices', 'db', d.available.database, d.active.database.backend);
+      renderBackendSelect('#backendCacheChoices', 'cache', d.available.cache, d.active.cache.backend);
+      renderBackendSelect('#backendStorageChoices', 'storage', d.available.storage, d.active.storage.backend);
+      $('#backendTestResult').innerHTML = d.statuses
+        ? ['database', 'cache', 'storage'].map((k) => `<span class="cs-pill">${k} · ${esc(d.statuses[k].status)}${d.statuses[k].latency_ms != null ? ' · ' + d.statuses[k].latency_ms + 'ms' : ''}</span>`).join('')
+        : '<span class="cs-pill">尚未运行测试</span>';
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function renderBackendSelect(sel, key, options, current) {
+    const el = $(sel);
+    if (!el) return;
+    if (!state.backendChoice) state.backendChoice = {};
+    if (!state.backendChoice[key]) state.backendChoice[key] = current;
+    el.innerHTML = `<label class="field"><span class="field-label">目标后端</span><select class="select" id="backend-${key}-select">` +
+      (options || []).map((o) => `<option value="${esc(o.id)}" ${o.id === state.backendChoice[key] ? 'selected' : ''}>${esc(o.name)}${o.requires_external_service ? '（外部服务）' : ''}</option>`).join('') +
+      `</select></label>`;
+    const select = $(`#backend-${key}-select`);
+    if (select) select.addEventListener('change', () => { state.backendChoice[key] = select.value; });
+  }
+
+  function backendRequestBody() {
+    const d = state.backendData;
+    const active = d.active;
+    const db = Object.assign({ backend: (state.backendChoice && state.backendChoice.db) || active.database.backend }, active.database);
+    const cache = Object.assign({ backend: (state.backendChoice && state.backendChoice.cache) || active.cache.backend }, active.cache);
+    const storage = Object.assign({ backend: (state.backendChoice && state.backendChoice.storage) || active.storage.backend }, active.storage);
+    db.backend = (state.backendChoice && state.backendChoice.db) || active.database.backend;
+    cache.backend = (state.backendChoice && state.backendChoice.cache) || active.cache.backend;
+    storage.backend = (state.backendChoice && state.backendChoice.storage) || active.storage.backend;
+    return { database: db, cache: cache, storage: storage };
+  }
+
+  async function loadBackups() {
+    try {
+      const d = await apiFetch('/api/v1/admin/system/backups?page=1&page_size=20');
+      state.backupData = d;
+      $('#backupNotice').textContent = d.storage_backup_notice || '本地备份目录 DATA_DIR/backups';
+      $('#backupCountBadge').textContent = `${d.total || 0} 个`;
+      const rows = (d.items || []).map((b) => {
+        const actions = b.status === 'success'
+          ? `<button class="text-btn" data-action="backup-download" data-id="${esc(b.id)}">下载</button> <button class="text-btn" data-action="backup-delete" data-id="${esc(b.id)}">删除</button>`
+          : `<button class="text-btn" data-action="backup-delete" data-id="${esc(b.id)}">删除</button>`;
+        return `<tr><td class="mono">${esc(fmtDateTime(b.started_at))}</td><td>${esc(b.backup_type)}</td>` +
+          `<td class="mono">${esc(b.database_backend)} / ${esc(b.storage_backend)}</td><td class="mono">${esc(fmtBytes(b.size_bytes))}</td>` +
+          `<td class="mono">${esc(b.duration_ms)} ms</td><td>${statusBadge(b.status === 'success' ? 'healthy' : b.status === 'failed' ? 'down' : 'warning')}</td><td>${actions}</td></tr>`;
+      }).join('');
+      $('#backupTbody').innerHTML = rows || emptyRow(7, '暂无备份任务');
+      $('#backupFoot').textContent = `共 ${d.total || 0} 个备份任务`;
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  async function loadReleases() {
+    try {
+      const d = await apiFetch('/api/v1/admin/system/app-releases');
+      const pol = d.policy || {};
+      $('#releaseMinVersion').value = pol.min_supported_version || '1.3.0';
+      $('#releaseRetention').value = String(pol.retention || 5);
+      $('#releaseIosUrl').value = pol.ios_store_url || '';
+      $('#releaseDownloadEnabled').checked = pol.download_enabled !== false;
+      const items = d.items || [];
+      $('#releaseCountBadge').textContent = `${items.length} 个`;
+      const canWrite = hasRole('platform_super', 'ops');
+      $('#releaseTbody').innerHTML = items.map((r) => {
+        const badge = r.is_current
+          ? '<span class="badge badge-sage">当前</span>'
+          : '<span class="badge badge-muted">历史</span>';
+        const actions = !canWrite || r.is_current
+          ? ''
+          : `<button class="text-btn" type="button" data-action="release-publish" data-id="${esc(r.id)}">设为当前</button>
+             <button class="text-btn" type="button" data-action="release-delete" data-id="${esc(r.id)}">删除</button>`;
+        const external = r.external_url
+          ? ` <a class="text-btn" href="${esc(r.external_url)}" target="_blank" rel="noopener noreferrer">链接</a>`
+          : '';
+        return `<tr>
+          <td>${badge}</td>
+          <td>${esc(r.platform)}${external}</td>
+          <td class="mono">${esc(r.version)}</td>
+          <td class="mono">${esc(r.build_number)}</td>
+          <td>${esc(fmtBytes(r.size_bytes))}</td>
+          <td class="mono truncate">${esc((r.sha256 || '').slice(0, 12))}</td>
+          <td>${esc(fmtDateTime(r.created_at))}</td>
+          <td>${actions}</td>
+        </tr>`;
+      }).join('') || emptyRow(8, '暂无发布记录');
+    } catch (err) {
+      showToast(err.message, 'warn');
+    }
+  }
+
+  function openReleaseUploadModal() {
+    openModal(
+      '上传 App 发布',
+      'Android 上传 APK；iOS 仅登记商店链接',
+      `<form id="releaseUploadForm" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+        <div class="field"><label class="field-label">平台</label><select class="select" name="platform" id="releasePlatform"><option value="android">Android</option><option value="ios">iOS</option></select></div>
+        <div class="field"><label class="field-label">版本 (x.y.z)</label><input class="input mono" name="version" required placeholder="1.3.1" /></div>
+        <div class="field"><label class="field-label">Build number</label><input class="input mono" name="build_number" type="number" min="1" required /></div>
+        <div class="field"><label class="field-label">更新说明</label><input class="input" name="release_notes" maxlength="2000" /></div>
+        <div class="field" style="grid-column:1/-1"><label class="field-label">Android APK（≤300MB）</label><input class="input" type="file" name="file" id="releaseFile" accept=".apk,application/vnd.android.package-archive" /></div>
+        <div class="field" style="grid-column:1/-1"><label class="field-label">iOS 商店链接</label><input class="input" name="external_url" id="releaseExternalUrl" placeholder="https://testflight.apple.com/..." /></div>
+        <div class="inline-error" id="modalErr" hidden style="grid-column:1/-1"></div>
+      </form>`,
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+       <button class="btn btn-primary" type="submit" form="releaseUploadForm">上传</button>`,
+    );
+    const form = $('#releaseUploadForm');
+    const sync = () => {
+      const android = $('#releasePlatform').value === 'android';
+      $('#releaseFile').disabled = !android;
+      $('#releaseExternalUrl').disabled = android;
+    };
+    $('#releasePlatform').addEventListener('change', sync);
+    sync();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = $('#modalErr');
+      errEl.hidden = true;
+      try {
+        await apiFetch('/api/v1/admin/system/app-releases', { method: 'POST', body: new FormData(form) });
+        closeModal();
+        showToast('发布记录已上传');
+        loadReleases();
+      } catch (err) {
+        errEl.textContent = err.message || '上传失败';
+        errEl.hidden = false;
+      }
+    });
+  }
+
+  function saveReleasePolicy() {
+    const retention = Number($('#releaseRetention').value);
+    if (!Number.isInteger(retention) || retention < 1 || retention > 20) {
+      showToast('保留版本数需为 1–20', 'warn');
+      return;
+    }
+    openSensitiveModal({
+      title: '保存升级策略',
+      subtitle: '影响全部客户端连接与升级判断',
+      warnText: '调高最低兼容版本会阻断旧客户端；变更将记入审计日志。',
+      submitLabel: '保存策略',
+      onSubmit: async ({ reason, admin_password, ack }) => {
+        await apiFetch('/api/v1/admin/system/app-releases/policy', {
+          method: 'PUT',
+          body: {
+            reason, admin_password, ack,
+            min_supported_version: $('#releaseMinVersion').value.trim(),
+            download_enabled: $('#releaseDownloadEnabled').checked,
+            ios_store_url: $('#releaseIosUrl').value.trim(),
+            retention,
+          },
+        });
+        showToast('升级策略已保存');
+        loadReleases();
+      },
+    });
+  }
+
+  function publishRelease(id) {
+    openSensitiveModal({
+      title: '切换当前版本',
+      subtitle: '发布或回滚到该安装包',
+      warnText: '切换后新连接客户端将收到该版本；回滚不会删除较新版本。',
+      submitLabel: '确认切换',
+      onSubmit: async ({ reason, admin_password, ack }) => {
+        await apiFetch(`/api/v1/admin/system/app-releases/${encodeURIComponent(id)}/publish`, {
+          method: 'POST', body: { reason, admin_password, ack },
+        });
+        showToast('当前版本已切换');
+        loadReleases();
+      },
+    });
+  }
+
+  function deleteRelease(id) {
+    openSensitiveModal({
+      title: '删除历史安装包',
+      subtitle: '软删除并清理存储对象',
+      warnText: '当前版本不可删除；删除后无法恢复该历史包。',
+      submitLabel: '确认删除',
+      onSubmit: async ({ reason, admin_password, ack }) => {
+        await apiFetch(`/api/v1/admin/system/app-releases/${encodeURIComponent(id)}/delete`, {
+          method: 'POST', body: { reason, admin_password, ack },
+        });
+        showToast('历史安装包已删除');
+        loadReleases();
+      },
+    });
+  }
+
   async function loadMessaging() {
     if (!hasRole('platform_super', 'ops')) {
       $('#msgSmtpKV').innerHTML = '<div class="kv-item"><dt>权限提示</dt><dd>仅平台超管或运维可查看发信通道</dd></div>';
@@ -1779,6 +1947,29 @@
   }
 
   /* ============ Settings & 2FA ============ */
+  function renderServerConnection(settings) {
+    if ($('#settingsServerId')) $('#settingsServerId').textContent = `server_id · ${settings.server_id || '—'}`;
+    if ($('#settingsServerName')) $('#settingsServerName').textContent = settings.display_name || '—';
+    if ($('#settingsServerVersion')) $('#settingsServerVersion').textContent = settings.site_app_version || 'v1.3.0';
+    const candidates = [];
+    if (settings.lan_base_url) candidates.push(['LAN', settings.lan_base_url]);
+    if (settings.wan_base_url) candidates.push(['WAN', settings.wan_base_url]);
+    if ($('#serverCandidates')) {
+      $('#serverCandidates').innerHTML = candidates.length
+        ? candidates.map(([k, v]) => `<div class="candidate-row"><span class="cr-scope">${esc(k)}</span><span class="cr-url mono">${esc(v)}</span></div>`).join('')
+        : '<div class="candidate-row"><span class="cr-scope">—</span><span class="cr-url">尚未配置候选地址，server-info 将回退到请求 Host。</span></div>';
+    }
+    if ($('#settingsLanInput')) $('#settingsLanInput').value = settings.lan_base_url || '';
+    if ($('#settingsWanInput')) $('#settingsWanInput').value = settings.wan_base_url || '';
+    if ($('#connectQrPayload')) $('#connectQrPayload').value = settings.connect_qr_payload || '';
+    const note = $('#serverEnvNote');
+    if (note) {
+      const overrides = (settings.env_overrides || []).filter((k) => k.indexOf('network.') === 0);
+      note.hidden = !overrides.length;
+      note.textContent = overrides.length ? `以下地址由环境变量锁定：${overrides.join('、')}` : '';
+    }
+  }
+
   async function loadSettings() {
     try {
       const [settings, twofa, logs] = await Promise.all([
@@ -1789,6 +1980,7 @@
       state.settingsData = settings;
       state.twoFAStatus = twofa;
       const admin = state.auth.admin;
+      renderServerConnection(settings);
 
       $('#settingsAccountCard').innerHTML =
         `<h2>当前管理员账号</h2><p class="settings-desc">账号信息与权限范围。</p>` +
@@ -2734,7 +2926,8 @@
     });
   }
 
-  async function handleDataAction(action) {
+  async function handleDataAction(action, el) {
+    if (el && el.dataset && el.dataset.id) state.pendingBackupId = el.dataset.id;
     switch (action) {
       case 'request-restart':
         return openSensitiveModal({
@@ -2760,8 +2953,20 @@
             if (state.currentView === 'redis') loadRedis();
           },
         });
+      case 'goto-backend':
+        return navigate('backend');
       case 'refresh-db':
         return loadDatabase();
+      case 'db-check':
+        try {
+          const r = await apiFetch('/api/v1/admin/system/database/integrity-check', { method: 'POST', body: { mode: 'quick' } });
+          const badge = $('#dbCheckBadge');
+          if (badge) { badge.textContent = r.ok ? '通过' : '异常'; badge.className = 'badge ' + (r.ok ? 'badge-sage' : 'badge-danger'); }
+          $('#dbCheckResult').innerHTML = `<div>${esc(r.summary)}${r.issues && r.issues.length ? ' · ' + esc(r.issues.join('; ')) : ''} · ${esc(r.latency_ms)}ms</div>`;
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
       case 'test-db':
         try {
           const r = await apiFetch('/api/v1/admin/database/test', { method: 'POST' });
@@ -2770,13 +2975,97 @@
           showToast(err.message, 'warn');
         }
         return;
+      case 'backend-save':
+        if (!state.backendData) return loadBackend();
+        return openSensitiveModal({
+          title: '保存后端配置',
+          subtitle: '仅在宿主机重启后生效',
+          warnText: '系统不会在线热切换后端，也不会删除旧后端数据。目标非空时必须先运行迁移工具或确认覆盖。',
+          submitLabel: '保存配置',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            const body = Object.assign(backendRequestBody(), { reason, admin_password, ack });
+            const res = await apiFetch('/api/v1/admin/system/backends', { method: 'PUT', body });
+            showToast(res.message || '后端配置已保存');
+            await loadBackend();
+          },
+        });
+      case 'backend-test':
+        try {
+          const r = await apiFetch('/api/v1/admin/system/backends/test', { method: 'POST', body: backendRequestBody() });
+          const badge = $('#backendTestBadge');
+          if (badge) { badge.textContent = r.all_ok ? '全部通过' : '存在失败项'; badge.className = 'badge ' + (r.all_ok ? 'badge-sage' : 'badge-danger'); }
+          $('#backendTestResult').innerHTML = ['database', 'cache', 'storage'].map((k) => {
+            const item = r.results && r.results[k];
+            if (!item) return '';
+            return `<span class="cs-pill">${esc(k)} · ${item.ok ? '通过' : '失败'} · ${esc(item.latency_ms)}ms · ${esc(item.message || '')}</span>`;
+          }).join('');
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'save-addresses':
+        try {
+          const res = await apiFetch('/api/v1/admin/settings', {
+            method: 'PATCH',
+            body: {
+              lan_base_url: ($('#settingsLanInput').value || '').trim() || null,
+              wan_base_url: ($('#settingsWanInput').value || '').trim() || null,
+            },
+          });
+          renderServerConnection(res);
+          showToast('候选地址已保存');
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'copy-connection':
+        return copyText($('#connectQrPayload').value || '', '连接信息已复制');
+      case 'backup-create':
+        return openSensitiveModal({
+          title: '创建备份',
+          subtitle: '数据库快照 + manifest.json',
+          warnText: '备份包不包含 config.json、数据库/Redis/S3 密钥。S3 后端只备份媒体清单。',
+          extraFieldsHTML: '<label class="check-line"><input type="checkbox" name="include_media" checked /><span>包含本地媒体副本（仅 local 后端生效）</span></label>',
+          submitLabel: '开始备份',
+          onSubmit: async ({ reason, admin_password, ack, formData }) => {
+            const include_media = Boolean(formData.get('include_media'));
+            await apiFetch('/api/v1/admin/system/backups', { method: 'POST', body: { reason, admin_password, ack, include_media } });
+            showToast('备份任务已创建');
+            await loadBackups();
+          },
+        });
+      case 'backup-download':
+        return openSensitiveModal({
+          title: '下载备份',
+          subtitle: '一次性票据 60 秒有效',
+          warnText: '备份包含家庭数据，下载会写入审计日志。',
+          submitLabel: '生成下载链接',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            const target = state.pendingBackupId;
+            const ticket = await apiFetch(`/api/v1/admin/system/backups/${target}/download-ticket`, { method: 'POST', body: { reason, admin_password, ack } });
+            window.location.href = ticket.download_url;
+          },
+        });
+      case 'backup-delete':
+        return openSensitiveModal({
+          title: '删除备份',
+          subtitle: '删除归档文件与任务记录',
+          warnText: '删除后无法恢复，操作会写入审计日志。',
+          submitLabel: '确认删除',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            const target = state.pendingBackupId;
+            await apiFetch(`/api/v1/admin/system/backups/${target}/delete`, { method: 'POST', body: { reason, admin_password, ack } });
+            showToast('备份已删除');
+            await loadBackups();
+          },
+        });
       case 'edit-db':
         return openEditDBModal();
       case 'refresh-redis':
         return loadRedis();
       case 'test-redis':
         try {
-          const r = await apiFetch('/api/v1/admin/redis/test', { method: 'POST' });
+          const r = await apiFetch('/api/v1/admin/system/cache/test', { method: 'POST' });
           showToast(`${r.message} (${r.latency_ms}ms)`, r.ok ? 'ok' : 'warn');
         } catch (err) {
           showToast(err.message, 'warn');
@@ -2815,6 +3104,14 @@
         return openTestMessagingModal('email');
       case 'test-sms':
         return openTestMessagingModal('sms');
+      case 'release-upload':
+        return openReleaseUploadModal();
+      case 'release-policy-save':
+        return saveReleasePolicy();
+      case 'release-publish':
+        return publishRelease(el.dataset.id);
+      case 'release-delete':
+        return deleteRelease(el.dataset.id);
     }
   }
 

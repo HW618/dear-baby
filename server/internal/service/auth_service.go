@@ -21,13 +21,13 @@ type AuthService struct {
 	authRepo       *repo.AuthRepo
 	adminAuthRepo  *repo.AdminAuthRepo
 	adminInfra     *repo.AdminInfraRepo
-	redis          *repo.Redis
-	storage        *repo.Storage
+	redis          repo.EphemeralStore
+	storage        repo.ObjectStore
 	jwt            *JWTService
 	wechatResolver WeChatCodeResolver
 }
 
-func NewAuthService(cfg config.Config, authRepo *repo.AuthRepo, adminAuthRepo *repo.AdminAuthRepo, adminInfra *repo.AdminInfraRepo, redis *repo.Redis, storage *repo.Storage, jwt *JWTService) *AuthService {
+func NewAuthService(cfg config.Config, authRepo *repo.AuthRepo, adminAuthRepo *repo.AdminAuthRepo, adminInfra *repo.AdminInfraRepo, redis repo.EphemeralStore, storage repo.ObjectStore, jwt *JWTService) *AuthService {
 	return &AuthService{
 		cfg:           cfg,
 		authRepo:      authRepo,

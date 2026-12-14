@@ -33,6 +33,9 @@ func NewRedis(ctx context.Context, addr, password string, db int) (*Redis, error
 	return &Redis{Client: rdb}, nil
 }
 
+// Backend identifies the Redis ephemeral store.
+func (r *Redis) Backend() string { return "redis" }
+
 // Close closes the Redis client.
 func (r *Redis) Close() {
 	if r != nil && r.Client != nil {
@@ -435,16 +438,7 @@ func (r *Redis) InspectInfo(ctx context.Context) (domain.AdminRedisInfoView, []d
 		}
 	}
 
-	stats := []domain.AdminRedisPrefixStat{
-		{Prefix: "rl:", Label: "频率限制 (rl:*)", Count: counts["rl:"], Protected: false},
-		{Prefix: "otp:", Label: "验证码与冷却 (otp:*)", Count: counts["otp:"], Protected: false},
-		{Prefix: "captcha:", Label: "图形验证码 (captcha:*)", Count: counts["captcha:"], Protected: false},
-		{Prefix: "qr:", Label: "扫码登录会话 (qr:*)", Count: counts["qr:"], Protected: false},
-		{Prefix: "wechat:", Label: "微信绑定票据 (wechat:*)", Count: counts["wechat:"], Protected: false},
-		{Prefix: "cache:", Label: "查询缓存 (cache:*)", Count: counts["cache:"], Protected: false},
-		{Prefix: "auth:", Label: "会话吊销与初始化 (受保护)", Count: counts["auth:"], Protected: true},
-		{Prefix: "other", Label: "其他键", Count: counts["other"], Protected: false},
-	}
+	stats := buildPrefixStats(counts)
 	return info, stats, nil
 }
 

@@ -273,13 +273,15 @@ func (h *familyBabyHandler) postAvatarUploadURL(w http.ResponseWriter, r *http.R
 
 func (h *familyBabyHandler) putAvatar(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		StorageObjectID *string `json:"storage_object_id"`
+		// ObjectKey is the V1.2 presigned-upload fallback. V1.3 clients send storage_object_id.
 		ObjectKey *string `json:"object_key"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, err)
 		return
 	}
-	res, err := h.babySvc.BindAvatar(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.ObjectKey)
+	res, err := h.babySvc.BindAvatar(r.Context(), memberFromCtx(r.Context()), r.PathValue("babyId"), req.StorageObjectID, req.ObjectKey)
 	if err != nil {
 		writeError(w, err)
 		return

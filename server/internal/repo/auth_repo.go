@@ -433,7 +433,7 @@ func (r *AuthRepo) RegisterFamily(ctx context.Context, p RegisterFamilyParams) (
 	return out, nil
 }
 
-func generateInitialVaccinesTx(ctx context.Context, tx pgx.Tx, familyID, babyID string, birthday time.Time, memberID string) error {
+func generateInitialVaccinesTx(ctx context.Context, tx Tx, familyID, babyID string, birthday time.Time, memberID string) error {
 	rows, err := tx.Query(ctx, `
 		SELECT id, name, is_free, total_doses, dose_schedule_months
 		FROM vaccine_catalog

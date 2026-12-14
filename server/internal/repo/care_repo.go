@@ -41,8 +41,8 @@ func (r *CareRepo) GetStorageLimits(ctx context.Context) (maxFileMB int, signedT
 	return getActiveStorageLimits(ctx, r.pg.Pool)
 }
 
-func (r *CareRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
-	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, objectKey, purpose, contentType, sizeBytes, refType, refID)
+func (r *CareRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
 func (r *CareRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
@@ -197,7 +197,7 @@ type CreateCareParams struct {
 	PhotoObjectIDs      []string
 }
 
-func bindCarePhotosTx(ctx context.Context, tx pgx.Tx, familyID, recordID string, objectIDs []string) error {
+func bindCarePhotosTx(ctx context.Context, tx Tx, familyID, recordID string, objectIDs []string) error {
 	for i, oid := range objectIDs {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO care_record_photos (record_id, storage_object_id, family_id, sort_order)
@@ -454,6 +454,11 @@ func (r *CareRepo) GetDayCareStats(ctx context.Context, familyID, babyID, dateSt
 		WHERE family_id = $1
 		  AND baby_id = $2
 		  AND is_deleted = FALSE
+		  -- Bound the scan to rows that can contribute to the day. Every
+		  -- aggregate above is zero for rows outside this predicate, so this
+		  -- only lets the timeline/sleep-end indexes skip unrelated history.
+		  AND ((category <> 'sleep' AND start_time >= $3 AND start_time < $4)
+		    OR (category = 'sleep' AND status = 'completed' AND end_time >= $3 AND end_time < $4))
 	`, familyID, babyID, dayStartUTC, dayEndUTC).Scan(
 		&stats.TotalMilkMl, &stats.PeeCount, &stats.PoopCount, &stats.TotalSleepMinutes, &stats.RecordCount,
 	)
@@ -587,7 +592,7 @@ func (r *CareRepo) GetHomeSummary(ctx context.Context, familyID, babyID, dateStr
 			FROM care_records
 			WHERE family_id = $1 AND baby_id = $2 AND is_deleted = FALSE
 			  AND category = 'feeding' AND sub_type = 'food'
-			  AND COALESCE((detail_payload->>'is_first_try')::boolean, FALSE) = TRUE
+			  AND detail_payload @> '{"is_first_try": true}'::jsonb
 			  AND detail_payload->>'allergy_watch_until' IS NOT NULL
 			ORDER BY start_time DESC
 			LIMIT 3

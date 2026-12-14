@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,48 +18,198 @@ import (
 	"github.com/HW618/dear-baby/server/internal/config"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
+	"github.com/HW618/dear-baby/server/internal/setup"
 	"github.com/HW618/dear-baby/server/internal/web"
 )
 
 func main() {
-	cfg := config.LoadFromEnv()
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		os.Exit(runRestoreCLI(os.Args[2:]))
+	}
+	configFlag := flag.String("config", "", "path to config.json (defaults to DATA_DIR/config.json)")
+	flag.Parse()
+
+	baseCfg := config.LoadFromEnv()
 	level := slog.LevelInfo
-	if strings.EqualFold(cfg.LogLevel, "debug") {
+	if strings.EqualFold(baseCfg.LogLevel, "debug") {
 		level = slog.LevelDebug
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 
+	runtimeCfg, err := config.LoadRuntime(config.ResolveRuntimeOptions(*configFlag))
+	if err != nil {
+		logger.Error("load runtime configuration failed", "err", err)
+		os.Exit(1)
+	}
+	cfg := runtimeCfg.ApplyTo(baseCfg)
+
+	// An existing V1.2 deployment configured entirely through environment
+	// variables skips the wizard and is upgraded in place.
+	if !runtimeCfg.Setup.Completed && runtimeCfg.HasExplicitEnvConfig() {
+		completedAt := time.Now().UTC()
+		runtimeCfg.Setup = config.SetupState{Completed: true, CompletedAt: &completedAt}
+		cfg.SetupCompleted = true
+		if _, err := runtimeCfg.EnsureIdentity(); err != nil {
+			logger.Error("generate runtime identity failed", "err", err)
+			os.Exit(1)
+		}
+		if err := runtimeCfg.Save(); err != nil {
+			// Container filesystems may be read-only; identity still lives in
+			// the database app_meta and environment overrides.
+			logger.Warn("persist runtime config failed; continuing with environment configuration", "err", err)
+		}
+	}
+
+	if runtimeCfg.SetupRequired() {
+		runSetupMode(cfg, runtimeCfg, logger)
+		return
+	}
+
+	if _, err := runtimeCfg.EnsureIdentity(); err != nil {
+		logger.Error("generate runtime identity failed", "err", err)
+		os.Exit(1)
+	}
+	if err := runtimeCfg.Save(); err != nil {
+		logger.Warn("persist runtime identity failed; continuing with environment secrets", "err", err)
+	}
+	cfg = runtimeCfg.ApplyTo(baseCfg)
+	// Configure after EnsureIdentity: a first boot generates the media signing
+	// secret, and the signer must use the same secret the upload service
+	// verifies with (otherwise every media URL 401s until the next restart).
+	service.ConfigureMediaURLSigner(cfg)
+
+	switch runtimeCfg.Database.Backend {
+	case config.BackendPostgres, config.BackendSQLite:
+	default:
+		logger.Error("unknown database backend", "backend", runtimeCfg.Database.Backend)
+		os.Exit(1)
+	}
+	switch runtimeCfg.Cache.Backend {
+	case config.BackendRedis, config.BackendNone:
+	default:
+		logger.Error("unknown cache backend", "backend", runtimeCfg.Cache.Backend)
+		os.Exit(1)
+	}
+	switch runtimeCfg.Storage.Backend {
+	case config.BackendS3, config.BackendLocal:
+	default:
+		logger.Error("unknown storage backend", "backend", runtimeCfg.Storage.Backend)
+		os.Exit(1)
+	}
+
+	runNormalMode(cfg, runtimeCfg, logger)
+}
+
+func runSetupMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Logger) {
+	setupSvc := setup.NewService(runtimeCfg, logger, cfg.ServerVersion)
+	if err := setupSvc.Prepare(); err != nil {
+		logger.Error("prepare first-run setup failed", "err", err,
+			"hint", "ensure DATA_DIR is writable and restart, or provide a complete environment configuration")
+		os.Exit(1)
+	}
+	// The documented zero-dependency default is usable before the wizard: create
+	// the SQLite database and local media directory now, without business data.
+	// The wizard then confirms these defaults or replaces them on restart.
+	initCtx, cancelInit := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelInit()
+	if runtimeCfg.Database.Backend == config.BackendSQLite {
+		defaultDB, err := repo.OpenSQLite(initCtx, repo.SQLiteConfig{
+			Path:          runtimeCfg.Database.SQLite.Path,
+			BusyTimeoutMs: runtimeCfg.Database.SQLite.BusyTimeoutMs,
+			Synchronous:   runtimeCfg.Database.SQLite.Synchronous,
+		})
+		if err != nil {
+			logger.Error("initialize default sqlite database failed", "err", err, "path", runtimeCfg.Database.SQLite.Path)
+			os.Exit(1)
+		}
+		defaultDB.Close()
+		logger.Info("default zero-dependency database initialized", "backend", "sqlite", "path", runtimeCfg.Database.SQLite.Path)
+	}
+	if runtimeCfg.Storage.Backend == config.BackendLocal {
+		if _, err := repo.NewLocalStorage(initCtx, runtimeCfg.Storage.Local.RootDir); err != nil {
+			logger.Error("initialize local media directory failed", "err", err)
+			os.Exit(1)
+		}
+	}
+
+	webHandler, err := web.NewHandler(cfg, nil)
+	if err != nil {
+		logger.Error("web template initialization failed", "err", err)
+		os.Exit(1)
+	}
+	handler := api.NewSetupRouter(cfg, runtimeCfg, setupSvc, webHandler.RegisterSetupRoutes)
+
+	logger.Info("dear-baby first-run setup mode",
+		"addr", cfg.ServerAddr,
+		"server_id", runtimeCfg.ServerID,
+		"setup_url", "/setup",
+	)
+	serve(cfg.ServerAddr, handler, logger)
+}
+
+func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Logger) {
 	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelBoot()
 
-	pg, err := repo.NewPostgres(bootCtx, cfg.DatabaseURL)
+	var pg *repo.Postgres
+	var err error
+	if runtimeCfg.Database.Backend == config.BackendSQLite {
+		pg, err = repo.OpenSQLite(bootCtx, repo.SQLiteConfig{
+			Path:          runtimeCfg.Database.SQLite.Path,
+			BusyTimeoutMs: runtimeCfg.Database.SQLite.BusyTimeoutMs,
+			Synchronous:   runtimeCfg.Database.SQLite.Synchronous,
+		})
+	} else {
+		pg, err = repo.NewPostgres(bootCtx, cfg.DatabaseURL)
+	}
 	if err != nil {
-		logger.Error("postgres initialization failed", "err", err)
+		logger.Error("database initialization failed", "backend", runtimeCfg.Database.Backend, "err", err)
 		os.Exit(1)
 	}
 	defer pg.Close()
 
-	rdb, err := repo.NewRedis(bootCtx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
-	if err != nil {
-		logger.Error("redis initialization failed", "err", err)
+	var ephemeral repo.EphemeralStore
+	if runtimeCfg.Cache.Backend == config.BackendRedis {
+		rdb, err := repo.NewRedis(bootCtx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+		if err != nil {
+			logger.Error("redis initialization failed", "err", err)
+			os.Exit(1)
+		}
+		ephemeral = rdb
+	} else {
+		ephemeral = repo.NewEphemeralKV(pg)
+	}
+	if _, err := ephemeral.Ping(bootCtx); err != nil {
+		logger.Error("cache backend initialization failed", "backend", ephemeral.Backend(), "err", err)
 		os.Exit(1)
 	}
-	defer rdb.Close()
+	defer ephemeral.Close()
 
-	storage, err := repo.NewStorage(bootCtx, repo.StorageConfigParams{
-		Endpoint:       cfg.S3Endpoint,
-		PublicEndpoint: cfg.S3PublicEndpoint,
-		Region:         cfg.S3Region,
-		Bucket:         cfg.S3Bucket,
-		AccessKey:      cfg.S3AccessKey,
-		SecretKey:      cfg.S3SecretKey,
-		UsePathStyle:   cfg.S3UsePathStyle,
-		SignedURLTTL:   15 * time.Minute,
-	})
-	if err != nil {
-		logger.Error("s3 storage initialization failed", "err", err)
-		os.Exit(1)
+	var storage repo.ObjectStore
+	if runtimeCfg.Storage.Backend == config.BackendLocal {
+		local, err := repo.NewLocalStorage(bootCtx, cfg.LocalStorageRoot)
+		if err != nil {
+			logger.Error("local storage initialization failed", "err", err)
+			os.Exit(1)
+		}
+		storage = local
+	} else {
+		s3, err := repo.NewStorage(bootCtx, repo.StorageConfigParams{
+			Endpoint:       cfg.S3Endpoint,
+			PublicEndpoint: cfg.S3PublicEndpoint,
+			Region:         cfg.S3Region,
+			Bucket:         cfg.S3Bucket,
+			AccessKey:      cfg.S3AccessKey,
+			SecretKey:      cfg.S3SecretKey,
+			UsePathStyle:   cfg.S3UsePathStyle,
+			SignedURLTTL:   15 * time.Minute,
+		})
+		if err != nil {
+			logger.Error("s3 storage initialization failed", "err", err)
+			os.Exit(1)
+		}
+		storage = s3
 	}
 
 	authRepo := repo.NewAuthRepo(pg)
@@ -78,30 +231,38 @@ func main() {
 		logger.Error("bootstrap failed", "err", err)
 		os.Exit(1)
 	}
+	persistServerIdentity(bootCtx, pg, runtimeCfg, logger)
 
 	jwtSvc := service.NewJWTService(cfg)
+	releaseSvc := service.NewReleaseService(repo.NewAppReleaseRepo(pg), storage, cfg.DataDir)
 	cronSched := service.NewCronScheduler(pg, storage)
-	cronSched.SetRetentionDeps(rdb, adminOpsRepo, 180)
+	cronSched.SetRetentionDeps(ephemeral, adminOpsRepo, 180)
+	cronSched.SetReleaseDeps(releaseSvc)
 	cronSched.Start(bootCtx)
 	defer cronSched.Stop()
 
-	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, storage, jwtSvc)
-	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, rdb, storage)
+	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, ephemeral, storage, jwtSvc)
+	familySvc := service.NewFamilyService(cfg, familyRepo, authRepo, ephemeral, storage)
 	babySvc := service.NewBabyService(cfg, babyRepo, storage)
 	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
 	careSvc.SetGrowthRepo(growthRepo)
-	voiceSvc := service.NewVoiceService(cfg, voiceRepo, babyRepo, careRepo, careSvc, rdb)
+	voiceSvc := service.NewVoiceService(cfg, voiceRepo, babyRepo, careRepo, careSvc, ephemeral)
 	growthSvc := service.NewGrowthService(growthRepo, babyRepo, careRepo, familyRepo, albumRepo, storage)
 	albumSvc := service.NewAlbumService(albumRepo, careRepo, familyRepo, storage)
 	healthDocSvc := service.NewHealthDocumentService(healthDocRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
-	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
-	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
+	uploadSvc := service.NewUploadService(cfg, repo.NewUploadRepo(pg), babyRepo, albumRepo, authRepo, storage)
+	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, ephemeral, jwtSvc)
+	adminSvc := service.NewAdminService(cfg, pg, ephemeral, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
 	adminSvc.SetVoiceRepo(voiceRepo)
+	adminSvc.SetRuntime(runtimeCfg)
+	releaseSvc.SetSensitiveGuard(adminSvc)
 	if err := adminSvc.ApplyPersistedStorageConfig(bootCtx); err != nil {
 		logger.Warn("apply persisted storage config failed", "err", err)
 	}
+
+	setupSvc := setup.NewService(runtimeCfg, logger, cfg.ServerVersion)
 
 	webHandler, err := web.NewHandler(cfg, authSvc)
 	if err != nil {
@@ -114,9 +275,12 @@ func main() {
 
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,
+		Runtime:      runtimeCfg,
+		SetupSvc:     setupSvc,
 		PG:           pg,
-		Redis:        rdb,
+		Redis:        ephemeral,
 		Storage:      storage,
+		ReleaseSvc:   releaseSvc,
 		JWT:          jwtSvc,
 		AuthSvc:      authSvc,
 		FamilySvc:    familySvc,
@@ -128,13 +292,42 @@ func main() {
 		HealthDocSvc: healthDocSvc,
 		VaccineSvc:   vaccineSvc,
 		FeedbackSvc:  feedbackSvc,
+		UploadSvc:    uploadSvc,
 		AdminAuthSvc: adminAuthSvc,
 		AdminSvc:     adminSvc,
 		RegisterWeb:  webHandler.RegisterRoutes,
 	})
 
+	logger.Info("dear-baby server starting",
+		"addr", cfg.ServerAddr,
+		"env", cfg.AppEnv,
+		"public_base_url", cfg.PublicBaseURL,
+		"server_id", runtimeCfg.ServerID,
+		"database", runtimeCfg.Database.Backend,
+		"cache", runtimeCfg.Cache.Backend,
+		"storage", runtimeCfg.Storage.Backend,
+	)
+	serve(cfg.ServerAddr, handler, logger)
+}
+
+func persistServerIdentity(ctx context.Context, pg *repo.Postgres, runtimeCfg *config.Runtime, logger *slog.Logger) {
+	if runtimeCfg.ServerID == "" {
+		return
+	}
+	if _, err := pg.Pool.Exec(ctx, `
+		INSERT INTO app_meta (key, value, updated_at)
+		VALUES ('server_id', $1, clock_timestamp())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = clock_timestamp()`,
+		runtimeCfg.ServerID); err != nil {
+		// app_meta is created by migration 000015; older deployments can still
+		// run until the operator applies it.
+		logger.Warn("persist server_id to app_meta failed", "err", err)
+	}
+}
+
+func serve(addr string, handler http.Handler, logger *slog.Logger) {
 	srv := &http.Server{
-		Addr:              cfg.ServerAddr,
+		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -146,11 +339,6 @@ func main() {
 	defer stop()
 
 	go func() {
-		logger.Info("dear-baby server starting",
-			"addr", cfg.ServerAddr,
-			"env", cfg.AppEnv,
-			"public_base_url", cfg.PublicBaseURL,
-		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server listen failed", "err", err)
 			os.Exit(1)
@@ -165,4 +353,43 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "err", err)
 	}
+}
+
+// runRestoreCLI implements the offline restore command:
+//
+//	dearbaby-server restore --backup <archive.tar.gz> [--config <config.json>]
+//
+// The host must stop the server first; no HTTP listener is started.
+func runRestoreCLI(args []string) int {
+	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	backupPath := fs.String("backup", "", "backup archive (.tar.gz)")
+	configPath := fs.String("config", "", "path to config.json (defaults to DATA_DIR/config.json)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*backupPath) == "" {
+		fmt.Fprintln(os.Stderr, "restore: --backup is required")
+		return 2
+	}
+	rt, err := config.LoadRuntime(config.ResolveRuntimeOptions(*configPath))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "restore: load runtime configuration:", err)
+		return 1
+	}
+	result, err := service.RestoreBackup(context.Background(), *backupPath, rt)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "restore failed:", err)
+		return 1
+	}
+	payload, _ := json.MarshalIndent(map[string]any{
+		"server_id":        result.ServerID,
+		"database_backend": result.DatabaseBackend,
+		"storage_backend":  result.StorageBackend,
+		"admins_reset":     result.AdminsReset,
+		"members_reset":    result.MembersReset,
+		"media_files":      result.MediaFiles,
+		"restart_required": true,
+	}, "", "  ")
+	fmt.Println(string(payload))
+	return 0
 }

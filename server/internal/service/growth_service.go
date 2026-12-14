@@ -17,7 +17,7 @@ type GrowthService struct {
 	careRepo   *repo.CareRepo
 	familyRepo *repo.FamilyRepo
 	albumRepo  *repo.AlbumRepo
-	storage    *repo.Storage
+	storage    repo.ObjectStore
 }
 
 func NewGrowthService(
@@ -26,7 +26,7 @@ func NewGrowthService(
 	careRepo *repo.CareRepo,
 	familyRepo *repo.FamilyRepo,
 	albumRepo *repo.AlbumRepo,
-	storage *repo.Storage,
+	storage repo.ObjectStore,
 ) *GrowthService {
 	return &GrowthService{
 		growthRepo: growthRepo,
@@ -378,11 +378,11 @@ func (s *GrowthService) RequestDiaryPhotoUploadURL(ctx context.Context, p domain
 	}
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, "diary", contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
-	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	uploadURL, err := presignUploadURL(ctx, s.storage, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	objID, err := s.growthRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, domain.StoragePurposeDiaryPhoto, contentType, sizeBytes, "growth_diary_entry", nil)
+	objID, err := s.growthRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), s.storage.Backend(), objectKey, domain.StoragePurposeDiaryPhoto, contentType, sizeBytes, "growth_diary_entry", nil)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
@@ -523,6 +523,9 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 	if req.Content != nil && utf8.RuneCountInString(*req.Content) > 500 {
 		return domain.GrowthDiaryEntry{}, domain.ErrValidation("日记正文最多 500 字")
 	}
+	if req.ClearContent {
+		req.Content = nil
+	}
 	if req.PhotoObjectIDs != nil {
 		if len(*req.PhotoObjectIDs) > 4 {
 			return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
@@ -543,7 +546,7 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 		}
 	}
 
-	updated, err := s.growthRepo.UpdateDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, parsedDate, req.Title, req.Content, req.PhotoObjectIDs, req.AlbumRefs, expectedVersion)
+	updated, err := s.growthRepo.UpdateDiaryEntry(ctx, p.FamilyID, babyID, entryID, p.MemberID, parsedDate, req.Title, req.Content, req.PhotoObjectIDs, req.AlbumRefs, req.ClearContent, expectedVersion)
 	if err != nil {
 		return domain.GrowthDiaryEntry{}, err
 	}

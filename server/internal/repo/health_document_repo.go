@@ -23,8 +23,8 @@ func (r *HealthDocumentRepo) GetStorageLimits(ctx context.Context) (maxFileMB in
 	return getActiveStorageLimits(ctx, r.pg.Pool)
 }
 
-func (r *HealthDocumentRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
-	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, objectKey, purpose, contentType, sizeBytes, refType, refID)
+func (r *HealthDocumentRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
 func (r *HealthDocumentRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
@@ -453,7 +453,7 @@ func (r *HealthDocumentRepo) ReportIndex(ctx context.Context, familyID, babyID, 
 	return out, rows.Err()
 }
 
-func bindHealthDocumentFilesTx(ctx context.Context, tx pgx.Tx, familyID, documentID string, objectIDs []string) error {
+func bindHealthDocumentFilesTx(ctx context.Context, tx Tx, familyID, documentID string, objectIDs []string) error {
 	for i, oid := range objectIDs {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO health_document_files (document_id, storage_object_id, family_id, sort_order)

@@ -166,13 +166,21 @@ class OfflineSyncConflict {
 
 /// Manages persisted auth session tokens, sync cursors, tag IDs, and offline
 /// mutation queue independently from local-only UI preferences.
+///
+/// When [serverId] is non-empty every key is prefixed with that stable server
+/// identity, so switching between private servers never reuses another
+/// server's tokens, cursors, offline queue or caches. The legacy blank
+/// namespace is kept for existing installs and unit tests.
 class SessionStorage {
-  SessionStorage(this._prefs);
+  SessionStorage(this._prefs, {this.serverId = ''});
 
   final SharedPreferences _prefs;
+  final String serverId;
+
+  String _k(String key) => serverId.isEmpty ? key : 'srv:$serverId:$key';
 
   AuthTokenPair? readTokens() {
-    final raw = _prefs.getString(_authTokensKey);
+    final raw = _prefs.getString(_k(_authTokensKey));
     if (raw == null || raw.isEmpty) return null;
     try {
       final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
@@ -191,11 +199,11 @@ class SessionStorage {
 
   Future<void> writeTokens(AuthTokenPair? tokens) async {
     if (tokens == null) {
-      await _prefs.remove(_authTokensKey);
+      await _prefs.remove(_k(_authTokensKey));
       return;
     }
     await _prefs.setString(
-      _authTokensKey,
+      _k(_authTokensKey),
       jsonEncode({
         'access_token': tokens.accessToken,
         'refresh_token': tokens.refreshToken,
@@ -205,7 +213,7 @@ class SessionStorage {
   }
 
   AuthMeta? readAuthMeta() {
-    final raw = _prefs.getString(_authMetaKey);
+    final raw = _prefs.getString(_k(_authMetaKey));
     if (raw == null || raw.isEmpty) return null;
     try {
       return AuthMeta.fromJson(
@@ -217,14 +225,14 @@ class SessionStorage {
 
   Future<void> writeAuthMeta(AuthMeta? meta) async {
     if (meta == null) {
-      await _prefs.remove(_authMetaKey);
+      await _prefs.remove(_k(_authMetaKey));
       return;
     }
-    await _prefs.setString(_authMetaKey, jsonEncode(meta.toJson()));
+    await _prefs.setString(_k(_authMetaKey), jsonEncode(meta.toJson()));
   }
 
   SyncCursor? readSyncCursor() {
-    final raw = _prefs.getString(_syncCursorKey);
+    final raw = _prefs.getString(_k(_syncCursorKey));
     if (raw == null || raw.isEmpty) return null;
     try {
       final c =
@@ -237,14 +245,14 @@ class SessionStorage {
 
   Future<void> writeSyncCursor(SyncCursor? cursor) async {
     if (cursor == null) {
-      await _prefs.remove(_syncCursorKey);
+      await _prefs.remove(_k(_syncCursorKey));
       return;
     }
-    await _prefs.setString(_syncCursorKey, jsonEncode(cursor.toJson()));
+    await _prefs.setString(_k(_syncCursorKey), jsonEncode(cursor.toJson()));
   }
 
   SyncCursor? readGrowthSyncCursor() {
-    final raw = _prefs.getString(_growthSyncCursorKey);
+    final raw = _prefs.getString(_k(_growthSyncCursorKey));
     if (raw == null || raw.isEmpty) return null;
     try {
       final c =
@@ -257,14 +265,14 @@ class SessionStorage {
 
   Future<void> writeGrowthSyncCursor(SyncCursor? cursor) async {
     if (cursor == null) {
-      await _prefs.remove(_growthSyncCursorKey);
+      await _prefs.remove(_k(_growthSyncCursorKey));
       return;
     }
-    await _prefs.setString(_growthSyncCursorKey, jsonEncode(cursor.toJson()));
+    await _prefs.setString(_k(_growthSyncCursorKey), jsonEncode(cursor.toJson()));
   }
 
   Map<String, String> readCustomTagIds() {
-    final raw = _prefs.getString(_customTagIdsKey);
+    final raw = _prefs.getString(_k(_customTagIdsKey));
     if (raw == null || raw.isEmpty) return {};
     try {
       final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
@@ -275,11 +283,11 @@ class SessionStorage {
   }
 
   Future<void> writeCustomTagIds(Map<String, String> map) async {
-    await _prefs.setString(_customTagIdsKey, jsonEncode(map));
+    await _prefs.setString(_k(_customTagIdsKey), jsonEncode(map));
   }
 
   List<OfflineMutation> readOfflineQueue() {
-    final raw = _prefs.getString(_offlineQueueKey);
+    final raw = _prefs.getString(_k(_offlineQueueKey));
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = (jsonDecode(raw) as List).whereType<Map>();
@@ -293,13 +301,13 @@ class SessionStorage {
 
   Future<void> writeOfflineQueue(List<OfflineMutation> queue) async {
     await _prefs.setString(
-      _offlineQueueKey,
+      _k(_offlineQueueKey),
       jsonEncode(queue.map((e) => e.toJson()).toList()),
     );
   }
 
   List<OfflineSyncConflict> readOfflineConflicts() {
-    final raw = _prefs.getString(_offlineConflictsKey);
+    final raw = _prefs.getString(_k(_offlineConflictsKey));
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = (jsonDecode(raw) as List).whereType<Map>();
@@ -313,18 +321,18 @@ class SessionStorage {
 
   Future<void> writeOfflineConflicts(List<OfflineSyncConflict> conflicts) async {
     if (conflicts.isEmpty) {
-      await _prefs.remove(_offlineConflictsKey);
+      await _prefs.remove(_k(_offlineConflictsKey));
       return;
     }
     await _prefs.setString(
-      _offlineConflictsKey,
+      _k(_offlineConflictsKey),
       jsonEncode(conflicts.map((e) => e.toJson()).toList()),
     );
   }
 
   Set<String> readHydratedDates(String babyId) {
     if (babyId.isEmpty) return {};
-    final raw = _prefs.getString(_hydratedDatesKey);
+    final raw = _prefs.getString(_k(_hydratedDatesKey));
     if (raw == null || raw.isEmpty) return {};
     try {
       final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
@@ -338,7 +346,7 @@ class SessionStorage {
   Future<void> writeHydratedDates(String babyId, Set<String> dates) async {
     if (babyId.isEmpty) return;
     Map<String, dynamic> map = {};
-    final raw = _prefs.getString(_hydratedDatesKey);
+    final raw = _prefs.getString(_k(_hydratedDatesKey));
     if (raw != null && raw.isNotEmpty) {
       try {
         map = (jsonDecode(raw) as Map).cast<String, dynamic>();
@@ -346,11 +354,11 @@ class SessionStorage {
     }
     final sorted = dates.toList()..sort();
     map[babyId] = sorted;
-    await _prefs.setString(_hydratedDatesKey, jsonEncode(map));
+    await _prefs.setString(_k(_hydratedDatesKey), jsonEncode(map));
   }
 
   Map<String, ({String key, String localPath})> readAvatarCacheIndex() {
-    final raw = _prefs.getString(_avatarCacheIndexKey);
+    final raw = _prefs.getString(_k(_avatarCacheIndexKey));
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
@@ -381,7 +389,7 @@ class SessionStorage {
           'localPath': entry.value.localPath,
         },
     };
-    await _prefs.setString(_avatarCacheIndexKey, jsonEncode(encoded));
+    await _prefs.setString(_k(_avatarCacheIndexKey), jsonEncode(encoded));
   }
 
   List<Map<String, dynamic>> readDiaryCache() {
@@ -389,7 +397,7 @@ class SessionStorage {
   }
 
   Future<void> writeDiaryCache(List<Map<String, dynamic>> entries) async {
-    await _prefs.setString(_diaryCacheKey, jsonEncode(entries));
+    await _prefs.setString(_k(_diaryCacheKey), jsonEncode(entries));
   }
 
   List<Map<String, dynamic>> readMilestoneCatalogCache() {
@@ -398,7 +406,8 @@ class SessionStorage {
 
   Future<void> writeMilestoneCatalogCache(
       List<Map<String, dynamic>> milestones) async {
-    await _prefs.setString(_milestoneCatalogCacheKey, jsonEncode(milestones));
+    await _prefs.setString(
+        _k(_milestoneCatalogCacheKey), jsonEncode(milestones));
   }
 
   List<Map<String, dynamic>> readAlbumCache() {
@@ -406,11 +415,11 @@ class SessionStorage {
   }
 
   Future<void> writeAlbumCache(List<Map<String, dynamic>> items) async {
-    await _prefs.setString(_albumCacheKey, jsonEncode(items));
+    await _prefs.setString(_k(_albumCacheKey), jsonEncode(items));
   }
 
   SyncCursor? readAlbumSyncCursor() {
-    final raw = _prefs.getString(_albumSyncCursorKey);
+    final raw = _prefs.getString(_k(_albumSyncCursorKey));
     if (raw == null || raw.isEmpty) return null;
     try {
       final c =
@@ -423,14 +432,15 @@ class SessionStorage {
 
   Future<void> writeAlbumSyncCursor(SyncCursor? cursor) async {
     if (cursor == null) {
-      await _prefs.remove(_albumSyncCursorKey);
+      await _prefs.remove(_k(_albumSyncCursorKey));
       return;
     }
-    await _prefs.setString(_albumSyncCursorKey, jsonEncode(cursor.toJson()));
+    await _prefs.setString(
+        _k(_albumSyncCursorKey), jsonEncode(cursor.toJson()));
   }
 
   List<Map<String, dynamic>> _readJsonMapList(String key) {
-    final raw = _prefs.getString(key);
+    final raw = _prefs.getString(_k(key));
     if (raw == null || raw.isEmpty) return [];
     try {
       return (jsonDecode(raw) as List)
@@ -444,7 +454,7 @@ class SessionStorage {
 
   Map<String, ({String babyId, String localPath, int bytes})>
       readMediaCacheIndex() {
-    final raw = _prefs.getString(_mediaFilesIndexKey);
+    final raw = _prefs.getString(_k(_mediaFilesIndexKey));
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
@@ -478,24 +488,24 @@ class SessionStorage {
           'bytes': entry.value.bytes,
         },
     };
-    await _prefs.setString(_mediaFilesIndexKey, jsonEncode(encoded));
+    await _prefs.setString(_k(_mediaFilesIndexKey), jsonEncode(encoded));
   }
 
   Future<void> clearSession() async {
-    await _prefs.remove(_authTokensKey);
-    await _prefs.remove(_authMetaKey);
-    await _prefs.remove(_syncCursorKey);
-    await _prefs.remove(_growthSyncCursorKey);
-    await _prefs.remove(_legacyGrowthSyncCursorKey);
-    await _prefs.remove(_diaryCacheKey);
-    await _prefs.remove(_milestoneCatalogCacheKey);
-    await _prefs.remove(_albumCacheKey);
-    await _prefs.remove(_albumSyncCursorKey);
-    await _prefs.remove(_mediaFilesIndexKey);
-    await _prefs.remove(_offlineQueueKey);
-    await _prefs.remove(_offlineConflictsKey);
-    await _prefs.remove(_customTagIdsKey);
-    await _prefs.remove(_hydratedDatesKey);
-    await _prefs.remove(_avatarCacheIndexKey);
+    await _prefs.remove(_k(_authTokensKey));
+    await _prefs.remove(_k(_authMetaKey));
+    await _prefs.remove(_k(_syncCursorKey));
+    await _prefs.remove(_k(_growthSyncCursorKey));
+    await _prefs.remove(_k(_legacyGrowthSyncCursorKey));
+    await _prefs.remove(_k(_diaryCacheKey));
+    await _prefs.remove(_k(_milestoneCatalogCacheKey));
+    await _prefs.remove(_k(_albumCacheKey));
+    await _prefs.remove(_k(_albumSyncCursorKey));
+    await _prefs.remove(_k(_mediaFilesIndexKey));
+    await _prefs.remove(_k(_offlineQueueKey));
+    await _prefs.remove(_k(_offlineConflictsKey));
+    await _prefs.remove(_k(_customTagIdsKey));
+    await _prefs.remove(_k(_hydratedDatesKey));
+    await _prefs.remove(_k(_avatarCacheIndexKey));
   }
 }

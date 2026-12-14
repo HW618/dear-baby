@@ -14,10 +14,10 @@ import (
 
 type FeedbackService struct {
 	feedbackRepo *repo.FeedbackRepo
-	storage      *repo.Storage
+	storage      repo.ObjectStore
 }
 
-func NewFeedbackService(feedbackRepo *repo.FeedbackRepo, storage *repo.Storage) *FeedbackService {
+func NewFeedbackService(feedbackRepo *repo.FeedbackRepo, storage repo.ObjectStore) *FeedbackService {
 	return &FeedbackService{feedbackRepo: feedbackRepo, storage: storage}
 }
 
@@ -46,11 +46,11 @@ func (s *FeedbackService) RequestScreenshotUploadURL(ctx context.Context, p doma
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
-	uploadURL, err = s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	uploadURL, err = presignUploadURL(ctx, s.storage, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return "", "", "", 0, err
 	}
-	storageObjectID, err = s.feedbackRepo.CreateScreenshotObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, contentType, sizeBytes)
+	storageObjectID, err = s.feedbackRepo.CreateScreenshotObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), s.storage.Backend(), objectKey, contentType, sizeBytes)
 	if err != nil {
 		return "", "", "", 0, err
 	}

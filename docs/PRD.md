@@ -706,3 +706,25 @@ sequenceDiagram
 - **语音识别**：设置页新增模型选择，默认系统语音，可切换服务器语音；仅保存在本机；服务器失败自动回退系统语音。
 - **命名统一**：「就医数据导出 / 就医报告 / 就诊报告」统一改为「健康数据导出 / 健康报告」；报告接口直接由 `/medical-report` 重命名为 `/health-report`，`operationId` 改为 `getBabiesBabyIdHealthReport`，不保留旧别名。
 - **同步机制**：设计契约、原型与 App 实现按 [`docs/design/README.md`](design/README.md) 的权威链同步；原型以外部 OpenDesign 工程为唯一编辑源，仓库副本由 `make design-sync` 覆盖同步，`make design-check` 校验结构、截图与副本一致性。
+
+---
+
+## 17. v1.3 变更记录（可插拔私有化部署与相册稳定性）
+
+> **关联设计文档**：[`docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md`](superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md)
+> **关联原型**：[`design/prototypes/mobile-v13/`](design/prototypes/mobile-v13/) 与 [`design/prototypes/admin-v13/`](design/prototypes/admin-v13/)
+
+### 17.1 服务端开箱即用与可插拔后端（单二进制零外部依赖启动）
+- **默认零依赖架构**：新增 SQLite 3（WAL 模式、纯 Go 驱动）作为默认数据库、进程内滑动限流 + DB `ephemeral_kv`（`cache=none`）作为默认缓存、本地磁盘（`storage=local`）作为默认对象存储；同时保留 PostgreSQL 16+、Redis 7+、S3/MinIO 插件作为可选升级后端。
+- **Web 首次设置向导（`/setup`）**：空环境无有效配置时自动进入 setup 模式，控制台打印一次性 24 小时 Setup Token；仅开放 `/setup`、`/healthz`、`/api/v1/public/server-info` 与 `/api/v1/setup/*`，业务接口与默认超管初始化关闭；支持逐项连通性测试与非空库检测。若从已有 `admin_users` 的 V1.2 环境升级，自动跳过新建管理员；首个新建超管默认不强制改密与 2FA（可通过 `FORCE_ADMIN_2FA=true` 开启）。配置以 `0600` 原子写入 `<data_dir>/config.json`，受环境变量覆盖限制时给出 `SETUP_ENV_OVERRIDE` 提示并提示宿主机重启生效。
+- **后台集中配置与安全备份**：原「Redis/数据库/存储在线直改」与 `ops-requests` 基础设施编辑收敛为平台超管受控页面 `后端配置` 与 `备份恢复`；数据库与存储不提供在线热切换（目标非空须先跑离线迁移工具 `dear-baby migrate-pg-to-sqlite` / `migrate-media` 或二次确认覆盖）。备份采用 `SensitiveActionGuard`（事由最短 4 字），支持本地 SQLite/PG 快照打包（不含 `config.json` 与任何密钥，S3 仅导媒体清单），下载强制两步一次性票据（`POST .../download-ticket` → `GET .../download`），删除走 `POST .../delete`，宿主机 `dear-baby restore` 恢复后强制全端失效重登。
+
+### 17.2 客户端多服务器档案与 LAN / WAN 无感连接
+- **运行时配置入口**：App 支持连接多个私有服务器，登录页「添加 / 切换服务器」支持**扫码接入**（`dearbaby://server?v=1&id=<server_id>&name=...&lan=...&wan=...`）与**手动地址输入**；局域网 mDNS 自动发现（`lan_discovery=false`）延后至 V1.3.1。
+- **按服务器全隔离**：以服务端下发 `server_id`（稳定服务器标识）为主键，`flutter_secure_storage` 独立保存各服务器 Token，本地缓存、增量同步游标与离线队列按 `server_id` 分库隔离。
+- **LAN / WAN 智能切换与安全校验**：后台通过 `/api/v1/public/server-info` 探测候选端点（优先内网后公网），若检测到响应 `server_id` 与档案不匹配立即阻断请求防错串；仅 RFC1918 内网 IP 或 `.local` 允许经弹窗确认后使用明文 HTTP（界面标示「内网直连 · 非加密」），公网地址强制校验 TLS 证书。
+
+### 17.3 TUS 可恢复上传、统一媒体代理与相册稳定性
+- **全用途切换 TUS 子集**：废除所有 V1.0–V1.2 直传预签名地址（统一返回 `404`），头像、护理拍照（`diaper_photo` / `health_photo`）、成长日记、宝贝相册、健康档案与意见反馈（`feedback_screenshot`，成员级无 `babyId`）全部走相对路径 TUS 断点续传（4–8MB 分片 + `Upload-Token`）。切网或重启应用前先 `HEAD /api/v1/uploads/{id}` 对齐偏移再续传，重复 `complete` 幂等返回同一 `storage_object_id`；`PUT /api/v1/babies/{babyId}/avatar` 改为提交 `storage_object_id`。
+- **统一代理与双媒体流式播放**：所有媒体 `url` 固定返回相对签名路径 `/api/v1/media/{mediaId}?exp=...&sig=...`（不再泄露直连 S3/bucket/object_key），支持 `Range` 字节流在线播放相册视频与原画照片。
+- **相册元数据、双层去重与集中补全**：相册单次支持选择并排队导入 **最多 50 张/个照片或视频**（清理 V1.2「9 张」限制），上传前先计算 `sha256` 在 `/uploads` 创建时预检去重（命中直接秒传 `200`，数据库 `(family_id, baby_id, content_hash)` 软删可重传且不跨家庭）；客户端自动解析 EXIF/文件拍摄时间、经纬度并通过 `POST /api/v1/geo/reverse`（内置离线 GeoNames R*Tree 库，外网断网不依赖公网、缺失时静默降级 `GEO_NOT_AVAILABLE`）补全城市与区县；提供「无拍摄时间 / 地点待确认」集中修订入口，手动修改优先级高于自动解析；相册导入独立写入 `baby_album_items`，绝不隐式产生护理记录。

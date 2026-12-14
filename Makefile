@@ -55,7 +55,7 @@ test-migrations: ## 在隔离临时 PG 容器中运行迁移与 28 组约束探�
 validate-openapi: ## 校验 api/openapi.yaml 契约完整性
 	python3 scripts/validate_openapi.py $(OPENAPI_SPEC)
 
-design-sync: ## 从 OpenDesign 源工程覆盖同步移动端原型到仓库
+design-sync: ## 从 OpenDesign 源工程覆盖同步 V1.3 移动端与管理后台原型到仓库
 	./scripts/sync_design_prototype.sh
 
 design-check: ## 校验设计契约、原型结构与仓库副本同步状态

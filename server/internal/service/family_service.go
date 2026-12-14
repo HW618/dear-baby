@@ -16,11 +16,11 @@ type FamilyService struct {
 	cfg        config.Config
 	familyRepo *repo.FamilyRepo
 	authRepo   *repo.AuthRepo
-	redis      *repo.Redis
-	storage    *repo.Storage
+	redis      repo.EphemeralStore
+	storage    repo.ObjectStore
 }
 
-func NewFamilyService(cfg config.Config, familyRepo *repo.FamilyRepo, authRepo *repo.AuthRepo, redis *repo.Redis, storage *repo.Storage) *FamilyService {
+func NewFamilyService(cfg config.Config, familyRepo *repo.FamilyRepo, authRepo *repo.AuthRepo, redis repo.EphemeralStore, storage repo.ObjectStore) *FamilyService {
 	return &FamilyService{
 		cfg:        cfg,
 		familyRepo: familyRepo,

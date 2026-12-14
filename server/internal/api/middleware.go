@@ -340,7 +340,7 @@ func requireAdminAuth(jwtSvc *service.JWTService, adminAuthSvc *service.AdminAut
 	}
 }
 
-func withWriteRateLimit(redis *repo.Redis, next http.Handler) http.Handler {
+func withWriteRateLimit(redis repo.EphemeralStore, next http.Handler) http.Handler {
 	if redis == nil {
 		return next
 	}
@@ -383,6 +383,10 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status int
 }
+
+// Unwrap lets http.ResponseController reach Flusher/Hijacker so media Range
+// streaming and backup downloads keep working through the logging wrapper.
+func (sr *statusRecorder) Unwrap() http.ResponseWriter { return sr.ResponseWriter }
 
 func (sr *statusRecorder) WriteHeader(code int) {
 	sr.status = code

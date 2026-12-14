@@ -22,8 +22,7 @@ String recordHeadline(CareRecord record, AppStore store) {
     case CareType.feeding:
       final method = record.feedingMethod;
       if (method == FeedingMethod.breast) {
-        final seconds =
-            (record.leftSeconds ?? 0) + (record.rightSeconds ?? 0);
+        final seconds = (record.leftSeconds ?? 0) + (record.rightSeconds ?? 0);
         return '亲喂 ${(seconds / 60).ceil()}分';
       }
       if (method == FeedingMethod.solids) {
@@ -59,9 +58,7 @@ String recordHeadline(CareRecord record, AppStore store) {
           ? '体温'
           : '体温 ${formatTemperature(record.temperatureC!, store.settings.temperatureUnit)}';
     case CareType.medicine:
-      return record.medicineName == null
-          ? '吃药'
-          : '吃药 · ${record.medicineName}';
+      return record.medicineName == null ? '吃药' : '吃药 · ${record.medicineName}';
     case CareType.spitUp:
       return '吐奶${record.spitAmount == null ? '' : ' · ${record.spitAmount}'}';
     case CareType.mood:
@@ -83,7 +80,8 @@ String recordHeadline(CareRecord record, AppStore store) {
   }
 }
 
-String recordSubline(CareRecord record, AppStore store, {bool includeTags = true}) {
+String recordSubline(CareRecord record, AppStore store,
+    {bool includeTags = true}) {
   final buffer = StringBuffer('${record.recorder}记录');
   if (record.type == CareType.sleep &&
       record.endedBy != null &&
@@ -93,7 +91,9 @@ String recordSubline(CareRecord record, AppStore store, {bool includeTags = true
   switch (record.type) {
     case CareType.feeding:
       buffer.write(' · ${feedingMethodLabel(record.feedingMethod)}');
-      if (record.formulaBrand != null) buffer.write(' · ${record.formulaBrand}');
+      if (record.formulaBrand != null) {
+        buffer.write(' · ${record.formulaBrand}');
+      }
       break;
     case CareType.diaper:
       buffer.write(' · 尿布');
@@ -199,9 +199,8 @@ Future<void> showRecordDetail(BuildContext context, CareRecord record) async {
   );
   if (action == RecordDetailAction.edit && context.mounted) {
     final store = StoreProvider.read(context);
-    final latest = store.activeRecords
-        .where((item) => item.id == record.id)
-        .toList();
+    final latest =
+        store.activeRecords.where((item) => item.id == record.id).toList();
     if (latest.isNotEmpty) {
       await openRecordEditor(context, latest.first);
     }
@@ -217,9 +216,8 @@ class RecordDetailSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreProvider.of(context);
     final palette = AppPalette.of(context);
-    final matches = store.activeRecords
-        .where((record) => record.id == recordId)
-        .toList();
+    final matches =
+        store.activeRecords.where((record) => record.id == recordId).toList();
     if (matches.isEmpty) {
       return const SheetFrame(
         title: '记录详情',
@@ -232,10 +230,16 @@ class RecordDetailSheet extends StatelessWidget {
     final record = matches.first;
     final canModify = store.canModifyRecord(record);
     final rows = <(String, String)>[
-      ('记录时间', '${record.at.month}月${record.at.day}日 ${formatClock(record.at)}'),
+      (
+        '记录时间',
+        '${record.at.month}月${record.at.day}日 ${formatClock(record.at)}'
+      ),
       ('记录人', record.recorder),
       if (record.type == CareType.sleep && record.endAt != null)
-        ('醒来时间', '${record.endAt!.month}月${record.endAt!.day}日 ${formatClock(record.endAt!)}'),
+        (
+          '醒来时间',
+          '${record.endAt!.month}月${record.endAt!.day}日 ${formatClock(record.endAt!)}'
+        ),
       if (record.type == CareType.sleep && record.endedBy != null)
         ('结束人', record.endedBy!),
       if (record.type == CareType.sleep && record.endAt != null)
@@ -243,13 +247,18 @@ class RecordDetailSheet extends StatelessWidget {
       if (record.type == CareType.feeding) ..._feedingRows(record, store),
       if (record.type == CareType.diaper) ..._diaperRows(record),
       if (record.type == CareType.temperature && record.temperatureC != null)
-        ('体温', formatTemperature(record.temperatureC!, store.settings.temperatureUnit)),
+        (
+          '体温',
+          formatTemperature(
+              record.temperatureC!, store.settings.temperatureUnit)
+        ),
       if (record.medicineName != null) ('药品', record.medicineName!),
       if (record.medicineDose != null) ('剂量', record.medicineDose!),
       if (record.spitAmount != null) ('吐奶量', record.spitAmount!),
       if (record.mood != null) ('情绪', record.mood!),
       if (record.skinStatus != null) ('皮肤', record.skinStatus!),
-      if (record.tags.isNotEmpty) ('标签', record.tags.map((tag) => '#$tag').join(' ')),
+      if (record.tags.isNotEmpty)
+        ('标签', record.tags.map((tag) => '#$tag').join(' ')),
       if (record.isBackfill) ('来源', '补录记录'),
       ('版本', 'v${record.version}'),
     ];
@@ -352,7 +361,8 @@ class RecordDetailSheet extends StatelessWidget {
                           width: 82,
                           child: Text(
                             rows[index].$1,
-                            style: TextStyle(fontSize: 12.5, color: palette.muted),
+                            style:
+                                TextStyle(fontSize: 12.5, color: palette.muted),
                           ),
                         ),
                         Expanded(
@@ -370,7 +380,8 @@ class RecordDetailSheet extends StatelessWidget {
                     ),
                   ),
                   if (index != rows.length - 1)
-                    Container(height: 1, width: double.infinity, color: palette.line),
+                    Container(
+                        height: 1, width: double.infinity, color: palette.line),
                 ],
               ],
             ),
@@ -395,7 +406,8 @@ class RecordDetailSheet extends StatelessWidget {
                   const SizedBox(height: 5),
                   Text(
                     record.note!,
-                    style: TextStyle(fontSize: 13.5, color: palette.ink, height: 1.6),
+                    style: TextStyle(
+                        fontSize: 13.5, color: palette.ink, height: 1.6),
                   ),
                 ],
               ),
@@ -633,15 +645,16 @@ class _DetailTagPicker extends StatelessWidget {
 Future<void> showLastFeedDrawer(BuildContext context) async {
   final store = StoreProvider.read(context);
   final today = store.selectedDateIsToday;
-  final last = today
-      ? store.lastFeedOverall
-      : store.lastFeedOn(store.selectedDate);
+  final last =
+      today ? store.lastFeedOverall : store.lastFeedOn(store.selectedDate);
   if (last == null) {
     await showAppSheet(
       context,
       SheetFrame(
         title: '上次喂养',
-        subtitle: today ? '今天还没有喂养记录' : '${formatMonthDay(store.selectedDate)} 没有喂养记录',
+        subtitle: today
+            ? '今天还没有喂养记录'
+            : '${formatMonthDay(store.selectedDate)} 没有喂养记录',
         child: const EmptyState(
           icon: Icons.local_drink_rounded,
           title: '还没有喂养记录',
@@ -674,7 +687,9 @@ Future<void> showLastSleepDrawer(BuildContext context) async {
       context,
       SheetFrame(
         title: '上次睡眠',
-        subtitle: today ? '今天还没有已完成的睡眠' : '${formatMonthDay(store.selectedDate)} 没有已完成的睡眠',
+        subtitle: today
+            ? '今天还没有已完成的睡眠'
+            : '${formatMonthDay(store.selectedDate)} 没有已完成的睡眠',
         child: const EmptyState(
           icon: Icons.bedtime_rounded,
           title: '还没有已完成睡眠',
@@ -732,8 +747,7 @@ class _SingleSummaryDrawer extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = StoreProvider.of(context);
     final palette = AppPalette.of(context);
-    final matches =
-        store.activeRecords.where((r) => r.id == recordId).toList();
+    final matches = store.activeRecords.where((r) => r.id == recordId).toList();
     if (matches.isEmpty) {
       return SheetFrame(
         title: title,
@@ -748,10 +762,7 @@ class _SingleSummaryDrawer extends StatelessWidget {
     final unit = store.settings.volumeUnit;
     final rows = <(String, String)>[
       if (record.type == CareType.sleep && record.endAt != null) ...[
-        (
-          '睡眠区间',
-          '${formatClock(record.at)}–${formatClock(record.endAt!)}'
-        ),
+        ('睡眠区间', '${formatClock(record.at)}–${formatClock(record.endAt!)}'),
         ('时长', formatDurationHm(record.sleepMinutes, compact: false)),
         ('记录人', record.recorder),
         ('结束人', record.endedBy ?? record.recorder),
@@ -890,7 +901,8 @@ class _SingleSummaryDrawer extends StatelessWidget {
                           width: 82,
                           child: Text(
                             rows[i].$1,
-                            style: TextStyle(fontSize: 12.5, color: palette.muted),
+                            style:
+                                TextStyle(fontSize: 12.5, color: palette.muted),
                           ),
                         ),
                         Expanded(
@@ -907,7 +919,8 @@ class _SingleSummaryDrawer extends StatelessWidget {
                     ),
                   ),
                   if (i != rows.length - 1)
-                    Container(height: 1, width: double.infinity, color: palette.line),
+                    Container(
+                        height: 1, width: double.infinity, color: palette.line),
                 ],
               ],
             ),
@@ -969,7 +982,7 @@ Widget _photoImage(
   }
   if (original) {
     return Image.network(
-      url,
+      CdnImage.resolve(context, url),
       fit: fit,
       cacheWidth: cacheWidth,
       errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),

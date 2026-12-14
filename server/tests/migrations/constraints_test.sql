@@ -1,6 +1,6 @@
 -- =============================================================================
 -- dear-baby 数据库约束/行为测试
--- 前置：已在空库按顺序执行 000001~000004 迁移。
+-- 前置：已在空库按顺序执行 000001~000017 迁移。
 -- 用法：psql -v ON_ERROR_STOP=0 -f constraints_test.sql
 -- 判定：输出全部为 PASS；出现 FAILED 或 ERROR 即失败。
 -- =============================================================================
@@ -553,8 +553,8 @@ BEGIN
   INSERT INTO storage_objects (family_id,object_key,bucket,purpose,content_type,size_bytes)
   VALUES ('22222222-2222-2222-2222-222222222222','album/wrong','bucket-a','diaper_photo','image/png',10) RETURNING id INTO o_wrong;
   BEGIN
-    INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at)
-    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o_wrong,'image',NOW());
+    INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at,taken_month)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o_wrong,'image',NOW(),'2026-01');
     RAISE EXCEPTION 'FAILED: wrong purpose album item accepted';
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS rejected wrong-purpose album item';
   END;
@@ -741,17 +741,17 @@ DO $$ BEGIN
           'test/album-title','test-bucket','baby_album','image/jpeg',10,
           'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
 
-  INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, title, description, message)
+  INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, taken_month, title, description, message)
   VALUES ('f0000000-0000-0000-0000-000000000011','22222222-2222-2222-2222-222222222222',
           'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-          'f0000000-0000-0000-0000-000000000010','image', now(),
+          'f0000000-0000-0000-0000-000000000010','image', now(), '2026-01',
           '第一次去公园', '趴在窗边看雨', '愿你永远好奇');
 
   BEGIN
-    INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, title)
+    INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, taken_month, title)
     VALUES ('f0000000-0000-0000-0000-000000000012','22222222-2222-2222-2222-222222222222',
             'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-            'f0000000-0000-0000-0000-000000000010','image', now(), repeat('长', 41));
+            'f0000000-0000-0000-0000-000000000010','image', now(), '2026-01', repeat('长', 41));
     RAISE EXCEPTION 'FAILED: 41-char album title accepted';
   EXCEPTION WHEN check_violation OR string_data_right_truncation THEN
     RAISE NOTICE 'PASS rejected 41-char album title';
@@ -880,4 +880,192 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS rejected 2nd diary video';
   END;
+END $$;
+
+
+\echo 'T52 upload_sessions enforces baby_id per purpose (000015)'
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO upload_sessions
+      (id, family_id, baby_id, member_id, purpose, filename, content_type, size_bytes,
+       upload_token_hash, staging_path, expires_at)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222',NULL,
+            'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','baby_album','a.jpg','image/jpeg',10,
+            repeat('a',64),'/tmp/staging/clip-a',now()+interval '1 day');
+    RAISE EXCEPTION 'FAILED: album upload accepted without baby_id';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected album upload without baby_id';
+  END;
+
+  INSERT INTO upload_sessions
+    (id, family_id, baby_id, member_id, purpose, filename, content_type, size_bytes,
+     upload_token_hash, staging_path, expires_at, status)
+  VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222',NULL,
+          'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','feedback_screenshot','f.png','image/png',10,
+          repeat('b',64),'/tmp/staging/clip-b',now()+interval '1 day','cancelled');
+  RAISE NOTICE 'PASS accepted member-scoped feedback upload';
+END $$;
+
+\echo 'T53 album content_hash dedup is partial-unique (000015)'
+DO $$
+DECLARE o UUID;
+BEGIN
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','album/dedup','bucket-b','baby_album','image/jpeg',10)
+  RETURNING id INTO o;
+  INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at,taken_month,content_hash)
+  VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o,'image',now(),'2026-01',repeat('c',64));
+  BEGIN
+    INSERT INTO baby_album_items (id,family_id,baby_id,uploader_id,storage_object_id,media_type,taken_at,taken_month,content_hash)
+    VALUES (gen_random_uuid(),'22222222-2222-2222-2222-222222222222','dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',o,'image',now(),'2026-01',repeat('c',64));
+    RAISE EXCEPTION 'FAILED: duplicate active content_hash accepted';
+  EXCEPTION WHEN unique_violation THEN
+    RAISE NOTICE 'PASS rejected duplicate active content_hash';
+  END;
+END $$;
+
+\echo 'T54 storage_objects uniqueness includes storage_backend (000015)'
+DO $$
+BEGIN
+  INSERT INTO storage_objects (family_id, object_key, bucket, purpose, content_type, size_bytes, storage_backend)
+  VALUES ('22222222-2222-2222-2222-222222222222','same/key','bucket-b','baby_album','image/jpeg',10,'s3');
+  INSERT INTO storage_objects (family_id, object_key, bucket, purpose, content_type, size_bytes, storage_backend)
+  VALUES ('22222222-2222-2222-2222-222222222222','same/key','bucket-b','baby_album','image/jpeg',10,'local');
+  RAISE NOTICE 'PASS same object_key allowed across storage backends';
+END $$;
+
+\echo 'T55 V1.3 runtime tables seeded (000015)'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_flags WHERE key='audit_retention_purge' AND value='off') THEN
+    RAISE EXCEPTION 'FAILED: app_flags seed missing';
+  END IF;
+  INSERT INTO ephemeral_kv (key, value, expires_at) VALUES ('probe:kv','1',now()+interval '1 minute');
+  DELETE FROM ephemeral_kv WHERE key='probe:kv';
+  RAISE NOTICE 'PASS V1.3 runtime tables usable';
+END $$;
+
+\echo 'T56 album taken_month recomputes on capture offset update (000016)'
+DO $$
+DECLARE m CHAR(7);
+BEGIN
+  INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES ('f0000000-0000-0000-0000-000000000030','22222222-2222-2222-2222-222222222222',
+          'album/month-refresh','bucket-b','baby_album','image/jpeg',10);
+  INSERT INTO baby_album_items (id, family_id, baby_id, uploader_id, storage_object_id, media_type, taken_at, taken_month)
+  VALUES ('f0000000-0000-0000-0000-000000000031','22222222-2222-2222-2222-222222222222',
+          'dddddddd-dddd-dddd-dddd-dddddddddddd','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+          'f0000000-0000-0000-0000-000000000030','image','2026-09-30T17:00:00Z','2026-09');
+  UPDATE baby_album_items SET taken_offset_minutes = 480
+  WHERE id = 'f0000000-0000-0000-0000-000000000031';
+  SELECT taken_month INTO m FROM baby_album_items
+  WHERE id = 'f0000000-0000-0000-0000-000000000031';
+  IF m <> '2026-10' THEN
+    RAISE EXCEPTION 'FAILED: taken_month not recomputed after offset update (got %)', m;
+  END IF;
+  RAISE NOTICE 'PASS taken_month recomputed after offset update';
+END $$;
+
+\echo 'T57 app_releases payload/version/current constraints (000017)'
+DO $$
+DECLARE v_android UUID; v_current UUID;
+BEGIN
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+  VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'a.apk', 10, repeat('a', 64), 'k1')
+  RETURNING id INTO v_android;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'b.apk', 10, repeat('b', 64), 'k2');
+    RAISE EXCEPTION 'FAILED: duplicate version accepted';
+  EXCEPTION WHEN unique_violation THEN
+    RAISE NOTICE 'PASS rejected duplicate (platform, channel, version, build_number)';
+  END;
+
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
+  VALUES (gen_random_uuid(), 'android', '1.3.2', 5, 'c.apk', 10, repeat('c', 64), 'k3', TRUE)
+  RETURNING id INTO v_current;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
+    VALUES (gen_random_uuid(), 'android', '1.3.3', 6, 'd.apk', 10, repeat('d', 64), 'k4', TRUE);
+    RAISE EXCEPTION 'FAILED: second current release accepted';
+  EXCEPTION WHEN unique_violation THEN
+    RAISE NOTICE 'PASS rejected second current release';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, sha256)
+    VALUES (gen_random_uuid(), 'android', '1.3.4', 7, repeat('e', 64));
+    RAISE EXCEPTION 'FAILED: android release without payload accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release without payload';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.5', 8, 'f.apk', repeat('f', 64), 'k6');
+    RAISE EXCEPTION 'FAILED: android release with NULL size_bytes accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with NULL size_bytes';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.6', 9, 'g.apk', 10, 'k7');
+    RAISE EXCEPTION 'FAILED: android release with NULL sha256 accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with NULL sha256';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.7', 10, 'h.apk', 10, repeat('G', 64), 'k8');
+    RAISE EXCEPTION 'FAILED: android release with non-hex sha256 accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with non-hex sha256';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.8', 11, 'i.apk', 0, repeat('a', 64), 'k9');
+    RAISE EXCEPTION 'FAILED: android release with zero size_bytes accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with zero size_bytes';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, external_url)
+    VALUES (gen_random_uuid(), 'android', '1.3.9', 12, 'j.apk', 10, repeat('a', 64), 'k10', 'https://example.com/app.apk');
+    RAISE EXCEPTION 'FAILED: android release with external_url accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with external_url';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, size_bytes, sha256, storage_object_id)
+    VALUES (gen_random_uuid(), 'android', '1.3.10', 13, 10, repeat('a', 64), 'k11');
+    RAISE EXCEPTION 'FAILED: android release with NULL file_name accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected android release with NULL file_name';
+  END;
+
+  BEGIN
+    INSERT INTO app_releases (id, platform, version, build_number, external_url, storage_object_id)
+    VALUES (gen_random_uuid(), 'ios', '1.0.0', 1, 'https://apps.apple.com/app/id1', 'ios-key');
+    RAISE EXCEPTION 'FAILED: ios release with external_url and storage_object_id accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected ios release with external_url and storage_object_id';
+  END;
+
+  UPDATE app_releases SET deleted_at = clock_timestamp() WHERE id = v_current;
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id, is_current)
+  VALUES (gen_random_uuid(), 'android', '1.3.11', 14, 'k.apk', 10, repeat('a', 64), 'k12', TRUE);
+  RAISE NOTICE 'PASS current slot freed by soft delete';
+
+  UPDATE app_releases SET deleted_at = clock_timestamp() WHERE id = v_android;
+  INSERT INTO app_releases (id, platform, version, build_number, file_name, size_bytes, sha256, storage_object_id)
+  VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'a2.apk', 10, repeat('a', 64), 'k5');
+  RAISE NOTICE 'PASS app_releases constraints and soft-delete uniqueness';
 END $$;

@@ -28,16 +28,21 @@ typedef TokenPairReader = Future<AuthTokenPair?> Function();
 typedef TokenPairWriter = Future<void> Function(AuthTokenPair? tokens);
 typedef SessionExpiredCallback = Future<void> Function();
 
+/// Returns the currently active server base URL (LAN/WAN endpoint).
+typedef BaseUrlProvider = String Function();
+
 /// HTTP client wrapping Dio with Bearer JWT injection, single-flight
 /// Refresh Token rotation on 401, and structured [ApiException] mapping.
 class ApiClient {
   ApiClient({
     String? baseUrl,
+    BaseUrlProvider? baseUrlProvider,
     Dio? dio,
     TokenPairReader? readTokens,
     TokenPairWriter? writeTokens,
     SessionExpiredCallback? onSessionExpired,
   })  : baseUrl = _normalizeBaseUrl(baseUrl ?? AppConfig.apiBaseUrl),
+        _baseUrlProvider = baseUrlProvider,
         _readTokens = readTokens,
         _writeTokens = writeTokens,
         _onSessionExpired = onSessionExpired,
@@ -54,6 +59,15 @@ class ApiClient {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          // Relative API paths follow the active LAN/WAN endpoint. Absolute
+          // URLs (media proxy URLs, presigned test URLs) are left untouched.
+          if (!options.path.startsWith('http://') &&
+              !options.path.startsWith('https://')) {
+            final dynamicBase = _baseUrlProvider?.call();
+            if (dynamicBase != null && dynamicBase.trim().isNotEmpty) {
+              options.baseUrl = _normalizeBaseUrl(dynamicBase);
+            }
+          }
           final skipAuth = options.extra['skipAuth'] == true;
           if (!skipAuth &&
               !options.headers.containsKey('Authorization') &&
@@ -109,6 +123,17 @@ class ApiClient {
 
   final String baseUrl;
   final Dio _dio;
+  // One retained client for byte transfers. The TUS protocol sends many
+  // PATCH chunks to the same host, so a per-request Dio would throw away the
+  // keep-alive connection and pay a fresh TCP/TLS handshake per chunk.
+  late final Dio _uploadClient = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(minutes: 5),
+      sendTimeout: const Duration(minutes: 5),
+    ),
+  );
+  final BaseUrlProvider? _baseUrlProvider;
   final TokenPairReader? _readTokens;
   final TokenPairWriter? _writeTokens;
   final SessionExpiredCallback? _onSessionExpired;
@@ -256,13 +281,7 @@ class ApiClient {
     Uint8List bytes,
     String contentType,
   ) async {
-    final uploadDio = Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 30),
-        sendTimeout: const Duration(seconds: 30),
-      ),
-    );
+    final uploadDio = _uploadClient;
     try {
       await uploadDio.put<void>(
         presignedUrl,
@@ -276,8 +295,106 @@ class ApiClient {
       );
     } on DioException catch (e) {
       throw _toApiException(e);
-    } finally {
-      uploadDio.close();
+    }
+  }
+
+  /// Resolves a TUS relative upload URL against the current LAN/WAN endpoint.
+  String resolveUploadUrl(String uploadUrl) {
+    if (uploadUrl.startsWith('http://') || uploadUrl.startsWith('https://')) {
+      return uploadUrl;
+    }
+    final base = (_baseUrlProvider?.call() ?? baseUrl).trim();
+    final normalized = _normalizeBaseUrl(base);
+    final path = uploadUrl.startsWith('/') ? uploadUrl : '/$uploadUrl';
+    return '$normalized$path';
+  }
+
+  Future<Response<dynamic>> tusHead(
+    String uploadUrl,
+    String uploadToken,
+  ) async {
+    final dio = _uploadClient;
+    try {
+      return await dio.head<dynamic>(
+        resolveUploadUrl(uploadUrl),
+        options: Options(
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Token': uploadToken,
+          },
+        ),
+      );
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<Response<dynamic>> tusPatch(
+    String uploadUrl,
+    String uploadToken,
+    int offsetBytes,
+    Uint8List chunk,
+  ) async {
+    final dio = _uploadClient;
+    try {
+      return await dio.patch<dynamic>(
+        resolveUploadUrl(uploadUrl),
+        data: Stream.fromIterable(<List<int>>[chunk]),
+        options: Options(
+          contentType: 'application/offset+octet-stream',
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Token': uploadToken,
+            'Upload-Offset': offsetBytes,
+            'Content-Length': chunk.length,
+          },
+          responseType: ResponseType.plain,
+        ),
+      );
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> tusComplete(
+    String uploadUrl,
+    String uploadToken,
+    String? sha256,
+  ) async {
+    final dio = _uploadClient;
+    try {
+      final response = await dio.post<dynamic>(
+        resolveUploadUrl('${uploadUrl.replaceAll(RegExp(r'/+$'), '')}/complete'),
+        data: <String, dynamic>{
+          if (sha256 != null && sha256.isNotEmpty) 'sha256': sha256,
+        },
+        options: Options(
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Token': uploadToken,
+          },
+        ),
+      );
+      return _asMap(response.data);
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  Future<void> tusDelete(String uploadUrl, String uploadToken) async {
+    final dio = _uploadClient;
+    try {
+      await dio.delete<dynamic>(
+        resolveUploadUrl(uploadUrl),
+        options: Options(
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Token': uploadToken,
+          },
+        ),
+      );
+    } on DioException catch (e) {
+      throw _toApiException(e);
     }
   }
 

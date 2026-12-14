@@ -100,7 +100,7 @@ func (r *BabyRepo) UpdateBaby(
 }
 
 // CreateStorageObject registers an uploaded object metadata row (avatar or screenshot).
-func (r *BabyRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
+func (r *BabyRepo) CreateStorageObject(ctx context.Context, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType string, sizeBytes int64, refType string, refID *string) (string, error) {
 	var id string
 	err := r.pg.Pool.QueryRow(ctx, `
 		INSERT INTO storage_objects (
@@ -138,6 +138,11 @@ func (r *BabyRepo) GetStorageObjectByKey(ctx context.Context, objectKey string) 
 		return m, domain.ErrUnprocessable("头像文件元数据不存在")
 	}
 	return m, err
+}
+
+// GetStorageObjectByID resolves a storage object by its V1.3 identifier.
+func (r *BabyRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
+	return getStorageObjectMetaByID(ctx, r.pg.Pool, objectID)
 }
 
 func (r *BabyRepo) MarkStorageObjectOrphan(ctx context.Context, objectID string) {
@@ -197,18 +202,20 @@ func (r *BabyRepo) BindBabyAvatar(ctx context.Context, familyID, babyID string, 
 		}
 	}
 
+	if _, err := tx.Exec(ctx, `
+		UPDATE babies
+		SET avatar_object_id = $3,
+		    avatar_url = NULL
+		WHERE id = $1 AND family_id = $2
+	`, babyID, familyID, newObjID); err != nil {
+		return out, err
+	}
 	out, err = scanBabyProfile(tx.QueryRow(ctx, `
-		WITH upd AS (
-			UPDATE babies
-			SET avatar_object_id = $3,
-			    avatar_url = NULL
-			WHERE id = $1 AND family_id = $2
-			RETURNING *
-		)
 		SELECT `+babySelectCols+`
-		FROM upd b
+		FROM babies b
 		LEFT JOIN storage_objects so ON so.id = b.avatar_object_id AND so.family_id = b.family_id AND so.status = 'active'
-	`, babyID, familyID, newObjID), now)
+		WHERE b.id = $1 AND b.family_id = $2
+	`, babyID, familyID), now)
 	if err != nil {
 		return out, err
 	}

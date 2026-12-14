@@ -49,7 +49,7 @@ type VoiceService struct {
 	babyRepo  *repo.BabyRepo
 	careRepo  *repo.CareRepo
 	careSvc   *CareService
-	redis     *repo.Redis
+	redis     repo.EphemeralStore
 	asr       ASRClient
 	parser    VoiceIntentParser
 }
@@ -60,7 +60,7 @@ func NewVoiceService(
 	babyRepo *repo.BabyRepo,
 	careRepo *repo.CareRepo,
 	careSvc *CareService,
-	redis *repo.Redis,
+	redis repo.EphemeralStore,
 ) *VoiceService {
 	var asr ASRClient = unavailableASRClient{}
 	if strings.TrimSpace(cfg.VoiceASREndpoint) != "" && strings.TrimSpace(cfg.VoiceASRAPIKey) != "" {
@@ -373,7 +373,7 @@ func (c *openAIWhisperASRClient) Transcribe(ctx context.Context, audioBytes []by
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", "whisper", domain.NewAppError(http.StatusBadGateway, domain.ErrCodeInternal, "语音转写服务连接失败")
+		return "", "whisper", domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "语音转写服务连接失败")
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

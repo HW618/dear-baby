@@ -1,7 +1,7 @@
 # AGENTS.md — 亲亲宝贝（Qinqin Baby / `dear-baby`）工程协作总则
 
 > 本文件面向所有参与 `dear-baby` 开发的 AI Coding Agents 与人类开发者。
-> 作用域覆盖**双机协同研发**（本 Linux 服务器开发 `server/`，另一台 PC 开发 `app/`，最后联调）。
+> 作用域覆盖 `server/`（Go 服务端）与 `app/`（Flutter 客户端）的全栈研发：不限定开发机器，任意一台机器都可以同时开发服务端与客户端。
 > 子目录存在更细粒度的规范：[server/AGENTS.md](server/AGENTS.md) 与 [app/AGENTS.md](app/AGENTS.md)，进入对应目录工作时一并生效。
 
 ---
@@ -33,15 +33,15 @@
 
 ---
 
-## 3. 跨机职责边界与目录所有权
+## 3. 目录所有权与变更边界
 
-本项目采用**双机分工 + 仓库共享契约**模式：
+仓库按目录划分职责，任意开发机均可同时承担服务端与客户端开发：
 
-| 工作区 | 负责机器 | 允许修改范围 | 禁止事项 |
-| :--- | :--- | :--- | :--- |
-| 服务端研发 | **本 Linux 服务器** | `server/`、`docker-compose.yml`、`Makefile`、`.env.example` | 未经明确要求不得改动 `app/` 业务代码 |
-| 客户端研发 | **另一台 PC** | `app/` | 未经明确要求不得改动 `server/` 代码或数据库迁移 |
-| 共享契约区 | **双机协商变更** | `api/openapi.yaml`、`docs/API-SPEC.md`、`docs/PRD.md`、`scripts/` | 禁止仅在一端改接口字段而不更新 `openapi.yaml` |
+| 工作区 | 允许修改范围 | 约束 |
+| :--- | :--- | :--- |
+| 服务端 | `server/`、`docker-compose.yml`、`Makefile`、`.env.example` | 接口行为变更必须同步契约，见第 4 节 |
+| 客户端 | `app/` | 不得单方面变更接口字段定义，契约变更见第 4 节 |
+| 共享契约区 | `api/openapi.yaml`、`docs/API-SPEC.md`、`docs/PRD.md`、`scripts/` | 禁止只改实现或只改一端而不更新 `openapi.yaml` |
 
 ---
 
@@ -56,7 +56,7 @@
    - 冲突/错误响应统一使用 `#/components/schemas/ErrorResponse`（`code` + `message` + 可选 `details`）。
 2. **同步规格文档**：若涉及 `care_records.detail_payload`、Redis Key、权限矩阵或并发状态机，同步更新 `docs/API-SPEC.md`。
 3. **运行契约校验**：必须执行 `make validate-openapi`（即 `python3 scripts/validate_openapi.py api/openapi.yaml`）并确认退出码为 `0`。
-4. **独立提交或明确标注**：契约变更使用 `feat(contract): ...` 或 `fix(api): ...` 提交并推送到远端分支，通知另一端拉取后再实现或重新生成 `app/lib/generated/`。
+4. **独立提交或明确标注**：契约变更使用 `feat(contract): ...` 或 `fix(api): ...` 提交并推送到远端分支，通知协作者拉取后再实现或重新生成 `app/lib/generated/`。
 
 ### 4.5 设计契约与原型同步
 
@@ -96,16 +96,16 @@
 
 ---
 
-## 6. 双机 Git 协作与联调规范
+## 6. Git 协作与联调规范
 
 ### 6.1 Git 分支与提交纪律
 - `dev` 为日常集成分支；服务端特性建议使用 `feat/server-<topic>`，客户端特性使用 `feat/app-<topic>`，纯契约使用 `feat/contract-<topic>`，合并回 `dev`。
-- **开工前必 `git pull --rebase`**（或同步 `origin/dev`），避免跨机覆盖。
+- **开工前必 `git pull --rebase`**（或同步 `origin/dev`），避免覆盖他人提交。
 - 严禁向 `main` / `dev` 强制推送（`git push --force`）；严禁提交 `.env`、`*.pem`、`*.key`、`*.jks`、`*.keystore`、本地数据库数据目录。
 - 提交信息遵循 Conventional Commits：`feat(server): ...` / `feat(app): ...` / `feat(contract): ...` / `fix(server): ...` / `docs: ...`。
 
-### 6.2 本服务器环境事实与联调准备
-- **端口冲突规避**：本服务器 `127.0.0.1:5432` 已被宿主机已有容器占用，因此 `docker-compose.yml` 默认将开发库映射至 **`5433`**（测试迁移脚本使用临时端口 `55432`）。切勿改回 `5432`。
+### 6.2 开发环境事实与联调准备
+- **端口冲突规避**：为避免与宿主机已有的 `127.0.0.1:5432` 冲突，`docker-compose.yml` 默认将开发库映射至 **`5433`**（测试迁移脚本使用临时端口 `55432`）。切勿改回 `5432`。
 - **服务端监听地址**：`SERVER_ADDR` 默认 `0.0.0.0:8080`，便于局域网、Tailscale 或 SSH 隧道（`ssh -L 8080:127.0.0.1:8080 <host>`）联调。
 - **客户端接入方式**：客户端通过 `--dart-define=API_BASE_URL=http://<服务端地址>:8080` 切换环境，禁止在 Dart 代码中硬编码服务器 IP。
 - **注册验证开发开关**：依 `PRD.md` v3.0，`registration.email_verify_enabled` 与 `registration.sms_verify_enabled` 默认为 `false`，联调环境无需真实 SMTP/SMS 即可走通建家注册全流程。
@@ -129,7 +129,7 @@ Agent 在声明任何任务完成前，**必须实际运行对应命令并观察
 | 修改 `api/openapi.yaml` | `make validate-openapi` |
 | 修改 `server/migrations/` 或数据库逻辑 | `make test-migrations`（需 Docker，完整跑通 28 组约束探针 + 回滚重放） |
 | 修改 `server/` Go 代码 | `make server-vet && make server-test && make server-build` |
-| 修改 `app/` Flutter 代码（在客户端 PC） | `cd app && flutter analyze && flutter test` |
+| 修改 `app/` Flutter 代码 | `cd app && flutter analyze && flutter test` |
 | 修改 `design/prototypes/` 或设计契约 | `make design-sync && make design-check` |
 | 涉及契约或跨模块收尾 | `make check-all` |
 

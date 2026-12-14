@@ -17,19 +17,19 @@ import (
 type BabyService struct {
 	cfg      config.Config
 	babyRepo *repo.BabyRepo
-	storage  *repo.Storage
+	storage  repo.ObjectStore
 }
 
-func NewBabyService(cfg config.Config, babyRepo *repo.BabyRepo, storage *repo.Storage) *BabyService {
+func NewBabyService(cfg config.Config, babyRepo *repo.BabyRepo, storage repo.ObjectStore) *BabyService {
 	return &BabyService{cfg: cfg, babyRepo: babyRepo, storage: storage}
 }
 
-func resolveBabyAvatarURL(ctx context.Context, storage *repo.Storage, b *domain.BabyProfile) {
+func resolveBabyAvatarURL(ctx context.Context, storage repo.ObjectStore, b *domain.BabyProfile) {
 	if storage == nil || b == nil {
 		return
 	}
-	if b.AvatarObjectKey != "" {
-		if urlStr, err := storage.PresignGetObject(ctx, b.AvatarBucket, b.AvatarObjectKey, 0); err == nil {
+	if b.AvatarStorageObjectID != "" {
+		if urlStr := MediaURL(b.AvatarStorageObjectID); urlStr != "" {
 			b.AvatarURL = &urlStr
 			return
 		}
@@ -37,7 +37,7 @@ func resolveBabyAvatarURL(ctx context.Context, storage *repo.Storage, b *domain.
 	}
 }
 
-func verifyUploadedImageObject(ctx context.Context, storage *repo.Storage, bucket, objectKey string, declaredSize, maxBytes int64) (int64, bool, error) {
+func verifyUploadedImageObject(ctx context.Context, storage repo.ObjectStore, bucket, objectKey string, declaredSize, maxBytes int64) (int64, bool, error) {
 	if storage == nil {
 		return declaredSize, false, nil
 	}
@@ -165,19 +165,28 @@ func (s *BabyService) RequestAvatarUploadURL(ctx context.Context, p domain.Membe
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
-	uploadURL, err = s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	uploadURL, err = presignUploadURL(ctx, s.storage, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return "", "", 0, err
 	}
-	if _, err := s.babyRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, domain.StoragePurposeBabyAvatar, contentType, sizeBytes, "baby", &babyID); err != nil {
+	if _, err := s.babyRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), s.storage.Backend(), objectKey, domain.StoragePurposeBabyAvatar, contentType, sizeBytes, "baby", &babyID); err != nil {
 		return "", "", 0, err
 	}
 	return uploadURL, objectKey, int(ttl.Seconds()), nil
 }
 
-func (s *BabyService) BindAvatar(ctx context.Context, p domain.MemberPrincipal, babyID string, objectKey *string) (domain.BabyProfile, error) {
+func (s *BabyService) BindAvatar(ctx context.Context, p domain.MemberPrincipal, babyID string, storageObjectID, objectKey *string) (domain.BabyProfile, error) {
 	if !isFamilyAdminRole(p.Role) {
 		return domain.BabyProfile{}, domain.ErrForbidden("仅家庭管理员可修改宝宝头像")
+	}
+	// V1.3 clients bind the TUS-uploaded object by storage_object_id. Older
+	// clients still send the presigned object_key, which stays supported.
+	if storageObjectID != nil && strings.TrimSpace(*storageObjectID) != "" {
+		meta, err := s.babyRepo.GetStorageObjectByID(ctx, strings.TrimSpace(*storageObjectID))
+		if err != nil {
+			return domain.BabyProfile{}, err
+		}
+		objectKey = &meta.ObjectKey
 	}
 	var actualSize *int64
 	if objectKey != nil && strings.TrimSpace(*objectKey) != "" {

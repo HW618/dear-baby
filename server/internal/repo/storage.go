@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -100,6 +101,9 @@ func (s *Storage) snapshot() (StorageConfigParams, *minio.Client, *minio.Client)
 	return s.cfg, s.client, s.signerClient
 }
 
+// Backend identifies the S3 object store.
+func (s *Storage) Backend() string { return "s3" }
+
 // Bucket returns the currently active bucket name.
 func (s *Storage) Bucket() string {
 	s.mu.RLock()
@@ -183,7 +187,7 @@ func (s *Storage) PresignPutObject(ctx context.Context, objectKey, contentType s
 
 // StatObject fetches metadata (size, content-type) for an uploaded object in S3/MinIO.
 // Falls back to the public signer client if the internal endpoint check fails.
-func (s *Storage) StatObject(ctx context.Context, bucket, objectKey string) (minio.ObjectInfo, error) {
+func (s *Storage) StatObject(ctx context.Context, bucket, objectKey string) (ObjectInfo, error) {
 	cfg, client, signer := s.snapshot()
 	if bucket == "" {
 		bucket = cfg.Bucket
@@ -191,10 +195,10 @@ func (s *Storage) StatObject(ctx context.Context, bucket, objectKey string) (min
 	info, err := client.StatObject(ctx, bucket, objectKey, minio.StatObjectOptions{})
 	if err != nil && signer != nil && signer != client {
 		if pubInfo, pubErr := signer.StatObject(ctx, bucket, objectKey, minio.StatObjectOptions{}); pubErr == nil {
-			return pubInfo, nil
+			info, err = pubInfo, nil
 		}
 	}
-	return info, err
+	return ObjectInfo{Size: info.Size, ContentType: info.ContentType, ETag: info.ETag}, err
 }
 
 // PresignGetObject generates a presigned GET URL using the public endpoint signer.
@@ -238,4 +242,39 @@ func (s *Storage) PutObjectBytes(ctx context.Context, objectKey, contentType str
 		ContentType: contentType,
 	})
 	return cfg.Bucket, err
+}
+
+// PutObjectStream uploads an object from a stream with an explicit size.
+func (s *Storage) PutObjectStream(ctx context.Context, objectKey, contentType string, body io.Reader, size int64) error {
+	cfg, client, _ := s.snapshot()
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	_, err := client.PutObject(ctx, cfg.Bucket, objectKey, body, size, minio.PutObjectOptions{ContentType: contentType})
+	return err
+}
+
+// OpenObjectRange opens an object for reading. start/end are inclusive byte
+// offsets; pass end < 0 to read to the end.
+func (s *Storage) OpenObjectRange(ctx context.Context, bucket, objectKey string, start, end int64) (io.ReadCloser, error) {
+	cfg, client, _ := s.snapshot()
+	if bucket == "" {
+		bucket = cfg.Bucket
+	}
+	opts := minio.GetObjectOptions{}
+	if start > 0 || end >= 0 {
+		if err := opts.SetRange(start, end); err != nil {
+			return nil, err
+		}
+	}
+	obj, err := client.GetObject(ctx, bucket, objectKey, opts)
+	if err != nil {
+		return nil, err
+	}
+	// Force the request now so HTTP status errors surface before streaming.
+	if _, err := obj.Stat(); err != nil {
+		_ = obj.Close()
+		return nil, err
+	}
+	return obj, nil
 }

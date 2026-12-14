@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
@@ -9,6 +12,10 @@ import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/server/server_connect_page.dart';
+import 'package:dear_baby/features/server/server_network_page.dart';
+import 'package:dear_baby/features/update/update_dialog.dart';
+import 'package:dear_baby/features/upload/upload_center_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -45,7 +52,8 @@ class SettingsPage extends StatelessWidget {
                         ),
                         Text(
                           '把界面调成你们顺手的样子',
-                          style: TextStyle(fontSize: 11.5, color: palette.muted),
+                          style:
+                              TextStyle(fontSize: 11.5, color: palette.muted),
                         ),
                       ],
                     ),
@@ -70,6 +78,64 @@ class SettingsPage extends StatelessWidget {
                         color: palette.amberInk,
                         height: 1.55,
                       ),
+                    ),
+                  ),
+                  _sectionTitle('服务器与网络', palette),
+                  _card(
+                    palette,
+                    Column(
+                      children: [
+                        _navRow(
+                          palette,
+                          title: store.serverProfile?.displayName.isNotEmpty ==
+                                  true
+                              ? store.serverProfile!.displayName
+                              : '连接家庭服务器',
+                          subtitle: store.hasServerProfile
+                              ? '${store.serverConnectionLabel} · 点击查看候选地址'
+                              : '扫码或手动输入地址',
+                          icon: Icons.dns_rounded,
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => store.hasServerProfile
+                                    ? const ServerNetworkPage()
+                                    : const ServerConnectPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        Divider(color: palette.line, height: 1),
+                        _navRow(
+                          palette,
+                          title: '连接二维码 / 更换服务器',
+                          subtitle: '添加另一台私有服务器，档案与凭据互相隔离',
+                          icon: Icons.qr_code_scanner_rounded,
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ServerConnectPage(),
+                              ),
+                            );
+                          },
+                        ),
+                        Divider(color: palette.line, height: 1),
+                        _navRow(
+                          palette,
+                          title: '上传中心',
+                          subtitle: store.uploadQueue == null
+                              ? '连接服务器后可查看后台上传任务'
+                              : '${store.uploadQueue!.activeCount} 项进行中 · 支持暂停与续传',
+                          icon: Icons.cloud_upload_outlined,
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const UploadCenterPage(),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
                     ),
                   ),
                   _sectionTitle('阅读与显示', palette),
@@ -236,8 +302,8 @@ class SettingsPage extends StatelessWidget {
                                           color: settings.reminderIntervalSec ==
                                                   sec
                                               ? palette.card
-                                              : palette.card.withValues(
-                                                  alpha: 0),
+                                              : palette.card
+                                                  .withValues(alpha: 0),
                                           borderRadius:
                                               BorderRadius.circular(9),
                                         ),
@@ -291,10 +357,9 @@ class SettingsPage extends StatelessWidget {
                             palette,
                             title: option.$2,
                             subtitle: option.$3,
-                            isActive:
-                                settings.voiceAsrProvider == option.$1,
-                            onTap: () => _chooseVoiceProvider(
-                                context, store, option.$1),
+                            isActive: settings.voiceAsrProvider == option.$1,
+                            onTap: () =>
+                                _chooseVoiceProvider(context, store, option.$1),
                           ),
                       ],
                     ),
@@ -322,10 +387,9 @@ class SettingsPage extends StatelessWidget {
                           settings.temperatureUnit == TemperatureUnit.celsius
                               ? 0
                               : 1,
-                          (index) => store.setTemperatureUnit(
-                              index == 0
-                                  ? TemperatureUnit.celsius
-                                  : TemperatureUnit.fahrenheit),
+                          (index) => store.setTemperatureUnit(index == 0
+                              ? TemperatureUnit.celsius
+                              : TemperatureUnit.fahrenheit),
                         ),
                       ],
                     ),
@@ -341,7 +405,8 @@ class SettingsPage extends StatelessWidget {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               '点击喂养按钮后',
-                              style: TextStyle(fontSize: 13.5, color: palette.ink),
+                              style:
+                                  TextStyle(fontSize: 13.5, color: palette.ink),
                             ),
                           ),
                         ),
@@ -352,8 +417,8 @@ class SettingsPage extends StatelessWidget {
                           subtitle: '先弹出奶粉 / 亲喂 / 母乳(瓶) / 辅食浮层',
                           isActive:
                               settings.feedPreference == FeedPreference.choose,
-                          onTap: () => store
-                              .setFeedPreference(FeedPreference.choose),
+                          onTap: () =>
+                              store.setFeedPreference(FeedPreference.choose),
                         ),
                         _choiceRow(
                           context,
@@ -375,6 +440,49 @@ class SettingsPage extends StatelessWidget {
                   _TagsEditor(store: store),
                   _sectionTitle('存储', palette),
                   _card(palette, _MediaCacheRow(store: store)),
+                  _sectionTitle('关于与更新', palette),
+                  _card(
+                    palette,
+                    Column(
+                      children: [
+                        _navRow(
+                          palette,
+                          title: '当前版本',
+                          subtitle: store.clientVersionLabel,
+                          icon: Icons.info_outline_rounded,
+                          onTap: () {},
+                        ),
+                        _navRow(
+                          palette,
+                          title: '检查更新',
+                          subtitle: '从当前服务器获取最新安装包',
+                          icon: Icons.system_update_alt_rounded,
+                          onTap: () async {
+                            final status = await store.checkForUpdate();
+                            if (!context.mounted) return;
+                            await presentUpdateStatus(
+                              context,
+                              service: store.updateService,
+                              status: status,
+                            );
+                          },
+                        ),
+                        SwitchListTile(
+                          value:
+                              store.updateService?.preferences.autoCheck ?? true,
+                          title: const Text('自动检查更新'),
+                          subtitle: const Text('启动时检查一次，强制更新会提示'),
+                          onChanged: (value) async {
+                            await store.updateService?.preferences
+                                .setAutoCheck(value);
+                            if (context.mounted) {
+                              (context as Element).markNeedsBuild();
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                   _sectionTitle('账号', palette),
                   _card(
                     palette,
@@ -409,8 +517,8 @@ class SettingsPage extends StatelessWidget {
                           palette,
                           Icons.child_care_rounded,
                           '儿童个人信息保护规则',
-                          () => _policy(
-                              context, '儿童个人信息保护规则', _childPolicyText),
+                          () =>
+                              _policy(context, '儿童个人信息保护规则', _childPolicyText),
                         ),
                         Divider(color: palette.line, height: 1),
                         _menuRow(
@@ -435,8 +543,8 @@ class SettingsPage extends StatelessWidget {
                   Center(
                     child: Text(
                       store.isOnlineMode
-                          ? '亲亲宝贝 V1.0 · 多端协同版'
-                          : '亲亲宝贝 V1.0 · 本地演示版',
+                          ? '亲亲宝贝 V${store.clientVersionLabel} · 多端协同版'
+                          : '亲亲宝贝 V${store.clientVersionLabel} · 本地演示版',
                       style: TextStyle(fontSize: 10.5, color: palette.muted2),
                     ),
                   ),
@@ -479,6 +587,62 @@ class SettingsPage extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: child,
+      ),
+    );
+  }
+
+  Widget _navRow(
+    AppPalette palette, {
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Row(
+            children: [
+              SoftIcon(
+                icon: icon,
+                background: palette.coralSoft,
+                foreground: palette.coralInk,
+                size: 38,
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(fontSize: 13.5, color: palette.ink),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.4,
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: palette.muted2,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -538,8 +702,7 @@ class SettingsPage extends StatelessWidget {
                     title,
                     style: TextStyle(
                       fontSize: 13,
-                      fontWeight:
-                          isActive ? FontWeight.w600 : FontWeight.w400,
+                      fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
                       color: palette.ink,
                     ),
                   ),
@@ -644,8 +807,7 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
             ),
-            Icon(Icons.chevron_right_rounded,
-                size: 18, color: palette.muted2),
+            Icon(Icons.chevron_right_rounded, size: 18, color: palette.muted2),
           ],
         ),
       ),
@@ -782,9 +944,8 @@ class _QuickActionsEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final main = store.settings.quickMain;
-    final extras = store.settings.quickExtras
-        .where((id) => !main.contains(id))
-        .toList();
+    final extras =
+        store.settings.quickExtras.where((id) => !main.contains(id)).toList();
     final available = quickActionPool
         .map((action) => action.id)
         .where((id) => !main.contains(id) && !extras.contains(id))
@@ -927,7 +1088,13 @@ class _QuickActionsEditor extends StatelessWidget {
               TextButton(
                 onPressed: () => store.setQuickActions(
                   main: const ['diaper', 'feed', 'sleep'],
-                  extras: const ['growth', 'temp', 'medicine', 'vaccine', 'skin'],
+                  extras: const [
+                    'growth',
+                    'temp',
+                    'medicine',
+                    'vaccine',
+                    'skin'
+                  ],
                 ),
                 style: TextButton.styleFrom(
                   minimumSize: const Size(0, 32),
@@ -998,8 +1165,8 @@ class _QuickActionsEditor extends StatelessWidget {
                 minimumSize: const Size(0, 30),
                 padding: const EdgeInsets.symmetric(horizontal: 7),
                 backgroundColor: palette.bgDeep,
-                textStyle:
-                    const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                textStyle: const TextStyle(
+                    fontSize: 10.5, fontWeight: FontWeight.w600),
               ),
               child: const Text('更换'),
             ),
@@ -1073,9 +1240,8 @@ class _QuickActionsEditor extends StatelessWidget {
       BuildContext context, List<String> main, int index) async {
     final palette = AppPalette.of(context);
     final used = main.toSet();
-    final choices = quickActionPool
-        .where((action) => !used.contains(action.id))
-        .toList();
+    final choices =
+        quickActionPool.where((action) => !used.contains(action.id)).toList();
     final picked = await showAppSheet<String>(
       context,
       SheetFrame(
@@ -1099,10 +1265,8 @@ class _QuickActionsEditor extends StatelessWidget {
                         children: [
                           SoftIcon(
                             icon: action.icon,
-                            background:
-                                quickSoftColor(palette, action.tone),
-                            foreground:
-                                quickToneColor(palette, action.tone),
+                            background: quickSoftColor(palette, action.tone),
+                            foreground: quickToneColor(palette, action.tone),
                             size: 32,
                             iconSize: 17,
                           ),
@@ -1391,15 +1555,77 @@ class _FeedbackDialog extends StatefulWidget {
   State<_FeedbackDialog> createState() => _FeedbackDialogState();
 }
 
+class _FeedbackShot {
+  _FeedbackShot({required this.bytes, required this.contentType});
+
+  final Uint8List bytes;
+  final String contentType;
+}
+
 class _FeedbackDialogState extends State<_FeedbackDialog> {
   final _controller = TextEditingController();
+  final List<_FeedbackShot> _screenshots = [];
   String? _error;
   bool _busy = false;
+
+  static const int _maxScreenshots = 4;
+  static const int _maxScreenshotBytes = 5 * 1024 * 1024;
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _addScreenshots() async {
+    if (_busy || _screenshots.length >= _maxScreenshots) return;
+    final remaining = _maxScreenshots - _screenshots.length;
+    try {
+      final files = await ImagePicker().pickMultiImage(
+        imageQuality: 90,
+        maxWidth: 1600,
+        limit: remaining,
+      );
+      if (!mounted) return;
+      for (final file in files.take(remaining)) {
+        final type =
+            (file.mimeType ?? _guessScreenshotType(file.name)).toLowerCase();
+        if (type == 'image/heic' || type == 'image/heif') {
+          setState(() => _error = '暂不支持 HEIC 截图，请先转换为 JPG');
+          continue;
+        }
+        if (type != 'image/jpeg' &&
+            type != 'image/jpg' &&
+            type != 'image/png' &&
+            type != 'image/webp') {
+          setState(() => _error = '截图仅支持 JPG、PNG 或 WebP');
+          continue;
+        }
+        final bytes = await file.readAsBytes();
+        if (bytes.isEmpty) continue;
+        if (bytes.length > _maxScreenshotBytes) {
+          setState(() => _error = '单张截图不能超过 5MB');
+          continue;
+        }
+        if (!mounted) return;
+        setState(() {
+          _error = null;
+          _screenshots.add(_FeedbackShot(
+            bytes: bytes,
+            contentType: type == 'image/jpg' ? 'image/jpeg' : type,
+          ));
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = '无法读取截图，请检查相册权限');
+    }
+  }
+
+  static String _guessScreenshotType(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
   }
 
   Future<void> _submit() async {
@@ -1409,12 +1635,26 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
       return;
     }
     if (widget.store.isOnlineMode) {
+      if (_screenshots.isNotEmpty && !widget.store.api.usesTusUploads) {
+        setState(() => _error = '当前服务器暂不支持截图上传');
+        return;
+      }
       setState(() {
         _error = null;
         _busy = true;
       });
       try {
-        await widget.store.submitFeedback(content: content);
+        final ids = <String>[];
+        for (final shot in _screenshots) {
+          ids.add(await widget.store.uploadFeedbackScreenshot(
+            shot.bytes,
+            contentType: shot.contentType,
+          ));
+        }
+        await widget.store.submitFeedback(
+          content: content,
+          screenshotObjectIds: ids,
+        );
       } on ApiException catch (e) {
         if (!mounted) return;
         setState(() {
@@ -1452,6 +1692,62 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
             maxLength: 300,
             decoration: const InputDecoration(hintText: '告诉我们哪里可以做得更好…'),
           ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text(
+                '截图（选填，最多 $_maxScreenshots 张）',
+                style: TextStyle(fontSize: 11.5, color: palette.muted),
+              ),
+              const Spacer(),
+              if (_screenshots.length < _maxScreenshots)
+                TextButton.icon(
+                  onPressed: _busy ? null : _addScreenshots,
+                  icon:
+                      const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                  label: const Text('添加'),
+                ),
+            ],
+          ),
+          if (_screenshots.isNotEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < _screenshots.length; i++)
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.memory(
+                          _screenshots[i].bytes,
+                          width: 58,
+                          height: 58,
+                          fit: BoxFit.cover,
+                          cacheWidth: 120,
+                        ),
+                      ),
+                      Positioned(
+                        top: -8,
+                        right: -8,
+                        child: IconButton(
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() => _screenshots.removeAt(i)),
+                          icon: const Icon(Icons.cancel, size: 18),
+                          color: palette.muted,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 24,
+                            minHeight: 24,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
           if (_error != null) ...[
             const SizedBox(height: 6),
             Text(

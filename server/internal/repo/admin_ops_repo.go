@@ -40,12 +40,20 @@ func (r *AdminOpsRepo) ListFamilies(ctx context.Context, q, status string, page,
 	if pageSize < 1 || pageSize > 100 {
 		pageSize = 20
 	}
+	babyNickExpr := "(SELECT nickname FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1)"
+	babyBirthdayExpr := "(SELECT birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1)"
+	lateralJoin := ""
+	if !r.pg.IsSQLite() {
+		babyNickExpr = "b.nickname"
+		babyBirthdayExpr = "b.birthday"
+		lateralJoin = "LEFT JOIN LATERAL (SELECT nickname, birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1) b ON TRUE"
+	}
 	var conds []string
 	var args []any
 	if strings.TrimSpace(q) != "" {
 		args = append(args, "%"+strings.TrimSpace(q)+"%")
 		p := len(args)
-		conds = append(conds, fmt.Sprintf("(f.family_code ILIKE $%d OR f.name ILIKE $%d OR f.super_admin_email ILIKE $%d OR COALESCE(b.nickname,'') ILIKE $%d)", p, p, p, p))
+		conds = append(conds, fmt.Sprintf("(f.family_code ILIKE $%d OR f.name ILIKE $%d OR f.super_admin_email ILIKE $%d OR COALESCE(%s,'') ILIKE $%d)", p, p, p, babyNickExpr, p))
 	}
 	if status != "" && status != "all" {
 		args = append(args, status)
@@ -59,7 +67,7 @@ func (r *AdminOpsRepo) ListFamilies(ctx context.Context, q, status string, page,
 	countQ := `
 		SELECT count(*)::int
 		FROM families f
-		LEFT JOIN LATERAL (SELECT nickname, birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1) b ON TRUE
+		` + lateralJoin + `
 	` + where
 	var total int
 	if err := r.pg.Pool.QueryRow(ctx, countQ, args...).Scan(&total); err != nil {
@@ -69,16 +77,16 @@ func (r *AdminOpsRepo) ListFamilies(ctx context.Context, q, status string, page,
 	args = append(args, pageSize, (page-1)*pageSize)
 	listQ := fmt.Sprintf(`
 		SELECT
-			f.family_code, f.name, b.nickname, b.birthday,
+			f.family_code, f.name, %s, %s,
 			(SELECT count(*)::int FROM members m WHERE m.family_id = f.id),
 			(SELECT count(*)::int FROM care_records cr WHERE cr.family_id = f.id AND cr.is_deleted = FALSE),
 			f.status, f.created_at, f.last_active_at
 		FROM families f
-		LEFT JOIN LATERAL (SELECT nickname, birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1) b ON TRUE
+		%s
 		%s
 		ORDER BY f.last_active_at DESC
 		LIMIT $%d OFFSET $%d
-	`, where, len(args)-1, len(args))
+	`, babyNickExpr, babyBirthdayExpr, lateralJoin, where, len(args)-1, len(args))
 
 	rows, err := r.pg.Pool.Query(ctx, listQ, args...)
 	if err != nil {
@@ -110,14 +118,22 @@ func (r *AdminOpsRepo) GetFamilyDetail(ctx context.Context, familyCode string, n
 	var familyID, superAdminEmail string
 	var bday *time.Time
 
+	detailNick := "(SELECT nickname FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1)"
+	detailBirthday := "(SELECT birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1)"
+	detailJoin := ""
+	if !r.pg.IsSQLite() {
+		detailNick = "b.nickname"
+		detailBirthday = "b.birthday"
+		detailJoin = "LEFT JOIN LATERAL (SELECT nickname, birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1) b ON TRUE"
+	}
 	err := r.pg.Pool.QueryRow(ctx, `
 		SELECT
-			f.id, f.super_admin_email, f.family_code, f.name, b.nickname, b.birthday,
+			f.id, f.super_admin_email, f.family_code, f.name, `+detailNick+`, `+detailBirthday+`,
 			(SELECT count(*)::int FROM members m WHERE m.family_id = f.id),
 			(SELECT count(*)::int FROM care_records cr WHERE cr.family_id = f.id AND cr.is_deleted = FALSE),
 			f.status, f.created_at, f.last_active_at
 		FROM families f
-		LEFT JOIN LATERAL (SELECT nickname, birthday FROM babies WHERE family_id = f.id ORDER BY created_at ASC LIMIT 1) b ON TRUE
+		`+detailJoin+`
 		WHERE LOWER(f.family_code) = LOWER($1)
 	`, familyCode).Scan(
 		&familyID, &superAdminEmail,
@@ -319,7 +335,7 @@ func (r *AdminOpsRepo) CreateSuperAdminPasswordReset(
 	`, familyID, superAdminID)
 
 	var seq int64
-	if err := tx.QueryRow(ctx, `SELECT nextval('pwd_reset_no_seq')`).Scan(&seq); err != nil {
+	if seq, err = r.pg.NextSequence(ctx, tx, "pwd_reset_no_seq"); err != nil {
 		return summary, "", "", 0, err
 	}
 	resetNo := fmt.Sprintf("RST-%04d", seq)
@@ -605,13 +621,13 @@ func (r *AdminOpsRepo) ListRegistrationInvites(ctx context.Context, q, status, p
 }
 
 func (r *AdminOpsRepo) CreateRegistrationInvite(ctx context.Context, code, note string, maxUses int, expiresAt time.Time, adminID, publicBaseURL string, now time.Time) (domain.RegistrationInviteItem, error) {
-	var seq int64
-	if err := r.pg.Pool.QueryRow(ctx, `SELECT nextval('reg_invite_no_seq')`).Scan(&seq); err != nil {
+	seq, err := r.pg.NextSequence(ctx, r.pg.Pool, "reg_invite_no_seq")
+	if err != nil {
 		return domain.RegistrationInviteItem{}, err
 	}
 	inviteNo := fmt.Sprintf("REG-%04d", seq)
 	var id string
-	err := r.pg.Pool.QueryRow(ctx, `
+	err = r.pg.Pool.QueryRow(ctx, `
 		INSERT INTO registration_invites (invite_no, code, note, max_uses, expires_at, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id

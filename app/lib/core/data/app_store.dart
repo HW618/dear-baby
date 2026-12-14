@@ -4,20 +4,34 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:dear_baby/core/config/app_config.dart';
+import 'package:dear_baby/core/config/server_profile.dart';
+import 'package:dear_baby/core/config/server_profile_store.dart';
 import 'package:dear_baby/core/data/api_repository.dart';
 import 'package:dear_baby/core/data/demo_data.dart';
 import 'package:dear_baby/core/models/growth_album_models.dart';
 import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/models/voice_models.dart';
+import 'package:dear_baby/core/network/api_client.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/network/server_endpoint_resolver.dart';
+import 'package:dear_baby/core/network/server_info.dart';
 import 'package:dear_baby/core/notifications/reminder_service.dart';
 import 'package:dear_baby/core/storage/media_cache.dart';
+import 'package:dear_baby/core/storage/server_token_store.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
+import 'package:dear_baby/core/update/app_release.dart';
+import 'package:dear_baby/core/update/update_preferences.dart';
+import 'package:dear_baby/core/update/update_service.dart';
+import 'package:dear_baby/core/upload/upload_queue.dart';
+import 'package:dear_baby/core/upload/upload_task.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
 const _storageKey = 'dear_baby_state_v1';
@@ -74,8 +88,23 @@ class AppStore extends ChangeNotifier {
   ApiRepository? _api;
   SessionStorage? _session;
   SharedPreferences? _prefs;
+  ServerProfileStore? _profileStore;
+  ServerTokenStore? _tokenStore;
+  ServerEndpointResolver? _endpointResolver;
+  ServerProfile? _activeServer;
+  ServerInfo? _serverInfo;
+  List<ServerProbeResult> _serverProbes = const [];
+  bool serverProbing = false;
+  String? serverConnectionError;
+  UploadQueue? _uploadQueue;
   Timer? _ticker;
   int _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+
+  AppVersion? clientVersion;
+  UpdateService? updateService;
+
+  String get clientVersionLabel =>
+      clientVersion == null ? AppConfig.appVersion : clientVersion.toString();
 
   /// Ticks for live countdown widgets (active sleep, elapsed feed time).
   /// Kept separate from [notifyListeners] so a running sleep does not rebuild
@@ -115,6 +144,51 @@ class AppStore extends ChangeNotifier {
   bool get syncing => _syncing;
   bool get isOnlineMode => _api != null;
   bool get isDemoMode => _api == null;
+
+  // ------------------------------------------------------- server profiles
+
+  ServerProfile? get serverProfile => _activeServer;
+  List<ServerProfile> get serverProfiles =>
+      _profileStore?.profiles ?? const <ServerProfile>[];
+  ServerInfo? get activeServerInfo => _serverInfo;
+  List<ServerProbeResult> get serverProbes =>
+      List<ServerProbeResult>.unmodifiable(_serverProbes);
+  bool get hasServerProfile => _activeServer != null;
+  bool get serverSetupRequired => _serverInfo?.setupRequired ?? false;
+  UploadQueue? get uploadQueue => _uploadQueue;
+  String get activeServerBaseUrl =>
+      _endpointResolver?.activeBaseUrl ?? AppConfig.apiBaseUrl;
+
+  String get serverConnectionLabel {
+    if (_activeServer == null) return '未连接家庭服务器';
+    if (serverProbing) return '正在检测地址…';
+    final active = _endpointResolver?.activeBaseUrl ?? '';
+    for (final probe in _serverProbes) {
+      if (probe.candidate.url == active && probe.reachable) {
+        return '${probe.candidate.kind.shortLabel} · ${probe.latencyMs}ms';
+      }
+    }
+    final provisional = _activeServer!.preferredUrl;
+    if (provisional.isEmpty) return '尚未检测';
+    final uri = Uri.tryParse(provisional);
+    if (uri != null && uri.scheme == 'http') return '内网直连 · 非加密';
+    return '已保存服务器档案';
+  }
+
+  String get activeSetupUrl {
+    final info = _serverInfo;
+    if (info == null) return '';
+    final path = info.resolvedSetupUrl;
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    final base = _endpointResolver?.activeBaseUrl ?? '';
+    return '$base$path';
+  }
+
+  String get _storageKeyForActive {
+    final serverId = _activeServer?.serverId ?? '';
+    return serverId.isEmpty ? _storageKey : '${_storageKey}_srv_$serverId';
+  }
+
   int get pendingOfflineCount => _session?.readOfflineQueue().length ?? 0;
   List<OfflineSyncConflict> get pendingDuplicateConflicts =>
       _session?.readOfflineConflicts() ?? const [];
@@ -143,6 +217,7 @@ class AppStore extends ChangeNotifier {
   Future<void> clearPendingCameraAction() async {
     await _prefs?.remove(_pendingCameraActionKey);
   }
+
   bool isRecordPendingSync(String recordId) =>
       _pendingOfflineRecordIds.contains(recordId);
 
@@ -162,23 +237,60 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    // Both reads are independent platform channels; start them together so the
+    // version lookup hides inside the prefs load instead of following it.
+    final packageInfoFuture = PackageInfo.fromPlatform()
+        .then<PackageInfo?>((info) => info)
+        .catchError((Object _) => null);
     _prefs = await SharedPreferences.getInstance();
+    final info = await packageInfoFuture;
+    if (info != null) {
+      clientVersion = AppVersion(
+        info.version.isEmpty ? AppConfig.appVersion : info.version,
+        int.tryParse(info.buildNumber) ?? 0,
+      );
+    } else {
+      clientVersion = const AppVersion(AppConfig.appVersion, 0);
+    }
     if (_enableRemote) {
-      _session = SessionStorage(_prefs!);
+      _profileStore = ServerProfileStore(_prefs!);
+      await _profileStore!.load();
+      _activeServer = _profileStore!.activeProfile;
+      _tokenStore = ServerTokenStore(_prefs!);
+      _session =
+          SessionStorage(_prefs!, serverId: _activeServer?.serverId ?? '');
+      _endpointResolver = ServerEndpointResolver(
+        probe: ApiRepository.probeServerInfo,
+        profile: _activeServer,
+      );
       _avatarCache.attachSession(_session!);
       _mediaCache.attachSession(_session!);
       _hydrateGrowthCaches();
       _api = _injectedApi ??
           ApiRepository.fromConfig(
-            readTokens: () async => _session?.readTokens(),
-            writeTokens: (tokens) async => _session?.writeTokens(tokens),
+            baseUrlProvider: () =>
+                _endpointResolver?.activeBaseUrl ?? AppConfig.apiBaseUrl,
+            readTokens: _readActiveTokens,
+            writeTokens: _writeActiveTokens,
             onSessionExpired: _handleSessionExpired,
+            // V1.2 servers still expose the presigned endpoints; V1.3 servers
+            // advertise TUS and reject the legacy paths.
+            tusUploadsEnabled: () =>
+                _serverInfo?.capabilities.tusUpload ?? false,
           );
+      updateService = UpdateService(
+        dio: Dio(),
+        baseUrlProvider: () =>
+            _endpointResolver?.activeBaseUrl ?? AppConfig.apiBaseUrl,
+        preferences: UpdatePreferences(_prefs!),
+        currentVersion: () =>
+            clientVersion ?? const AppVersion(AppConfig.appVersion, 0),
+      );
       _customTagIds = _session?.readCustomTagIds() ?? {};
       _refreshPendingOfflineIds();
     }
 
-    final raw = _prefs?.getString(_storageKey);
+    final raw = _prefs?.getString(_storageKeyForActive);
     if (raw != null) {
       try {
         _apply(AppSnapshot.fromJson(
@@ -193,7 +305,7 @@ class AppStore extends ChangeNotifier {
     }
 
     if (isOnlineMode) {
-      final hasTokens = _session?.readTokens() != null;
+      final hasTokens = (await _readActiveTokens()) != null;
       final meta = _session?.readAuthMeta();
       if (!hasTokens || meta == null || meta.babyId.isEmpty) {
         loggedIn = false;
@@ -232,10 +344,17 @@ class AppStore extends ChangeNotifier {
 
     if (isOnlineMode) {
       unawaited(fetchRegistrationPolicy().catchError((_) {}));
+      if (_activeServer != null) {
+        unawaited(refreshActiveServer(silent: true).catchError((_) => null));
+      }
       if (loggedIn) {
         unawaited(refreshFromServer().catchError((_) {}));
       }
     }
+  }
+
+  Future<AppReleaseStatus?> checkForUpdate() async {
+    return updateService?.check();
   }
 
   AppSnapshot _emptyOrDemoSnapshot() {
@@ -271,8 +390,305 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ------------------------------------------------------- server connection
+
+  Future<AuthTokenPair?> _readActiveTokens() async {
+    final profile = _activeServer;
+    if (profile != null) {
+      return _tokenStore?.read(profile.serverId);
+    }
+    return _session?.readTokens();
+  }
+
+  Future<void> _writeActiveTokens(AuthTokenPair? tokens) async {
+    final profile = _activeServer;
+    if (profile != null) {
+      await _tokenStore?.write(profile.serverId, tokens);
+      return;
+    }
+    await _session?.writeTokens(tokens);
+  }
+
+  /// Probes a draft without changing the active connection. The caller decides
+  /// whether to persist it via [saveServerResolution].
+  Future<ServerResolution> probeServer(
+    ServerProfileDraft draft, {
+    bool allowPlainHttp = false,
+  }) async {
+    final resolver = _endpointResolver;
+    if (resolver == null) {
+      throw StateError('服务器连接尚未初始化');
+    }
+    final provisional = draft.toProvisionalProfile();
+    _validateServerTransport(provisional, allowPlainHttp: allowPlainHttp);
+    serverProbing = true;
+    serverConnectionError = null;
+    notifyListeners();
+    try {
+      final resolution = await resolver.resolve(provisional, adopt: false);
+      _serverInfo = resolution.info;
+      _serverProbes = resolution.probes;
+      serverProbing = false;
+      notifyListeners();
+      return resolution;
+    } catch (error) {
+      serverProbing = false;
+      _serverProbes = resolver.lastProbes;
+      serverConnectionError = _serverErrorText(error);
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  /// Persists a resolved server profile and makes it the active connection.
+  Future<void> saveServerResolution(ServerResolution resolution) async {
+    final info = resolution.info;
+    final merged = _withAdvertisedEndpoints(
+      resolution.profile.copyWith(
+        displayName: info.displayName.isEmpty
+            ? resolution.profile.displayName
+            : info.displayName,
+        lastGoodUrl: resolution.activeBaseUrl,
+      ),
+      info,
+    );
+    await _profileStore?.upsert(merged);
+    await _profileStore?.setActive(merged.serverId);
+    _endpointResolver?.adopt(
+      ServerResolution(
+        profile: merged,
+        info: info,
+        activeBaseUrl: resolution.activeBaseUrl,
+        probes: resolution.probes,
+      ),
+    );
+    await _switchActiveServer(merged);
+    _serverInfo = info;
+    _serverProbes = resolution.probes;
+    serverConnectionError = null;
+    notifyListeners();
+  }
+
+  /// Re-probes LAN/WAN for the active profile. With [silent] the caller ignores
+  /// failures (startup / resume); the UI still sees [serverConnectionError].
+  Future<ServerResolution?> refreshActiveServer({bool silent = false}) async {
+    final profile = _activeServer;
+    final resolver = _endpointResolver;
+    if (profile == null || resolver == null) return null;
+    if (!silent) {
+      serverProbing = true;
+      serverConnectionError = null;
+      notifyListeners();
+    }
+    try {
+      final resolution = await resolver.resolve(profile);
+      final updated = _withAdvertisedEndpoints(
+        profile.copyWith(
+          lastGoodUrl: resolution.activeBaseUrl,
+          displayName: resolution.info.displayName.isEmpty
+              ? profile.displayName
+              : resolution.info.displayName,
+        ),
+        resolution.info,
+      );
+      _activeServer = updated;
+      await _profileStore?.upsert(updated);
+      _serverInfo = resolution.info;
+      _serverProbes = resolution.probes;
+      serverProbing = false;
+      serverConnectionError = null;
+      notifyListeners();
+      return resolution;
+    } catch (error) {
+      serverProbing = false;
+      _serverProbes = resolver.lastProbes;
+      serverConnectionError = _serverErrorText(error);
+      notifyListeners();
+      if (!silent) rethrow;
+      return null;
+    }
+  }
+
+  Future<void> selectServer(String serverId) async {
+    final profile = _profileStore?.byId(serverId);
+    if (profile == null || profile.serverId == _activeServer?.serverId) return;
+    await _profileStore?.setActive(serverId);
+    await _switchActiveServer(profile);
+    notifyListeners();
+    await refreshActiveServer(silent: true);
+  }
+
+  Future<void> removeServer(String serverId) async {
+    final wasActive = _activeServer?.serverId == serverId;
+    await _tokenStore?.clear(serverId);
+    if (wasActive) {
+      await _session?.clearSession();
+      _activeServer = null;
+      _endpointResolver?.useProfile(null);
+      _serverInfo = null;
+      _serverProbes = const [];
+      serverConnectionError = null;
+      loggedIn = false;
+      mustChangePassword = false;
+      _apply(_emptyOrDemoSnapshot());
+    }
+    await _profileStore?.remove(serverId);
+    await _prefs?.remove('${_storageKey}_srv_$serverId');
+    notifyListeners();
+  }
+
+  Future<void> _switchActiveServer(ServerProfile profile) async {
+    final previous = _activeServer;
+    final changed = previous != null && previous.serverId != profile.serverId;
+    if (changed) {
+      await _session?.clearSession();
+    }
+    _activeServer = profile;
+    _session = SessionStorage(_prefs!, serverId: profile.serverId);
+    await _initUploadQueue();
+    _avatarCache.attachSession(_session!);
+    _mediaCache.attachSession(_session!);
+    _customTagIds = _session?.readCustomTagIds() ?? {};
+    _hydratedDates.clear();
+    _refreshPendingOfflineIds();
+    if (changed) {
+      _diaryEntries.clear();
+      _albumItems.clear();
+      _milestoneCatalog = const [];
+      _mediaURLsRefreshedAt = null;
+      growthCenterSyncedAt = null;
+      _serverInfo = null;
+      _serverProbes = const [];
+      loggedIn = false;
+      mustChangePassword = false;
+      _apply(_emptyOrDemoSnapshot());
+    }
+  }
+
+  bool _deferredStartupStarted = false;
+
+  /// Starts work the first frame does not need: restoring upload tokens from
+  /// the secure store, resuming interrupted transfers, and listening for queue
+  /// changes. Call it after `runApp` so that work cannot delay the first paint.
+  void startDeferredStartup() {
+    if (_deferredStartupStarted) return;
+    _deferredStartupStarted = true;
+    unawaited(_initUploadQueue());
+  }
+
+  Future<void> _initUploadQueue() async {
+    _uploadQueue?.dispose();
+    _uploadQueue = null;
+    final api = _api;
+    final prefs = _prefs;
+    if (api == null || prefs == null) return;
+    final serverId = _activeServer?.serverId ?? '';
+    final queue = UploadQueue(
+      api: api,
+      store: UploadTaskStore(prefs, serverId: serverId),
+      serverId: serverId,
+      requestNotificationPermission:
+          _enableRemote ? ReminderService.instance.requestPermission : null,
+      showNotice: ({required id, required title, required body}) {
+        return ReminderService.instance.showNow(
+          id: id,
+          title: title,
+          body: body,
+        );
+      },
+      onAlbumCreated: _enrichAlbumLocation,
+    );
+    _uploadQueue = queue;
+    await queue.init();
+    queue.addListener(notifyListeners);
+  }
+
+  /// Fills in city/district after the album row exists. Failure is silent: the
+  /// item remains valid with GPS coordinates and `location_source=exif_gps`.
+  Future<void> _enrichAlbumLocation(AlbumItem item, UploadTask task) async {
+    // The upload just created the album row, so show it immediately instead of
+    // making the open album wait for the next manual refresh or sync.
+    mergeAlbumItems([item]);
+    final api = _api;
+    final album = task.album;
+    if (api == null || album == null) return;
+    if (item.locationLabel.isNotEmpty) return;
+    if (album.latitude == null || album.longitude == null) return;
+    try {
+      final places = await api.reverseGeocode([
+        GeoPoint(latitude: album.latitude!, longitude: album.longitude!),
+      ]);
+      final place = places.isEmpty ? null : places.first;
+      if (place == null) return;
+      final updated = await api.updateAlbumItemLocation(
+        album.babyId.isEmpty ? baby.id : album.babyId,
+        item.id,
+        city: place.city,
+        district: place.district,
+        version: item.version,
+        locationSource: 'exif_gps',
+      );
+      mergeAlbumItems([updated]);
+    } catch (_) {
+      // Location is enrichment only; never surface this as an upload failure.
+    }
+  }
+
+  void _validateServerTransport(
+    ServerProfile profile, {
+    required bool allowPlainHttp,
+  }) {
+    for (final candidate in profile.candidates) {
+      final uri = Uri.tryParse(candidate.url);
+      if (uri == null || uri.scheme != 'http') continue;
+      if (!ServerUrlPolicy.isPrivateHost(uri.host)) {
+        throw ServerInsecureUrlException(candidate.url);
+      }
+      if (!allowPlainHttp) {
+        throw ServerPlainHttpConsentRequiredException(candidate.url);
+      }
+    }
+  }
+
+  ServerProfile _withAdvertisedEndpoints(
+      ServerProfile profile, ServerInfo info) {
+    var lanUrl = profile.lanUrl;
+    var wanUrl = profile.wanUrl;
+    final sorted = List<ServerInfoEndpoint>.from(info.endpoints)
+      ..sort((a, b) => a.priority.compareTo(b.priority));
+    for (final endpoint in sorted) {
+      final url = endpoint.normalizedUrl;
+      if (endpoint.type == ServerEndpointType.lan && lanUrl.isEmpty) {
+        lanUrl = url;
+      } else if (endpoint.type == ServerEndpointType.wan && wanUrl.isEmpty) {
+        wanUrl = url;
+      }
+    }
+    return profile.copyWith(lanUrl: lanUrl, wanUrl: wanUrl);
+  }
+
+  String _serverErrorText(Object error) {
+    if (error is ServerIdMismatchException) {
+      return '连接到了另一台服务器（server_id 不一致），已阻断。';
+    }
+    if (error is ServerUnreachableException) {
+      return '无法连接服务器，请检查地址、网络或服务是否已启动。';
+    }
+    if (error is ServerAppVersionException) {
+      return '服务器要求客户端 ${error.requiredVersion}，当前版本 ${error.currentVersion}。';
+    }
+    if (error is ServerInsecureUrlException) {
+      return '公网地址必须使用 HTTPS。';
+    }
+    if (error is ServerPlainHttpConsentRequiredException) {
+      return '内网 HTTP 连接需要确认后才能继续。';
+    }
+    return '连接失败，请稍后重试。';
+  }
+
   Future<void> _clearAllLocalData() async {
     await _session?.clearSession();
+    await _writeActiveTokens(null);
     await ReminderService.instance.cancelAll();
     await _avatarCache.clearAll();
     await _mediaCache.clearAll();
@@ -289,7 +705,7 @@ class AppStore extends ChangeNotifier {
     mustChangePassword = false;
     if (_enableRemote) {
       _apply(_emptyOrDemoSnapshot());
-      await _prefs?.remove(_storageKey);
+      await _prefs?.remove(_storageKeyForActive);
     } else {
       _apply(buildDemoSnapshot());
       settings = AppSettings();
@@ -341,7 +757,7 @@ class AppStore extends ChangeNotifier {
       );
 
   Future<void> _persist() async {
-    await _prefs?.setString(_storageKey, encodeSnapshot(snapshot));
+    await _prefs?.setString(_storageKeyForActive, encodeSnapshot(snapshot));
   }
 
   Future<void> save() async {
@@ -378,7 +794,9 @@ class AppStore extends ChangeNotifier {
 
   bool canModifyRecord(CareRecord record) =>
       canRecord &&
-      (isAdmin || family.allowMutualEdit || record.recorder == currentMemberName);
+      (isAdmin ||
+          family.allowMutualEdit ||
+          record.recorder == currentMemberName);
 
   bool canModifyGrowth(GrowthMeasurement measurement) =>
       canRecord &&
@@ -444,7 +862,8 @@ class AppStore extends ChangeNotifier {
     return api.getPublicInvite(tokenOrLink);
   }
 
-  Future<({String captchaId, String imageDataUrl})?> fetchPublicCaptcha() async {
+  Future<({String captchaId, String imageDataUrl})?>
+      fetchPublicCaptcha() async {
     final api = _api;
     if (api == null) return null;
     return api.getPublicCaptcha();
@@ -619,6 +1038,11 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> _applyAuthSession(AuthSessionResult sess) async {
+    // Signing in can complete before the startup probe (or a session-expiry
+    // return to the login screen) has refreshed server capabilities. Without
+    // this, TUS-gated UI such as album import silently falls back to the
+    // legacy V1.2 presigned path even though the server advertises uploads.
+    unawaited(refreshActiveServer(silent: true).catchError((_) => null));
     await _session?.clearSession();
     // Avatar files live in the same media directory and can be swept
     // asynchronously; media metadata must be gone before new family data lands.
@@ -629,7 +1053,7 @@ class AppStore extends ChangeNotifier {
     _milestoneCatalog = const [];
     _mediaURLsRefreshedAt = null;
     growthCenterSyncedAt = null;
-    await _session?.writeTokens(sess.tokens);
+    await _writeActiveTokens(sess.tokens);
     final selectedBaby = sess.babies.isNotEmpty
         ? sess.babies.first
         : BabyProfile(
@@ -728,7 +1152,7 @@ class AppStore extends ChangeNotifier {
   Future<void> logout() async {
     final api = _api;
     if (api != null) {
-      final tokens = _session?.readTokens();
+      final tokens = await _readActiveTokens();
       try {
         await api.logout(tokens?.refreshToken);
       } catch (_) {
@@ -741,14 +1165,16 @@ class AppStore extends ChangeNotifier {
 
   // ---------------------------------------------------------------- sync
 
-  String? get resolvedBabyAvatarPath =>
-      _avatarCache.resolveCachedPath(baby.id, baby.avatarPath) ??
-      baby.avatarPath;
+  String? get resolvedBabyAvatarPath {
+    final resolved = resolveMediaUrl(baby.avatarPath ?? '');
+    return _avatarCache.resolveCachedPath(baby.id, resolved) ?? resolved;
+  }
 
   Future<void> _syncBabyAvatar() async {
     if (!isOnlineMode || baby.id.isEmpty) return;
-    final previous = _avatarCache.resolveCachedPath(baby.id, baby.avatarPath);
-    final next = await _avatarCache.syncAvatar(baby.id, baby.avatarPath);
+    final resolved = resolveMediaUrl(baby.avatarPath ?? '');
+    final previous = _avatarCache.resolveCachedPath(baby.id, resolved);
+    final next = await _avatarCache.syncAvatar(baby.id, resolved);
     if (next != previous) {
       notifyListeners();
     }
@@ -756,14 +1182,27 @@ class AppStore extends ChangeNotifier {
 
   // ------------------------------------------------------------------ media & growth cache
 
+  /// Resolves a relative `/api/v1/media/...` URL against the active LAN/WAN
+  /// endpoint. Absolute URLs are returned unchanged.
+  String resolveMediaUrl(String url) {
+    if (url.isEmpty) return url;
+    final uri = Uri.tryParse(url);
+    if (uri != null && uri.hasScheme) return url;
+    // Local files (cached avatar/media paths) are not server-relative.
+    if (!url.startsWith('/api/')) return url;
+    final base = activeServerBaseUrl;
+    if (base.isEmpty) return url;
+    return '$base$url';
+  }
+
   String? resolveCachedMediaPath(String url) =>
-      _mediaCache.resolveCachedPath(baby.id, url);
+      _mediaCache.resolveCachedPath(baby.id, resolveMediaUrl(url));
 
   Future<String?> cacheVideo(AlbumItem item) async {
     final babyId = item.babyId.isNotEmpty ? item.babyId : baby.id;
     final path = await _mediaCache.cacheMedia(
       babyId,
-      item.url,
+      resolveMediaUrl(item.url),
       contentType: item.contentType,
     );
     if (path != null) notifyListeners();
@@ -772,7 +1211,7 @@ class AppStore extends ChangeNotifier {
 
   Future<void> removeCachedVideo(AlbumItem item) async {
     final babyId = item.babyId.isNotEmpty ? item.babyId : baby.id;
-    await _mediaCache.removeMedia(babyId, item.url);
+    await _mediaCache.removeMedia(babyId, resolveMediaUrl(item.url));
     notifyListeners();
   }
 
@@ -1154,7 +1593,14 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> onAppResumed() async {
-    if (!isOnlineMode || !loggedIn || _syncing) return;
+    unawaited(_uploadQueue?.resumeWaiting() ?? Future<void>.value());
+    if (!isOnlineMode) return;
+    // Re-probe LAN/WAN after the OS might have moved the device between
+    // networks while the app was in the background.
+    if (_activeServer != null) {
+      unawaited(refreshActiveServer(silent: true).catchError((_) => null));
+    }
+    if (!loggedIn || _syncing) return;
     final now = DateTime.now();
     if (_lastResumeSyncAt != null &&
         now.difference(_lastResumeSyncAt!) < const Duration(seconds: 3)) {
@@ -1316,9 +1762,9 @@ class AppStore extends ChangeNotifier {
             _upsertLocalRecord(saved);
             break;
           case OfflineOpType.stopSleep:
-            final endAt = DateTime.tryParse(
-                    item.payload['endAt'] as String? ?? '') ??
-                DateTime.now();
+            final endAt =
+                DateTime.tryParse(item.payload['endAt'] as String? ?? '') ??
+                    DateTime.now();
             final keep = item.payload['keep'] as bool? ?? true;
             final res = await api.stopSleep(
               item.babyId,
@@ -1344,9 +1790,8 @@ class AppStore extends ChangeNotifier {
             break;
           case OfflineOpType.deleteGrowth:
             await api.deleteGrowthMeasurement(item.babyId, item.recordId);
-            growthMeasurements = growthMeasurements
-                .where((g) => g.id != item.recordId)
-                .toList();
+            growthMeasurements =
+                growthMeasurements.where((g) => g.id != item.recordId).toList();
             break;
         }
       } on ApiException catch (e) {
@@ -1358,8 +1803,7 @@ class AppStore extends ChangeNotifier {
         if (item.type == OfflineOpType.createCare &&
             !item.force &&
             e.isDuplicateWithin5Min) {
-          final creator =
-              e.previousRecord?['creator_name'] as String? ?? '家人';
+          final creator = e.previousRecord?['creator_name'] as String? ?? '家人';
           if (!conflicts.any((c) => c.mutation.recordId == item.recordId)) {
             conflicts.add(
               OfflineSyncConflict(
@@ -1441,14 +1885,16 @@ class AppStore extends ChangeNotifier {
       case OfflineOpType.updateGrowth:
         if (item.rollbackSnapshot != null &&
             growthMeasurements.any((g) => g.id == item.recordId)) {
-          _upsertLocalGrowth(GrowthMeasurement.fromJson(item.rollbackSnapshot!));
+          _upsertLocalGrowth(
+              GrowthMeasurement.fromJson(item.rollbackSnapshot!));
           return true;
         }
         return false;
       case OfflineOpType.deleteGrowth:
         if (e.statusCode == 404) return false;
         if (item.rollbackSnapshot != null) {
-          _upsertLocalGrowth(GrowthMeasurement.fromJson(item.rollbackSnapshot!));
+          _upsertLocalGrowth(
+              GrowthMeasurement.fromJson(item.rollbackSnapshot!));
           return true;
         }
         return false;
@@ -1748,7 +2194,8 @@ class AppStore extends ChangeNotifier {
 
   CareRecord? lastCompletedSleepOverall() {
     final completed = activeRecords
-        .where((record) => record.type == CareType.sleep && record.endAt != null)
+        .where(
+            (record) => record.type == CareType.sleep && record.endAt != null)
         .toList()
       ..sort((a, b) => b.endAt!.compareTo(a.endAt!));
     return completed.isEmpty ? null : completed.first;
@@ -1811,8 +2258,7 @@ class AppStore extends ChangeNotifier {
               record.diaperKind == DiaperKind.both))
       .length;
 
-  int sleepMinutesOn(DateTime date) =>
-      totalSleepMinutesOn(activeRecords, date);
+  int sleepMinutesOn(DateTime date) => totalSleepMinutesOn(activeRecords, date);
 
   List<CareRecord> feedingRecordsOn(DateTime date) => activeRecords
       .where((record) =>
@@ -2043,7 +2489,8 @@ class AppStore extends ChangeNotifier {
         } else if (res.record != null) {
           _upsertLocalRecord(res.record!);
         }
-        lastWakeAt = lastCompletedSleepOverall()?.endAt ?? (keep ? end : lastWakeAt);
+        lastWakeAt =
+            lastCompletedSleepOverall()?.endAt ?? (keep ? end : lastWakeAt);
         await save();
         return;
       } on ApiException catch (e) {
@@ -2083,16 +2530,16 @@ class AppStore extends ChangeNotifier {
     await save();
   }
 
-  Future<void> addCompletedSleep(CareRecord record, {bool force = false}) async {
+  Future<void> addCompletedSleep(CareRecord record,
+      {bool force = false}) async {
     await addRecord(record, force: force);
   }
 
   // ------------------------------------------------------------------ growth
 
-  List<GrowthMeasurement> get activeGrowthMeasurements => growthMeasurements
-      .where((g) => !g.isDeleted)
-      .toList()
-    ..sort((a, b) => a.measuredAt.compareTo(b.measuredAt));
+  List<GrowthMeasurement> get activeGrowthMeasurements =>
+      growthMeasurements.where((g) => !g.isDeleted).toList()
+        ..sort((a, b) => a.measuredAt.compareTo(b.measuredAt));
 
   List<GrowthMeasurement> growthMeasurementsOn(DateTime date) =>
       activeGrowthMeasurements
@@ -2422,9 +2869,8 @@ class AppStore extends ChangeNotifier {
       final days = daysUntil(v.dueDate);
       return v.status == VaccineStatus.overdue || days <= 3;
     }).take(2);
-    final selectedVaccines = urgentVaccines.isNotEmpty
-        ? urgentVaccines
-        : vaccineCandidates.take(1);
+    final selectedVaccines =
+        urgentVaccines.isNotEmpty ? urgentVaccines : vaccineCandidates.take(1);
 
     for (final vaccine in selectedVaccines) {
       final id = 'vaccine:${vaccine.id}';
@@ -2575,6 +3021,7 @@ class AppStore extends ChangeNotifier {
   Future<void> submitFeedback({
     String category = 'other',
     required String content,
+    List<String> screenshotObjectIds = const [],
   }) async {
     final api = _api;
     if (api == null) return;
@@ -2582,6 +3029,21 @@ class AppStore extends ChangeNotifier {
       category: category,
       content: content,
       contactName: currentMemberName,
+      screenshotObjectIds: screenshotObjectIds,
+    );
+  }
+
+  Future<String> uploadFeedbackScreenshot(
+    Uint8List bytes, {
+    required String contentType,
+  }) async {
+    final api = _api;
+    if (api == null) {
+      throw StateError('feedback screenshot upload requires an online server');
+    }
+    return api.uploadFeedbackScreenshot(
+      bytes: bytes,
+      contentType: contentType,
     );
   }
 
@@ -2594,8 +3056,7 @@ class AppStore extends ChangeNotifier {
 
   Future<void> toggleNightMode() async {
     final isDark = _isDarkNow;
-    await setThemePreference(
-        isDark ? ThemePreference.off : ThemePreference.on);
+    await setThemePreference(isDark ? ThemePreference.off : ThemePreference.on);
   }
 
   bool get _isDarkNow {
@@ -2775,8 +3236,7 @@ class AppStore extends ChangeNotifier {
       throw ArgumentError('自定义症状需为 1–20 个字');
     }
     final babyId = baby.id;
-    final current =
-        settings.customSymptomsByBaby[babyId] ?? const <String>[];
+    final current = settings.customSymptomsByBaby[babyId] ?? const <String>[];
     final next = <String>[
       symptom,
       ...current.where((item) => item != symptom),
@@ -2793,6 +3253,7 @@ class AppStore extends ChangeNotifier {
   @override
   void dispose() {
     _ticker?.cancel();
+    _uploadQueue?.dispose();
     clockTick.dispose();
     super.dispose();
   }

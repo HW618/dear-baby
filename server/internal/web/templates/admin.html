@@ -202,10 +202,16 @@
           <svg class="icon" aria-hidden="true"><use href="#i-database"></use></svg><span class="label">数据库</span>
         </button>
         <button class="nav-item" data-view="redis">
-          <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg><span class="label">Redis 缓存</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg><span class="label">缓存</span>
         </button>
         <button class="nav-item" data-view="storage">
           <svg class="icon" aria-hidden="true"><use href="#i-cloud"></use></svg><span class="label">对象存储</span>
+        </button>
+        <button class="nav-item" data-view="backend">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span class="label">后端设置</span>
+        </button>
+        <button class="nav-item" data-view="backup">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span class="label">备份</span>
         </button>
         <button class="nav-item" data-view="messaging">
           <svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg><span class="label">邮件与短信</span>
@@ -243,6 +249,9 @@
       </div>
       <div class="nav-group">
         <button class="nav-group-label" type="button" data-group-toggle aria-expanded="true"><span>系统</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg></button>
+        <button class="nav-item" data-view="apprelease">
+          <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg><span class="label">应用升级</span>
+        </button>
         <button class="nav-item" data-view="audit">
           <svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg><span class="label">操作日志</span>
         </button>
@@ -476,113 +485,59 @@
     <section class="page-view" data-view="database" hidden>
       <div class="page">
         <div class="page-head">
-          <div class="page-title"><h1>数据库</h1><p>PostgreSQL 16.2 连接信息、运行指标与备份。密钥永不回显，修改需二次认证与变更原因。</p></div>
+          <div class="page-title"><h1>数据库</h1><p>按当前后端展示 SQLite 或 PostgreSQL 指标。密钥永不回显；切换后端需在「后端设置」保存并重启。</p></div>
           <div class="page-actions">
-            <button class="btn btn-ghost" type="button" data-action="test-db"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试连接</button>
-            <button class="btn btn-primary" type="button" data-action="edit-db"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>修改连接配置</button>
+            <button class="btn btn-ghost" type="button" data-action="db-check"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>运行检查</button>
+            <button class="btn btn-primary" type="button" data-action="goto-backend"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>后端设置</button>
           </div>
         </div>
+        <div class="backend-strip" id="dbBackendStrip" style="margin-bottom:14px"></div>
         <div class="split-grid">
           <article class="card config-card">
-            <div class="config-head">
-              <div><h2>连接配置</h2><p>PostgreSQL 16.2 主库</p></div>
-              <span class="badge badge-sage" id="dbStateBadge"><i class="dot"></i>连接正常</span>
-            </div>
+            <div class="config-head"><div><h2>当前配置</h2><p>密码与连接串已脱敏</p></div><span class="badge badge-sage" id="dbStateBadge"><i class="dot"></i>检测中</span></div>
             <dl class="kv-grid" id="dbConfigKV"></dl>
-            <div class="note-strip is-warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div><strong>数据库类型由部署固定为 PostgreSQL 16.2，不支持在线切换。</strong>修改连接参数后会标记「待重启生效」。</div></div>
+            <div class="note-strip is-warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div><strong>不支持在线热切换。</strong>后端选择保存后需在宿主机重启 dearbaby-server。</div></div>
           </article>
           <div class="stack">
             <article class="card config-card">
-              <div class="config-head"><div><h2>运行指标</h2><p>PostgreSQL 实时探测</p></div><button class="text-btn" type="button" data-action="refresh-db">刷新</button></div>
+              <div class="config-head"><div><h2>运行指标</h2><p>实时探测</p></div><button class="text-btn" type="button" data-action="refresh-db">刷新</button></div>
               <div class="stat-strip" style="grid-template-columns:1fr 1fr" id="dbMetricsGrid"></div>
-              <div class="meter" style="margin-top:12px"><i id="dbConnBar" style="width:10%"></i></div>
               <div class="meter-line" id="dbMetricsMeter"></div>
             </article>
             <article class="card config-card">
-              <div class="config-head"><div><h2>手动备份申请</h2><p>提交后由平台超管审批执行</p></div><span class="badge badge-sage"><i class="dot"></i>受控流程</span></div>
-              <div class="config-actions">
-                <button class="btn btn-ghost btn-sm" type="button" data-action="backup-db"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>申请手动备份</button>
-              </div>
+              <div class="config-head"><div><h2>完整性检查</h2><p>SQLite PRAGMA / PostgreSQL 连接检查</p></div><span class="badge badge-muted" id="dbCheckBadge">未检查</span></div>
+              <div class="note-strip" id="dbCheckResult"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>点击「运行检查」开始。</div></div>
             </article>
           </div>
         </div>
-        <article class="card table-card" style="margin-top:16px">
-          <div class="card-head"><div><h2>备份记录</h2><p>申请下载备份需复验密码与原因并走审批流。</p></div></div>
-          <div class="table-wrap">
-            <table class="table">
-              <thead><tr><th>备份时间</th><th>类型</th><th>大小</th><th>耗时</th><th>状态</th><th></th></tr></thead>
-              <tbody id="backupTbody"></tbody>
-            </table>
-          </div>
-        </article>
       </div>
     </section>
 
-    <!-- Redis 缓存 -->
+    <!-- 缓存 -->
     <section class="page-view" data-view="redis" hidden>
       <div class="page">
         <div class="page-head">
-          <div class="page-title"><h1>Redis 状态监控与管理</h1><p>Redis 7.2 内存、连接、命中率监控及安全键管理。仅展示键元数据，严禁回显或删除会话吊销键。</p></div>
+          <div class="page-title"><h1>缓存</h1><p>无 Redis 时使用数据库临时态；启用 Redis 时展示版本、内存、命中率与延迟。本页不提供 Key 浏览和缓存清理。</p></div>
           <div class="page-actions">
-            <button class="btn btn-ghost" type="button" data-action="refresh-redis"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新</button>
+            <button class="btn btn-ghost" type="button" data-action="refresh-redis"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新指标</button>
             <button class="btn btn-ghost" type="button" data-action="test-redis"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试连接</button>
-            <button class="btn btn-primary" type="button" data-action="clear-cache"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>安全清理缓存</button>
+            <button class="btn btn-primary" type="button" data-action="goto-backend"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>后端设置</button>
           </div>
         </div>
+        <div class="backend-strip" id="cacheBackendStrip" style="margin-bottom:14px"></div>
         <div class="split-grid">
-          <div class="stack">
-            <article class="card config-card">
-              <div class="config-head">
-                <div><h2>节点状态与配置</h2><p>Redis 7.2 · 限流、验证码与会话状态缓存</p></div>
-                <span class="badge badge-sage" id="redisStateBadge"><i class="dot"></i>检测中</span>
-              </div>
-              <dl class="kv-grid" id="redisConfigKV"></dl>
-              <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><div><code>auth:member_ver:*</code>、<code>auth:admin_ver:*</code> 与 <code>admin:setup:*</code> 为受保护安全键，系统强制禁止删除。</div></div>
-            </article>
-            <article class="card config-card">
-              <div class="config-head"><div><h2>键空间分类分布</h2><p>按命名空间前缀采样统计</p></div></div>
-              <div id="redisPrefixList"></div>
-            </article>
-          </div>
-          <div class="stack">
-            <article class="card config-card">
-              <div class="config-head"><div><h2>内存与性能指标</h2><p>Redis INFO 实时探测</p></div><button class="text-btn" type="button" data-action="refresh-redis">刷新</button></div>
-              <div class="stat-strip" style="grid-template-columns:1fr 1fr" id="redisMetricsGrid"></div>
-              <div class="meter" style="margin-top:12px"><i id="redisMemBar" style="width:10%"></i></div>
-              <div class="meter-line" id="redisMetricsMeter"></div>
-            </article>
-          </div>
+          <article class="card config-card">
+            <div class="config-head"><div><h2>缓存后端</h2><p>临时态：限流、验证码、OTP 与临时票据</p></div><span class="badge badge-sage" id="cacheStateBadge"><i class="dot"></i>检测中</span></div>
+            <dl class="kv-grid" id="cacheConfigKV"></dl>
+            <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><div>会话吊销始终以数据库 <span class="mono">token_version</span> 为准，不存放在缓存。</div></div>
+          </article>
+          <article class="card config-card">
+            <div class="config-head"><div><h2>运行指标</h2><p>Redis INFO 或数据库临时态统计</p></div></div>
+            <div class="stat-strip" style="grid-template-columns:1fr 1fr" id="cacheMetricsGrid"></div>
+            <div class="meter" style="margin-top:12px"><i id="cacheMemBar" style="width:5%"></i></div>
+            <div class="meter-line" id="cacheMetricsMeter"></div>
+          </article>
         </div>
-        <article class="card table-card" style="margin-top:16px">
-          <div class="card-head">
-            <div><h2>键空间检索与治理</h2><p>仅返回键名、类型与 TTL（不读取键内容）。支持按前缀或单个安全键清理（如解除误触发的限流 IP）。</p></div>
-            <button class="btn btn-danger btn-sm" type="button" id="redisDeletePrefixBtn" hidden>清理当前前缀</button>
-          </div>
-          <div class="toolbar">
-            <div class="search-field">
-              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-              <input class="input" id="redisKeySearch" type="search" placeholder="搜索键名关键词，如 127.0.0.1" autocomplete="off" aria-label="搜索 Redis 键" />
-            </div>
-            <div class="pills" id="redisPrefixPills" role="group" aria-label="Redis 键前缀筛选">
-              <button class="pill is-active" type="button" data-prefix="all">全部</button>
-              <button class="pill" type="button" data-prefix="rl:">限流 rl:</button>
-              <button class="pill" type="button" data-prefix="otp:">验证码 otp:</button>
-              <button class="pill" type="button" data-prefix="captcha:">图形码 captcha:</button>
-              <button class="pill" type="button" data-prefix="qr:">扫码 qr:</button>
-              <button class="pill" type="button" data-prefix="wechat:">微信 wechat:</button>
-              <button class="pill" type="button" data-prefix="cache:">缓存 cache:</button>
-              <button class="pill" type="button" data-prefix="auth:">受保护 auth:</button>
-            </div>
-            <span class="toolbar-note" id="redisKeyCount"></span>
-          </div>
-          <div class="table-wrap">
-            <table class="table">
-              <thead><tr><th>键名</th><th>分类</th><th>类型</th><th>剩余 TTL</th><th>状态 / 操作</th></tr></thead>
-              <tbody id="redisKeyTbody"></tbody>
-            </table>
-          </div>
-          <div class="table-foot"><span id="redisKeyFoot"></span></div>
-        </article>
       </div>
     </section>
 
@@ -590,20 +545,18 @@
     <section class="page-view" data-view="storage" hidden>
       <div class="page">
         <div class="page-head">
-          <div class="page-title"><h1>对象存储</h1><p>宝宝头像与反馈截图存储配置、聚合统计与孤儿文件治理。不提供文件内容预览。</p></div>
+          <div class="page-title"><h1>对象存储</h1><p>本地目录或 S3 兼容存储；容量、用途分布、孤儿扫描与读写测试。客户端始终通过服务端代理读取，不接触 Bucket 或 object_key。</p></div>
           <div class="page-actions">
-            <button class="btn btn-ghost" type="button" data-action="test-storage"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试读写</button>
-            <button class="btn btn-primary" type="button" data-action="edit-storage"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>修改存储配置</button>
+            <button class="btn btn-ghost" type="button" data-action="test-storage"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>读写测试</button>
+            <button class="btn btn-primary" type="button" data-action="goto-backend"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>后端设置</button>
           </div>
         </div>
+        <div class="backend-strip" id="storageBackendStrip" style="margin-bottom:14px"></div>
         <div class="split-grid">
           <article class="card config-card">
-            <div class="config-head">
-              <div><h2>存储配置</h2><p>S3 兼容 / MinIO</p></div>
-              <span class="badge badge-sage" id="storageStateBadge"><i class="dot"></i>读写正常</span>
-            </div>
+            <div class="config-head"><div><h2>存储配置</h2><p id="storageBackendLabel">S3 兼容 / MinIO</p></div><span class="badge badge-sage" id="storageStateBadge"><i class="dot"></i>读写正常</span></div>
             <dl class="kv-grid" id="storageConfigKV"></dl>
-            <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>为严格保护儿童隐私，后台只做聚合统计与孤儿清理，不提供图片文件预览。</div></div>
+            <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>后台只做聚合统计与孤儿清理，不提供文件内容预览。</div></div>
           </article>
           <div class="stack">
             <article class="card config-card">
@@ -621,6 +574,70 @@
             </article>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- 后端设置 -->
+    <section class="page-view" data-view="backend" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>后端设置</h1><p>当前选择、可用插件、配置来源与保存后的待重启状态。同一实例同一时刻只启用一个数据库 / 缓存 / 存储后端。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-ghost" type="button" data-action="backend-test"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试全部连接</button>
+            <button class="btn btn-primary" type="button" data-action="backend-save"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>保存后端选择</button>
+          </div>
+        </div>
+        <div class="backend-strip" id="backendBackendStrip" style="margin-bottom:14px"></div>
+        <div class="blocked-banner" id="backendPendingBanner" hidden>
+          <strong>配置已保存，等待重启生效</strong>
+          <span>请在宿主机重启 dearbaby-server；重启前仍使用当前生效后端。</span>
+        </div>
+        <article class="card config-card">
+          <div class="config-head"><div><h2>配置来源</h2><p>内置默认值 → config.json → 环境变量，后者覆盖前者。</p></div><span class="badge badge-blue" id="backendSourceBadge">—</span></div>
+          <div class="config-source" id="backendConfigSource"></div>
+        </article>
+        <article class="card config-card" style="margin-top:16px">
+          <div class="config-head"><div><h2>数据库</h2><p>默认 SQLite；可选 PostgreSQL 16+。</p></div><span class="badge badge-sage" id="backendDbCurrent">—</span></div>
+          <div class="backend-grid" id="backendDbChoices"></div>
+        </article>
+        <article class="card config-card" style="margin-top:16px">
+          <div class="config-head"><div><h2>缓存 / 临时态</h2><p>默认 none；可选 Redis 7+。不提供 Key 浏览与删除。</p></div><span class="badge badge-sage" id="backendCacheCurrent">—</span></div>
+          <div class="backend-grid" id="backendCacheChoices"></div>
+        </article>
+        <article class="card config-card" style="margin-top:16px">
+          <div class="config-head"><div><h2>对象存储</h2><p>默认本地目录；可选 S3 兼容。切换前必须确认目标为空或已完成媒体迁移。</p></div><span class="badge badge-sage" id="backendStorageCurrent">—</span></div>
+          <div class="backend-grid" id="backendStorageChoices"></div>
+        </article>
+        <article class="card config-card" style="margin-top:16px">
+          <div class="config-head"><div><h2>连接测试</h2><p>测试结果只用于当前会话，不改变已保存配置。</p></div><span class="badge badge-muted" id="backendTestBadge">未测试</span></div>
+          <div id="backendTestResult" class="config-source"><span class="cs-pill">尚未运行测试</span></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 备份 -->
+    <section class="page-view" data-view="backup" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>备份</h1><p>创建、下载与删除本地备份任务。备份包不包含 config.json、数据库 / Redis / S3 密钥；S3 后端只备份媒体清单。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" data-action="backup-create"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>创建备份</button>
+          </div>
+        </div>
+        <div class="blocked-banner" style="background:var(--amber-soft);color:var(--amber-ink)">
+          <strong>恢复仅通过宿主机离线 CLI</strong>
+          <span>dear-baby restore --backup &lt;path&gt; --config &lt;target-config&gt;；后台不提供在线一键恢复。</span>
+        </div>
+        <article class="card table-card">
+          <div class="card-head"><div><h2>备份任务</h2><p id="backupNotice">本地备份目录 DATA_DIR/backups</p></div><span class="badge badge-muted" id="backupCountBadge">0 个</span></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>开始时间</th><th>类型</th><th>数据库 / 存储</th><th>大小</th><th>耗时</th><th>状态</th><th></th></tr></thead>
+              <tbody id="backupTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span id="backupFoot"></span><div class="pager" id="backupPager"></div></div>
+        </article>
       </div>
     </section>
 
@@ -1044,6 +1061,22 @@
           </div>
         </div>
         <div class="settings-grid">
+          <article class="card settings-card" style="grid-column:1/-1">
+            <h2>服务器连接与二维码</h2>
+            <p class="settings-desc">连接二维码数据包含 server_id、显示名与 LAN / WAN 候选地址，不包含任何管理员或家庭密码。</p>
+            <div class="kv-inline" id="serverIdentity"><span id="settingsServerId">server_id · —</span><span id="settingsServerName">—</span><span id="settingsServerVersion">—</span></div>
+            <div class="candidate-list" id="serverCandidates"></div>
+            <div class="app-form" style="margin-top:12px">
+              <label class="field"><span class="field-label">LAN 候选地址</span><input class="input" id="settingsLanInput" type="url" placeholder="http://192.168.1.50:8080" /></label>
+              <label class="field"><span class="field-label">WAN 候选地址</span><input class="input" id="settingsWanInput" type="url" placeholder="https://baby.example.com" /></label>
+            </div>
+            <div class="config-actions" style="margin-top:12px">
+              <button class="btn btn-soft btn-sm" type="button" data-action="save-addresses">保存候选地址</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-action="copy-connection">复制连接信息</button>
+            </div>
+            <div class="env-note" id="serverEnvNote" hidden></div>
+            <label class="field" style="margin-top:12px"><span class="field-label">连接二维码 payload（客户端据此生成二维码）</span><textarea class="textarea" id="connectQrPayload" rows="3" readonly></textarea></label>
+          </article>
           <article class="card settings-card" id="settingsAccountCard"></article>
           <article class="card settings-card" id="settings2FACard"></article>
 
@@ -1141,6 +1174,39 @@
             <div class="stat-mini"><strong id="settingsHighRiskTotal">0</strong><span>高风险记录</span></div>
             <div class="stat-mini"><strong>append-only</strong><span>数据库防篡改</span></div>
             <div class="stat-mini"><strong>180 天</strong><span>日志保留</span></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 应用升级 -->
+    <section class="page-view" data-view="apprelease" hidden>
+      <div class="page">
+        <div class="page-head">
+          <div class="page-title"><h1>应用升级</h1><p>上传 Android 安装包或登记 iOS 商店链接；发布历史版本即回滚。</p></div>
+          <div class="page-actions">
+            <button class="btn btn-primary" type="button" data-action="release-upload"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>上传发布</button>
+          </div>
+        </div>
+        <article class="card config-card" style="margin-bottom:16px">
+          <div class="config-head"><div><h2>升级策略</h2><p>低于最低兼容版本的客户端将被阻断使用</p></div></div>
+          <div class="form-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">
+            <div class="field"><label class="field-label" for="releaseMinVersion">最低兼容版本</label><input class="input mono" id="releaseMinVersion" placeholder="1.3.0" /></div>
+            <div class="field"><label class="field-label" for="releaseRetention">保留版本数</label><input class="input mono" id="releaseRetention" type="number" min="1" max="20" /></div>
+            <div class="field"><label class="field-label" for="releaseIosUrl">iOS 商店链接</label><input class="input" id="releaseIosUrl" placeholder="https://testflight.apple.com/..." /></div>
+            <label class="check-line" style="align-self:end"><input type="checkbox" id="releaseDownloadEnabled" /><span>允许自托管下载</span></label>
+          </div>
+          <div class="config-actions" style="margin-top:12px">
+            <button class="btn btn-primary btn-sm" type="button" data-action="release-policy-save">保存策略</button>
+          </div>
+        </article>
+        <article class="card table-card">
+          <div class="card-head"><div><h2>发布记录</h2><p>当前版本与历史包</p></div><span class="badge badge-muted" id="releaseCountBadge">0 个</span></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>状态</th><th>平台</th><th>版本</th><th>Build</th><th>大小</th><th>SHA-256</th><th>时间</th><th></th></tr></thead>
+              <tbody id="releaseTbody"></tbody>
+            </table>
           </div>
         </article>
       </div>

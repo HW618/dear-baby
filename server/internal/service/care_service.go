@@ -18,10 +18,10 @@ type CareService struct {
 	babyRepo   *repo.BabyRepo
 	familyRepo *repo.FamilyRepo
 	growthRepo *repo.GrowthRepo
-	storage    *repo.Storage
+	storage    repo.ObjectStore
 }
 
-func NewCareService(careRepo *repo.CareRepo, babyRepo *repo.BabyRepo, familyRepo *repo.FamilyRepo, storage *repo.Storage) *CareService {
+func NewCareService(careRepo *repo.CareRepo, babyRepo *repo.BabyRepo, familyRepo *repo.FamilyRepo, storage repo.ObjectStore) *CareService {
 	return &CareService{careRepo: careRepo, babyRepo: babyRepo, familyRepo: familyRepo, storage: storage}
 }
 
@@ -117,11 +117,11 @@ func (s *CareService) RequestCarePhotoUploadURL(ctx context.Context, p domain.Me
 	}
 	objectKey := buildMediaObjectKey(p.FamilyID, babyID, scope, contentType)
 	ttl := resolvePresignedTTL(s.storage, ttlMin)
-	uploadURL, err := s.storage.PresignPutObject(ctx, objectKey, contentType, sizeBytes, ttl)
+	uploadURL, err := presignUploadURL(ctx, s.storage, objectKey, contentType, sizeBytes, ttl)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}
-	objID, err := s.careRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), objectKey, purpose, contentType, sizeBytes, "care_record", nil)
+	objID, err := s.careRepo.CreateStorageObject(ctx, p.FamilyID, p.MemberID, s.storage.Bucket(), s.storage.Backend(), objectKey, purpose, contentType, sizeBytes, "care_record", nil)
 	if err != nil {
 		return domain.ObjectUploadURLResponse{}, err
 	}

@@ -222,9 +222,7 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
           const SizedBox(height: 10),
           Center(
             child: Text(
-              _search.text.trim().isEmpty
-                  ? '还没有健康档案，添加疫苗本或化验单吧'
-                  : '没有匹配的档案',
+              _search.text.trim().isEmpty ? '还没有健康档案，添加疫苗本或化验单吧' : '没有匹配的档案',
               style: TextStyle(color: palette.muted),
             ),
           ),
@@ -412,8 +410,7 @@ class HealthDocumentDetailPage extends StatelessWidget {
                 const PopupMenuItem(value: 'edit', child: Text('编辑')),
                 PopupMenuItem(
                   value: 'delete',
-                  child: Text('删除',
-                      style: TextStyle(color: palette.danger)),
+                  child: Text('删除', style: TextStyle(color: palette.danger)),
                 ),
               ],
             ),
@@ -444,8 +441,7 @@ class HealthDocumentDetailPage extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               document.note!.trim(),
-              style:
-                  TextStyle(fontSize: 13, height: 1.55, color: palette.ink),
+              style: TextStyle(fontSize: 13, height: 1.55, color: palette.ink),
             ),
           ],
           const SizedBox(height: 16),
@@ -467,8 +463,8 @@ class HealthDocumentDetailPage extends StatelessWidget {
                     onPressed: () async {
                       final uri = Uri.tryParse(pdf.url);
                       if (uri == null) return;
-                      final ok =
-                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      final ok = await launchUrl(uri,
+                          mode: LaunchMode.externalApplication);
                       if (!ok && context.mounted) {
                         showToast(context, '无法打开 PDF，请稍后重试');
                       }
@@ -523,7 +519,10 @@ class HealthDocumentDetailPage extends StatelessWidget {
         backgroundColor: Colors.black,
         insetPadding: const EdgeInsets.all(10),
         child: InteractiveViewer(
-          child: Image.network(file.url, fit: BoxFit.contain),
+          child: Image.network(
+            CdnImage.resolve(context, file.url),
+            fit: BoxFit.contain,
+          ),
         ),
       ),
     );
@@ -569,8 +568,7 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
               url: f.url,
             ))
         .toList();
-    _pdfFile =
-        (existing?.files ?? const []).where((f) => f.isPdf).firstOrNull;
+    _pdfFile = (existing?.files ?? const []).where((f) => f.isPdf).firstOrNull;
     // Keep the existing PDF in the save payload; otherwise editing any field of
     // a PDF-only document fails the "请添加图片或 PDF" check and cannot be saved.
     _pdfObjectId = _pdfFile?.storageObjectId;
@@ -824,7 +822,8 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
                           color: palette.ink)),
                   const Spacer(),
                   TextButton.icon(
-                    onPressed: _busy || _images.length >= 12 ? null : _addImages,
+                    onPressed:
+                        _busy || _images.length >= 12 ? null : _addImages,
                     icon: const Icon(Icons.add_photo_alternate_outlined,
                         size: 18),
                     label: Text('图片 ${_images.length}/12'),
@@ -839,8 +838,8 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
               if (_pdfFile != null)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.picture_as_pdf_rounded,
-                      color: palette.coral),
+                  leading:
+                      Icon(Icons.picture_as_pdf_rounded, color: palette.coral),
                   title: const Text('PDF 文件'),
                   subtitle: Text(_formatBytes(_pdfFile!.sizeBytes)),
                   trailing: IconButton(
