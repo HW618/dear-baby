@@ -202,3 +202,37 @@ cd app
 flutter pub get
 flutter run --dart-define=API_BASE_URL=http://<服务端IP或SSH隧道地址>:8080
 ```
+
+## 7. CI/CD：Release 构建（GitHub Actions + instabox）
+
+[.github/workflows/release-build.yml](.github/workflows/release-build.yml) 在**发布 GitHub Release**（`release: published`）或**手动触发**（`workflow_dispatch`）时执行，任务运行在 instabox 的 GitHub App Runner（`runs-on: instabox-medium`）上：
+
+| 任务 | 产物 | 说明 |
+| :--- | :--- | :--- |
+| `server-image` | `ghcr.io/hw618/dear-baby-server` | `linux/amd64` + `linux/arm64` 多架构镜像；Release 事件打 `<tag>` 与非预发布 `latest`，手动触发打 `sha-<短哈希>` |
+| `android` | `dear-baby-<ref>-android.apk` | Flutter 3.50.1 Release APK；Release 事件自动附加到该 Release，手动触发上传为 workflow artifact |
+
+前置条件：
+
+1. 在 instabox 控制台 **CI → Connect GitHub** 安装 instabox GitHub App 并授权本仓库；否则任务会一直排队。
+2. 工作流文件必须位于默认分支 `main`：`workflow_dispatch` 按钮要求文件存在于默认分支；`release` 事件读取被打标签提交中的工作流。
+3. GHCR 首次推送后，在包的设置中把 `dear-baby-server` 可见性改为 public（如需匿名拉取）。
+
+可选配置（Settings → Secrets and variables → Actions）：
+
+| 名称 | 类型 | 用途 |
+| :--- | :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Secret | 正式签名 keystore 的 base64；未设置时回退 debug 签名 |
+| `ANDROID_KEYSTORE_PASSWORD` | Secret | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | Secret | 密钥别名 |
+| `ANDROID_KEY_PASSWORD` | Secret | 密钥密码 |
+| `APP_API_BASE_URL` | Variable | 可选，作为 `--dart-define=API_BASE_URL=...` 注入；V1.3 首次启动已有服务器配置向导，通常无需设置 |
+
+生成正式签名 keystore 并写入 Secret（keystore 与 `key.properties` 均已被 `.gitignore` 忽略）：
+
+```bash
+keytool -genkeypair -v -keystore release.jks -alias dearbaby \
+  -keyalg RSA -keysize 2048 -validity 10000
+# macOS: base64 -i release.jks；Linux: base64 -w0 release.jks
+base64 -i release.jks | gh secret set ANDROID_KEYSTORE_BASE64
+```

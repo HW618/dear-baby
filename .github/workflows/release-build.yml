@@ -1,0 +1,165 @@
+name: Release Build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref (tag, branch or SHA) to build; defaults to the selected ref"
+        required: false
+        type: string
+
+permissions:
+  contents: write # attach the APK to the GitHub release
+  packages: write # push multi-arch images to GHCR
+
+concurrency:
+  group: release-build-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  server-image:
+    name: Server image (linux/amd64 + linux/arm64)
+    # Runs on an instabox GitHub App runner (Ubuntu 24.04 + Docker).
+    # Install the instabox GitHub App from the dashboard's CI page first.
+    runs-on: instabox-medium
+    timeout-minutes: 60
+    steps:
+      - name: Check out ${{ inputs.ref || github.ref }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      # GHCR rejects uppercase repository names, so lowercase the owner.
+      - name: Resolve image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dear-baby-server" >> "$GITHUB_ENV"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=tag
+            type=sha,prefix=sha-,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  android:
+    name: Android release APK
+    runs-on: instabox-medium
+    timeout-minutes: 60
+    steps:
+      - name: Check out ${{ inputs.ref || github.ref }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Accept Android SDK licenses
+        run: yes | flutter doctor --android-licenses || true
+
+      # instabox's Android SDK ships a single NDK; install the exact NDK
+      # version this Flutter release expects (used when stripping .so files).
+      - name: Install Flutter's Android NDK
+        run: |
+          ndk_version="$(grep -oE 'ndkVersion: String = "[0-9.]+"' \
+            "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt" \
+            | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+          if [ -n "$ndk_version" ]; then
+            sdkmanager --install "ndk;${ndk_version}"
+          else
+            echo "Could not detect the Flutter NDK version; Gradle will resolve it."
+          fi
+
+      # Optional release signing: set all four secrets to sign with the
+      # project keystore; otherwise the APK falls back to the debug key.
+      - name: Configure release signing
+        working-directory: app/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > key.properties
+            echo "Release keystore configured."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 is not set; the APK will use the debug signing key."
+          fi
+
+      - name: Fetch Dart dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Build release APK
+        working-directory: app
+        env:
+          API_BASE_URL: ${{ vars.APP_API_BASE_URL }}
+        run: |
+          extra=()
+          if [ -n "$API_BASE_URL" ]; then
+            extra+=("--dart-define=API_BASE_URL=$API_BASE_URL")
+          fi
+          flutter build apk --release "${extra[@]}"
+
+      - name: Collect APK
+        run: |
+          version="${{ inputs.ref || github.ref_name }}"
+          version="${version//\//-}"
+          mkdir -p dist
+          cp app/build/app/outputs/flutter-apk/app-release.apk "dist/dear-baby-${version}-android.apk"
+          ls -lh dist
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Attach APK to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.apk --clobber

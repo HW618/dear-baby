@@ -1,0 +1,24 @@
+# The server image only consumes server/. Keep the build context from shipping
+# local runtime data, secrets and unrelated client/design sources.
+.git
+.github
+.remember
+.agy-staff
+.env
+.env.*
+!.env.example
+**/.data
+**/build
+**/.dart_tool
+app/
+api/
+assets/
+bin/
+design/
+dist/
+docs/
+scripts/
+docker-compose.yml
+Makefile
+README.md
+AGENTS.md

@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # instabox GitHub App runners (https://instabox.sh/docs/use-cases/ci).
+  labels:
+    - instabox-medium
