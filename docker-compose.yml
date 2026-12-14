@@ -178,7 +178,11 @@ services:
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ""
       REDIS_DB: ${REDIS_DB:-0}
+      # Internal Docker DNS name — must stay reachable from the server container.
+      # Env S3_ENDPOINT wins over any leftover host-local row in storage_configs
+      # (e.g. http://127.0.0.1:9000 from a prior make server-run).
       S3_ENDPOINT: http://minio:9000
+      # Host-side / admin tooling address; media bytes are proxied via /api/v1/media.
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_BUCKET: ${S3_BUCKET:-dear-baby-dev}
