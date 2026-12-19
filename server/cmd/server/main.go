@@ -16,6 +16,7 @@ import (
 
 	"github.com/HW618/dear-baby/server/internal/api"
 	"github.com/HW618/dear-baby/server/internal/config"
+	"github.com/HW618/dear-baby/server/internal/discovery"
 	"github.com/HW618/dear-baby/server/internal/migrate"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
@@ -153,7 +154,7 @@ func runSetupMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Lo
 		"server_id", runtimeCfg.ServerID,
 		"setup_url", "/setup",
 	)
-	serve(cfg.ServerAddr, handler, logger)
+	serve(cfg, runtimeCfg, handler, logger)
 }
 
 func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Logger) {
@@ -315,7 +316,7 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 		"cache", runtimeCfg.Cache.Backend,
 		"storage", runtimeCfg.Storage.Backend,
 	)
-	serve(cfg.ServerAddr, handler, logger)
+	serve(cfg, runtimeCfg, handler, logger)
 }
 
 func persistServerIdentity(ctx context.Context, pg *repo.Postgres, runtimeCfg *config.Runtime, logger *slog.Logger) {
@@ -333,14 +334,31 @@ func persistServerIdentity(ctx context.Context, pg *repo.Postgres, runtimeCfg *c
 	}
 }
 
-func serve(addr string, handler http.Handler, logger *slog.Logger) {
+func serve(cfg config.Config, runtimeCfg *config.Runtime, handler http.Handler, logger *slog.Logger) {
 	srv := &http.Server{
-		Addr:              addr,
+		Addr:              cfg.ServerAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
+	}
+
+	var mdnsAdv *discovery.Advertiser
+	if cfg.LANDiscoveryEnabled {
+		adv, err := discovery.Start(discovery.Options{
+			Enabled:       true,
+			ServerID:      runtimeCfg.ServerID,
+			DisplayName:   runtimeCfg.DisplayName,
+			ServerVersion: cfg.ServerVersion,
+			ListenAddr:    cfg.ServerAddr,
+			LANBaseURL:    cfg.LANBaseURL,
+		}, logger)
+		if err != nil {
+			logger.Warn("lan mdns discovery unavailable; continuing without it", "err", err)
+		} else {
+			mdnsAdv = adv
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -355,6 +373,7 @@ func serve(addr string, handler http.Handler, logger *slog.Logger) {
 
 	<-ctx.Done()
 	logger.Info("shutting down server")
+	mdnsAdv.Stop()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

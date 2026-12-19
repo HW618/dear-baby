@@ -97,7 +97,7 @@ func (h *setupHandler) getServerInfo(w http.ResponseWriter, r *http.Request) {
 			TUSUpload:    true,
 			VideoAlbum:   true,
 			OfflineGeo:   false,
-			LANDiscovery: false,
+			LANDiscovery: h.cfg.LANDiscoveryEnabled,
 		},
 	}
 	if required {

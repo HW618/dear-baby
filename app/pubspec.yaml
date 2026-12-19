@@ -35,6 +35,7 @@ dependencies:
   package_info_plus: ^10.2.2
   open_filex: ^5.0.0
   connectivity_plus: ^7.3.2
+  nsd: ^5.0.1
 
 dev_dependencies:
   flutter_test:

@@ -1,14 +1,17 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nsd/nsd.dart' as nsd;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dear_baby/core/config/server_profile.dart';
 import 'package:dear_baby/core/config/server_profile_store.dart';
 import 'package:dear_baby/core/network/api_client.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/network/lan_discovery.dart';
 import 'package:dear_baby/core/network/server_endpoint_resolver.dart';
 import 'package:dear_baby/core/network/server_info.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
@@ -417,6 +420,48 @@ void main() {
       );
       expect(failoverCalls, 0);
       expect(adapter.calls, 1);
+    });
+  });
+
+  group('LAN mDNS discovery parsing', () {
+    test('extracts IPv4 address, port and TXT metadata from nsd.Service', () {
+      final service = nsd.Service(
+        name: 'dear-baby-abc123',
+        type: kDearBabyMdnsServiceType,
+        host: 'nas.local.',
+        port: 8080,
+        addresses: [InternetAddress('192.168.1.66')],
+        txt: {
+          'v': Uint8List.fromList(utf8.encode('1')),
+          'id': Uint8List.fromList(utf8.encode('srv_home_001')),
+          'name': Uint8List.fromList(utf8.encode('我家亲亲宝贝')),
+          'ver': Uint8List.fromList(utf8.encode('v1.3.0')),
+        },
+      );
+      final parsed = parseNsdService(service);
+      expect(parsed, isNotNull);
+      expect(parsed!.name, '我家亲亲宝贝');
+      expect(parsed.baseUrl, 'http://192.168.1.66:8080');
+      expect(parsed.serverId, 'srv_home_001');
+      expect(parsed.serverVersion, 'v1.3.0');
+      expect(parsed.key, 'id:srv_home_001');
+    });
+
+    test('falls back to host when addresses are empty and drops invalid ports',
+        () {
+      final fallback = parseNsdService(const nsd.Service(
+        name: 'home',
+        host: 'baby.local.',
+        port: 8080,
+      ));
+      expect(fallback, isNotNull);
+      expect(fallback!.baseUrl, 'http://baby.local:8080');
+      expect(fallback.key, 'url:http://baby.local:8080');
+
+      expect(
+        parseNsdService(const nsd.Service(name: 'bad', host: '192.168.1.2')),
+        isNull,
+      );
     });
   });
 

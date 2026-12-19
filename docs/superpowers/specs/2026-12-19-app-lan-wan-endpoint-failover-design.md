@@ -1,6 +1,6 @@
 # 客户端 LAN/WAN 双地址自动切换设计（类飞牛体验）
 
-> 状态：P0 已在本分支（`feat/app-network-address-fallback`）实现；P1 mDNS、P2 中继仅设计未实现。
+> 状态：P0 与 P1（mDNS 局域网发现）均已在本分支（`feat/app-network-address-fallback`）实现；P2 不建中继、仅文档指引。
 > 关联：`GET /api/v1/public/server-info`（[openapi.yaml](../../../api/openapi.yaml)）、
 > [2026-12-12 V1.3 私有部署设计](2026-12-12-v1.3-private-deployment-album-stability-design.md)。
 
