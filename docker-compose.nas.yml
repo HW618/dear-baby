@@ -32,6 +32,11 @@ services:
       LOG_LEVEL: info
       TZ: ${TZ:-Asia/Shanghai}
       SETUP_TOKEN: ${SETUP_TOKEN:-}
+      # Optional LAN/WAN candidates for the app (empty = configure in /setup
+      # or the admin console). LAN_BASE_URL example: http://192.168.1.50:8080
+      # using the HOST LAN IP at the mapped ${SERVER_PORT} host port.
+      LAN_BASE_URL: ${LAN_BASE_URL:-}
+      WAN_BASE_URL: ${WAN_BASE_URL:-}
       # 故意不设置 DB_BACKEND / DATABASE_URL / REDIS_ADDR / S3_*：
       # 使用内置默认（sqlite + cache=none + local），并进入首次设置向导。
     ports:
