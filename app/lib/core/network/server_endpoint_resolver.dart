@@ -5,7 +5,45 @@ import 'package:dear_baby/core/config/server_profile.dart';
 import 'package:dear_baby/core/network/server_info.dart';
 
 /// Probes a candidate base URL and returns its public `server-info`.
-typedef ServerInfoProbe = Future<ServerInfo> Function(String baseUrl);
+///
+/// The [Duration] is the per-candidate probe budget: LAN candidates get a
+/// short budget so an unreachable home address fails over quickly, while WAN
+/// candidates get a longer one so a weak cellular TLS handshake is not
+/// mistaken for a dead server.
+typedef ServerInfoProbe = Future<ServerInfo> Function(
+    String baseUrl, Duration timeout);
+
+/// Heals a stored profile with the endpoints the server itself advertises.
+///
+/// Only call this with a [ServerInfo] whose `server_id` has already been
+/// verified against the profile (i.e. one returned by
+/// [ServerEndpointResolver.resolve]): the verified server is the source of
+/// truth for its own addresses, so an advertised LAN/WAN **replaces** the
+/// stored value instead of only filling an empty slot. That is what lets a
+/// router DHCP change heal itself on the next successful connection through
+/// any surviving candidate. Address types the server does not advertise keep
+/// their stored values, and plain-HTTP public advertisements are dropped
+/// (public endpoints must use HTTPS).
+ServerProfile applyAdvertisedEndpoints(ServerProfile profile, ServerInfo info) {
+  final sorted = List<ServerInfoEndpoint>.from(info.endpoints)
+    ..sort((a, b) => a.priority.compareTo(b.priority));
+  String? advertisedLan;
+  String? advertisedWan;
+  for (final endpoint in sorted) {
+    final url = ServerUrlPolicy.normalize(endpoint.url);
+    if (url == null || ServerUrlPolicy.isPublicPlainHttp(url)) continue;
+    if (endpoint.type == ServerEndpointType.lan && advertisedLan == null) {
+      advertisedLan = url;
+    } else if (endpoint.type == ServerEndpointType.wan &&
+        advertisedWan == null) {
+      advertisedWan = url;
+    }
+  }
+  return profile.copyWith(
+    lanUrl: advertisedLan ?? profile.lanUrl,
+    wanUrl: advertisedWan ?? profile.wanUrl,
+  );
+}
 
 class ServerProbeResult {
   const ServerProbeResult({
@@ -69,7 +107,8 @@ class ServerUnreachableException implements Exception {
   final List<ServerProbeResult> probes;
 
   @override
-  String toString() => 'ServerUnreachableException(${probes.length} candidates)';
+  String toString() =>
+      'ServerUnreachableException(${probes.length} candidates)';
 }
 
 class ServerAppVersionException implements Exception {
@@ -103,12 +142,23 @@ class ServerEndpointResolver {
   ServerEndpointResolver({
     required this.probe,
     ServerProfile? profile,
-    this.timeout = const Duration(milliseconds: 1200),
+    this.lanTimeout = const Duration(milliseconds: 800),
+    this.wanTimeout = const Duration(milliseconds: 2500),
   })  : _profile = profile,
         _activeBaseUrl = profile?.preferredUrl ?? '';
 
   ServerInfoProbe probe;
-  final Duration timeout;
+
+  /// Budget for LAN candidates: a home address that does not answer within
+  /// this window is assumed unreachable from the current network.
+  final Duration lanTimeout;
+
+  /// Budget for WAN/manual (and lastGood, which may be either) candidates,
+  /// sized for slow cellular TLS handshakes.
+  final Duration wanTimeout;
+
+  Duration timeoutFor(ServerEndpointKind kind) =>
+      kind == ServerEndpointKind.lan ? lanTimeout : wanTimeout;
 
   ServerProfile? _profile;
   String _activeBaseUrl;
@@ -193,8 +243,8 @@ class ServerEndpointResolver {
     }
 
     matched.sort((a, b) {
-      final byPriority =
-          _kindPriority(a.candidate.kind).compareTo(_kindPriority(b.candidate.kind));
+      final byPriority = _kindPriority(a.candidate.kind)
+          .compareTo(_kindPriority(b.candidate.kind));
       if (byPriority != 0) return byPriority;
       return a.latencyMs.compareTo(b.latencyMs);
     });
@@ -229,8 +279,9 @@ class ServerEndpointResolver {
 
   Future<ServerProbeResult> _probeCandidate(ServerCandidate candidate) async {
     final stopwatch = Stopwatch()..start();
+    final budget = timeoutFor(candidate.kind);
     try {
-      final info = await probe(candidate.url).timeout(timeout);
+      final info = await probe(candidate.url, budget).timeout(budget);
       return ServerProbeResult(
         candidate: candidate,
         reachable: true,

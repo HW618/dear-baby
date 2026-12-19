@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dear_baby/core/config/server_profile.dart';
 import 'package:dear_baby/core/config/server_profile_store.dart';
 import 'package:dear_baby/core/network/api_client.dart';
+import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/network/server_endpoint_resolver.dart';
 import 'package:dear_baby/core/network/server_info.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
@@ -129,7 +134,7 @@ void main() {
     test('prefers a reachable LAN endpoint over WAN', () async {
       final calls = <String>[];
       final resolver = ServerEndpointResolver(
-        probe: (url) async {
+        probe: (url, _) async {
           calls.add(url);
           return _info();
         },
@@ -148,7 +153,7 @@ void main() {
 
     test('falls back to WAN when LAN is unreachable', () async {
       final resolver = ServerEndpointResolver(
-        probe: (url) async {
+        probe: (url, _) async {
           if (url.startsWith('http://192.168')) {
             throw Exception('timeout');
           }
@@ -162,7 +167,7 @@ void main() {
     test('blocks the switch when a reachable endpoint has another server_id',
         () async {
       final resolver = ServerEndpointResolver(
-        probe: (url) async {
+        probe: (url, _) async {
           if (url.startsWith('http://192.168')) {
             return _info(serverId: 'srv_other_999999');
           }
@@ -177,7 +182,7 @@ void main() {
 
     test('throws unreachable when no candidate answers', () async {
       final resolver = ServerEndpointResolver(
-        probe: (url) async => throw Exception('offline'),
+        probe: (url, _) async => throw Exception('offline'),
       );
       await expectLater(
         resolver.resolve(_profile()),
@@ -187,7 +192,7 @@ void main() {
 
     test('adopts the server_id for a first manual connection', () async {
       final resolver = ServerEndpointResolver(
-        probe: (url) async => _info(serverId: 'srv_manual_123456'),
+        probe: (url, _) async => _info(serverId: 'srv_manual_123456'),
       );
       final resolution = await resolver.resolve(
         ServerProfile(
@@ -203,7 +208,7 @@ void main() {
 
     test('does not change the active endpoint when adopt is false', () async {
       final resolver = ServerEndpointResolver(
-        probe: (url) async => _info(),
+        probe: (url, _) async => _info(),
         profile: _profile(lan: 'http://10.0.0.9:8080'),
       );
       expect(resolver.activeBaseUrl, 'http://10.0.0.9:8080');
@@ -214,7 +219,7 @@ void main() {
 
     test('rejects a server that requires a newer app version', () async {
       final resolver = ServerEndpointResolver(
-        probe: (url) async => _info(minAppVersion: '9.0.0'),
+        probe: (url, _) async => _info(minAppVersion: '9.0.0'),
       );
       await expectLater(
         resolver.resolve(_profile()),
@@ -252,6 +257,166 @@ void main() {
       expect(info.backends.cache, 'none');
       expect(info.capabilities.lanDiscovery, isFalse);
       expect(info.endpoints.single.type, ServerEndpointType.lan);
+    });
+  });
+
+  group('per-kind probe budgets', () {
+    test('gives LAN a shorter budget than WAN so failover is fast', () async {
+      final budgets = <String, Duration>{};
+      final resolver = ServerEndpointResolver(
+        probe: (url, timeout) async {
+          budgets[url] = timeout;
+          return _info();
+        },
+      );
+      await resolver.resolve(_profile());
+      expect(budgets['http://192.168.1.50:8080'],
+          const Duration(milliseconds: 800));
+      expect(budgets['https://baby.example.com'],
+          const Duration(milliseconds: 2500));
+    });
+  });
+
+  group('applyAdvertisedEndpoints', () {
+    test('replaces stale LAN/WAN with server-advertised values', () {
+      final healed = applyAdvertisedEndpoints(
+        _profile(
+            lan: 'http://192.168.1.50:8080', wan: 'https://old.example.com'),
+        _info(endpoints: const [
+          ServerInfoEndpoint(
+              type: ServerEndpointType.lan,
+              url: 'http://192.168.1.99:8080',
+              priority: 10),
+          ServerInfoEndpoint(
+              type: ServerEndpointType.wan,
+              url: 'https://baby.example.com',
+              priority: 20),
+        ]),
+      );
+      expect(healed.lanUrl, 'http://192.168.1.99:8080');
+      expect(healed.wanUrl, 'https://baby.example.com');
+    });
+
+    test('keeps the stored WAN when the server advertises only LAN', () {
+      final healed = applyAdvertisedEndpoints(
+        _profile(
+            lan: 'http://192.168.1.50:8080', wan: 'https://baby.example.com'),
+        _info(endpoints: const [
+          ServerInfoEndpoint(
+              type: ServerEndpointType.lan,
+              url: 'http://192.168.1.99:8080',
+              priority: 10),
+        ]),
+      );
+      expect(healed.lanUrl, 'http://192.168.1.99:8080');
+      expect(healed.wanUrl, 'https://baby.example.com');
+    });
+
+    test('drops plain-HTTP public advertisements but keeps LAN HTTP', () {
+      final healed = applyAdvertisedEndpoints(
+        _profile(
+            lan: 'http://192.168.1.50:8080', wan: 'https://baby.example.com'),
+        _info(endpoints: const [
+          ServerInfoEndpoint(
+              type: ServerEndpointType.lan,
+              url: 'http://10.0.0.8:8080',
+              priority: 10),
+          ServerInfoEndpoint(
+              type: ServerEndpointType.wan,
+              url: 'http://baby.example.com',
+              priority: 20),
+        ]),
+      );
+      expect(healed.lanUrl, 'http://10.0.0.8:8080');
+      expect(healed.wanUrl, 'https://baby.example.com');
+    });
+
+    test('lowest priority number wins per endpoint type', () {
+      final healed = applyAdvertisedEndpoints(
+        _profile(),
+        _info(endpoints: const [
+          ServerInfoEndpoint(
+              type: ServerEndpointType.lan,
+              url: 'http://192.168.1.200:8080',
+              priority: 30),
+          ServerInfoEndpoint(
+              type: ServerEndpointType.lan,
+              url: 'http://192.168.1.99:8080',
+              priority: 10),
+        ]),
+      );
+      expect(healed.lanUrl, 'http://192.168.1.99:8080');
+    });
+  });
+
+  group('ApiClient endpoint failover', () {
+    test('replays a GET once after the endpoint switches', () async {
+      var current = 'http://192.168.1.50:8080';
+      var failoverCalls = 0;
+      final adapter = _FakeAdapter(failFirstCalls: 1);
+      final client = ApiClient(
+        baseUrl: current,
+        baseUrlProvider: () => current,
+        dio: Dio()..httpClientAdapter = adapter,
+        onEndpointFailover: () async {
+          failoverCalls++;
+          current = 'https://baby.example.com';
+          return true;
+        },
+      );
+
+      final data =
+          await client.getJson('/api/v1/public/server-info', skipAuth: true);
+
+      expect(data['ok'], isTrue);
+      expect(failoverCalls, 1);
+      expect(adapter.requestedUrls, [
+        'http://192.168.1.50:8080/api/v1/public/server-info',
+        'https://baby.example.com/api/v1/public/server-info',
+      ]);
+    });
+
+    test('does not replay when re-probing keeps the same endpoint', () async {
+      var failoverCalls = 0;
+      final adapter = _FakeAdapter(failFirstCalls: 99);
+      final client = ApiClient(
+        baseUrl: 'http://192.168.1.50:8080',
+        dio: Dio()..httpClientAdapter = adapter,
+        onEndpointFailover: () async {
+          failoverCalls++;
+          return false;
+        },
+      );
+
+      await expectLater(
+        client.getJson('/api/v1/public/server-info', skipAuth: true),
+        throwsA(
+            isA<ApiException>().having((e) => e.code, 'code', 'NETWORK_ERROR')),
+      );
+      expect(failoverCalls, 1);
+      expect(adapter.calls, 1);
+    });
+
+    test('never auto-replays writes', () async {
+      var failoverCalls = 0;
+      final adapter = _FakeAdapter(failFirstCalls: 99);
+      final client = ApiClient(
+        baseUrl: 'http://192.168.1.50:8080',
+        dio: Dio()..httpClientAdapter = adapter,
+        onEndpointFailover: () async {
+          failoverCalls++;
+          return true;
+        },
+      );
+
+      await expectLater(
+        client.postJson('/api/v1/auth/login', body: const {
+          'family_id': 'f1',
+        }),
+        throwsA(isA<ApiException>()),
+      );
+      expect(failoverCalls, 0);
+      expect(adapter.calls, 1);
     });
   });
 
@@ -315,4 +480,41 @@ void main() {
       expect(serverB.readTokens()?.accessToken, 'access-b');
     });
   });
+}
+
+/// Fails the first [failFirstCalls] requests with a connection error, then
+/// answers `200 {"ok":true}`.
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter({required this.failFirstCalls});
+
+  final int failFirstCalls;
+  int calls = 0;
+  final List<String> requestedUrls = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    calls++;
+    requestedUrls.add(options.uri.toString());
+    if (calls <= failFirstCalls) {
+      throw DioException(
+        requestOptions: options,
+        type: DioExceptionType.connectionError,
+        message: 'connection refused',
+      );
+    }
+    return ResponseBody.fromString(
+      jsonEncode({'ok': true}),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
