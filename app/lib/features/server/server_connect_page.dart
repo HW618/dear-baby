@@ -74,6 +74,21 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
   }
 
   Future<void> _probe(String raw, {bool allowPlainHttp = false}) async {
+    final draft = _draftFromInput(raw);
+    if (draft == null) {
+      setState(() {
+        _busy = false;
+        _error = '请输入有效的 HTTP(S) 服务器地址，或使用管理后台生成的连接二维码。';
+      });
+      return;
+    }
+    await _probeDraft(draft, allowPlainHttp: allowPlainHttp);
+  }
+
+  Future<void> _probeDraft(
+    ServerProfileDraft draft, {
+    bool allowPlainHttp = false,
+  }) async {
     final store = StoreProvider.read(context);
     setState(() {
       _busy = true;
@@ -83,14 +98,6 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
       _resolution = null;
     });
     try {
-      final draft = _draftFromInput(raw);
-      if (draft == null) {
-        setState(() {
-          _busy = false;
-          _error = '请输入有效的 HTTP(S) 服务器地址，或使用管理后台生成的连接二维码。';
-        });
-        return;
-      }
       final resolution =
           await store.probeServer(draft, allowPlainHttp: allowPlainHttp);
       if (!mounted) return;
@@ -112,7 +119,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
         cancelText: '取消',
       );
       if (confirmed && mounted) {
-        await _probe(raw, allowPlainHttp: true);
+        await _probeDraft(draft, allowPlainHttp: true);
       }
     } on ServerIdMismatchException catch (error) {
       if (!mounted) return;
@@ -227,7 +234,13 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
     );
     if (!mounted || selected == null) return;
     _manualController.text = selected.baseUrl;
-    await _probe(selected.baseUrl);
+    await _probeDraft(
+      ServerProfileDraft(
+        serverId: selected.serverId,
+        displayName: selected.name,
+        lanUrl: selected.baseUrl,
+      ),
+    );
   }
 
   @override

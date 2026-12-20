@@ -48,17 +48,20 @@ class AppStore extends ChangeNotifier {
     AvatarCacheManager? avatarCache,
     MediaCacheManager? mediaCache,
     Stream<List<ConnectivityResult>>? connectivityStream,
+    ServerInfoProbe? serverInfoProbe,
   })  : _injectedApi = api,
         _enableRemote = enableRemote || api != null,
         _avatarCache = avatarCache ?? AvatarCacheManager(),
         _mediaCache = mediaCache ?? MediaCacheManager(),
-        _connectivityStream = connectivityStream;
+        _connectivityStream = connectivityStream,
+        _serverInfoProbe = serverInfoProbe;
 
   final ApiRepository? _injectedApi;
   final bool _enableRemote;
   final AvatarCacheManager _avatarCache;
   final MediaCacheManager _mediaCache;
   final Stream<List<ConnectivityResult>>? _connectivityStream;
+  final ServerInfoProbe? _serverInfoProbe;
 
   /// Exposes the active repository to feature sheets. Throws when the store is
   /// running in local-only mode (unit tests / demo data).
@@ -101,6 +104,8 @@ class AppStore extends ChangeNotifier {
   bool serverProbing = false;
   String? serverConnectionError;
   Future<ServerResolution?>? _serverRefreshInFlight;
+  String? _serverRefreshServerId;
+  int _serverGeneration = 0;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   Timer? _connectivityDebounce;
   UploadQueue? _uploadQueue;
@@ -267,7 +272,7 @@ class AppStore extends ChangeNotifier {
       _session =
           SessionStorage(_prefs!, serverId: _activeServer?.serverId ?? '');
       _endpointResolver = ServerEndpointResolver(
-        probe: ApiRepository.probeServerInfo,
+        probe: _serverInfoProbe ?? ApiRepository.probeServerInfo,
         profile: _activeServer,
       );
       _avatarCache.attachSession(_session!);
@@ -488,20 +493,42 @@ class AppStore extends ChangeNotifier {
   /// Re-probes LAN/WAN for the active profile. With [silent] the caller ignores
   /// failures (startup / resume); the UI still sees [serverConnectionError].
   ///
-  /// Single-flight: startup, app-resume, connectivity changes and request
-  /// failover all funnel through here, so overlapping callers share one probe
-  /// round instead of racing several `server-info` sweeps.
-  Future<ServerResolution?> refreshActiveServer({bool silent = false}) {
-    final inFlight = _serverRefreshInFlight;
-    if (inFlight != null) return inFlight;
-    late final Future<ServerResolution?> future;
-    future = _refreshActiveServerOnce(silent: silent).whenComplete(() {
-      if (identical(_serverRefreshInFlight, future)) {
-        _serverRefreshInFlight = null;
-      }
-    });
-    _serverRefreshInFlight = future;
-    return future;
+  /// Single-flight per active server: startup, app-resume, connectivity changes
+  /// and request failover share one probe round for the same server. Callers
+  /// apply their own [silent] policy so a manual refresh still surfaces errors
+  /// even when it joins an in-flight silent probe.
+  Future<ServerResolution?> refreshActiveServer({bool silent = false}) async {
+    final profile = _activeServer;
+    final resolver = _endpointResolver;
+    if (profile == null || resolver == null) return null;
+    if (!silent && !serverProbing) {
+      serverProbing = true;
+      serverConnectionError = null;
+      notifyListeners();
+    }
+    Future<ServerResolution?> future;
+    if (_serverRefreshInFlight != null &&
+        _serverRefreshServerId == profile.serverId) {
+      future = _serverRefreshInFlight!;
+    } else {
+      final generation = _serverGeneration;
+      late final Future<ServerResolution?> created;
+      created = _refreshActiveServerRaw(profile, generation).whenComplete(() {
+        if (identical(_serverRefreshInFlight, created)) {
+          _serverRefreshInFlight = null;
+          _serverRefreshServerId = null;
+        }
+      });
+      _serverRefreshInFlight = created;
+      _serverRefreshServerId = profile.serverId;
+      future = created;
+    }
+    try {
+      return await future;
+    } catch (_) {
+      if (!silent) rethrow;
+      return null;
+    }
   }
 
   /// Failover hook for [ApiClient]: re-probe candidates after a
@@ -570,18 +597,18 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<ServerResolution?> _refreshActiveServerOnce(
-      {bool silent = false}) async {
-    final profile = _activeServer;
+  Future<ServerResolution?> _refreshActiveServerRaw(
+    ServerProfile profile,
+    int generation,
+  ) async {
     final resolver = _endpointResolver;
-    if (profile == null || resolver == null) return null;
-    if (!silent) {
-      serverProbing = true;
-      serverConnectionError = null;
-      notifyListeners();
-    }
+    if (resolver == null) return null;
+    bool isStale() =>
+        generation != _serverGeneration ||
+        _activeServer?.serverId != profile.serverId;
     try {
-      final resolution = await resolver.resolve(profile);
+      final resolution = await resolver.resolve(profile, adopt: false);
+      if (isStale()) return null;
       final updated = applyAdvertisedEndpoints(
         profile.copyWith(
           lastGoodUrl: resolution.activeBaseUrl,
@@ -591,21 +618,29 @@ class AppStore extends ChangeNotifier {
         ),
         resolution.info,
       );
+      final adopted = ServerResolution(
+        profile: updated,
+        info: resolution.info,
+        activeBaseUrl: resolution.activeBaseUrl,
+        probes: resolution.probes,
+      );
+      resolver.adopt(adopted);
       _activeServer = updated;
       await _profileStore?.upsert(updated);
+      if (isStale()) return null;
       _serverInfo = resolution.info;
       _serverProbes = resolution.probes;
       serverProbing = false;
       serverConnectionError = null;
       notifyListeners();
-      return resolution;
+      return adopted;
     } catch (error) {
+      if (isStale()) return null;
       serverProbing = false;
       _serverProbes = resolver.lastProbes;
       serverConnectionError = _serverErrorText(error);
       notifyListeners();
-      if (!silent) rethrow;
-      return null;
+      rethrow;
     }
   }
 
@@ -622,11 +657,15 @@ class AppStore extends ChangeNotifier {
     final wasActive = _activeServer?.serverId == serverId;
     await _tokenStore?.clear(serverId);
     if (wasActive) {
+      _serverGeneration++;
+      _serverRefreshInFlight = null;
+      _serverRefreshServerId = null;
       await _session?.clearSession();
       _activeServer = null;
       _endpointResolver?.useProfile(null);
       _serverInfo = null;
       _serverProbes = const [];
+      serverProbing = false;
       serverConnectionError = null;
       loggedIn = false;
       mustChangePassword = false;
@@ -641,6 +680,10 @@ class AppStore extends ChangeNotifier {
     final previous = _activeServer;
     final changed = previous != null && previous.serverId != profile.serverId;
     if (changed) {
+      _serverGeneration++;
+      _serverRefreshInFlight = null;
+      _serverRefreshServerId = null;
+      _endpointResolver?.useProfile(profile);
       await _session?.clearSession();
     }
     _activeServer = profile;

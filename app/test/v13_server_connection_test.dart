@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nsd/nsd.dart' as nsd;
@@ -9,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dear_baby/core/config/server_profile.dart';
 import 'package:dear_baby/core/config/server_profile_store.dart';
+import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/network/api_client.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/network/lan_discovery.dart';
@@ -462,6 +465,119 @@ void main() {
         parseNsdService(const nsd.Service(name: 'bad', host: '192.168.1.2')),
         isNull,
       );
+    });
+  });
+
+  group('AppStore endpoint refresh lifecycle', () {
+    test('in-flight probe for old server never overwrites newly selected server',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final profileStore = ServerProfileStore(prefs);
+      await profileStore.upsert(_profile(
+        serverId: 'srv_a',
+        lan: 'http://192.168.1.10:8080',
+        wan: '',
+      ));
+      await profileStore.upsert(_profile(
+        serverId: 'srv_b',
+        lan: 'http://192.168.1.20:8080',
+        wan: '',
+      ));
+      await profileStore.setActive('srv_a');
+
+      final gateA = Completer<ServerInfo>();
+      final store = AppStore(
+        enableRemote: true,
+        connectivityStream: const Stream<List<ConnectivityResult>>.empty(),
+        serverInfoProbe: (url, _) {
+          if (url.contains('192.168.1.10')) return gateA.future;
+          return Future.value(_info(serverId: 'srv_b', displayName: 'B'));
+        },
+      );
+      await store.load();
+
+      // Switch to srv_b while srv_a's startup probe is still pending.
+      await store.selectServer('srv_b');
+      expect(store.serverProfile?.serverId, 'srv_b');
+      expect(store.activeServerBaseUrl, 'http://192.168.1.20:8080');
+
+      // Completing the stale srv_a probe must not overwrite srv_b.
+      gateA.complete(_info(serverId: 'srv_a', displayName: 'A'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(store.serverProfile?.serverId, 'srv_b');
+      expect(store.activeServerBaseUrl, 'http://192.168.1.20:8080');
+      store.dispose();
+    });
+
+    test('manual refresh still throws when joining a failing silent probe',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final profileStore = ServerProfileStore(prefs);
+      await profileStore.upsert(_profile(
+        serverId: 'srv_fail',
+        lan: 'http://192.168.1.30:8080',
+        wan: '',
+      ));
+      await profileStore.setActive('srv_fail');
+
+      final gate = Completer<ServerInfo>();
+      final store = AppStore(
+        enableRemote: true,
+        connectivityStream: const Stream<List<ConnectivityResult>>.empty(),
+        serverInfoProbe: (_, __) => gate.future,
+      );
+      await store.load();
+
+      final silentFuture = store.refreshActiveServer(silent: true);
+      final manualFuture = store.refreshActiveServer(silent: false);
+      gate.completeError(Exception('offline'));
+
+      expect(await silentFuture, isNull);
+      await expectLater(
+        manualFuture,
+        throwsA(isA<ServerUnreachableException>()),
+      );
+      store.dispose();
+    });
+
+    test('connectivity restoration debounces and switches to reachable endpoint',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final profileStore = ServerProfileStore(prefs);
+      await profileStore.upsert(_profile(
+        serverId: 'srv_net',
+        lan: 'http://192.168.1.50:8080',
+        wan: 'https://baby.example.com',
+      ));
+      await profileStore.setActive('srv_net');
+
+      var lanReachable = true;
+      final connectivity = StreamController<List<ConnectivityResult>>();
+      final store = AppStore(
+        enableRemote: true,
+        connectivityStream: connectivity.stream,
+        serverInfoProbe: (url, _) async {
+          if (url.startsWith('http://192.168') && !lanReachable) {
+            throw Exception('lan unreachable');
+          }
+          return _info(serverId: 'srv_net');
+        },
+      );
+      await store.load();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(store.activeServerBaseUrl, 'http://192.168.1.50:8080');
+
+      // Move off Wi-Fi to cellular: LAN dies, WAN takes over after debounce.
+      lanReachable = false;
+      connectivity.add(const [ConnectivityResult.mobile]);
+      await Future<void>.delayed(const Duration(milliseconds: 950));
+      expect(store.activeServerBaseUrl, 'https://baby.example.com');
+
+      await connectivity.close();
+      store.dispose();
     });
   });
 
