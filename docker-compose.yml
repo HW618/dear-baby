@@ -171,6 +171,12 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       TZ: ${TZ:-Asia/Shanghai}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      # Client LAN/WAN candidates advertised via server-info (+ connection QR).
+      # LAN_BASE_URL must be the HOST's LAN address at the mapped host port
+      # (e.g. http://192.168.1.50:8080), not a container name or 127.0.0.1.
+      # Leave empty to configure LAN/WAN later in the admin console instead.
+      LAN_BASE_URL: ${LAN_BASE_URL:-}
+      WAN_BASE_URL: ${WAN_BASE_URL:-}
       ADMIN_PATH: ${ADMIN_PATH:-/admin}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}

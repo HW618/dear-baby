@@ -73,9 +73,10 @@ type Config struct {
 	CacheBackend       string
 	StorageBackend     string
 	SetupCompleted     bool
-	LANBaseURL         string
-	WANBaseURL         string
-	LocalStorageRoot   string
+	LANBaseURL          string
+	WANBaseURL          string
+	LANDiscoveryEnabled bool
+	LocalStorageRoot    string
 	MediaSigningSecret string
 	Runtime            *Runtime
 }
@@ -143,6 +144,19 @@ func LoadFromEnv() Config {
 		VoiceLLMModel:             getEnv("VOICE_LLM_MODEL", "gpt-4o-mini"),
 		WeChatMiniAppID:           os.Getenv("WECHAT_MINIAPP_APPID"),
 		WeChatMiniAppSecret:       os.Getenv("WECHAT_MINIAPP_SECRET"),
+		LANDiscoveryEnabled:       getBool("LAN_DISCOVERY_ENABLED", true),
+	}
+}
+
+func getBool(key string, fallback bool) bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
 	}
 }
 

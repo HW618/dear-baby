@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -46,15 +47,21 @@ class AppStore extends ChangeNotifier {
     bool enableRemote = false,
     AvatarCacheManager? avatarCache,
     MediaCacheManager? mediaCache,
+    Stream<List<ConnectivityResult>>? connectivityStream,
+    ServerInfoProbe? serverInfoProbe,
   })  : _injectedApi = api,
         _enableRemote = enableRemote || api != null,
         _avatarCache = avatarCache ?? AvatarCacheManager(),
-        _mediaCache = mediaCache ?? MediaCacheManager();
+        _mediaCache = mediaCache ?? MediaCacheManager(),
+        _connectivityStream = connectivityStream,
+        _serverInfoProbe = serverInfoProbe;
 
   final ApiRepository? _injectedApi;
   final bool _enableRemote;
   final AvatarCacheManager _avatarCache;
   final MediaCacheManager _mediaCache;
+  final Stream<List<ConnectivityResult>>? _connectivityStream;
+  final ServerInfoProbe? _serverInfoProbe;
 
   /// Exposes the active repository to feature sheets. Throws when the store is
   /// running in local-only mode (unit tests / demo data).
@@ -96,6 +103,11 @@ class AppStore extends ChangeNotifier {
   List<ServerProbeResult> _serverProbes = const [];
   bool serverProbing = false;
   String? serverConnectionError;
+  Future<ServerResolution?>? _serverRefreshInFlight;
+  String? _serverRefreshServerId;
+  int _serverGeneration = 0;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  Timer? _connectivityDebounce;
   UploadQueue? _uploadQueue;
   Timer? _ticker;
   int _lastMinuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
@@ -260,7 +272,7 @@ class AppStore extends ChangeNotifier {
       _session =
           SessionStorage(_prefs!, serverId: _activeServer?.serverId ?? '');
       _endpointResolver = ServerEndpointResolver(
-        probe: ApiRepository.probeServerInfo,
+        probe: _serverInfoProbe ?? ApiRepository.probeServerInfo,
         profile: _activeServer,
       );
       _avatarCache.attachSession(_session!);
@@ -273,6 +285,7 @@ class AppStore extends ChangeNotifier {
             readTokens: _readActiveTokens,
             writeTokens: _writeActiveTokens,
             onSessionExpired: _handleSessionExpired,
+            onEndpointFailover: _failoverActiveEndpoint,
             // V1.2 servers still expose the presigned endpoints; V1.3 servers
             // advertise TUS and reject the legacy paths.
             tusUploadsEnabled: () =>
@@ -344,12 +357,20 @@ class AppStore extends ChangeNotifier {
 
     if (isOnlineMode) {
       unawaited(fetchRegistrationPolicy().catchError((_) {}));
-      if (_activeServer != null) {
-        unawaited(refreshActiveServer(silent: true).catchError((_) => null));
-      }
-      if (loggedIn) {
-        unawaited(refreshFromServer().catchError((_) {}));
-      }
+      _startConnectivityListener();
+      // Pick the endpoint before syncing: firing both concurrently would let
+      // the sync race onto the stale (possibly dead) LAN/WAN address left
+      // over from the previous network.
+      unawaited((() async {
+        if (_activeServer != null) {
+          await refreshActiveServer(silent: true);
+        }
+        if (loggedIn) {
+          try {
+            await refreshFromServer();
+          } catch (_) {}
+        }
+      })());
     }
   }
 
@@ -443,7 +464,7 @@ class AppStore extends ChangeNotifier {
   /// Persists a resolved server profile and makes it the active connection.
   Future<void> saveServerResolution(ServerResolution resolution) async {
     final info = resolution.info;
-    final merged = _withAdvertisedEndpoints(
+    final merged = applyAdvertisedEndpoints(
       resolution.profile.copyWith(
         displayName: info.displayName.isEmpty
             ? resolution.profile.displayName
@@ -471,18 +492,124 @@ class AppStore extends ChangeNotifier {
 
   /// Re-probes LAN/WAN for the active profile. With [silent] the caller ignores
   /// failures (startup / resume); the UI still sees [serverConnectionError].
+  ///
+  /// Single-flight per active server: startup, app-resume, connectivity changes
+  /// and request failover share one probe round for the same server. Callers
+  /// apply their own [silent] policy so a manual refresh still surfaces errors
+  /// even when it joins an in-flight silent probe.
   Future<ServerResolution?> refreshActiveServer({bool silent = false}) async {
     final profile = _activeServer;
     final resolver = _endpointResolver;
     if (profile == null || resolver == null) return null;
-    if (!silent) {
+    if (!silent && !serverProbing) {
       serverProbing = true;
       serverConnectionError = null;
       notifyListeners();
     }
+    Future<ServerResolution?> future;
+    if (_serverRefreshInFlight != null &&
+        _serverRefreshServerId == profile.serverId) {
+      future = _serverRefreshInFlight!;
+    } else {
+      final generation = _serverGeneration;
+      late final Future<ServerResolution?> created;
+      created = _refreshActiveServerRaw(profile, generation).whenComplete(() {
+        if (identical(_serverRefreshInFlight, created)) {
+          _serverRefreshInFlight = null;
+          _serverRefreshServerId = null;
+        }
+      });
+      _serverRefreshInFlight = created;
+      _serverRefreshServerId = profile.serverId;
+      future = created;
+    }
     try {
-      final resolution = await resolver.resolve(profile);
-      final updated = _withAdvertisedEndpoints(
+      return await future;
+    } catch (_) {
+      if (!silent) rethrow;
+      return null;
+    }
+  }
+
+  /// Failover hook for [ApiClient]: re-probe candidates after a
+  /// connection-level failure and report whether the active endpoint
+  /// switched (only then is replaying the failed GET worthwhile).
+  Future<bool> _failoverActiveEndpoint() async {
+    final resolver = _endpointResolver;
+    if (_activeServer == null || resolver == null) return false;
+    final before = resolver.activeBaseUrl;
+    await refreshActiveServer(silent: true);
+    return resolver.activeBaseUrl != before;
+  }
+
+  /// Watches OS connectivity so a foreground Wi-Fi <-> cellular switch (or a
+  /// router coming back) re-probes LAN/WAN immediately instead of waiting
+  /// for the next app resume. Events are debounced because interface
+  /// association typically flaps several times.
+  void _startConnectivityListener() {
+    unawaited(_cancelConnectivitySub());
+    _connectivityDebounce?.cancel();
+    var stream = _connectivityStream;
+    if (stream == null) {
+      // `Connectivity().onConnectivityChanged` resolves the binary messenger
+      // lazily inside the stream's onListen, which throws as an uncaught
+      // zone error when no ServicesBinding exists (plain unit tests).
+      try {
+        ServicesBinding.instance;
+      } catch (_) {
+        return;
+      }
+      stream = Connectivity().onConnectivityChanged;
+    }
+    try {
+      _connectivitySub = stream.listen((results) {
+        if (_activeServer == null) return;
+        final hasLink =
+            results.any((result) => result != ConnectivityResult.none);
+        if (!hasLink) return;
+        _connectivityDebounce?.cancel();
+        _connectivityDebounce = Timer(const Duration(milliseconds: 800), () {
+          unawaited(_onNetworkChanged());
+        });
+      }, onError: (_) {});
+    } catch (_) {
+      // No platform binding (unit tests) or no plugin: connectivity-based
+      // re-probing is best-effort; resume/manual refresh still cover it.
+      _connectivitySub = null;
+    }
+  }
+
+  Future<void> _cancelConnectivitySub() async {
+    final sub = _connectivitySub;
+    _connectivitySub = null;
+    if (sub == null) return;
+    try {
+      await sub.cancel();
+    } catch (_) {}
+  }
+
+  Future<void> _onNetworkChanged() async {
+    await refreshActiveServer(silent: true);
+    if (loggedIn && !_syncing) {
+      try {
+        await refreshFromServer();
+      } catch (_) {}
+    }
+  }
+
+  Future<ServerResolution?> _refreshActiveServerRaw(
+    ServerProfile profile,
+    int generation,
+  ) async {
+    final resolver = _endpointResolver;
+    if (resolver == null) return null;
+    bool isStale() =>
+        generation != _serverGeneration ||
+        _activeServer?.serverId != profile.serverId;
+    try {
+      final resolution = await resolver.resolve(profile, adopt: false);
+      if (isStale()) return null;
+      final updated = applyAdvertisedEndpoints(
         profile.copyWith(
           lastGoodUrl: resolution.activeBaseUrl,
           displayName: resolution.info.displayName.isEmpty
@@ -491,21 +618,29 @@ class AppStore extends ChangeNotifier {
         ),
         resolution.info,
       );
+      final adopted = ServerResolution(
+        profile: updated,
+        info: resolution.info,
+        activeBaseUrl: resolution.activeBaseUrl,
+        probes: resolution.probes,
+      );
+      resolver.adopt(adopted);
       _activeServer = updated;
       await _profileStore?.upsert(updated);
+      if (isStale()) return null;
       _serverInfo = resolution.info;
       _serverProbes = resolution.probes;
       serverProbing = false;
       serverConnectionError = null;
       notifyListeners();
-      return resolution;
+      return adopted;
     } catch (error) {
+      if (isStale()) return null;
       serverProbing = false;
       _serverProbes = resolver.lastProbes;
       serverConnectionError = _serverErrorText(error);
       notifyListeners();
-      if (!silent) rethrow;
-      return null;
+      rethrow;
     }
   }
 
@@ -522,11 +657,15 @@ class AppStore extends ChangeNotifier {
     final wasActive = _activeServer?.serverId == serverId;
     await _tokenStore?.clear(serverId);
     if (wasActive) {
+      _serverGeneration++;
+      _serverRefreshInFlight = null;
+      _serverRefreshServerId = null;
       await _session?.clearSession();
       _activeServer = null;
       _endpointResolver?.useProfile(null);
       _serverInfo = null;
       _serverProbes = const [];
+      serverProbing = false;
       serverConnectionError = null;
       loggedIn = false;
       mustChangePassword = false;
@@ -541,6 +680,10 @@ class AppStore extends ChangeNotifier {
     final previous = _activeServer;
     final changed = previous != null && previous.serverId != profile.serverId;
     if (changed) {
+      _serverGeneration++;
+      _serverRefreshInFlight = null;
+      _serverRefreshServerId = null;
+      _endpointResolver?.useProfile(profile);
       await _session?.clearSession();
     }
     _activeServer = profile;
@@ -648,23 +791,6 @@ class AppStore extends ChangeNotifier {
         throw ServerPlainHttpConsentRequiredException(candidate.url);
       }
     }
-  }
-
-  ServerProfile _withAdvertisedEndpoints(
-      ServerProfile profile, ServerInfo info) {
-    var lanUrl = profile.lanUrl;
-    var wanUrl = profile.wanUrl;
-    final sorted = List<ServerInfoEndpoint>.from(info.endpoints)
-      ..sort((a, b) => a.priority.compareTo(b.priority));
-    for (final endpoint in sorted) {
-      final url = endpoint.normalizedUrl;
-      if (endpoint.type == ServerEndpointType.lan && lanUrl.isEmpty) {
-        lanUrl = url;
-      } else if (endpoint.type == ServerEndpointType.wan && wanUrl.isEmpty) {
-        wanUrl = url;
-      }
-    }
-    return profile.copyWith(lanUrl: lanUrl, wanUrl: wanUrl);
   }
 
   String _serverErrorText(Object error) {
@@ -1596,9 +1722,10 @@ class AppStore extends ChangeNotifier {
     unawaited(_uploadQueue?.resumeWaiting() ?? Future<void>.value());
     if (!isOnlineMode) return;
     // Re-probe LAN/WAN after the OS might have moved the device between
-    // networks while the app was in the background.
+    // networks while the app was in the background, and let that finish
+    // before syncing so the sync does not race onto the stale endpoint.
     if (_activeServer != null) {
-      unawaited(refreshActiveServer(silent: true).catchError((_) => null));
+      await refreshActiveServer(silent: true);
     }
     if (!loggedIn || _syncing) return;
     final now = DateTime.now();
@@ -3253,6 +3380,8 @@ class AppStore extends ChangeNotifier {
   @override
   void dispose() {
     _ticker?.cancel();
+    unawaited(_cancelConnectivitySub());
+    _connectivityDebounce?.cancel();
     _uploadQueue?.dispose();
     clockTick.dispose();
     super.dispose();

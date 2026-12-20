@@ -8451,7 +8451,7 @@ components:
             tus_upload: { type: boolean }
             video_album: { type: boolean }
             offline_geo: { type: boolean }
-            lan_discovery: { type: boolean, default: false, description: V1.3 固定 false，V1.3.1 预留 mDNS }
+            lan_discovery: { type: boolean, default: true, description: 是否开启局域网 mDNS (_dearbaby._tcp) 自动发现，可通过 LAN_DISCOVERY_ENABLED 控制 }
 
     DatabaseConfigInput:
       type: object

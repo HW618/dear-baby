@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:dear_baby/core/config/server_profile.dart';
+import 'package:dear_baby/core/network/lan_discovery.dart';
 import 'package:dear_baby/core/network/server_endpoint_resolver.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
@@ -16,9 +17,14 @@ import 'package:dear_baby/features/server/server_qr_scan_page.dart';
 /// Flow: scan or enter an address -> probe `server-info` -> show identity and
 /// endpoints -> save only when initialization is complete.
 class ServerConnectPage extends StatefulWidget {
-  const ServerConnectPage({super.key, this.testScanOverride});
+  const ServerConnectPage({
+    super.key,
+    this.testScanOverride,
+    this.discoveryScanner,
+  });
 
   final Future<String?> Function()? testScanOverride;
+  final LanDiscoveryScanner? discoveryScanner;
 
   @override
   State<ServerConnectPage> createState() => _ServerConnectPageState();
@@ -68,6 +74,21 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
   }
 
   Future<void> _probe(String raw, {bool allowPlainHttp = false}) async {
+    final draft = _draftFromInput(raw);
+    if (draft == null) {
+      setState(() {
+        _busy = false;
+        _error = '请输入有效的 HTTP(S) 服务器地址，或使用管理后台生成的连接二维码。';
+      });
+      return;
+    }
+    await _probeDraft(draft, allowPlainHttp: allowPlainHttp);
+  }
+
+  Future<void> _probeDraft(
+    ServerProfileDraft draft, {
+    bool allowPlainHttp = false,
+  }) async {
     final store = StoreProvider.read(context);
     setState(() {
       _busy = true;
@@ -77,14 +98,6 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
       _resolution = null;
     });
     try {
-      final draft = _draftFromInput(raw);
-      if (draft == null) {
-        setState(() {
-          _busy = false;
-          _error = '请输入有效的 HTTP(S) 服务器地址，或使用管理后台生成的连接二维码。';
-        });
-        return;
-      }
       final resolution =
           await store.probeServer(draft, allowPlainHttp: allowPlainHttp);
       if (!mounted) return;
@@ -106,7 +119,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
         cancelText: '取消',
       );
       if (confirmed && mounted) {
-        await _probe(raw, allowPlainHttp: true);
+        await _probeDraft(draft, allowPlainHttp: true);
       }
     } on ServerIdMismatchException catch (error) {
       if (!mounted) return;
@@ -211,36 +224,22 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
     }
   }
 
-  void _showDiscoveryNote() {
-    showDialog<void>(
+  Future<void> _openLanDiscovery() async {
+    final scanner = widget.discoveryScanner ?? const NsdLanDiscoveryScanner();
+    final selected = await showModalBottomSheet<DiscoveredServer>(
       context: context,
-      builder: (dialogContext) {
-        final palette = AppPalette.of(dialogContext);
-        return AlertDialog(
-          backgroundColor: palette.card,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: Text(
-            '在同一 Wi-Fi 下查找',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: palette.ink,
-            ),
-          ),
-          content: Text(
-            '局域网自动发现需要家庭服务器开启发现能力。'
-            'V1.3 客户端尚未开放 mDNS 自动发现，请使用管理后台「系统设置」的连接二维码，'
-            '或手动输入服务器地址。',
-            style: TextStyle(fontSize: 13.5, color: palette.muted, height: 1.6),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('知道了'),
-            ),
-          ],
-        );
-      },
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _LanDiscoverySheet(scanner: scanner),
+    );
+    if (!mounted || selected == null) return;
+    _manualController.text = selected.baseUrl;
+    await _probeDraft(
+      ServerProfileDraft(
+        serverId: selected.serverId,
+        displayName: selected.name,
+        lanUrl: selected.baseUrl,
+      ),
     );
   }
 
@@ -311,8 +310,8 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
                     palette,
                     icon: Icons.wifi_rounded,
                     title: '在同一 Wi-Fi 下查找',
-                    subtitle: '需要服务器开启发现能力，否则请扫码或手输',
-                    onTap: _busy ? null : _showDiscoveryNote,
+                    subtitle: '自动发现同一局域网内运行的家庭服务器（mDNS）',
+                    onTap: _busy ? null : _openLanDiscovery,
                     accent: palette.blue,
                   ),
                   if (_busy) ...[
@@ -901,6 +900,224 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _LanDiscoverySheet extends StatefulWidget {
+  const _LanDiscoverySheet({required this.scanner});
+
+  final LanDiscoveryScanner scanner;
+
+  @override
+  State<_LanDiscoverySheet> createState() => _LanDiscoverySheetState();
+}
+
+class _LanDiscoverySheetState extends State<_LanDiscoverySheet> {
+  StreamSubscription<List<DiscoveredServer>>? _sub;
+  List<DiscoveredServer> _servers = const [];
+  bool _scanning = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _startScan();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  void _startScan() {
+    _sub?.cancel();
+    setState(() {
+      _scanning = true;
+      _error = null;
+      _servers = const [];
+    });
+    _sub = widget.scanner.scan().listen(
+      (list) {
+        if (!mounted) return;
+        setState(() => _servers = list);
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() {
+          _scanning = false;
+          _error = '局域网查找不可用，请确认已授予本地网络权限并连接家庭 Wi-Fi。';
+        });
+      },
+      onDone: () {
+        if (!mounted) return;
+        setState(() => _scanning = false);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.card,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: palette.line,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '在同一 Wi-Fi 下查找',
+                        style: TextStyle(
+                          fontSize: 17.5,
+                          fontWeight: FontWeight.w800,
+                          color: palette.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _scanning
+                            ? '正在扫描局域网中的家庭服务器…'
+                            : (_servers.isEmpty
+                                ? '未发现广播中的服务器'
+                                : '发现 ${_servers.length} 台服务器，点击连接并校验身份'),
+                        style: TextStyle(fontSize: 11.8, color: palette.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_scanning)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  )
+                else
+                  TextButton.icon(
+                    onPressed: _startScan,
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text('重新扫描'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_error != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: palette.dangerSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: palette.danger,
+                    height: 1.5,
+                  ),
+                ),
+              )
+            else if (_servers.isEmpty && !_scanning)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: palette.cardSoft,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(
+                  '请确认手机与家庭服务器连接在同一个路由器 Wi-Fi 下，且服务器未关闭局域网发现；'
+                  '也可以直接扫描管理后台的连接二维码或手动输入地址。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: palette.muted,
+                    height: 1.55,
+                  ),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _servers.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, index) {
+                    final server = _servers[index];
+                    return AppCard(
+                      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+                      onTap: () => Navigator.of(context).pop(server),
+                      child: Row(
+                        children: [
+                          SoftIcon(
+                            icon: Icons.dns_rounded,
+                            background: palette.blueSoft,
+                            foreground: palette.blueInk,
+                            size: 38,
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  server.name,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: palette.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  server.baseUrl,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontFamily: 'monospace',
+                                    color: palette.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: palette.muted2,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

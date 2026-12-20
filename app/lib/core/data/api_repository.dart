@@ -104,6 +104,7 @@ class ApiRepository implements TusUploadApi {
     TokenPairWriter? writeTokens,
     SessionExpiredCallback? onSessionExpired,
     BaseUrlProvider? baseUrlProvider,
+    EndpointFailoverCallback? onEndpointFailover,
     bool Function()? tusUploadsEnabled,
   }) {
     return ApiRepository(
@@ -113,6 +114,7 @@ class ApiRepository implements TusUploadApi {
         readTokens: readTokens,
         writeTokens: writeTokens,
         onSessionExpired: onSessionExpired,
+        onEndpointFailover: onEndpointFailover,
       ),
       tusUploadsEnabled: tusUploadsEnabled,
     );
@@ -128,7 +130,10 @@ class ApiRepository implements TusUploadApi {
 
   /// Fetches `/api/v1/public/server-info` from a candidate address without
   /// auth or the active client base URL. Used by LAN/WAN probing.
-  static Future<ServerInfo> probeServerInfo(String baseUrl) async {
+  static Future<ServerInfo> probeServerInfo(
+    String baseUrl, [
+    Duration timeout = const Duration(milliseconds: 2500),
+  ]) async {
     final normalized = ServerUrlPolicy.normalize(baseUrl);
     if (normalized == null) {
       throw ApiException(
@@ -139,9 +144,9 @@ class ApiRepository implements TusUploadApi {
     }
     final dio = Dio(
       BaseOptions(
-        connectTimeout: const Duration(milliseconds: 1400),
-        receiveTimeout: const Duration(milliseconds: 1400),
-        sendTimeout: const Duration(milliseconds: 1400),
+        connectTimeout: timeout,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
         headers: const {'Accept': 'application/json'},
         validateStatus: (_) => true,
       ),
