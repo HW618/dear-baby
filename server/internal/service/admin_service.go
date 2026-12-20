@@ -564,6 +564,13 @@ func (s *AdminService) GetStorage(ctx context.Context, p domain.AdminPrincipal) 
 }
 
 // ApplyPersistedStorageConfig applies DB-persisted storage overrides onto the live Storage client on startup.
+//
+// Environment variables always win over the admin console row for connection
+// coordinates (endpoint / bucket / region / path-style / access key). This
+// keeps Docker Compose (`S3_ENDPOINT=http://minio:9000`) working when the DB
+// still holds a host-local leftover such as `http://127.0.0.1:9000` from a
+// prior `make server-run`. Console-only secrets (encrypted secret_key) still
+// apply when present.
 func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
 	if s.storage == nil || s.adminInfraRepo == nil {
 		return nil
@@ -577,7 +584,7 @@ func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
 		return err
 	}
 	ak := s.cfg.S3AccessKey
-	if rec.AccessKey != "" {
+	if rec.AccessKey != "" && !configHasEnvOverride(s.cfg, "storage.s3.access_key") {
 		ak = rec.AccessKey
 	}
 	sk := s.cfg.S3SecretKey
@@ -589,8 +596,26 @@ func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
 		sk = dec
 	}
 	endpoint := strings.TrimSpace(rec.Endpoint)
-	if endpoint == "" {
-		endpoint = s.cfg.S3Endpoint
+	if endpoint == "" || configHasEnvOverride(s.cfg, "storage.s3.endpoint") {
+		if ep := strings.TrimSpace(s.cfg.S3Endpoint); ep != "" {
+			endpoint = ep
+		}
+	}
+	bucket := strings.TrimSpace(rec.Bucket)
+	if bucket == "" || configHasEnvOverride(s.cfg, "storage.s3.bucket") {
+		if b := strings.TrimSpace(s.cfg.S3Bucket); b != "" {
+			bucket = b
+		}
+	}
+	region := strings.TrimSpace(rec.Region)
+	if region == "" || configHasEnvOverride(s.cfg, "storage.s3.region") {
+		if r := strings.TrimSpace(s.cfg.S3Region); r != "" {
+			region = r
+		}
+	}
+	usePathStyle := rec.UsePathStyle
+	if configHasEnvOverride(s.cfg, "storage.s3.use_path_style") {
+		usePathStyle = s.cfg.S3UsePathStyle
 	}
 	pubEP := s.cfg.S3PublicEndpoint
 	if rec.PublicEndpoint != "" {
@@ -603,13 +628,22 @@ func (s *AdminService) ApplyPersistedStorageConfig(ctx context.Context) error {
 	return s.storage.UpdateConfig(repo.StorageConfigParams{
 		Endpoint:       endpoint,
 		PublicEndpoint: pubEP,
-		Region:         rec.Region,
-		Bucket:         rec.Bucket,
+		Region:         region,
+		Bucket:         bucket,
 		AccessKey:      ak,
 		SecretKey:      sk,
-		UsePathStyle:   rec.UsePathStyle,
+		UsePathStyle:   usePathStyle,
 		SignedURLTTL:   ttl,
 	})
+}
+
+func configHasEnvOverride(cfg config.Config, key string) bool {
+	for _, item := range cfg.EnvOverrides {
+		if item == key {
+			return true
+		}
+	}
+	return false
 }
 
 type UpdateStorageConfigInput struct {

@@ -18,6 +18,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+!.env.nas.example
 *.pem
 *.key
 *.p8
@@ -37,6 +38,7 @@ google-services.json
 logs/
 tmp/
 .data/
+nas-data/
 pgdata/
 redisdata/
 

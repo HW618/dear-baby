@@ -16,6 +16,8 @@ import (
 
 	"github.com/HW618/dear-baby/server/internal/api"
 	"github.com/HW618/dear-baby/server/internal/config"
+	"github.com/HW618/dear-baby/server/internal/discovery"
+	"github.com/HW618/dear-baby/server/internal/migrate"
 	"github.com/HW618/dear-baby/server/internal/repo"
 	"github.com/HW618/dear-baby/server/internal/service"
 	"github.com/HW618/dear-baby/server/internal/setup"
@@ -23,8 +25,15 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "restore" {
-		os.Exit(runRestoreCLI(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "restore":
+			os.Exit(runRestoreCLI(os.Args[2:]))
+		case "archive":
+			os.Exit(migrate.RunArchiveCLI(os.Args[2:], os.Stdout, os.Stderr))
+		case "migrate":
+			os.Exit(migrate.RunMigrateCLI(os.Args[2:], os.Stdout, os.Stderr))
+		}
 	}
 	configFlag := flag.String("config", "", "path to config.json (defaults to DATA_DIR/config.json)")
 	flag.Parse()
@@ -133,8 +142,12 @@ func runSetupMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Lo
 		}
 	}
 
+	mdnsAdv, mdnsActive := startLANDiscovery(cfg, runtimeCfg, logger)
+	cfg.LANDiscoveryEnabled = mdnsActive
+
 	webHandler, err := web.NewHandler(cfg, nil)
 	if err != nil {
+		mdnsAdv.Stop()
 		logger.Error("web template initialization failed", "err", err)
 		os.Exit(1)
 	}
@@ -145,7 +158,7 @@ func runSetupMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Lo
 		"server_id", runtimeCfg.ServerID,
 		"setup_url", "/setup",
 	)
-	serve(cfg.ServerAddr, handler, logger)
+	serve(cfg.ServerAddr, handler, mdnsAdv, logger)
 }
 
 func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Logger) {
@@ -273,6 +286,9 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 	adminSvc.SetOnSiteSettingsChanged(webHandler.InvalidateSiteCache)
 	adminAuthSvc.SetAdminPathResolver(webHandler.EffectiveAdminPath)
 
+	mdnsAdv, mdnsActive := startLANDiscovery(cfg, runtimeCfg, logger)
+	cfg.LANDiscoveryEnabled = mdnsActive
+
 	handler := api.NewRouterWithDeps(api.AppDeps{
 		Config:       cfg,
 		Runtime:      runtimeCfg,
@@ -307,7 +323,26 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 		"cache", runtimeCfg.Cache.Backend,
 		"storage", runtimeCfg.Storage.Backend,
 	)
-	serve(cfg.ServerAddr, handler, logger)
+	serve(cfg.ServerAddr, handler, mdnsAdv, logger)
+}
+
+func startLANDiscovery(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Logger) (*discovery.Advertiser, bool) {
+	if !cfg.LANDiscoveryEnabled {
+		return nil, false
+	}
+	adv, err := discovery.Start(discovery.Options{
+		Enabled:       true,
+		ServerID:      runtimeCfg.ServerID,
+		DisplayName:   runtimeCfg.DisplayName,
+		ServerVersion: cfg.ServerVersion,
+		ListenAddr:    cfg.ServerAddr,
+		LANBaseURL:    cfg.LANBaseURL,
+	}, logger)
+	if err != nil {
+		logger.Warn("lan mdns discovery unavailable; continuing without it", "err", err)
+		return nil, false
+	}
+	return adv, adv != nil
 }
 
 func persistServerIdentity(ctx context.Context, pg *repo.Postgres, runtimeCfg *config.Runtime, logger *slog.Logger) {
@@ -325,7 +360,7 @@ func persistServerIdentity(ctx context.Context, pg *repo.Postgres, runtimeCfg *c
 	}
 }
 
-func serve(addr string, handler http.Handler, logger *slog.Logger) {
+func serve(addr string, handler http.Handler, mdnsAdv *discovery.Advertiser, logger *slog.Logger) {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
@@ -347,6 +382,7 @@ func serve(addr string, handler http.Handler, logger *slog.Logger) {
 
 	<-ctx.Done()
 	logger.Info("shutting down server")
+	mdnsAdv.Stop()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

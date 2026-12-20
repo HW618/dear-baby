@@ -532,7 +532,7 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 
 #### 10.7.2 类型、时间游标与触发器等价约束
 
-1. **类型映射**：`UUID` → `TEXT`（36 字符小写 UUID）；`TIMESTAMPTZ` → **固定 27 字符 UTC 微秒格式 `2006-01-02T15:04:05.000000Z`**（严禁使用 `RFC3339Nano` 可变小数位，保证 `(updated_at, id)` 游标严格全序）；`DATE` → `YYYY-MM-DD`；`JSONB` / `TEXT[]` → JSON 文本 + `json_valid()` CHECK；`BOOLEAN` → `INTEGER CHECK IN (0,1)`；`NUMERIC` → `REAL`（Go 侧按业务精度舍入）；`INET` → `TEXT`；`SEQUENCE` → SQLite `sequences` + `BEGIN IMMEDIATE ... RETURNING`。
+1. **类型映射**：`UUID` → `TEXT`（36 字符小写 UUID）；`TIMESTAMPTZ` → **固定 24 字符 UTC 毫秒格式 `2006-01-02T15:04:05.000Z`**（与 `server/internal/repo/sqlite.go` 的 `sqliteTimeLayout` 一致；严禁使用 `RFC3339Nano` 可变小数位，保证 `(updated_at, id)` 游标严格全序）；`DATE` → `YYYY-MM-DD`；`JSONB` / `TEXT[]` → JSON 文本 + `json_valid()` CHECK；`BOOLEAN` → `INTEGER CHECK IN (0,1)`；`NUMERIC` → `REAL`（Go 侧按业务精度舍入）；`INET` → `TEXT`；`SEQUENCE` → SQLite `sequences` + `BEGIN IMMEDIATE ... RETURNING`。
 2. **SQLite 列级 `ON DELETE SET NULL (col)` 等价实现**：`000011` 中 PostgreSQL 15 语法 `FOREIGN KEY (family_id, avatar_object_id) REFERENCES storage_objects(family_id, id) ON DELETE SET NULL (avatar_object_id)` 在 SQLite 不合法；SQLite Schema **改为单列 `REFERENCES parent(id) ON DELETE SET NULL`**，并辅以 **`BEFORE INSERT` / `BEFORE UPDATE` 触发器校验 `NEW.col` 所属 `family_id = NEW.family_id`**（适用于 `babies.avatar_object_id`、`growth_diaries.cover_object_id`、`growth_milestone_records.cover_object_id`、`upload_sessions.baby_id` 等）。
 3. **存量 PG 升级 baseline 规则**：由于不同环境历史 PG 迁移停留在 `000010`–`000014` 不等且无 `schema_migrations` 表，自动升级引擎按**逐版本结构指纹探针**（`000001`–`000014` 依次检查对应表/列/约束指纹）登记已存在版本后再执行后续迁移至 `000015`，禁止盲目假设全量为 `000014`。
 4. **事务与并发**：SQLite 写连接池推荐 `MaxOpenConns(1)`（或读写分离）+ WAL + `busy_timeout=5000`，写事务显式使用 **`BEGIN IMMEDIATE`** + `version` OCC 校验替代 PG `FOR UPDATE`。
@@ -544,7 +544,14 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
   - 内容：`manifest.json`（含 schema 版本、`server_id`、后端类型、对象数量、大小与哈希）+ 数据库转储（SQLite `VACUUM INTO`/在线备份 或 PG `pg_dump`）+（`storage=local` 且 `include_media=true` 默认值时）本地媒体副本。
   - **禁止项**：绝不包含 `config.json`、`jwt_member_secret`、`jwt_admin_secret`、`totp_enc_key`、`media_signing_secret`、数据库密码、Redis 密码或 S3 Secret；`AdminBackupJob.includes_secrets` 恒为 `false`。S3 存储仅输出媒体清单，**不承诺代下载或离线完整恢复第三方 S3 桶内媒体**。
 - **下载两步票据**：先 `POST /download-ticket`（`AdminBearerAuth` + `SensitiveActionGuard`）签发 60 秒单次有效相对 `download_url`，再 `GET /download?ticket=...`（`security: []`、原子消费 `ticket`，不允许直传 Bearer 绕过下载流）。
-- **离线 CLI**：`dear-baby migrate-pg-to-sqlite`（PG → SQLite 全表与序列迁移）、`dear-baby migrate-media`（`local` ↔ `s3` 对象搬迁并更新 `storage_backend`）与 `dear-baby restore --backup <tar.gz> --config <config.json>`（恢复后校验 `server_id` 与完整性，重置全库 `token_version` 强制全端重登）。
+- **离线 CLI**：
+  - `dearbaby-server archive export --from sqlite|postgres --dsn <dsn> --out <archive.tar.gz> [--drop-media]`
+  - `dearbaby-server archive import --to sqlite|postgres --dsn <dsn> --in <archive.tar.gz> [--identity keep|adopt] [--secrets keep|strip] [--reset-admin-2fa] [--report <json>]`
+  - `dearbaby-server migrate --from <backend> --from-dsn <dsn> --to <backend> --to-dsn <dsn> [--drop-media] [--identity keep|adopt] [--secrets keep|strip] [--reset-admin-2fa] [--report <json>] [--keep-archive <path>]`
+  - `dearbaby-server restore --backup <tar.gz> --config <config.json>`（恢复后校验 `server_id` 与完整性，重置全库 `token_version` 强制全端重登）。
+  - 归档格式 `dear-baby-archive` v1：`manifest.json`、`schema.json`、`sequences.json`、`data/<table>.jsonl`、`checksums.sha256`；时间统一 UTC 毫秒；不含任何密钥。`archive export|import` 与 `migrate` 均为离线、双向、引擎中立；`migrate` 是两者组合，中间归档默认写临时文件。
+  - v1 只导入空目标（`families=0` 且 `admin_users=0`），不支持合并、热迁移或双写；媒体字节不在范围内，`--drop-media` 用于「只迁记录」，`migrate-media` 不提供。
+  - `migrate-media`（`local` ↔ `s3` 对象搬迁并更新 `storage_backend`）尚未实现，不在本迁移命令范围内。
 
 ### 10.9 V1.3 新增与收口错误码矩阵
 

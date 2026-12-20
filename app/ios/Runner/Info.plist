@@ -28,6 +28,12 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>用于拍摄宝宝照片、记录成长瞬间，以及扫描家庭邀请二维码。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于在同一 Wi-Fi 下自动发现并直连您的家庭服务器。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_dearbaby._tcp</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>用于录制语音记录宝宝日常。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

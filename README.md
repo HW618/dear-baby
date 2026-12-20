@@ -28,7 +28,9 @@ dear-baby/
 ├── AGENTS.md                 # 全局 Agent 协作规范与工程边界
 ├── Makefile                  # 统一构建、迁移、校验与测试入口
 ├── docker-compose.yml        # 本地 PostgreSQL 16.2 + Redis 7.2 + MinIO
+├── docker-compose.nas.yml    # NAS/单机零依赖：SQLite + 本地目录
 ├── .env.example              # 服务端环境变量模板
+├── .env.nas.example          # NAS 可选进阶覆盖（默认免配置无需此文件）
 ├── api/openapi.yaml          # 前后端唯一 API 契约
 ├── docs/                     # PRD / ARCHITECTURE / API-SPEC / 可行性评估
 ├── design/prototypes/        # HTML 高保真原型与截图
@@ -65,6 +67,18 @@ make server-run        # 加载 .env 并启动 Go 服务，默认监听 0.0.0.0:
 cp .env.example .env
 make docker-up         # 或 docker compose up -d --build
 ```
+
+**NAS / 单机零依赖**（免配置，仅 1 个容器；无 PostgreSQL/Redis/MinIO）：
+
+```bash
+make docker-nas-up     # 或 docker compose -f docker-compose.nas.yml up -d --build
+docker compose -f docker-compose.nas.yml logs -f server   # 复制日志里的 setup_token
+# 浏览器打开 http://<NAS-IP>:8080/setup ，向导内确认 SQLite/本地存储并创建超管
+```
+
+数据在 `./nas-data`（备份该目录即可）。局域网地址、密钥与后端切换均在 `/setup` 与管理后台完成；一般无需环境变量（可选模板见 `.env.nas.example`）。
+
+从云上 PostgreSQL 迁移到 NAS SQLite（或反向迁移）使用离线归档命令，支持 `--drop-media` 只迁记录；完整步骤、校验与回滚见 [私有化部署：数据库迁移运维](docs/operations/private-deployment.md)。
 
 > **提示**：
 > - 宿主机 `127.0.0.1:5432` 在部分环境下已被占用，因此 [docker-compose.yml](docker-compose.yml) 默认将 PostgreSQL 映射至 **`5433`**；

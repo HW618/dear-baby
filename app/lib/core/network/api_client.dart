@@ -31,6 +31,11 @@ typedef SessionExpiredCallback = Future<void> Function();
 /// Returns the currently active server base URL (LAN/WAN endpoint).
 typedef BaseUrlProvider = String Function();
 
+/// Re-probes the LAN/WAN candidates after a connection-level failure.
+/// Returns `true` when the active endpoint changed, which is the only case
+/// where replaying the failed request can succeed.
+typedef EndpointFailoverCallback = Future<bool> Function();
+
 /// HTTP client wrapping Dio with Bearer JWT injection, single-flight
 /// Refresh Token rotation on 401, and structured [ApiException] mapping.
 class ApiClient {
@@ -41,11 +46,13 @@ class ApiClient {
     TokenPairReader? readTokens,
     TokenPairWriter? writeTokens,
     SessionExpiredCallback? onSessionExpired,
+    EndpointFailoverCallback? onEndpointFailover,
   })  : baseUrl = _normalizeBaseUrl(baseUrl ?? AppConfig.apiBaseUrl),
         _baseUrlProvider = baseUrlProvider,
         _readTokens = readTokens,
         _writeTokens = writeTokens,
         _onSessionExpired = onSessionExpired,
+        _onEndpointFailover = onEndpointFailover,
         _dio = dio ??
             Dio(
               BaseOptions(
@@ -137,6 +144,7 @@ class ApiClient {
   final TokenPairReader? _readTokens;
   final TokenPairWriter? _writeTokens;
   final SessionExpiredCallback? _onSessionExpired;
+  final EndpointFailoverCallback? _onEndpointFailover;
   Completer<AuthTokenPair?>? _refreshInFlight;
 
   static String _normalizeBaseUrl(String raw) {
@@ -204,8 +212,46 @@ class ApiClient {
       );
       return _asMap(resp.data);
     } on DioException catch (e) {
-      throw _toApiException(e);
+      // Foreground network switch (Wi-Fi <-> cellular, router restart): the
+      // active LAN/WAN endpoint may be dead while another candidate works.
+      // Re-probe once and replay this idempotent GET only when the endpoint
+      // actually changed. Writes are never auto-replayed: they rely on the
+      // client-UUID idempotency + offline queue instead.
+      final failover = _onEndpointFailover;
+      final canFailover = failover != null &&
+          _isConnectionFailure(e) &&
+          !path.startsWith('http://') &&
+          !path.startsWith('https://');
+      if (!canFailover) {
+        throw _toApiException(e);
+      }
+      var switched = false;
+      try {
+        switched = await failover();
+      } catch (_) {
+        switched = false;
+      }
+      if (!switched) {
+        throw _toApiException(e);
+      }
+      try {
+        final resp = await _dio.get<dynamic>(
+          path,
+          queryParameters: query,
+          options: Options(extra: {'skipAuth': skipAuth}),
+        );
+        return _asMap(resp.data);
+      } on DioException catch (retryError) {
+        throw _toApiException(retryError);
+      }
     }
+  }
+
+  bool _isConnectionFailure(DioException e) {
+    if (e.response != null || e.type == DioExceptionType.cancel) {
+      return false;
+    }
+    return true;
   }
 
   Future<Map<String, dynamic>> postJson(
@@ -364,7 +410,8 @@ class ApiClient {
     final dio = _uploadClient;
     try {
       final response = await dio.post<dynamic>(
-        resolveUploadUrl('${uploadUrl.replaceAll(RegExp(r'/+$'), '')}/complete'),
+        resolveUploadUrl(
+            '${uploadUrl.replaceAll(RegExp(r'/+$'), '')}/complete'),
         data: <String, dynamic>{
           if (sha256 != null && sha256.isNotEmpty) 'sha256': sha256,
         },

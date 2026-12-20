@@ -42,6 +42,13 @@ type SQLiteConfig struct {
 	Path          string
 	BusyTimeoutMs int
 	Synchronous   string
+	// ReadOnly opens an existing database without creating directories,
+	// switching journal mode or applying migrations. It is used by the
+	// offline archive exporter so a source database is never modified. The
+	// database file itself is opened with mode=ro, but SQLite may still create
+	// -shm/-wal sidecar files, so the containing directory must be writable
+	// (a read-only mount will fail).
+	ReadOnly bool
 }
 
 type sqliteHandle struct {
@@ -96,31 +103,48 @@ var activeSQLiteHandle *sqliteHandle
 func nowSQLite() string { return time.Now().UTC().Format(sqliteTimeLayout) }
 
 // OpenSQLite opens (creating if needed) a SQLite database, applies the embedded
-// SQLite migrations and returns the generic database handle.
+// SQLite migrations and returns the generic database handle. With
+// cfg.ReadOnly it opens an existing database without creating, migrating or
+// changing journal settings.
 func OpenSQLite(ctx context.Context, cfg SQLiteConfig) (*Postgres, error) {
 	path := strings.TrimSpace(cfg.Path)
 	if path == "" {
 		return nil, fmt.Errorf("sqlite path is required")
 	}
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("create sqlite directory: %w", err)
-		}
-	}
 	busy := cfg.BusyTimeoutMs
 	if busy <= 0 {
 		busy = 5000
 	}
-	sync := strings.ToUpper(strings.TrimSpace(cfg.Synchronous))
-	if sync == "" {
-		sync = "FULL"
+	var dsn string
+	if cfg.ReadOnly {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("open sqlite source %s: %w", path, err)
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("open sqlite source %s: is a directory", path)
+		}
+		dsn = "file:" + path +
+			"?mode=ro" +
+			"&_pragma=busy_timeout(" + strconv.Itoa(busy) + ")" +
+			"&_pragma=foreign_keys(1)"
+	} else {
+		if dir := filepath.Dir(path); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return nil, fmt.Errorf("create sqlite directory: %w", err)
+			}
+		}
+		sync := strings.ToUpper(strings.TrimSpace(cfg.Synchronous))
+		if sync == "" {
+			sync = "FULL"
+		}
+		dsn = "file:" + path +
+			"?_pragma=busy_timeout(" + strconv.Itoa(busy) + ")" +
+			"&_pragma=journal_mode(WAL)" +
+			"&_pragma=synchronous(" + sync + ")" +
+			"&_pragma=foreign_keys(1)" +
+			"&_pragma=recursive_triggers(0)"
 	}
-	dsn := "file:" + path +
-		"?_pragma=busy_timeout(" + strconv.Itoa(busy) + ")" +
-		"&_pragma=journal_mode(WAL)" +
-		"&_pragma=synchronous(" + sync + ")" +
-		"&_pragma=foreign_keys(1)" +
-		"&_pragma=recursive_triggers(0)"
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -141,10 +165,14 @@ func OpenSQLite(ctx context.Context, cfg SQLiteConfig) (*Postgres, error) {
 
 	h := &sqliteHandle{db: db, path: path}
 	h.adapter = &sqlitePool{db: db, handle: h}
-	activeSQLiteHandle = h
-	if err := applySQLiteMigrations(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, err
+	if !cfg.ReadOnly {
+		// The process-wide handle drives audit_purge_enabled(); a read-only
+		// export handle must not replace the application's writable handle.
+		activeSQLiteHandle = h
+		if err := applySQLiteMigrations(ctx, db); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	return &Postgres{Pool: h.adapter, dialect: DialectSQLite, sqlite: h}, nil
 }
