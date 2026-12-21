@@ -73,11 +73,22 @@ func IsThumbnailEligiblePurpose(purpose, contentType string) bool {
 	}
 }
 
+// thumbnailStore is the subset of repo.UploadRepo used by the thumbnail
+// pipeline, kept narrow so worker recovery paths can be unit-tested.
+type thumbnailStore interface {
+	GetMediaObject(ctx context.Context, id string) (repo.MediaObject, error)
+	UpdateThumbStatus(ctx context.Context, id, status string, objectKey, contentType *string, sizeBytes *int64, width, height *int) (bool, error)
+	ResetPendingThumbnail(ctx context.Context, id string) (bool, error)
+	ResetAllPendingThumbnails(ctx context.Context) (int64, error)
+	MarkIneligibleThumbnailsUnavailable(ctx context.Context) (int64, error)
+	ListPendingThumbnailIDs(ctx context.Context, afterID string, limit int) ([]string, error)
+}
+
 // ThumbnailService generates and caches single-tier (≤960px JPEG Q80)
 // thumbnails for images (pure Go) and first-frame posters for videos (optional
 // ffmpeg). Work runs on a bounded background pool with per-media singleflight.
 type ThumbnailService struct {
-	uploads    *repo.UploadRepo
+	uploads    thumbnailStore
 	storage    repo.ObjectStore
 	ffmpegPath string
 	// frameExtractor extracts one JPEG frame at the given seek offset.
@@ -184,10 +195,13 @@ func (s *ThumbnailService) backfillExisting() {
 	ctx, cancel := context.WithTimeout(s.stopCtx, 30*time.Minute)
 	defer cancel()
 	SweepStaleVideoTempFiles(thumbTempStaleAge)
-	if n, err := s.uploads.ResetStalePendingThumbnails(ctx, time.Now().UTC().Add(-thumbPendingStaleAge)); err != nil {
-		slog.Warn("reset stale pending thumbnails failed", "err", err)
+	// At startup no in-process worker can own a pending row, so reset every
+	// pending row immediately (even one left moments ago by a crashed or
+	// restarted process) rather than waiting for the stale-age timeout.
+	if n, err := s.uploads.ResetAllPendingThumbnails(ctx); err != nil {
+		slog.Warn("reset pending thumbnails failed", "err", err)
 	} else if n > 0 {
-		slog.Info("reset stale pending thumbnails", "count", n)
+		slog.Info("reset pending thumbnails", "count", n)
 	}
 	if _, err := s.uploads.MarkIneligibleThumbnailsUnavailable(ctx); err != nil {
 		slog.Warn("mark ineligible thumbnails unavailable failed", "err", err)
@@ -344,6 +358,7 @@ func (s *ThumbnailService) worker() {
 				defer func() {
 					if r := recover(); r != nil {
 						slog.Error("thumbnail worker panic recovered", "media_id", id, "panic", r)
+						s.resetPendingThumbnail(id)
 					}
 				}()
 				s.process(id)
@@ -352,6 +367,20 @@ func (s *ThumbnailService) worker() {
 			delete(s.inflight, id)
 			s.mu.Unlock()
 		}
+	}
+}
+
+// resetPendingThumbnail moves a row stuck in 'pending' back to 'none' using a
+// fresh context (the worker context may already be cancelled) so a later read
+// path or startup backfill can schedule generation again.
+func (s *ThumbnailService) resetPendingThumbnail(mediaID string) {
+	if s == nil || s.uploads == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.uploads.ResetPendingThumbnail(ctx, mediaID); err != nil {
+		slog.Warn("reset pending thumbnail failed", "media_id", mediaID, "err", err)
 	}
 }
 
@@ -422,6 +451,7 @@ func (s *ThumbnailService) process(mediaID string) {
 		s.recordFailure(mediaID)
 		if _, uerr := s.uploads.UpdateThumbStatus(ctx, mediaID, domain.ThumbStatusFailed, nil, nil, nil, nil, nil); uerr != nil {
 			slog.Warn("update thumb status failed errored", "media_id", mediaID, "err", uerr)
+			s.resetPendingThumbnail(mediaID)
 		}
 		return
 	}
@@ -433,12 +463,16 @@ func (s *ThumbnailService) process(mediaID string) {
 		s.recordFailure(mediaID)
 		if _, uerr := s.uploads.UpdateThumbStatus(ctx, mediaID, domain.ThumbStatusFailed, nil, nil, nil, nil, nil); uerr != nil {
 			slog.Warn("update thumb status failed after put errored", "media_id", mediaID, "err", uerr)
+			s.resetPendingThumbnail(mediaID)
 		}
 		return
 	}
 	updated, err := s.uploads.UpdateThumbStatus(ctx, mediaID, domain.ThumbStatusReady, &thumbKey, &thumbCT, &thumbSize, &w, &h)
 	if err != nil {
 		slog.Warn("update thumb status ready failed", "media_id", mediaID, "err", err)
+		// Leave the row stuck in pending is fatal until restart: reset it so
+		// the next read path can reschedule generation.
+		s.resetPendingThumbnail(mediaID)
 		return
 	}
 	if !updated {

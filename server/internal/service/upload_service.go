@@ -460,12 +460,19 @@ func (s *UploadService) EnqueueThumbnail(mediaID string) {
 // the derived file vanished while status stayed ready, so reset the status to
 // none and queue regeneration. The media handler then answers 404
 // MEDIA_THUMBNAIL_NOT_READY instead of serving a stale signed thumb_url.
-func (s *UploadService) MarkThumbnailMissing(ctx context.Context, mediaID string) {
+// The reset only matches the exact ready generation that was observed missing,
+// so a concurrent regeneration is never overwritten back to none.
+func (s *UploadService) MarkThumbnailMissing(ctx context.Context, mediaID string, expectedUpdatedAt *time.Time) {
 	if s == nil || s.uploads == nil {
 		return
 	}
-	if _, err := s.uploads.UpdateThumbStatus(ctx, mediaID, domain.ThumbStatusNone, nil, nil, nil, nil, nil); err != nil {
+	updated, err := s.uploads.ResetReadyThumbnail(ctx, mediaID, expectedUpdatedAt)
+	if err != nil {
 		slog.Warn("reset missing thumbnail status failed", "media_id", mediaID, "err", err)
+		return
+	}
+	if !updated {
+		return
 	}
 	s.EnqueueThumbnail(mediaID)
 }

@@ -25,16 +25,29 @@ final _pngBytes = base64Decode(
 
 /// Fake downloader whose responses can be held back per URL.
 class _Downloads {
-  final Map<String, Completer<void>> gates = {};
+  final Map<String, List<Completer<void>>> gates = {};
   final List<String> requested = [];
 
-  Completer<void> hold(String url) => gates[url] = Completer<void>();
+  Completer<void> hold(String url) {
+    final gate = Completer<void>();
+    (gates[url] ??= []).add(gate);
+    return gate;
+  }
 
   Future<Uint8List?> call(String url) async {
     requested.add(url);
-    await gates[url]?.future;
+    final queue = gates[url];
+    final gate = queue != null && queue.isNotEmpty ? queue.removeAt(0) : null;
+    await gate?.future;
     return _pngBytes;
   }
+}
+
+Future<void> _waitForRequests(_Downloads downloads, int count) async {
+  for (var i = 0; i < 100 && downloads.requested.length < count; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(downloads.requested.length, count);
 }
 
 Future<Directory> _tempDir() async {
@@ -190,6 +203,89 @@ void main() {
 
       expect(await pending, isNull);
       expect(cache.resolveCachedPath('baby1', _originalA), isNull);
+    });
+
+    test('a stale download does not delete a newer cached file', () async {
+      final staleGate = downloads.hold(_originalA);
+      final stale = cache.cacheImage('baby1', _originalA,
+          partition: MediaCacheManager.partitionOriginal);
+      await _waitForRequests(downloads, 1);
+      await cache.removeMedia('baby1', _originalA);
+
+      final newerPath = await cache.cacheImage('baby1', _originalA,
+          partition: MediaCacheManager.partitionOriginal);
+      expect(newerPath, isNotNull);
+
+      staleGate.complete();
+      expect(await stale, isNull);
+      expect(File(newerPath!).existsSync(), isTrue);
+      expect(cache.resolveCachedPath('baby1', _originalA), newerPath);
+    });
+
+    test('clearing one partition leaves unrelated downloads intact',
+        () async {
+      final gate = downloads.hold(_originalA);
+      final pending = cache.cacheImage('baby1', _originalA,
+          partition: MediaCacheManager.partitionOriginal);
+
+      await cache.clearPartition('baby1', MediaCacheManager.partitionThumb);
+      gate.complete();
+
+      final path = await pending;
+      expect(path, isNotNull);
+      expect(File(path!).existsSync(), isTrue);
+      expect(
+        cache.resolveCachedImage(
+            'baby1', _originalA, MediaCacheManager.partitionOriginal),
+        path,
+      );
+    });
+
+    test('clearing a partition still discards its own in-flight download',
+        () async {
+      final gate = downloads.hold(_thumbA);
+      final pending = cache.cacheImage('baby1', _thumbA,
+          partition: MediaCacheManager.partitionThumb);
+
+      await cache.clearPartition('baby1', MediaCacheManager.partitionThumb);
+      gate.complete();
+
+      expect(await pending, isNull);
+      expect(
+        cache.resolveCachedImage(
+            'baby1', _thumbA, MediaCacheManager.partitionThumb),
+        isNull,
+      );
+      expect(
+        await cache.partitionBytes('baby1', MediaCacheManager.partitionThumb),
+        0,
+      );
+    });
+
+    test('a finished stale download keeps a newer in-flight entry', () async {
+      final staleGate = downloads.hold(_originalA);
+      final stale = cache.cacheImage('baby1', _originalA,
+          partition: MediaCacheManager.partitionOriginal);
+      await _waitForRequests(downloads, 1);
+      await cache.removeMedia('baby1', _originalA);
+
+      final newerGate = downloads.hold(_originalA);
+      final newer = cache.cacheImage('baby1', _originalA,
+          partition: MediaCacheManager.partitionOriginal);
+      await _waitForRequests(downloads, 2);
+
+      staleGate.complete();
+      expect(await stale, isNull);
+
+      final joiner = cache.cacheImage('baby1', _originalA,
+          partition: MediaCacheManager.partitionOriginal);
+      expect(downloads.requested.length, 2);
+
+      newerGate.complete();
+      final newerPath = await newer;
+      expect(newerPath, isNotNull);
+      expect(await joiner, newerPath);
+      expect(downloads.requested.length, 2);
     });
   });
 

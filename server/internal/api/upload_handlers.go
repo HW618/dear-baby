@@ -189,7 +189,7 @@ func (h *uploadHandler) getMedia(w http.ResponseWriter, r *http.Request) {
 		if obj.ThumbStatus != domain.ThumbStatusReady || obj.ThumbObjectKey == nil || *obj.ThumbObjectKey == "" {
 			if obj.ThumbStatus == domain.ThumbStatusReady {
 				// Ready-but-keyless row: reset to none and re-enqueue so it self-heals.
-				h.uploads.MarkThumbnailMissing(r.Context(), mediaID)
+				h.uploads.MarkThumbnailMissing(r.Context(), mediaID, obj.ThumbUpdatedAt)
 			} else if obj.ThumbStatus == domain.ThumbStatusNone || obj.ThumbStatus == domain.ThumbStatusFailed {
 				h.uploads.EnqueueThumbnail(mediaID)
 			}
@@ -218,7 +218,7 @@ func (h *uploadHandler) getMedia(w http.ResponseWriter, r *http.Request) {
 			if isObjectNotFoundErr(err) {
 				// Ready-but-missing self-heal: reset to none + requeue, then let
 				// the client fall back instead of caching a broken thumb_url.
-				h.uploads.MarkThumbnailMissing(r.Context(), mediaID)
+				h.uploads.MarkThumbnailMissing(r.Context(), mediaID, obj.ThumbUpdatedAt)
 				writeError(w, domain.NewAppError(http.StatusNotFound, domain.ErrCodeMediaThumbnailNotReady, "缩略图暂不可用，正在重新生成"))
 				return
 			}
