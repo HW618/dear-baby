@@ -1,9 +1,11 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -162,13 +164,14 @@ func (h *uploadHandler) completeUpload(w http.ResponseWriter, r *http.Request) {
 
 func (h *uploadHandler) getMedia(w http.ResponseWriter, r *http.Request) {
 	mediaID := r.PathValue("mediaId")
+	variant := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("variant")))
 	expRaw := strings.TrimSpace(r.URL.Query().Get("exp"))
 	exp, err := strconv.ParseInt(expRaw, 10, 64)
 	if err != nil {
 		writeError(w, domain.NewAppError(http.StatusUnauthorized, domain.ErrCodeMediaSignatureInvalid, "媒体签名参数不合法"))
 		return
 	}
-	if err := h.uploads.VerifyMediaURL(mediaID, r.URL.Query().Get("sig"), exp); err != nil {
+	if err := h.uploads.VerifyMediaURL(mediaID, r.URL.Query().Get("sig"), exp, variant); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -180,6 +183,62 @@ func (h *uploadHandler) getMedia(w http.ResponseWriter, r *http.Request) {
 	storage := h.uploads.Storage()
 	if storage == nil {
 		writeError(w, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "对象存储未配置"))
+		return
+	}
+	if variant == "thumb" {
+		if obj.ThumbStatus != domain.ThumbStatusReady || obj.ThumbObjectKey == nil || *obj.ThumbObjectKey == "" {
+			if obj.ThumbStatus == domain.ThumbStatusReady {
+				// Ready-but-keyless row: reset to none and re-enqueue so it self-heals.
+				h.uploads.MarkThumbnailMissing(r.Context(), mediaID)
+			} else if obj.ThumbStatus == domain.ThumbStatusNone || obj.ThumbStatus == domain.ThumbStatusFailed {
+				h.uploads.EnqueueThumbnail(mediaID)
+			}
+			w.Header().Set("X-Thumbnail", "unavailable")
+			writeError(w, domain.NewAppError(http.StatusNotFound, domain.ErrCodeMediaThumbnailNotReady, "缩略图尚未就绪"))
+			return
+		}
+		// Include size and generation time so a regenerated thumbnail (after
+		// the stored file went missing) never matches a stale If-None-Match.
+		var thumbSizeVal, thumbUpdatedVal int64
+		if obj.ThumbSizeBytes != nil {
+			thumbSizeVal = *obj.ThumbSizeBytes
+		}
+		if obj.ThumbUpdatedAt != nil {
+			thumbUpdatedVal = obj.ThumbUpdatedAt.Unix()
+		}
+		etag := fmt.Sprintf(`"%s-thumb-%d-%d"`, mediaID, thumbSizeVal, thumbUpdatedVal)
+		w.Header().Set("ETag", etag)
+		w.Header().Set("X-Thumbnail", "ready")
+		if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		reader, err := storage.OpenObjectRange(r.Context(), obj.Bucket, *obj.ThumbObjectKey, 0, -1)
+		if err != nil {
+			if isObjectNotFoundErr(err) {
+				// Ready-but-missing self-heal: reset to none + requeue, then let
+				// the client fall back instead of caching a broken thumb_url.
+				h.uploads.MarkThumbnailMissing(r.Context(), mediaID)
+				writeError(w, domain.NewAppError(http.StatusNotFound, domain.ErrCodeMediaThumbnailNotReady, "缩略图暂不可用，正在重新生成"))
+				return
+			}
+			// Transient storage/network error: do not clobber ready state.
+			writeError(w, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "缩略图读取暂时失败，请稍后重试"))
+			return
+		}
+		defer reader.Close()
+		ct := "image/jpeg"
+		if obj.ThumbContentType != nil && *obj.ThumbContentType != "" {
+			ct = *obj.ThumbContentType
+		}
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Disposition", "inline")
+		if obj.ThumbSizeBytes != nil && *obj.ThumbSizeBytes > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(*obj.ThumbSizeBytes, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, reader)
 		return
 	}
 	// storage_objects rows are immutable after TUS completion, so the stored
@@ -285,4 +344,20 @@ func (h *uploadHandler) postGeoReverse(w http.ResponseWriter, _ *http.Request) {
 	// The offline GeoNames dataset is not bundled in this build. The contract
 	// requires a clear 503 instead of calling any online geocoder.
 	writeError(w, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeGeoNotAvailable, "离线地名库不可用"))
+}
+
+// isObjectNotFoundErr distinguishes missing-object errors (local ENOENT or
+// S3 NoSuchKey/NotFound) from transient storage or network failures so
+// ready-but-missing self-healing does not clobber ready thumbnails on blips.
+func isObjectNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "NoSuchKey") ||
+		strings.Contains(msg, "NotFound") ||
+		strings.Contains(msg, "no such file")
 }

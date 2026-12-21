@@ -550,7 +550,7 @@ class _PhotoTile extends StatelessWidget {
     }
     if (url != null && url.isNotEmpty) {
       return CdnThumbnail(
-        url: url,
+        url: attachment?.previewUrl ?? url,
         logicalWidth: 96,
         maxWidth: 480,
         fit: BoxFit.cover,

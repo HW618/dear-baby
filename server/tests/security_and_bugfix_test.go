@@ -84,7 +84,10 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 	careSvc := service.NewCareService(careRepo, babyRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
-	uploadSvc := service.NewUploadService(cfg, repo.NewUploadRepo(pg), babyRepo, repo.NewAlbumRepo(pg), authRepo, storage)
+	uploadRepo := repo.NewUploadRepo(pg)
+	cronSched.SetUploadDeps(uploadRepo)
+	thumbSvc := service.NewThumbnailService(uploadRepo, storage)
+	uploadSvc := service.NewUploadService(cfg, uploadRepo, babyRepo, repo.NewAlbumRepo(pg), authRepo, storage, thumbSvc)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
 	webHandler, err := web.NewHandler(cfg, authSvc)
@@ -133,6 +136,7 @@ func setupCustomHarness(t *testing.T, mutateCfg func(*config.Config)) (*testHarn
 			SET value = '{"host":"smtp.dearbaby.app","port":465,"encryption":"ssl_tls","sender_email":"no-reply@dearbaby.app","sender_name":"亲亲宝贝","bounce_email":"bounce@dearbaby.app","username":"smtp-prod","secret_ref":"env:SMTP_PASSWORD","configured":false}'::jsonb
 			WHERE key = 'messaging.smtp_config'
 		`)
+		thumbSvc.Stop()
 		rdb.Close()
 		pg.Close()
 	})

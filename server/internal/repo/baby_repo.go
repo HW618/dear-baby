@@ -121,6 +121,7 @@ type StorageObjectMeta struct {
 	Status        string
 	ContentType   string
 	SizeBytes     int64
+	ThumbStatus   string
 	RefEntityType *string
 	RefEntityID   *string
 }

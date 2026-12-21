@@ -88,8 +88,9 @@ func (r *FamilyRepo) UpdateFamily(ctx context.Context, familyID string, name *st
 
 // StorageObjectRef is returned when purging a family so MinIO objects can be deleted post-commit.
 type StorageObjectRef struct {
-	Bucket    string
-	ObjectKey string
+	Bucket         string
+	ObjectKey      string
+	ThumbObjectKey *string
 }
 
 // PurgeFamily hard-deletes the family (cascading all family rows), writes an audit log (without FK),
@@ -143,13 +144,13 @@ func purgeFamilyTx(
 	mRows.Close()
 
 	objs := make([]StorageObjectRef, 0)
-	oRows, err := tx.Query(ctx, `SELECT bucket, object_key FROM storage_objects WHERE family_id = $1 AND status <> 'deleted'`, familyID)
+	oRows, err := tx.Query(ctx, `SELECT bucket, object_key, thumb_object_key FROM storage_objects WHERE family_id = $1 AND status <> 'deleted'`, familyID)
 	if err != nil {
 		return nil, nil, "", "", err
 	}
 	for oRows.Next() {
 		var o StorageObjectRef
-		if err := oRows.Scan(&o.Bucket, &o.ObjectKey); err == nil {
+		if err := oRows.Scan(&o.Bucket, &o.ObjectKey, &o.ThumbObjectKey); err == nil {
 			objs = append(objs, o)
 		}
 	}

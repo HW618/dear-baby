@@ -19,6 +19,7 @@ import 'package:dear_baby/features/care/growth_chart.dart';
 import 'package:dear_baby/features/care/growth_curve_page.dart';
 import 'package:dear_baby/features/care/growth_sheet.dart';
 import 'package:dear_baby/features/growth/album_view.dart';
+import 'package:dear_baby/features/growth/video_playback_guard.dart';
 
 String _diaryDateLabel(DateTime value) {
   final weekday = weekdayLabels[(value.weekday - 1).clamp(0, 6)];
@@ -941,14 +942,50 @@ class _DiaryCard extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 5),
                     child: GestureDetector(
                       onTap: photo.isVideo
-                          ? null
-                          : () => _showOriginalPhoto(context, photo.url),
+                          ? () => _playDiaryVideo(context, photo, entry)
+                          : () => _showOriginalPhoto(context, photo, entry),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
                         child: photo.isVideo
-                            ? const _DiaryVideoTile(size: 54)
-                            : CdnThumbnail(
-                                url: photo.url,
+                            ? (photo.hasThumb
+                                ? SizedBox(
+                                    width: 54,
+                                    height: 54,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        ManagedCachedImage(
+                                          url: photo.thumbUrl!,
+                                          babyId: entry.babyId,
+                                          partition:
+                                              AppStore.cachePartitionThumb,
+                                          logicalWidth: 54,
+                                          maxWidth: 320,
+                                          fit: BoxFit.cover,
+                                          cacheWidth: (54 *
+                                                  MediaQuery.devicePixelRatioOf(
+                                                      context))
+                                              .round(),
+                                          errorBuilder: (_, __, ___) =>
+                                              const _DiaryVideoTile(size: 54),
+                                        ),
+                                        const Center(
+                                          child: Icon(
+                                            Icons.play_circle_fill_rounded,
+                                            color: Color(0xE6FFFFFF),
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : const _DiaryVideoTile(size: 54))
+                            : ManagedCachedImage(
+                                url: photo.previewUrl,
+                                babyId: entry.babyId,
+                                partition: photo.hasThumb
+                                    ? AppStore.cachePartitionThumb
+                                    : AppStore.cachePartitionOriginal,
                                 logicalWidth: 54,
                                 maxWidth: 320,
                                 width: 54,
@@ -1003,25 +1040,92 @@ class _DiaryCard extends StatelessWidget {
   }
 }
 
-void _showOriginalPhoto(BuildContext context, String url) {
+Future<void> _playDiaryVideo(
+  BuildContext context,
+  DiaryPhoto photo,
+  DiaryEntry entry,
+) {
+  final fresh =
+      StoreProvider.read(context).diaryPhotoByObjectId(photo.storageObjectId) ??
+          photo;
+  return openGuardedVideoPlayback(
+    context,
+    url: fresh.url,
+    sizeBytes: fresh.sizeBytes ?? 0,
+    title: entry.title,
+  );
+}
+
+void _showOriginalPhoto(
+  BuildContext context,
+  DiaryPhoto photo,
+  DiaryEntry entry,
+) {
   showDialog<void>(
     context: context,
-    builder: (_) => Dialog(
+    builder: (_) => _DiaryPhotoDialog(photo: photo, entry: entry),
+  );
+}
+
+/// Thumbnail-first photo dialog (V1.4 §6.1/§6.2): shows the server
+/// thumbnail immediately and loads the original only after a tap.
+class _DiaryPhotoDialog extends StatefulWidget {
+  const _DiaryPhotoDialog({required this.photo, required this.entry});
+
+  final DiaryPhoto photo;
+  final DiaryEntry entry;
+
+  @override
+  State<_DiaryPhotoDialog> createState() => _DiaryPhotoDialogState();
+}
+
+class _DiaryPhotoDialogState extends State<_DiaryPhotoDialog> {
+  bool _showOriginal = false;
+  bool _urlRefreshAttempted = false;
+
+  /// V1.4 §6.2: re-sign an expired original URL once, then rebuild.
+  Future<void> _refreshExpiredUrl() async {
+    if (_urlRefreshAttempted) return;
+    _urlRefreshAttempted = true;
+    final refreshed =
+        await StoreProvider.read(context).forceRefreshMediaURLs();
+    if (mounted && refreshed) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final photo = StoreProvider.read(context)
+            .diaryPhotoByObjectId(widget.photo.storageObjectId) ??
+        widget.photo;
+    final showOriginal = _showOriginal || !photo.hasThumb;
+    return Dialog(
       backgroundColor: Colors.black,
       insetPadding: const EdgeInsets.all(10),
-      child: InteractiveViewer(
-        child: Image.network(
-          CdnImage.resolve(context, url),
-          fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => const Icon(
-            Icons.broken_image_outlined,
-            color: Colors.white54,
-            size: 44,
+      child: GestureDetector(
+        onTap: () {
+          if (!showOriginal) setState(() => _showOriginal = true);
+        },
+        child: InteractiveViewer(
+          child: ManagedCachedImage(
+            url: showOriginal ? photo.url : photo.thumbUrl!,
+            babyId: widget.entry.babyId,
+            partition: showOriginal
+                ? AppStore.cachePartitionOriginal
+                : AppStore.cachePartitionThumb,
+            logicalWidth: MediaQuery.sizeOf(context).width,
+            maxWidth: showOriginal ? 2048 : 960,
+            fit: BoxFit.contain,
+            onDownloadFailed: showOriginal ? _refreshExpiredUrl : null,
+            errorBuilder: (_, __, ___) => const Icon(
+              Icons.broken_image_outlined,
+              color: Colors.white54,
+              size: 44,
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Badge extends StatelessWidget {
@@ -1831,7 +1935,37 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
   }
 
   Widget _photoThumb(MediaAttachment photo, AppPalette palette) {
-    if (photo.isVideo) return const _DiaryVideoTile(size: 68);
+    if (photo.isVideo) {
+      if (photo.hasThumb) {
+        return SizedBox(
+          width: 68,
+          height: 68,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CdnThumbnail(
+                url: photo.thumbUrl!,
+                logicalWidth: 68,
+                maxWidth: 320,
+                fit: BoxFit.cover,
+                cacheWidth:
+                    (68 * MediaQuery.devicePixelRatioOf(context)).round(),
+                errorBuilder: (_, __, ___) =>
+                    const _DiaryVideoTile(size: 68),
+              ),
+              const Center(
+                child: Icon(
+                  Icons.play_circle_fill_rounded,
+                  color: Color(0xE6FFFFFF),
+                  size: 24,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+      return const _DiaryVideoTile(size: 68);
+    }
     final bytes = photo.localBytes;
     if (bytes != null) {
       return Image.memory(
@@ -1842,7 +1976,7 @@ class _DiaryEditorSheetState extends State<DiaryEditorSheet> {
         cacheWidth: (68 * MediaQuery.devicePixelRatioOf(context)).round(),
       );
     }
-    final url = photo.url ?? '';
+    final url = photo.previewUrl;
     final cacheWidth = (68 * MediaQuery.devicePixelRatioOf(context)).round();
     if (url.isNotEmpty) {
       return CdnThumbnail(

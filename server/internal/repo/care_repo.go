@@ -103,7 +103,7 @@ func (r *CareRepo) loadCarePhotos(ctx context.Context, familyID string, recordID
 		return out, nil
 	}
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT cp.record_id, so.id, so.bucket, so.object_key, so.content_type, so.size_bytes
+		SELECT cp.record_id, so.id, so.bucket, so.object_key, so.content_type, so.size_bytes, COALESCE(so.thumb_status, 'none')
 		FROM care_record_photos cp
 		JOIN storage_objects so ON so.id = cp.storage_object_id AND so.family_id = cp.family_id
 		WHERE cp.family_id = $1 AND cp.record_id = ANY($2::uuid[]) AND so.status = 'active'
@@ -116,7 +116,7 @@ func (r *CareRepo) loadCarePhotos(ctx context.Context, familyID string, recordID
 	for rows.Next() {
 		var rid string
 		var att domain.MediaAttachment
-		if err := rows.Scan(&rid, &att.StorageObjectID, &att.Bucket, &att.ObjectKey, &att.ContentType, &att.SizeBytes); err != nil {
+		if err := rows.Scan(&rid, &att.StorageObjectID, &att.Bucket, &att.ObjectKey, &att.ContentType, &att.SizeBytes, &att.ThumbStatus); err != nil {
 			return out, err
 		}
 		out[rid] = append(out[rid], att)
@@ -830,11 +830,6 @@ func (r *CareRepo) SyncRecords(ctx context.Context, familyID, babyID string, sin
 		ActiveSleep:      activeSleep,
 		CustomTags:       customTags,
 	}, nil
-}
-
-// StartSleep starts a family-wide synced sleep session; detects idempotency and active sleep conflict.
-func (r *CareRepo) StartSleep(ctx context.Context, familyID, babyID, memberID, recordID, subType string, startTime time.Time, note *string) (rec domain.CareRecord, replayed bool, activeConflict *domain.CareRecord, err error) {
-	return r.StartSleepWithSource(ctx, familyID, babyID, memberID, recordID, subType, startTime, note, domain.CareSourceManual)
 }
 
 // StartSleepWithSource starts a synced sleep session with explicit source ('manual' or 'voice_v11').

@@ -112,6 +112,7 @@ func setupHarness(t *testing.T) *testHarness {
 	adminAuthRepo := repo.NewAdminAuthRepo(pg)
 	adminInfraRepo := repo.NewAdminInfraRepo(pg)
 	adminOpsRepo := repo.NewAdminOpsRepo(pg)
+	uploadRepo := repo.NewUploadRepo(pg)
 
 	if err := service.Bootstrap(ctx, cfg, adminAuthRepo, adminInfraRepo); err != nil {
 		t.Fatalf("bootstrap failed: %v", err)
@@ -123,6 +124,7 @@ func setupHarness(t *testing.T) *testHarness {
 	jwtSvc := service.NewJWTService(cfg)
 	cronSched := service.NewCronScheduler(pg, storage)
 	cronSched.SetRetentionDeps(rdb, adminOpsRepo, 180)
+	cronSched.SetUploadDeps(uploadRepo)
 	cronSched.Start(ctx)
 
 	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, storage, jwtSvc)
@@ -136,7 +138,8 @@ func setupHarness(t *testing.T) *testHarness {
 	healthDocSvc := service.NewHealthDocumentService(healthDocRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
-	uploadSvc := service.NewUploadService(cfg, repo.NewUploadRepo(pg), babyRepo, albumRepo, authRepo, storage)
+	thumbSvc := service.NewThumbnailService(uploadRepo, storage)
+	uploadSvc := service.NewUploadService(cfg, uploadRepo, babyRepo, albumRepo, authRepo, storage, thumbSvc)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminOpsRepo.SetDefaultAdminPath(cfg.AdminPath)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
@@ -207,6 +210,7 @@ func setupHarness(t *testing.T) *testHarness {
 		cctx := context.Background()
 		h.cleanupState(cctx)
 		cronSched.Stop()
+		thumbSvc.Stop()
 		rdb.Close()
 		pg.Close()
 	})
@@ -664,12 +668,18 @@ func TestEndToEndBackend(t *testing.T) {
 		"scheduled_date": todayStr,
 	}, authA), 201, &custVac)
 
-	// Poop + Temp + Skin for medical report
+	// Poop + Temp + Skin for medical report. Anchor inside today (local) —
+	// relative-to-now times cross local midnight in the first minutes of the
+	// day and fall outside the report range queried below.
+	probeBase := time.Date(todayLocal.Year(), todayLocal.Month(), todayLocal.Day(), 0, 2, 0, 0, loc).UTC()
+	if probeBase.After(now) {
+		probeBase = now
+	}
 	h.mustJSON(h.doReq("POST", "/api/v1/babies/"+babyA+"/care-records", domain.CreateCareRecordRequest{
 		ID:        uuid.NewString(),
 		Category:  domain.CareCategoryDiaper,
 		SubType:   domain.SubTypePoop,
-		StartTime: now.Add(-30 * time.Minute),
+		StartTime: probeBase,
 		DetailPayload: map[string]any{
 			"poop_amount": "medium",
 			"stool_color": "gray_white",
@@ -680,14 +690,14 @@ func TestEndToEndBackend(t *testing.T) {
 		ID:            uuid.NewString(),
 		Category:      domain.CareCategoryStatusNote,
 		SubType:       domain.SubTypeTemp,
-		StartTime:     now.Add(-20 * time.Minute),
+		StartTime:     probeBase.Add(time.Minute),
 		DetailPayload: map[string]any{"temp_c": 37.6},
 	}, authA), 201, nil)
 	h.mustJSON(h.doReq("POST", "/api/v1/babies/"+babyA+"/care-records", domain.CreateCareRecordRequest{
 		ID:            uuid.NewString(),
 		Category:      domain.CareCategoryStatusNote,
 		SubType:       domain.SubTypeSkin,
-		StartTime:     now.Add(-15 * time.Minute),
+		StartTime:     probeBase.Add(2 * time.Minute),
 		DetailPayload: map[string]any{"skin_status": "脸颊轻微起皮"},
 	}, authA), 201, nil)
 

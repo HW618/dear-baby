@@ -439,7 +439,7 @@ class SettingsPage extends StatelessWidget {
                   _sectionTitle('标签', palette),
                   _TagsEditor(store: store),
                   _sectionTitle('存储', palette),
-                  _card(palette, _MediaCacheRow(store: store)),
+                  _card(palette, _StorageSection(store: store)),
                   _sectionTitle('关于与更新', palette),
                   _card(
                     palette,
@@ -643,39 +643,6 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _switchRow(
-    AppPalette palette,
-    String title,
-    String subtitle,
-    bool value,
-    ValueChanged<bool> onChanged,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(fontSize: 13.5, color: palette.ink),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  subtitle,
-                  style: TextStyle(fontSize: 10.5, color: palette.muted),
-                ),
-              ],
-            ),
-          ),
-          Switch(value: value, onChanged: onChanged),
-        ],
       ),
     );
   }
@@ -1771,19 +1738,57 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
   }
 }
 
-class _MediaCacheRow extends StatefulWidget {
-  const _MediaCacheRow({required this.store});
+Widget _switchRow(
+  AppPalette palette,
+  String title,
+  String subtitle,
+  bool value,
+  ValueChanged<bool> onChanged,
+) {
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(fontSize: 13.5, color: palette.ink),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                subtitle,
+                style: TextStyle(fontSize: 10.5, color: palette.muted),
+              ),
+            ],
+          ),
+        ),
+        Switch(value: value, onChanged: onChanged),
+      ],
+    ),
+  );
+}
+
+/// 存储分区（V1.4 §7）:流量提醒开关 + 缩略图/原图分区统计与清理 + 全部清理。
+class _StorageSection extends StatefulWidget {
+  const _StorageSection({required this.store});
 
   final AppStore store;
 
   @override
-  State<_MediaCacheRow> createState() => _MediaCacheRowState();
+  State<_StorageSection> createState() => _StorageSectionState();
 }
 
-class _MediaCacheRowState extends State<_MediaCacheRow> {
-  int _bytes = 0;
+class _StorageSectionState extends State<_StorageSection> {
+  int _thumbBytes = 0;
+  int _originalBytes = 0;
   bool _loading = true;
-  bool _busy = false;
+  bool _failed = false;
+  String? _busyKey;
+
+  bool get _busy => _busyKey != null;
 
   @override
   void initState() {
@@ -1792,35 +1797,80 @@ class _MediaCacheRowState extends State<_MediaCacheRow> {
   }
 
   Future<void> _read() async {
-    final bytes = await widget.store.mediaCacheBytes();
-    if (!mounted) return;
-    setState(() {
-      _bytes = bytes;
-      _loading = false;
-    });
+    try {
+      final thumb = await widget.store
+          .mediaCachePartitionBytes(AppStore.cachePartitionThumb);
+      final original = await widget.store
+          .mediaCachePartitionBytes(AppStore.cachePartitionOriginal);
+      if (!mounted) return;
+      setState(() {
+        _thumbBytes = thumb;
+        _originalBytes = original;
+        _loading = false;
+        _failed = false;
+      });
+    } catch (_) {
+      // Statistics must never block the settings page (V1.4 §7.1).
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
   }
 
-  Future<void> _clear() async {
+  Future<void> _clearPartition(
+    String partition,
+    String label,
+    int before,
+  ) async {
     if (_busy || _loading) return;
+    final capText =
+        partition == AppStore.cachePartitionThumb ? '200 MB' : '500 MB';
     final confirmed = await showConfirmDialog(
       context,
-      title: '清理缓存？',
-      message: '将删除已下载的视频和本地缓存的日记、相册元数据，下次打开会重新同步。已保存的照片不会受影响。',
+      title: '清理$label缓存？',
+      message:
+          '将删除本机已缓存的$label（上限 $capText），下次打开会重新下载。已保存到手机相册的内容不受影响。',
       confirmText: '清理',
       danger: true,
     );
     if (!confirmed || !mounted) return;
-    final before = _bytes;
-    setState(() => _busy = true);
+    setState(() => _busyKey = partition);
+    try {
+      await widget.store.clearMediaPartition(partition);
+      await _read();
+      if (mounted) {
+        showToast(
+          context,
+          before > 0 ? '$label缓存已清理，释放 ${_formatBytes(before)}' : '$label缓存已清理',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyKey = null);
+    }
+  }
+
+  Future<void> _clearAll() async {
+    if (_busy || _loading) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '清理全部缓存？',
+      message: '将删除已缓存的图片、视频和本地缓存的日记、相册元数据，下次打开会重新同步。已保存到手机相册的照片不会受影响。',
+      confirmText: '清理',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+    final before = _thumbBytes + _originalBytes;
+    setState(() => _busyKey = 'all');
     try {
       await widget.store.clearLocalCache();
       await _read();
       if (mounted) {
-        final freed = _formatBytes(before);
-        showToast(context, before > 0 ? '已清理缓存，释放 $freed' : '缓存已清理');
+        showToast(context, before > 0 ? '已清理缓存，释放 ${_formatBytes(before)}' : '缓存已清理');
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _busyKey = null);
     }
   }
 
@@ -1832,34 +1882,39 @@ class _MediaCacheRowState extends State<_MediaCacheRow> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final sizeText = _loading ? '统计中…' : '已缓存 ${_formatBytes(_bytes)}';
+  Widget _cacheRow({
+    required AppPalette palette,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool busy,
+    required VoidCallback? onTap,
+  }) {
     return InkWell(
-      onTap: _busy ? null : _clear,
+      onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         child: Row(
           children: [
-            Icon(Icons.cleaning_services_outlined,
-                size: 19, color: palette.coralInk),
+            Icon(icon, size: 19, color: palette.coralInk),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('清理缓存',
-                      style: TextStyle(fontSize: 13.5, color: palette.ink)),
+                  Text(
+                    title,
+                    style: TextStyle(fontSize: 13.5, color: palette.ink),
+                  ),
                   const SizedBox(height: 2),
                   Text(
-                    _busy ? '正在清理…' : '$sizeText · 仅本机',
+                    busy ? '正在清理…' : subtitle,
                     style: TextStyle(fontSize: 11, color: palette.muted),
                   ),
                 ],
               ),
             ),
-            if (_busy)
+            if (busy)
               const SizedBox(
                 width: 16,
                 height: 16,
@@ -1871,6 +1926,72 @@ class _MediaCacheRowState extends State<_MediaCacheRow> {
           ],
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final settings = widget.store.settings;
+    final thumbSubtitle = _loading
+        ? '统计中…'
+        : _failed
+            ? '—'
+            : '已缓存 ${_formatBytes(_thumbBytes)} · 上限 200 MB · 仅本机';
+    final originalSubtitle = _loading
+        ? '统计中…'
+        : _failed
+            ? '—'
+            : '已缓存 ${_formatBytes(_originalBytes)} · 上限 500 MB · 仅本机';
+    return Column(
+      children: [
+        _switchRow(
+          palette,
+          '移动网络播放提醒',
+          '在线播放视频前提醒，可能消耗较多流量 · 仅本机',
+          settings.cellularVideoReminder,
+          widget.store.setCellularVideoReminder,
+        ),
+        Divider(color: palette.line, height: 1),
+        _cacheRow(
+          palette: palette,
+          icon: Icons.photo_outlined,
+          title: '缩略图缓存',
+          subtitle: thumbSubtitle,
+          busy: _busyKey == AppStore.cachePartitionThumb,
+          onTap: _busy
+              ? null
+              : () => _clearPartition(
+                    AppStore.cachePartitionThumb,
+                    '缩略图',
+                    _thumbBytes,
+                  ),
+        ),
+        Divider(color: palette.line, height: 1),
+        _cacheRow(
+          palette: palette,
+          icon: Icons.high_quality_outlined,
+          title: '原图与视频缓存',
+          subtitle: originalSubtitle,
+          busy: _busyKey == AppStore.cachePartitionOriginal,
+          onTap: _busy
+              ? null
+              : () => _clearPartition(
+                    AppStore.cachePartitionOriginal,
+                    '原图与视频',
+                    _originalBytes,
+                  ),
+        ),
+        Divider(color: palette.line, height: 1),
+        _cacheRow(
+          palette: palette,
+          icon: Icons.cleaning_services_outlined,
+          title: '清理全部缓存',
+          subtitle: '含本地记录缓存，下次打开会重新同步',
+          busy: _busyKey == 'all',
+          onTap: _busy ? null : _clearAll,
+        ),
+      ],
     );
   }
 }

@@ -30,6 +30,8 @@ class MediaAttachment {
   const MediaAttachment({
     required this.storageObjectId,
     this.url,
+    this.thumbUrl,
+    this.thumbStatus = 'none',
     this.contentType,
     this.sizeBytes,
     this.localBytes,
@@ -39,8 +41,21 @@ class MediaAttachment {
 
   final String storageObjectId;
   final String? url;
+
+  /// Server thumbnail relative path (V1.4 `thumb_url`, ready only).
+  final String? thumbUrl;
+
+  /// `none|pending|ready|failed|unavailable` (V1.4 `thumb_status`).
+  final String thumbStatus;
+
   final String? contentType;
   final int? sizeBytes;
+
+  /// Best URL for list/grid display: server thumbnail, else original.
+  String get previewUrl =>
+      (thumbUrl != null && thumbUrl!.isNotEmpty) ? thumbUrl! : (url ?? '');
+
+  bool get hasThumb => thumbUrl != null && thumbUrl!.isNotEmpty;
 
   /// 媒体类型；图片或视频。
   final String? mediaType;
@@ -58,6 +73,8 @@ class MediaAttachment {
   Map<String, dynamic> toJson() => {
         'storage_object_id': storageObjectId,
         if (url != null) 'url': url,
+        if (thumbUrl != null) 'thumb_url': thumbUrl,
+        'thumb_status': thumbStatus,
         if (contentType != null) 'content_type': contentType,
         if (sizeBytes != null) 'size_bytes': sizeBytes,
         if (mediaType != null) 'media_type': mediaType,
@@ -71,11 +88,31 @@ class MediaAttachment {
     return MediaAttachment(
       storageObjectId: json['storage_object_id'] as String? ?? '',
       url: json['url'] as String?,
+      thumbUrl: json['thumb_url'] as String?,
+      thumbStatus: json['thumb_status'] as String? ?? 'none',
       contentType: json['content_type'] as String?,
       sizeBytes: (json['size_bytes'] as num?)?.toInt(),
       mediaType: json['media_type'] as String?,
       localPath: json['local_path'] as String?,
       localBytes: rawBytes == null ? null : base64Decode(rawBytes),
+    );
+  }
+
+  MediaAttachment copyWith({
+    String? url,
+    String? thumbUrl,
+    String? thumbStatus,
+  }) {
+    return MediaAttachment(
+      storageObjectId: storageObjectId,
+      url: url ?? this.url,
+      thumbUrl: thumbUrl ?? this.thumbUrl,
+      thumbStatus: thumbStatus ?? this.thumbStatus,
+      contentType: contentType,
+      sizeBytes: sizeBytes,
+      localBytes: localBytes,
+      localPath: localPath,
+      mediaType: mediaType,
     );
   }
 }
@@ -751,6 +788,7 @@ class AppSettings {
     this.voiceAsrProvider = 'system',
     this.healthArchivePrivacySeen = false,
     this.reminderIntervalSec = 5,
+    this.cellularVideoReminder = true,
   });
 
   final ThemePreference themePreference;
@@ -796,6 +834,9 @@ class AppSettings {
   /// 首页通知叠放自动翻页间隔（秒），可选 3 / 5 / 8 / 10，默认 5。
   final int reminderIntervalSec;
 
+  /// 移动网络下在线播放视频前的流量提醒（本机偏好，默认开启，不同步）。
+  final bool cellularVideoReminder;
+
   AppSettings copyWith({
     ThemePreference? themePreference,
     bool? elderMode,
@@ -825,6 +866,7 @@ class AppSettings {
     String? voiceAsrProvider,
     bool? healthArchivePrivacySeen,
     int? reminderIntervalSec,
+    bool? cellularVideoReminder,
   }) {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
@@ -859,6 +901,8 @@ class AppSettings {
       healthArchivePrivacySeen:
           healthArchivePrivacySeen ?? this.healthArchivePrivacySeen,
       reminderIntervalSec: reminderIntervalSec ?? this.reminderIntervalSec,
+      cellularVideoReminder:
+          cellularVideoReminder ?? this.cellularVideoReminder,
     );
   }
 
@@ -890,6 +934,7 @@ class AppSettings {
         'voiceAsrProvider': voiceAsrProvider,
         'healthArchivePrivacySeen': healthArchivePrivacySeen,
         'reminderIntervalSec': reminderIntervalSec,
+        'cellularVideoReminder': cellularVideoReminder,
       };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
@@ -954,6 +999,7 @@ class AppSettings {
         healthArchivePrivacySeen:
             json['healthArchivePrivacySeen'] as bool? ?? false,
         reminderIntervalSec: reminderIntervalSec,
+        cellularVideoReminder: json['cellularVideoReminder'] as bool? ?? true,
       );
   }
 }

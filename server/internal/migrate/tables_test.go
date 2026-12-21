@@ -1,7 +1,11 @@
 package migrate
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -207,5 +211,61 @@ func TestSQLiteKindPinsUUIDColumns(t *testing.T) {
 	// jsonColumns wins over the id/_id UUID pin (album_refs ends with _refs).
 	if got := sqliteKind("growth_diary_entries", "album_refs", "TEXT"); got != KindJSONArray {
 		t.Fatalf("album_refs = %q, want %q", got, KindJSONArray)
+	}
+}
+
+// TestBoolColumnsMatchPostgresMigrations parses every CREATE TABLE and ALTER
+// TABLE ... ADD COLUMN statement in server/migrations/*.up.sql and verifies
+// that boolColumns matches the set of BOOLEAN columns in PostgreSQL exactly.
+func TestBoolColumnsMatchPostgresMigrations(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "migrations", "*.up.sql"))
+	if err != nil {
+		t.Fatalf("glob migrations: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no *.up.sql migration files found")
+	}
+	sort.Strings(files)
+
+	reCreate := regexp.MustCompile(`(?is)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?([a-z_][a-z0-9_]*)"?\.)?"?([a-z_][a-z0-9_]*)"?\s*\((.*?)\)\s*;`)
+	reColBool := regexp.MustCompile(`(?im)^\s*"?([a-z_][a-z0-9_]*)"?\s+BOOLEAN\b`)
+	reAlter := regexp.MustCompile(`(?is)ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:"?([a-z_][a-z0-9_]*)"?\.)?"?([a-z_][a-z0-9_]*)"?\s+(.*?);`)
+	reAddBool := regexp.MustCompile(`(?i)ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?\s+BOOLEAN\b`)
+
+	pgBools := make(map[string]map[string]bool)
+	add := func(table, col string) {
+		table = strings.ToLower(table)
+		col = strings.ToLower(col)
+		if excludedTables[table] {
+			return
+		}
+		if pgBools[table] == nil {
+			pgBools[table] = make(map[string]bool)
+		}
+		pgBools[table][col] = true
+	}
+
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		sqlText := string(raw)
+		for _, m := range reCreate.FindAllStringSubmatch(sqlText, -1) {
+			table, body := m[2], m[3]
+			for _, cm := range reColBool.FindAllStringSubmatch(body, -1) {
+				add(table, cm[1])
+			}
+		}
+		for _, m := range reAlter.FindAllStringSubmatch(sqlText, -1) {
+			table, body := m[2], m[3]
+			for _, am := range reAddBool.FindAllStringSubmatch(body, -1) {
+				add(table, am[1])
+			}
+		}
+	}
+
+	if !reflect.DeepEqual(boolColumns, pgBools) {
+		t.Fatalf("boolColumns drifted from PostgreSQL migrations:\nboolColumns = %#v\npgBools     = %#v", boolColumns, pgBools)
 	}
 }

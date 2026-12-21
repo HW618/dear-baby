@@ -6,3 +6,4 @@ import 'package:flutter/foundation.dart';
 /// notifier after handling it so the same request can fire again.
 final ValueNotifier<int> homeShellTabRequest = ValueNotifier<int>(-1);
 final ValueNotifier<int> growthCenterSegmentRequest = ValueNotifier<int>(-1);
+final ValueNotifier<int> homeScrollToTopRequest = ValueNotifier<int>(0);

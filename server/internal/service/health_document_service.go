@@ -38,6 +38,14 @@ func (s *HealthDocumentService) resolveFileURLs(ctx context.Context, docs []doma
 			if f.StorageObjectID != "" {
 				f.URL = MediaURL(f.StorageObjectID)
 			}
+			if f.MediaKind == "pdf" {
+				f.ThumbStatus = domain.ThumbStatusUnavailable
+				f.ThumbURL = nil
+				continue
+			}
+			f.ThumbStatus = NormalizeThumbStatus(f.ThumbStatus)
+			f.ThumbURL = ThumbURLFor(f.ThumbStatus, f.StorageObjectID)
+			EnqueueThumbnailForStatus(f.ThumbStatus, f.StorageObjectID)
 		}
 	}
 }
@@ -169,7 +177,7 @@ func (s *HealthDocumentService) validateFiles(ctx context.Context, familyID, doc
 				return domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
 			}
 			if stat.Size < 1 || stat.Size > maxBytes {
-				_ = s.storage.RemoveObject(ctx, meta.Bucket, meta.ObjectKey)
+				removeObjectWithThumbnail(ctx, s.storage, meta.Bucket, meta.ObjectKey, nil)
 				return domain.ErrPayloadTooLarge("健康档案附件超出大小限制")
 			}
 			if meta.SizeBytes > 0 && stat.Size != meta.SizeBytes {

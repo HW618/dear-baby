@@ -7,10 +7,10 @@
 | 层级 | 权威文件 | 职责 |
 | :--- | :--- | :--- |
 | 1 | [`docs/PRD.md`](../PRD.md) | 产品定位、范围、业务规则与版本变更记录 |
-| 2 | [`docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md`](../superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md)<br>[`docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md`](../superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md) | 界面与交互设计契约：V1.2.1 成长中心基线 + V1.3 私有化连接/上传中心/双媒体相册导入与后台后端设置 |
-| 3 | [`design/prototypes/mobile-v13/DESIGN.md`](../../design/prototypes/mobile-v13/DESIGN.md)<br>[`design/prototypes/admin-v13/DESIGN.md`](../../design/prototypes/admin-v13/DESIGN.md) | 原型的实现级说明：信息架构、状态、组件复用与同步记录；V1.2.1 说明保留为基线 |
-| 4 | 外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v13/` 与 `dear-baby-prototypes/admin-v13/` | 原型 HTML 的唯一编辑源 |
-| 5 | [`design/prototypes/mobile-v13/`](../../design/prototypes/mobile-v13/)<br>[`design/prototypes/admin-v13/`](../../design/prototypes/admin-v13/) | 从 OpenDesign 覆盖同步的仓库交付副本，不直接手改；V1.2.1 副本保留可追溯 |
+| 2 | [`docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md`](../superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md)<br>[`docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md`](../superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md)<br>[`docs/superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md`](../superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md) | 界面与交互设计契约：V1.2.1 成长中心基线 + V1.3 私有化连接/上传中心/双媒体相册导入与后台后端设置 + V1.4 导航回今天/整页滑切日期/媒体缩略图与相册浏览 |
+| 3 | [`design/prototypes/mobile-v14/DESIGN.md`](../../design/prototypes/mobile-v14/DESIGN.md)<br>[`design/prototypes/admin-v13/DESIGN.md`](../../design/prototypes/admin-v13/DESIGN.md) | 当前原型的实现级说明：信息架构、状态、组件复用与同步记录；V1.3 与 V1.2.1 说明保留为历史基线 |
+| 4 | 外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v14/` 与 `dear-baby-prototypes/admin-v13/` | 当前版本原型 HTML 的唯一编辑源 |
+| 5 | [`design/prototypes/mobile-v14/`](../../design/prototypes/mobile-v14/)<br>[`design/prototypes/admin-v13/`](../../design/prototypes/admin-v13/) | 从 OpenDesign 覆盖同步的当前仓库交付副本，不直接手改；`mobile-v13/`、`mobile-v12/` 与 `admin/` 保留可追溯 |
 | 6 | [`app/`](../../app/) | Flutter 客户端实现；以第 2–3 层为准 |
 
 当层级冲突时，按上表从上到下裁决；同一层级内以较新的版本记录为准，并立即修正旧文档。
@@ -18,36 +18,52 @@
 ## 2. 原型事实源与同步方向
 
 - **唯一编辑源**：外部 OpenDesign 工程
-  `/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v13/`
+  `/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v14/`
   与
   `/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/admin-v13/`
-- **仓库副本**：`design/prototypes/mobile-v13/` 与 `design/prototypes/admin-v13/`，只做覆盖式交付，不在副本上迭代。
-- **版本留档**：`design/prototypes/mobile-v12/` 与 `design/prototypes/admin/` 保留为 V1.2.1 历史交付，不被 V1.3 同步覆盖。
+- **仓库副本**：`design/prototypes/mobile-v14/` 与 `design/prototypes/admin-v13/`，只做覆盖式交付，不在副本上迭代。
+- **版本留档**：`design/prototypes/mobile-v13/`、`mobile-v12/` 与 `admin/` 分别保留 V1.3、V1.2.1 历史交付；`make design-sync` 在对应 OpenDesign 源工程可访问时同步刷新历史副本。
 - **同步方向**：OpenDesign → 仓库，禁止反向覆盖。
-- **同步命令**：`make design-sync`（调用 `scripts/sync_design_prototype.sh`，覆盖两套 V1.3 的 `index.html` 与 `DESIGN.md`）。
+- **同步命令**：`make design-sync`（调用 `scripts/sync_design_prototype.sh`，覆盖当前 V1.4 移动端与 V1.3 管理后台的 `index.html` 与 `DESIGN.md`，并复制对应版本的截图）。
 - **校验命令**：`make design-check`（调用 `scripts/check_design_sync.py`）。
 
 如果 OpenDesign 工程不在默认路径，用环境变量覆盖：
 
 ```bash
-OD_MOBILE_SOURCE=/path/to/dear-baby-prototypes/mobile-v13 \
+OD_MOBILE_SOURCE=/path/to/dear-baby-prototypes/mobile-v14 \
 OD_ADMIN_SOURCE=/path/to/dear-baby-prototypes/admin-v13 \
+OD_LEGACY_MOBILE_V13_SOURCE=/path/to/dear-baby-prototypes/mobile-v13 \
+OD_LEGACY_MOBILE_SOURCE=/path/to/dear-baby-prototypes/mobile-v12 \
 make design-sync
 ```
 
-兼容旧脚本调用：`OD_PROTOTYPE_SOURCE` 仍作为移动端源目录的备用覆盖变量。
+兼容旧脚本调用：`OD_PROTOTYPE_SOURCE` 仍作为当前移动端源目录的备用覆盖变量。
 
 ## 3. 每次设计变更的同步清单
 
 1. 先更新本文件指向的版本设计契约（第 2 层），写清变更点、受影响页面与验收标准。
-2. 更新 `mobile-v13/DESIGN.md` 与 `admin-v13/DESIGN.md` 的对应章节，并追加同步记录。
-3. 在 OpenDesign 工程中修改 `mobile-v13/index.html` / `admin-v13/index.html`，验证交互。
+2. 更新 `mobile-v14/DESIGN.md` 与 `admin-v13/DESIGN.md` 的对应章节，并追加同步记录。
+3. 在 OpenDesign 工程中修改 `mobile-v14/index.html` / `admin-v13/index.html`，验证交互。
 4. 运行 `make design-sync` 覆盖仓库副本。
-5. 重新生成受影响的 `design/prototypes/screenshots/mobile-v13-*.png` 与 `admin-v13-*.png`。
+5. 重新生成受影响的 `design/prototypes/screenshots/mobile-v14-*.png` 与 `admin-v13-*.png`。
 6. 运行 `make design-check`，确认退出码为 `0`；`make check-all` 也会执行同一校验。
 7. 若 App 已实现对应界面，同步更新 `app/` 并在同一变更单元内提交；只改一端视为未完成。
 
-## 4. 当前版本锁定项（V1.3，含 V1.2.1 基线）
+## 4. 当前版本锁定项（V1.4，含 V1.3 / V1.2.1 基线）
+
+### V1.4 增量锁定项（仅移动端；管理后台保持 V1.3）
+
+- 从其他 Tab 切回「宝宝养成」时日期重置为今天；页内再次点击当前 Tab，历史日期回今天，今天则回到顶部；已在今天且位于顶部时不操作。
+- 宝宝养成主体区左滑下一天、右滑上一天；水平位移主导且达到阈值才触发，今天时左滑不进入未来，出生日为下限；底部快捷区、输入区与弹层不参与整页滑动。
+- 历史日期显示 `‹ M月D日 周X ›` 指示条，左右箭头热区 ≥44px；日期变化后静默预加载相邻日期。
+- 时间轴护理/成长卡片不再支持左滑编辑或删除；卡片点击进入详情，详情内的权限、编辑/删除入口与二次确认保持不变。
+- 相册与日记媒体默认使用缩略图/视频封面；视频显示 `m:ss` 时长角标，原图按需加载并展示体积与进度。
+- 相册大图支持 PageView 式左右滑（首尾不循环）、双击缩放并在放大时锁定横滑、沉浸模式、保存到系统相册及被拒权限引导。
+- 蜂窝网络下播放未缓存视频前默认提醒，可在本机设置关闭；已缓存视频与 Wi-Fi 下直接播放。
+- 设置页「存储与缓存」分区展示缩略图（上限 200MB）、原图与视频（上限 500MB）及其他本地数据；分区清理互不误伤，清理全部不影响服务器数据与已保存到系统相册的文件。
+- 缓存、流量提醒开关等均为本机状态，不同步家人；退出登录或切换服务器按本机策略清理，系统相册文件保留。
+
+### V1.3 / V1.2.1 基线锁定项
 
 - 底部导航顺序：`成长中心 / 宝宝养成 / 我的家`；启动默认页仍为「宝宝养成」。
 - 成长中心分段顺序：`里程碑 / 测量曲线 / 相册`；默认分段为「里程碑」。
@@ -89,7 +105,14 @@ make design-sync
 - 系统设置展示 LAN / WAN 候选地址、连接二维码与环境变量覆盖提示。
 - 明确不做：运行时热切换后端、在线第三方地理编码、POI / 街道级地点、相册公开分享 / 评论 / 点赞 / AI 打标、自动生成护理记录。
 
-## 5. V1.3 原型交付范围（已同步）
+## 5. V1.4 原型交付范围（已同步）
+
+- **移动端**：`mobile-v14` 继承 V1.3 全部连接、上传、相册导入与 Range 播放能力，新增宝宝养成 Tab 回今天/回顶、整页滑切日期、历史日期指示条、时间轴取消左滑、相册 PageView 大图、缩略图/原图两阶段加载、双击缩放、沉浸模式、视频封面与时长角标、蜂窝播放提醒、保存到系统相册、权限被拒引导、存储与缓存分区清理。
+- **管理后台**：保持 `admin-v13`，本版无后台页面变更。
+- **截图**：`design/prototypes/screenshots/mobile-v14-*.png` 与 `admin-v13-*.png`。
+- **历史交付**：`mobile-v13/`、`mobile-v12/` 与 `admin/` 原样保留，可追溯上一版视觉与交互。
+
+## 6. V1.3 原型交付范围（历史交付）
 
 - **移动端**：首次连接服务器（扫码 / 手输 / 局域网发现）、server-info 加载与失败、`setup_required`、`server_id` 不一致阻断、服务器与网络（LAN / WAN / 离线）、上传中心（队列 / 续传 / 通知 / 失败 / 过期 / 空态）、相册混合多选（≤50）、导入预览、缺失拍摄时间集中确认、离线地点降级、去重结果、视频 Range 播放、两批导入。
 - **管理后台**：`/setup` 6 步向导与 Token 状态、环境变量覆盖、6 节点服务健康、后端设置与重启提示、SQLite / PostgreSQL、none / redis、local / S3、备份、系统设置连接二维码。

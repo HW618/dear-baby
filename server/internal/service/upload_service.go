@@ -2,17 +2,16 @@ package service
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,9 +22,8 @@ import (
 )
 
 const (
-	uploadTTL          = 24 * time.Hour
-	uploadChunkSize    = 4 << 20
-	mediaURLDefaultTTL = 15 * time.Minute
+	uploadTTL       = 24 * time.Hour
+	uploadChunkSize = 4 << 20
 )
 
 // UploadService implements the TUS-style resumable upload subset and the
@@ -37,11 +35,13 @@ type UploadService struct {
 	album   *repo.AlbumRepo
 	auth    *repo.AuthRepo
 	storage repo.ObjectStore
+	thumbs  *ThumbnailService
+	signer  *MediaURLSigner
 	now     func() time.Time
 }
 
-func NewUploadService(cfg config.Config, uploads *repo.UploadRepo, babies *repo.BabyRepo, album *repo.AlbumRepo, auth *repo.AuthRepo, storage repo.ObjectStore) *UploadService {
-	return &UploadService{cfg: cfg, uploads: uploads, babies: babies, album: album, auth: auth, storage: storage, now: time.Now}
+func NewUploadService(cfg config.Config, uploads *repo.UploadRepo, babies *repo.BabyRepo, album *repo.AlbumRepo, auth *repo.AuthRepo, storage repo.ObjectStore, thumbs *ThumbnailService) *UploadService {
+	return &UploadService{cfg: cfg, uploads: uploads, babies: babies, album: album, auth: auth, storage: storage, thumbs: thumbs, signer: NewMediaURLSigner(cfg), now: time.Now}
 }
 
 // UploadSessionCreateRequest is the JSON body for both create endpoints.
@@ -76,12 +76,14 @@ type UploadSessionDeduplicated struct {
 
 // UploadCompleteResponse mirrors components.schemas.UploadCompleteResponse.
 type UploadCompleteResponse struct {
-	StorageObjectID string `json:"storage_object_id"`
-	Purpose         string `json:"purpose,omitempty"`
-	ContentType     string `json:"content_type"`
-	SizeBytes       int64  `json:"size_bytes"`
-	SHA256          string `json:"sha256"`
-	URL             string `json:"url,omitempty"`
+	StorageObjectID string  `json:"storage_object_id"`
+	Purpose         string  `json:"purpose,omitempty"`
+	ContentType     string  `json:"content_type"`
+	SizeBytes       int64   `json:"size_bytes"`
+	SHA256          string  `json:"sha256"`
+	URL             string  `json:"url,omitempty"`
+	ThumbURL        *string `json:"thumb_url"`
+	ThumbStatus     string  `json:"thumb_status"`
 }
 
 // UploadSessionInfo is the HEAD response metadata.
@@ -137,7 +139,17 @@ func (s *UploadService) CreateBabySession(ctx context.Context, p domain.MemberPr
 			if err != nil {
 				return nil, nil, err
 			}
-			item.URL = s.SignMediaURL(item.StorageObjectID, mediaURLDefaultTTL)
+			item.URL = s.signer.URL(item.StorageObjectID)
+			item.ThumbStatus = NormalizeThumbStatus(item.ThumbStatus)
+			if item.ThumbStatus == domain.ThumbStatusReady {
+				u := s.signer.URLWithVariant(item.StorageObjectID, "thumb")
+				item.ThumbURL = &u
+			} else {
+				item.ThumbURL = nil
+				if item.ThumbStatus == domain.ThumbStatusNone || item.ThumbStatus == domain.ThumbStatusFailed {
+					s.EnqueueThumbnail(item.StorageObjectID)
+				}
+			}
 			return nil, &UploadSessionDeduplicated{AlreadyExists: true, ExistingAlbumItem: item}, nil
 		}
 	}
@@ -238,7 +250,9 @@ func (s *UploadService) resolveSession(ctx context.Context, token, uploadID stri
 	if session.ID != uploadID {
 		return session, domain.NewAppError(http.StatusNotFound, domain.ErrCodeUploadSessionNotFound, "上传会话不存在")
 	}
-	if session.Status == "expired" || s.now().UTC().After(session.ExpiresAt) || session.Status == "cancelled" {
+	// A completed session never expires: Complete must stay idempotently
+	// replayable long after the 24h upload window has closed.
+	if session.Status != "completed" && (session.Status == "expired" || s.now().UTC().After(session.ExpiresAt) || session.Status == "cancelled") {
 		if session.Status != "cancelled" {
 			_ = s.uploads.UpdateProgress(ctx, session.ID, session.OffsetBytes, "expired", session.ExpiresAt)
 		}
@@ -324,6 +338,22 @@ func (s *UploadService) Cancel(ctx context.Context, token, uploadID string) erro
 	return s.uploads.CancelSession(ctx, session.ID)
 }
 
+// completedResponse builds the idempotent-replay response for an already
+// completed session from its stored media object.
+func (s *UploadService) completedResponse(session repo.UploadSession, obj repo.MediaObject) UploadCompleteResponse {
+	resp := UploadCompleteResponse{
+		StorageObjectID: obj.ID, Purpose: session.Purpose, ContentType: obj.ContentType,
+		SizeBytes: obj.SizeBytes, SHA256: derefString(obj.ContentHash),
+		URL:         s.signer.URL(obj.ID),
+		ThumbStatus: NormalizeThumbStatus(obj.ThumbStatus),
+	}
+	if resp.ThumbStatus == domain.ThumbStatusReady {
+		u := s.signer.URLWithVariant(obj.ID, "thumb")
+		resp.ThumbURL = &u
+	}
+	return resp
+}
+
 // Complete verifies size/hash, stores the object and is idempotent.
 func (s *UploadService) Complete(ctx context.Context, token, uploadID string, declaredHash *string) (UploadCompleteResponse, error) {
 	session, err := s.resolveSession(ctx, token, uploadID)
@@ -335,11 +365,10 @@ func (s *UploadService) Complete(ctx context.Context, token, uploadID string, de
 		if err != nil {
 			return UploadCompleteResponse{}, err
 		}
-		return UploadCompleteResponse{
-			StorageObjectID: obj.ID, Purpose: session.Purpose, ContentType: obj.ContentType,
-			SizeBytes: obj.SizeBytes, SHA256: derefString(obj.ContentHash),
-			URL: s.SignMediaURL(obj.ID, mediaURLDefaultTTL),
-		}, nil
+		// A replay is a chance to recover thumbnails whose first attempt
+		// never ran (status none) or failed transiently (cooldown-gated).
+		EnqueueThumbnailForStatus(obj.ThumbStatus, obj.ID)
+		return s.completedResponse(session, obj), nil
 	}
 	if session.OffsetBytes != session.SizeBytes {
 		return UploadCompleteResponse{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeUploadOffsetMismatch, "上传字节未传满", map[string]any{
@@ -380,46 +409,70 @@ func (s *UploadService) Complete(ctx context.Context, token, uploadID string, de
 		s.storage.Bucket(), objectKey, session.Purpose, session.ContentType, session.SizeBytes, actualHash, s.storage.Backend()); err != nil {
 		return UploadCompleteResponse{}, err
 	}
-	if err := s.uploads.MarkCompleted(ctx, session.ID, objectID); err != nil {
+	won, err := s.uploads.MarkCompleted(ctx, session.ID, objectID)
+	if err != nil {
 		return UploadCompleteResponse{}, err
 	}
+	if !won {
+		// A concurrent Complete already finished this session. Discard the
+		// duplicate bytes and row just written, then replay the winner.
+		_ = s.storage.RemoveObject(ctx, s.storage.Bucket(), objectKey)
+		_ = s.uploads.DeleteUploadedObject(ctx, objectID, session.FamilyID)
+		winner, werr := s.uploads.GetSessionByTokenHash(ctx, hashUploadToken(strings.TrimSpace(token)))
+		if werr != nil || winner.StorageObjectID == nil {
+			return UploadCompleteResponse{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeConflict, "上传已完成，请重试")
+		}
+		wobj, werr := s.uploads.GetMediaObject(ctx, *winner.StorageObjectID)
+		if werr != nil {
+			return UploadCompleteResponse{}, werr
+		}
+		return s.completedResponse(winner, wobj), nil
+	}
 	_ = os.Remove(session.StagingPath)
+	thumbStatus := domain.ThumbStatusUnavailable
+	if IsThumbnailEligiblePurpose(session.Purpose, session.ContentType) {
+		ct := strings.ToLower(strings.TrimSpace(strings.Split(session.ContentType, ";")[0]))
+		if strings.HasPrefix(ct, "video/") && !s.thumbs.HasFFmpeg() {
+			thumbStatus = domain.ThumbStatusUnavailable
+		} else {
+			thumbStatus = domain.ThumbStatusPending
+		}
+	}
+	// Always enqueue: the worker resolves eligibility authoritatively
+	// (ineligible purposes and ffmpeg-less videos settle as unavailable in
+	// DB), while the synchronous status above only describes this response.
+	s.EnqueueThumbnail(objectID)
 	return UploadCompleteResponse{
 		StorageObjectID: objectID, Purpose: session.Purpose, ContentType: session.ContentType,
-		SizeBytes: session.SizeBytes, SHA256: actualHash, URL: s.SignMediaURL(objectID, mediaURLDefaultTTL),
+		SizeBytes: session.SizeBytes, SHA256: actualHash, URL: s.signer.URL(objectID),
+		ThumbStatus: thumbStatus,
 	}, nil
 }
 
-// SignMediaURL returns a relative short-lived proxy URL.
-func (s *UploadService) SignMediaURL(mediaID string, ttl time.Duration) string {
-	exp := s.now().Add(ttl).Unix()
-	return fmt.Sprintf("/api/v1/media/%s?exp=%d&sig=%s", mediaID, exp, s.signMedia(mediaID, exp))
+// EnqueueThumbnail schedules asynchronous thumbnail generation for mediaID.
+func (s *UploadService) EnqueueThumbnail(mediaID string) {
+	if s.thumbs != nil {
+		s.thumbs.Enqueue(mediaID)
+	}
 }
 
-func (s *UploadService) signMedia(mediaID string, exp int64) string {
-	secret := s.mediaSecret()
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(mediaID + ":" + strconv.FormatInt(exp, 10)))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+// MarkThumbnailMissing implements ready-but-missing self-healing (V1.4 §5.5):
+// the derived file vanished while status stayed ready, so reset the status to
+// none and queue regeneration. The media handler then answers 404
+// MEDIA_THUMBNAIL_NOT_READY instead of serving a stale signed thumb_url.
+func (s *UploadService) MarkThumbnailMissing(ctx context.Context, mediaID string) {
+	if s == nil || s.uploads == nil {
+		return
+	}
+	if _, err := s.uploads.UpdateThumbStatus(ctx, mediaID, domain.ThumbStatusNone, nil, nil, nil, nil, nil); err != nil {
+		slog.Warn("reset missing thumbnail status failed", "media_id", mediaID, "err", err)
+	}
+	s.EnqueueThumbnail(mediaID)
 }
 
-// VerifyMediaURL validates exp/sig and returns a typed error.
-func (s *UploadService) VerifyMediaURL(mediaID, sig string, exp int64) error {
-	if exp <= 0 || s.now().Unix() > exp {
-		return domain.NewAppError(http.StatusUnauthorized, domain.ErrCodeMediaSignatureInvalid, "媒体签名已过期", map[string]any{"expired": true})
-	}
-	expected := s.signMedia(mediaID, exp)
-	if subtleEqual(expected, sig) {
-		return nil
-	}
-	return domain.NewAppError(http.StatusUnauthorized, domain.ErrCodeMediaSignatureInvalid, "媒体签名无效", map[string]any{"expired": false})
-}
-
-func (s *UploadService) mediaSecret() string {
-	if strings.TrimSpace(s.cfg.MediaSigningSecret) != "" {
-		return s.cfg.MediaSigningSecret
-	}
-	return s.cfg.JWTMemberSecret
+// VerifyMediaURL validates the media proxy exp/sig for the requested variant.
+func (s *UploadService) VerifyMediaURL(mediaID, sig string, exp int64, variant string) error {
+	return s.signer.Verify(mediaID, sig, exp, variant)
 }
 
 // OpenMedia loads an active media object for the proxy.
@@ -495,15 +548,4 @@ func buildUploadObjectKey(familyID, purpose, contentType string) string {
 		}
 	}
 	return fmt.Sprintf("families/%s/%s/%s.%s", familyID, purpose, uuid.NewString(), ext)
-}
-
-func subtleEqual(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	var v byte
-	for i := 0; i < len(a); i++ {
-		v |= a[i] ^ b[i]
-	}
-	return v == 0
 }

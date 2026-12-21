@@ -40,22 +40,44 @@ class _VideoPlaybackPageState extends State<VideoPlaybackPage> {
 
   Future<void> _init() async {
     final local = widget.localPath;
-    final controller = local != null && local.isNotEmpty
-        ? VideoPlayerController.file(File(local))
-        : VideoPlayerController.networkUrl(Uri.parse(_resolvedUrl()));
+    if (local != null &&
+        local.isNotEmpty &&
+        File(local).existsSync() &&
+        await _start(VideoPlayerController.file(File(local)))) {
+      return;
+    }
+    if (!mounted) return;
+    // The local copy was evicted or failed to open: fall back to streaming
+    // instead of reporting a network error for a missing file.
+    final ok = await _start(
+      VideoPlayerController.networkUrl(Uri.parse(_resolvedUrl())),
+    );
+    if (!ok) _fail();
+  }
+
+  Future<bool> _start(VideoPlayerController controller) async {
     _controller = controller;
     try {
       await controller.initialize();
       await controller.setLooping(false);
       await controller.play();
       if (mounted) setState(() => _initializing = false);
+      return true;
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _error = '视频加载失败，请检查网络或稍后重试';
-        _initializing = false;
-      });
+      try {
+        await controller.dispose();
+      } catch (_) {}
+      if (identical(_controller, controller)) _controller = null;
+      return false;
     }
+  }
+
+  void _fail() {
+    if (!mounted) return;
+    setState(() {
+      _error = '视频加载失败，请检查网络或稍后重试';
+      _initializing = false;
+    });
   }
 
   String _resolvedUrl() {

@@ -48,6 +48,37 @@ func TestRewriteSQLJSONBContainsTrue(t *testing.T) {
 	}
 }
 
+func TestRewriteSQLMemoMatchesTranslation(t *testing.T) {
+	q := `SELECT id FROM babies WHERE family_id = $1::uuid AND $2 = ANY(tags) FOR UPDATE`
+	want := translateSQL(q)
+	for i := 0; i < 3; i++ {
+		if got := rewriteSQL(q); got != want {
+			t.Fatalf("call %d: got %q want %q", i, got, want)
+		}
+	}
+}
+
+func TestBoundedMemoStopsStoringAtLimit(t *testing.T) {
+	var m boundedMemo
+	for i := 0; i < sqliteMemoLimit+10; i++ {
+		m.store(strings.Repeat("k", i+1), i)
+	}
+	if got := m.size.Load(); got != sqliteMemoLimit {
+		t.Fatalf("size = %d, want %d", got, sqliteMemoLimit)
+	}
+	if _, ok := m.load(strings.Repeat("k", sqliteMemoLimit+1)); ok {
+		t.Fatal("entry past the limit was stored")
+	}
+}
+
+func BenchmarkRewriteSQL(b *testing.B) {
+	q := `SELECT id, family_id, detail_payload::text FROM care_records WHERE family_id = $1::uuid AND detail_payload @> '{"is_backfill": true}'::jsonb AND occurred_at > clock_timestamp() - interval '5 minutes' FOR UPDATE`
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = rewriteSQL(q)
+	}
+}
+
 func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dearbaby.db")
 	db, err := OpenSQLite(context.Background(), SQLiteConfig{Path: path})
@@ -79,7 +110,7 @@ func TestOpenSQLiteAppliesSchemaAndSeeds(t *testing.T) {
 	if vaccines != 16 || milestones != 16 || settings == 0 {
 		t.Fatalf("seed counts = vaccines:%d milestones:%d settings:%d", vaccines, milestones, settings)
 	}
-	if got := db.CurrentMigrationVersion(ctx); got != "0004_app_releases" {
+	if got := db.CurrentMigrationVersion(ctx); got != "0005_media_thumbnails" {
 		t.Fatalf("migration version = %q", got)
 	}
 	var objects int

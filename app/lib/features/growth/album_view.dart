@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -12,10 +16,11 @@ import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/cdn_image.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
+import 'package:dear_baby/core/utils/system_settings.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/features/growth/album_import_controller.dart';
 import 'package:dear_baby/features/growth/album_import_sheet.dart';
-import 'package:dear_baby/features/growth/video_playback_page.dart';
+import 'package:dear_baby/features/growth/video_playback_guard.dart';
 
 /// A camera or gallery pick that has not been uploaded yet. The bytes stay on
 /// the device until the user confirms the preview or the edit sheet.
@@ -540,6 +545,14 @@ class AlbumSegmentState extends State<AlbumSegment> {
           info = (await store.refreshActiveServer(silent: true))?.info;
           if (!mounted) return;
         }
+        if (info == null && store.hasServerProfile) {
+          // The probe failed (network down, or the server identity changed
+          // and needs a manual reconnect in settings). Do not silently
+          // degrade to the legacy presigned path, whose direct-to-storage
+          // URL is typically unreachable from a phone.
+          showToast(context, '服务器状态确认失败，请检查网络，或在设置中重新连接服务器');
+          return;
+        }
         final tusReady = info?.capabilities.tusUpload ?? false;
         if (tusReady) {
           final controller = AlbumImportController(api: store.api);
@@ -1008,7 +1021,9 @@ class AlbumSegmentState extends State<AlbumSegment> {
         } else {
           _openDetail(
             StoreProvider.read(context).albumItems,
-            StoreProvider.read(context).albumItems.indexOf(item),
+            StoreProvider.read(context)
+                .albumItems
+                .indexWhere((e) => e.id == item.id),
           );
         }
       },
@@ -1027,13 +1042,67 @@ class AlbumSegmentState extends State<AlbumSegment> {
               fit: StackFit.expand,
               children: [
                 if (item.isVideo)
-                  Container(
-                    color: palette.bgDeep,
-                    child: const _VideoTile(iconSize: 30),
+                  Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (item.hasThumb)
+                        ManagedCachedImage(
+                          url: item.thumbUrl!,
+                          babyId: item.babyId,
+                          partition: AppStore.cachePartitionThumb,
+                          logicalWidth: MediaQuery.sizeOf(context).width / 3,
+                          maxWidth: 640,
+                          fit: BoxFit.cover,
+                          cacheWidth: (MediaQuery.sizeOf(context).width /
+                                  3 *
+                                  MediaQuery.devicePixelRatioOf(context))
+                              .round(),
+                          errorBuilder: (_, __, ___) =>
+                              const _VideoTile(iconSize: 30),
+                        )
+                      else
+                        Container(
+                          color: palette.bgDeep,
+                          child: const _VideoTile(iconSize: 30),
+                        ),
+                      if (item.hasThumb)
+                        const Center(
+                          child: Icon(
+                            Icons.play_circle_fill_rounded,
+                            color: Color(0xE6FFFFFF),
+                            size: 32,
+                          ),
+                        ),
+                      if (item.durationSec != null && item.durationSec! > 0)
+                        Positioned(
+                          right: 5,
+                          bottom: 5,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xB318110E),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              '${item.durationSec! ~/ 60}:${(item.durationSec! % 60).toString().padLeft(2, '0')}',
+                              style: const TextStyle(
+                                color: Color(0xFFFFF9F2),
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   )
                 else
-                  CdnThumbnail(
-                    url: item.url,
+                  ManagedCachedImage(
+                    url: item.previewUrl,
+                    babyId: item.babyId,
+                    partition: item.hasThumb
+                        ? AppStore.cachePartitionThumb
+                        : AppStore.cachePartitionOriginal,
                     logicalWidth: MediaQuery.sizeOf(context).width / 3,
                     maxWidth: 640,
                     fit: BoxFit.cover,
@@ -1275,6 +1344,8 @@ class _AlbumSkeleton extends StatelessWidget {
   }
 }
 
+enum _GalleryPermissionAction { openSettings, retry }
+
 class _AlbumLightbox extends StatefulWidget {
   const _AlbumLightbox({
     required this.items,
@@ -1292,10 +1363,55 @@ class _AlbumLightbox extends StatefulWidget {
 
 class _AlbumLightboxState extends State<_AlbumLightbox> {
   late int _index = widget.initialIndex.clamp(0, widget.items.length - 1);
+  late final PageController _pageController = PageController(initialPage: _index);
+  final Set<String> _loadedOriginals = {};
+  final Map<String, CancelToken> _downloadTokens = {};
+  final Map<String, ({int received, int total})> _originalProgress = {};
+  final Map<int, TransformationController> _zoomControllers = {};
+  final Set<String> _urlRefreshAttempted = {};
+  bool _immersive = false;
   String? _cachedPath;
   bool _cacheBusy = false;
+  bool _savingToAlbum = false;
+  bool _zoomLocked = false;
 
   AlbumItem get _item => widget.items[_index];
+
+  CancelToken _tokenFor(String itemId) =>
+      _downloadTokens.putIfAbsent(itemId, () => CancelToken());
+
+  void _cancelDownloadsExcept(String? keepItemId) {
+    for (final entry in _downloadTokens.entries.toList()) {
+      if (entry.key == keepItemId) continue;
+      entry.value.cancel('page changed');
+      _downloadTokens.remove(entry.key);
+      _originalProgress.remove(entry.key);
+    }
+  }
+
+  TransformationController _zoomControllerFor(int page) =>
+      _zoomControllers.putIfAbsent(page, () => TransformationController());
+
+  void _syncZoomLock(int page) {
+    final locked = _zoomControllerFor(page).value.getMaxScaleOnAxis() > 1.01;
+    if (locked != _zoomLocked) setState(() => _zoomLocked = locked);
+  }
+
+  void _toggleZoom(int page) {
+    final controller = _zoomControllerFor(page);
+    final scale = controller.value.getMaxScaleOnAxis();
+    if (scale > 1.5) {
+      controller.value = Matrix4.identity();
+      if (_zoomLocked) setState(() => _zoomLocked = false);
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    controller.value = Matrix4.identity()
+      ..translate(size.width / 2, size.height / 2)
+      ..scale(2.0)
+      ..translate(-size.width / 2, -size.height / 2);
+    if (!_zoomLocked) setState(() => _zoomLocked = true);
+  }
 
   @override
   void initState() {
@@ -1303,28 +1419,237 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
     _cachedPath = StoreProvider.read(context).resolveCachedMediaPath(_item.url);
   }
 
-  void _go(int delta) {
-    final next = _index + delta;
+  @override
+  void dispose() {
+    _cancelDownloadsExcept(null);
+    for (final controller in _zoomControllers.values) {
+      controller.dispose();
+    }
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _onPageChanged(int next) {
     if (next < 0 || next >= widget.items.length) return;
+    // Leaving a page discards its unfinished original download (V1.4 §6.2)
+    // and resets any pinch zoom so the new page starts unscaled.
+    _cancelDownloadsExcept(widget.items[next].id);
+    for (final controller in _zoomControllers.values) {
+      controller.value = Matrix4.identity();
+    }
     setState(() {
       _index = next;
+      _immersive = false;
+      _zoomLocked = false;
       _cachedPath =
           StoreProvider.read(context).resolveCachedMediaPath(_item.url);
     });
   }
 
-  Future<void> _play() async {
-    if (_item.url.isEmpty) {
-      showToast(context, '视频地址尚未同步，请稍后重试');
-      return;
+  void _go(int delta) {
+    final next = _index + delta;
+    if (next < 0 || next >= widget.items.length) return;
+    _pageController.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  /// Copies [sourcePath] to a temp file named `宝宝相册_YYYYMMDD_标题.ext`
+  /// (illegal filename characters stripped, id short-code as fallback).
+  static Future<String> _namedGalleryCopy(
+    String sourcePath,
+    AlbumItem item,
+  ) async {
+    try {
+      final source = File(sourcePath);
+      if (!await source.exists()) return sourcePath;
+      final dot = sourcePath.lastIndexOf('.');
+      final ext = dot > 0 && sourcePath.length - dot <= 5
+          ? sourcePath.substring(dot).toLowerCase()
+          : (item.isVideo ? '.mp4' : '.jpg');
+      final taken = item.takenAt.toLocal();
+      final datePart =
+          '${taken.year}${taken.month.toString().padLeft(2, '0')}${taken.day.toString().padLeft(2, '0')}';
+      var label = (item.title ?? '')
+          .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
+          .trim();
+      if (label.runes.length > 24) {
+        label = String.fromCharCodes(label.runes.take(24));
+      }
+      if (label.isEmpty) {
+        label = item.id.length > 8 ? item.id.substring(0, 8) : item.id;
+      }
+      final dir = await getTemporaryDirectory();
+      final target = File('${dir.path}/宝宝相册_${datePart}_$label$ext');
+      if (source.path != target.path) {
+        await source.copy(target.path);
+      }
+      return target.path;
+    } catch (_) {
+      return sourcePath;
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => VideoPlaybackPage(
-          url: _item.url,
-          localPath: _cachedPath,
-          title: _item.title,
+  }
+
+  Future<void> _play([AlbumItem? target]) async {
+    final item = _fresh(target ?? _item);
+    await openGuardedVideoPlayback(
+      context,
+      url: item.url,
+      sizeBytes: item.sizeBytes,
+      localPath: item.id == _item.id ? _cachedPath : null,
+      title: item.title,
+    );
+  }
+
+  /// V1.4 §6.2: a failed original download usually means the signed URL
+  /// expired; re-sign once per item and rebuild with the fresh URL instead
+  /// of retrying the stale one.
+  Future<void> _refreshExpiredUrl(String itemId) async {
+    setState(() => _originalProgress.remove(itemId));
+    if (!_urlRefreshAttempted.add(itemId)) return;
+    final refreshed =
+        await StoreProvider.read(context).forceRefreshMediaURLs();
+    if (mounted && refreshed) setState(() {});
+  }
+
+  /// Latest store copy of [item]: lightbox pages hold a snapshot, while
+  /// signed URLs may have been re-signed since it was opened.
+  AlbumItem _fresh(AlbumItem item) =>
+      StoreProvider.read(context).albumItemById(item.id) ?? item;
+
+  /// Downloads [item]'s original into the managed cache. When the download
+  /// fails the signed URL is re-signed once and retried (V1.4 §6.2).
+  Future<String?> _downloadOriginal(AlbumItem item) async {
+    final store = StoreProvider.read(context);
+    Future<String?> attempt(AlbumItem target) {
+      if (target.isVideo) {
+        if (target.id == _item.id && _cachedPath != null) {
+          // The file may have been LRU-evicted while this lightbox stayed
+          // open; never hand a dead path to the player or the gallery.
+          if (File(_cachedPath!).existsSync()) {
+            return Future.value(_cachedPath);
+          }
+          _cachedPath = null;
+        }
+        return store.cacheVideo(target);
+      }
+      return store.ensureImageCached(
+        target.babyId,
+        store.resolveMediaUrl(target.url),
+        partition: AppStore.cachePartitionOriginal,
+      );
+    }
+
+    final path = await attempt(_fresh(item));
+    if (path != null || !mounted) return path;
+    if (!await store.forceRefreshMediaURLs() || !mounted) return null;
+    return attempt(_fresh(item));
+  }
+
+  /// Saves the original photo/video to the system photo album (V1.4 §6.6).
+  /// Downloads into the managed cache first when needed, then hands the
+  /// local file to the platform gallery.
+  Future<void> _saveToAlbum() async {
+    if (_savingToAlbum) return;
+    setState(() => _savingToAlbum = true);
+    var retry = false;
+    try {
+      final item = _item;
+      final path = await _downloadOriginal(item);
+      if (!mounted) return;
+      if (path == null) {
+        showToast(context, '保存失败，请稍后重试');
+        return;
+      }
+      if (item.isVideo && item.id == _item.id) {
+        setState(() => _cachedPath = path);
+      }
+      var granted = await Gal.hasPermission();
+      if (!granted) granted = await Gal.requestPermission();
+      if (!mounted) return;
+      if (!granted) {
+        final action = await _showGalleryPermissionGuide();
+        if (!mounted) return;
+        if (action == _GalleryPermissionAction.openSettings &&
+            !await openAppSystemSettings() &&
+            mounted) {
+          showToast(context, '无法打开系统设置，请手动开启相册权限');
+        }
+        retry = action == _GalleryPermissionAction.retry;
+        return;
+      }
+      // Hand the gallery a friendly file name (宝宝相册_日期_标题) instead
+      // of the managed cache's hash-based internal name (V1.4 §6.6).
+      final galleryPath = await _namedGalleryCopy(path, item);
+      try {
+        if (item.isVideo) {
+          await Gal.putVideo(galleryPath);
+        } else {
+          await Gal.putImage(galleryPath);
+        }
+      } finally {
+        if (galleryPath != path) unawaited(_deleteQuietly(galleryPath));
+      }
+      if (mounted) showToast(context, '已保存到手机相册');
+    } catch (_) {
+      if (mounted) showToast(context, '保存失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _savingToAlbum = false);
+      if (retry && mounted) unawaited(_saveToAlbum());
+    }
+  }
+
+  static Future<void> _deleteQuietly(String path) async {
+    try {
+      await File(path).delete();
+    } catch (_) {}
+  }
+
+  Future<_GalleryPermissionAction?> _showGalleryPermissionGuide() {
+    final palette = AppPalette.of(context);
+    return showDialog<_GalleryPermissionAction>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: palette.card,
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          '需要相册权限',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: palette.ink,
+          ),
         ),
+        content: Text(
+          '保存到手机相册需要相册写入权限。请在系统设置中允许「亲亲宝贝」访问相册，然后点「重试」。',
+          style: TextStyle(fontSize: 14, color: palette.muted, height: 1.65),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            style: TextButton.styleFrom(foregroundColor: palette.muted),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext)
+                .pop(_GalleryPermissionAction.retry),
+            style: TextButton.styleFrom(foregroundColor: palette.coral),
+            child: const Text('重试'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext)
+                .pop(_GalleryPermissionAction.openSettings),
+            style: FilledButton.styleFrom(
+              backgroundColor: palette.coral,
+              minimumSize: const Size(88, 44),
+            ),
+            child: const Text('去设置'),
+          ),
+        ],
       ),
     );
   }
@@ -1364,6 +1689,12 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
     final hasDetail = item.displayTitle.isNotEmpty ||
         (item.description ?? '').trim().isNotEmpty ||
         (item.message ?? '').trim().isNotEmpty;
+    final originalProgress = _originalProgress[item.id];
+    final showOriginalProgress = !_immersive &&
+        !item.isVideo &&
+        originalProgress != null &&
+        originalProgress.total > 0 &&
+        originalProgress.received < originalProgress.total;
     return Material(
       color: const Color(0xF218110E),
       child: SafeArea(
@@ -1371,62 +1702,261 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Text(
-                    '${_index + 1} / ${widget.items.length}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFFFF9F2),
+              if (!_immersive)
+                Row(
+                  children: [
+                    Text(
+                      '${_index + 1} / ${widget.items.length}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFFFF9F2),
+                      ),
                     ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    style: IconButton.styleFrom(
-                      backgroundColor: const Color(0x24FFF9F2),
-                      foregroundColor: const Color(0xFFFFF9F2),
-                      minimumSize: const Size(44, 44),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      style: IconButton.styleFrom(
+                        backgroundColor: const Color(0x24FFF9F2),
+                        foregroundColor: const Color(0xFFFFF9F2),
+                        minimumSize: const Size(44, 44),
+                      ),
+                      icon: const Icon(Icons.close_rounded),
                     ),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
+                  ],
+                ),
               Expanded(
-                child: Center(
-                  child: item.isVideo
-                      ? GestureDetector(
-                          onTap: _play,
-                          child: Container(
-                            width: 220,
-                            height: 220,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2B1A12),
-                              borderRadius: BorderRadius.circular(18),
+                child: Stack(
+                  children: [
+                    PageView.builder(
+                  controller: _pageController,
+                  // While a photo is zoomed in, horizontal drags belong to
+                  // the InteractiveViewer (pan), not page flipping.
+                  physics: _zoomLocked
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
+                  itemCount: widget.items.length,
+                  onPageChanged: _onPageChanged,
+                  itemBuilder: (context, pageIdx) {
+                    final pageItem = _fresh(widget.items[pageIdx]);
+                    final showOriginal = !pageItem.hasThumb ||
+                        _loadedOriginals.contains(pageItem.id);
+                    final displayUrl =
+                        showOriginal ? pageItem.url : pageItem.thumbUrl!;
+                    final page = Center(
+                      child: pageItem.isVideo
+                          ? GestureDetector(
+                              onTap: () => _play(pageItem),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(18),
+                                child: SizedBox(
+                                  width: 240,
+                                  height: 240,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (pageItem.hasThumb)
+                                        ManagedCachedImage(
+                                          url: pageItem.thumbUrl!,
+                                          babyId: pageItem.babyId,
+                                          partition:
+                                              AppStore.cachePartitionThumb,
+                                          logicalWidth: 240,
+                                          maxWidth: 960,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) =>
+                                              const _VideoTile(iconSize: 64),
+                                        )
+                                      else
+                                        const _VideoTile(iconSize: 64),
+                                      if (pageItem.hasThumb)
+                                        const Center(
+                                          child: Icon(
+                                            Icons.play_circle_fill_rounded,
+                                            color: Color(0xE6FFFFFF),
+                                            size: 64,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )
+                          : GestureDetector(
+                              onTap: () {
+                                if (!showOriginal) {
+                                  setState(
+                                      () => _loadedOriginals.add(pageItem.id));
+                                } else {
+                                  setState(() => _immersive = !_immersive);
+                                }
+                              },
+                              onDoubleTap: () => _toggleZoom(pageIdx),
+                              child: InteractiveViewer(
+                                transformationController:
+                                    _zoomControllerFor(pageIdx),
+                                onInteractionUpdate: (_) =>
+                                    _syncZoomLock(pageIdx),
+                                onInteractionEnd: (_) =>
+                                    _syncZoomLock(pageIdx),
+                                child: ManagedCachedImage(
+                                  url: displayUrl,
+                                  babyId: pageItem.babyId,
+                                  partition: showOriginal
+                                      ? AppStore.cachePartitionOriginal
+                                      : AppStore.cachePartitionThumb,
+                                  logicalWidth:
+                                      MediaQuery.sizeOf(context).width,
+                                  maxWidth: showOriginal ? 2048 : 960,
+                                  fit: BoxFit.contain,
+                                  cacheWidth: showOriginal
+                                      ? null
+                                      : (MediaQuery.sizeOf(context).width *
+                                              MediaQuery.devicePixelRatioOf(
+                                                  context))
+                                          .round(),
+                                  cancelToken: showOriginal
+                                      ? _tokenFor(pageItem.id)
+                                      : null,
+                                  onDownloadFailed: showOriginal
+                                      ? () => _refreshExpiredUrl(pageItem.id)
+                                      : null,
+                                  onDownloadProgress: showOriginal
+                                      ? (received, total) {
+                                          if (!mounted) return;
+                                          // Rebuild at most once per whole
+                                          // percent; per-chunk setState would
+                                          // rebuild the whole PageView.
+                                          final prev =
+                                              _originalProgress[pageItem.id];
+                                          final pct = total > 0
+                                              ? received * 100 ~/ total
+                                              : 0;
+                                          if (prev != null &&
+                                              prev.total > 0 &&
+                                              prev.received * 100 ~/
+                                                      prev.total ==
+                                                  pct &&
+                                              received != total) {
+                                            return;
+                                          }
+                                          setState(() => _originalProgress[
+                                              pageItem.id] = (
+                                              received: received,
+                                              total: total,
+                                            ));
+                                        }
+                                      : null,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.broken_image_outlined,
+                                    color: Color(0xFFFFF9F2),
+                                    size: 44,
+                                  ),
+                                ),
+                              ),
                             ),
-                            child: const _VideoTile(iconSize: 64),
+                    );
+                    if (pageItem.isVideo) return page;
+                    // Taps on the black area around the photo toggle
+                    // immersive mode (V1.4 §6.4); the photo's own tap wins.
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _immersive = !_immersive),
+                      child: page,
+                    );
+                  },
+                    ),
+                    if (!item.isVideo &&
+                        item.hasThumb &&
+                        !_loadedOriginals.contains(item.id))
+                      const Positioned(
+                        top: 8,
+                        left: 8,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0x8C18110E),
+                            borderRadius:
+                                BorderRadius.all(Radius.circular(99)),
                           ),
-                        )
-                      : InteractiveViewer(
-                          child: CdnThumbnail(
-                            url: item.url,
-                            logicalWidth: MediaQuery.sizeOf(context).width,
-                            maxWidth: 2048,
-                            fit: BoxFit.contain,
-                            cacheWidth: (MediaQuery.sizeOf(context).width *
-                                    MediaQuery.devicePixelRatioOf(context))
-                                .round(),
-                            errorBuilder: (_, __, ___) => const Icon(
-                              Icons.broken_image_outlined,
-                              color: Color(0xFFFFF9F2),
-                              size: 44,
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 4),
+                            child: Text(
+                              '预览图',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFFFF9F2),
+                              ),
                             ),
                           ),
                         ),
+                      ),
+                  ],
                 ),
               ),
-              if (hasDetail)
+              if (showOriginalProgress)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                  child: Row(
+                    children: [
+                      const Text(
+                        '原图加载中',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFFFF9F2),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: originalProgress.total > 0
+                              ? originalProgress.received /
+                                  originalProgress.total
+                              : null,
+                          color: palette.coral,
+                          backgroundColor: const Color(0x24FFF9F2),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '${(originalProgress.received * 100 ~/ originalProgress.total)}% · ${formatMediaSize(originalProgress.received)} / ${formatMediaSize(originalProgress.total)}',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: Color(0xD1FFF9F2),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (!_immersive && !item.isVideo)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (item.hasThumb &&
+                          !_loadedOriginals.contains(item.id))
+                        _LightboxButton(
+                          label: item.sizeBytes > 0
+                              ? '查看原图 · ${formatMediaSize(item.sizeBytes)}'
+                              : '查看原图',
+                          icon: Icons.hd_outlined,
+                          onTap: () =>
+                              setState(() => _loadedOriginals.add(item.id)),
+                        ),
+                      _LightboxButton(
+                        label: _savingToAlbum ? '保存中…' : '保存到相册',
+                        icon: Icons.save_alt_outlined,
+                        onTap: _savingToAlbum ? null : _saveToAlbum,
+                      ),
+                    ],
+                  ),
+                ),
+              if (!_immersive && hasDetail)
                 Container(
                   width: double.infinity,
                   constraints: BoxConstraints(
@@ -1514,6 +2044,7 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                     ),
                   ),
                 ),
+              if (!_immersive)
               Row(
                 children: [
                   IconButton(
@@ -1563,6 +2094,11 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     _LightboxButton(label: '在线播放', onTap: _play),
+                    _LightboxButton(
+                      label: _savingToAlbum ? '保存中…' : '保存到相册',
+                      icon: Icons.save_alt_outlined,
+                      onTap: _savingToAlbum ? null : _saveToAlbum,
+                    ),
                     if (_cachedPath == null)
                       _LightboxButton(
                         label: _cacheBusy ? '缓存中…' : '缓存到本机',
@@ -1586,7 +2122,7 @@ class _AlbumLightboxState extends State<_AlbumLightbox> {
                   ],
                 ),
               ],
-              if (widget.canEdit) ...[
+              if (!_immersive && widget.canEdit) ...[
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -2230,7 +2766,7 @@ class _AlbumEditSheetState extends State<AlbumEditSheet> {
                 ? Image.memory(pending.bytes,
                     fit: BoxFit.contain, cacheWidth: 1080)
                 : CdnThumbnail(
-                    url: item!.url,
+                    url: item!.previewUrl,
                     logicalWidth: MediaQuery.sizeOf(context).width,
                     maxWidth: 1080,
                     quality: 85,

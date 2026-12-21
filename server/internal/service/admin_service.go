@@ -850,7 +850,7 @@ func (s *AdminService) CleanStorageOrphans(ctx context.Context, p domain.AdminPr
 	var freed int64
 	for _, c := range cleaned {
 		freed += c.SizeBytes
-		_ = s.storage.RemoveObject(ctx, c.Bucket, c.ObjectKey)
+		removeObjectWithThumbnail(ctx, s.storage, c.Bucket, c.ObjectKey, c.ThumbObjectKey)
 	}
 	reason := strings.TrimSpace(guard.Reason)
 	_ = repo.InsertAuditLog(ctx, s.pg.Pool, repo.AuditEntry{
@@ -1313,7 +1313,7 @@ func (s *AdminService) PurgeFamily(ctx context.Context, p domain.AdminPrincipal,
 			bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			for _, ref := range refs {
-				_ = s.storage.RemoveObject(bg, ref.Bucket, ref.ObjectKey)
+				removeObjectWithThumbnail(bg, s.storage, ref.Bucket, ref.ObjectKey, ref.ThumbObjectKey)
 			}
 		}(objs)
 	}

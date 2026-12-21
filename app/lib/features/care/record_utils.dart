@@ -989,7 +989,7 @@ Widget _photoImage(
     );
   }
   return CdnThumbnail(
-    url: url,
+    url: photo.previewUrl,
     logicalWidth: 72,
     maxWidth: 480,
     fit: fit ?? BoxFit.cover,

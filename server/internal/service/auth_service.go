@@ -544,10 +544,6 @@ func (s *AuthService) LoginFamily(ctx context.Context, in FamilyLoginInput, clie
 	return s.issueMemberSession(ctx, rec, in.DeviceName, in.Platform, clientIP, now)
 }
 
-func (s *AuthService) LoginInvite(ctx context.Context, tokenOrLink, deviceName, platform, clientIP string) (domain.AuthSessionResponse, error) {
-	return s.LoginInviteWithWeChat(ctx, tokenOrLink, deviceName, platform, "", clientIP)
-}
-
 func (s *AuthService) LoginInviteWithWeChat(ctx context.Context, tokenOrLink, deviceName, platform, wechatCode, clientIP string) (domain.AuthSessionResponse, error) {
 	token := domain.ExtractTokenFromInput(tokenOrLink)
 	if len(token) < 6 {
@@ -744,8 +740,4 @@ func normalizePlatform(p string) string {
 	default:
 		return "ios"
 	}
-}
-
-func fmtJoinURL(baseURL, code string) string {
-	return fmt.Sprintf("%s/join/%s", baseURL, code)
 }

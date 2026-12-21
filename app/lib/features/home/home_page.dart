@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
 import 'package:dear_baby/core/models/models.dart';
+import 'package:dear_baby/core/navigation/home_nav.dart';
 import 'package:dear_baby/core/network/api_error.dart';
 import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/storage/session_storage.dart';
@@ -57,6 +57,9 @@ class _HomePageState extends State<HomePage> {
   bool _stripHintVisible = false;
   bool _composerExpanded = false;
   bool _historyRecorderExpanded = false;
+  double _pageSwipeDx = 0;
+  DateTime? _dateBarShownDate;
+  int _dateBarDirection = 1;
   DateTime? _lastObservedDate;
   String _composerTag = '随手记';
 
@@ -73,10 +76,21 @@ class _HomePageState extends State<HomePage> {
         setState(() => _composerExpanded = true);
       }
     });
+    homeScrollToTopRequest.addListener(_scrollToTop);
+  }
+
+  void _scrollToTop() {
+    if (!mounted || !_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
   }
 
   @override
   void dispose() {
+    homeScrollToTopRequest.removeListener(_scrollToTop);
     _hintTimer?.cancel();
     _reminderTimer?.cancel();
     _quickEntry?.remove();
@@ -110,26 +124,57 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           children: [
             Expanded(
-              child: RefreshIndicator(
-                onRefresh: store.syncNow,
-                child: SingleChildScrollView(
-                  controller: _scrollController,
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Column(
-                    children: [
-                      _header(context, store, palette),
-                      if (store.pendingOfflineCount > 0)
-                        _offlineBanner(context, store, palette),
-                      if (store.pendingDuplicateConflicts.isNotEmpty)
-                        _duplicateConflictBanner(context, store, palette),
-                      if (store.syncNotices.isNotEmpty)
-                        _syncNoticeBanner(context, store, palette),
-                      if (store.selectedDateIsToday && store.bannerVisible)
-                        _banner(context, store, palette),
-                      _summary(context, store, palette),
-                      _timeline(context, store, palette),
-                    ],
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                // Whole-page horizontal swipe switches the selected date
+                // (V1.4 §4.2): left = next day, right = previous day. This
+                // recognizer only wins the gesture arena against vertical
+                // scrolling when the drag starts horizontally; it must then
+                // travel >=72dp or end with a decisive flick. The bottom
+                // quick-action area sits outside this detector, and the
+                // reminder banner keeps its own inner horizontal drag.
+                onHorizontalDragStart: (_) => _pageSwipeDx = 0,
+                onHorizontalDragUpdate: (details) =>
+                    _pageSwipeDx += details.delta.dx,
+                onHorizontalDragCancel: () => _pageSwipeDx = 0,
+                onHorizontalDragEnd: (details) {
+                  final velocity = details.primaryVelocity ?? 0;
+                  final dx = _pageSwipeDx;
+                  _pageSwipeDx = 0;
+                  final traveled = dx.abs() >= 72;
+                  final flicked = velocity.abs() >= 500 &&
+                      dx.sign == velocity.sign &&
+                      dx.abs() >= 24;
+                  if (!traveled && !flicked) return;
+                  if (dx < 0) {
+                    _shiftSelectedDate(store, 1);
+                  } else {
+                    _shiftSelectedDate(store, -1);
+                  }
+                },
+                child: RefreshIndicator(
+                  onRefresh: store.syncNow,
+                  child: SingleChildScrollView(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Column(
+                      children: [
+                        _header(context, store, palette),
+                        if (!store.selectedDateIsToday)
+                          _historyDateBar(context, store, palette),
+                        if (store.pendingOfflineCount > 0)
+                          _offlineBanner(context, store, palette),
+                        if (store.pendingDuplicateConflicts.isNotEmpty)
+                          _duplicateConflictBanner(context, store, palette),
+                        if (store.syncNotices.isNotEmpty)
+                          _syncNoticeBanner(context, store, palette),
+                        if (store.selectedDateIsToday && store.bannerVisible)
+                          _banner(context, store, palette),
+                        _summary(context, store, palette),
+                        _timeline(context, store, palette),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -272,7 +317,117 @@ class _HomePageState extends State<HomePage> {
         });
       }
       store.selectDate(picked);
+      unawaited(store.ensureDateRangeLoaded(
+        picked.subtract(const Duration(days: 1)),
+        picked.add(const Duration(days: 1)),
+      ));
     }
+  }
+
+  void _shiftSelectedDate(AppStore store, int deltaDays) {
+    final first = dateOnly(store.baby.birthday);
+    final today = dateOnly(DateTime.now());
+    final current = dateOnly(store.selectedDate);
+    final target =
+        DateTime(current.year, current.month, current.day + deltaDays);
+    if (target.isBefore(first) || target.isAfter(today)) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (mounted) {
+      setState(() {
+        _historyRecorderExpanded = false;
+        _composerExpanded = false;
+      });
+    }
+    store.selectDate(target);
+    unawaited(store.ensureDateRangeLoaded(
+      DateTime(target.year, target.month, target.day - 1),
+      DateTime(target.year, target.month, target.day + 1),
+    ));
+  }
+
+  Widget _historyDateBar(
+    BuildContext context,
+    AppStore store,
+    AppPalette palette,
+  ) {
+    final current = dateOnly(store.selectedDate);
+    final first = dateOnly(store.baby.birthday);
+    final today = dateOnly(DateTime.now());
+    final canPrev = current.isAfter(first);
+    final canNext = current.isBefore(today);
+    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    final label =
+        '${current.month}月${current.day}日 ${weekdays[current.weekday - 1]}';
+    final shown = _dateBarShownDate;
+    if (shown != null && shown != current) {
+      _dateBarDirection = current.isAfter(shown) ? 1 : -1;
+    }
+    _dateBarShownDate = current;
+    final direction = _dateBarDirection;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+      child: Container(
+        height: 44,
+        decoration: BoxDecoration(
+          color: palette.cardSoft,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: palette.line),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              onPressed: canPrev ? () => _shiftSelectedDate(store, -1) : null,
+              icon: const Icon(Icons.chevron_left_rounded, size: 22),
+              color: palette.coralInk,
+              disabledColor: palette.muted2.withValues(alpha: .4),
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              tooltip: '上一天',
+            ),
+            Expanded(
+              child: GestureDetector(
+                onTap: () => _pickDate(context, store),
+                behavior: HitTestBehavior.opaque,
+                child: Center(
+                  // V1.4 §4.2: light directional slide keyed by date.
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: Offset(0.18 * direction, 0),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: Text(
+                      label,
+                      key: ValueKey(current),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: palette.ink,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: canNext ? () => _shiftSelectedDate(store, 1) : null,
+              icon: const Icon(Icons.chevron_right_rounded, size: 22),
+              color: palette.coralInk,
+              disabledColor: palette.muted2.withValues(alpha: .4),
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              tooltip: '下一天',
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _offlineBanner(
@@ -1356,7 +1511,6 @@ class _HomePageState extends State<HomePage> {
     AppPalette palette,
     GrowthMeasurement measurement,
   ) {
-    final canModify = store.canModifyGrowth(measurement);
     final parts = <String>[
       if (measurement.heightCm != null)
         '${measurement.heightCm!.toStringAsFixed(1)}cm',
@@ -1369,97 +1523,64 @@ class _HomePageState extends State<HomePage> {
         '${measurement.recorder}记录 · 测量'
         '${measurement.headCm != null ? ' · 头围 ${measurement.headCm!.toStringAsFixed(1)}cm' : ''}';
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: Slidable(
-        key: ValueKey('growth_${measurement.id}'),
-        enabled: canModify,
-        endActionPane: canModify
-            ? ActionPane(
-                motion: const ScrollMotion(),
-                extentRatio: .34,
-                children: [
-                  SlidableAction(
-                    onPressed: (_) =>
-                        _openGrowthSheet(context, existing: measurement),
-                    backgroundColor: palette.sageSoft,
-                    foregroundColor: palette.sageInk,
-                    icon: Icons.edit_rounded,
-                    label: '编辑',
-                    borderRadius: BorderRadius.circular(18),
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+      radius: 18,
+      onTap: () => _showGrowthDetail(context, store, measurement),
+      child: Row(
+        children: [
+          SoftIcon(
+            icon: Icons.straighten_rounded,
+            background: palette.sageSoft,
+            foreground: palette.sageInk,
+            size: 42,
+            iconSize: 21,
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  headline,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: palette.ink,
                   ),
-                  SlidableAction(
-                    onPressed: (_) =>
-                        _deleteGrowth(context, store, measurement),
-                    backgroundColor: palette.dangerSoft,
-                    foregroundColor: palette.danger,
-                    icon: Icons.delete_outline_rounded,
-                    label: '删除',
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ],
-              )
-            : null,
-        child: AppCard(
-          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-          radius: 18,
-          onTap: () => _showGrowthDetail(context, store, measurement),
-          child: Row(
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subline,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.2, color: palette.muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              SoftIcon(
-                icon: Icons.straighten_rounded,
-                background: palette.sageSoft,
-                foreground: palette.sageInk,
-                size: 42,
-                iconSize: 21,
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      headline,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: palette.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subline,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.2, color: palette.muted),
-                    ),
-                  ],
+              Text(
+                formatClock(measurement.measuredAt),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: palette.muted,
                 ),
               ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    formatClock(measurement.measuredAt),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: palette.muted,
-                    ),
-                  ),
-                  if (store.isRecordPendingSync(measurement.id))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: _pendingSyncBadge(palette),
-                    ),
-                ],
-              ),
+              if (store.isRecordPendingSync(measurement.id))
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: _pendingSyncBadge(palette),
+                ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1618,41 +1739,11 @@ class _HomePageState extends State<HomePage> {
     AppPalette palette,
     CareRecord record,
   ) {
-    final canModify = store.canModifyRecord(record);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: Slidable(
-        key: ValueKey(record.id),
-        enabled: canModify,
-        endActionPane: canModify
-            ? ActionPane(
-                motion: const ScrollMotion(),
-                extentRatio: .34,
-                children: [
-                  SlidableAction(
-                    onPressed: (_) => openRecordEditor(context, record),
-                    backgroundColor: palette.sageSoft,
-                    foregroundColor: palette.sageInk,
-                    icon: Icons.edit_rounded,
-                    label: '编辑',
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  SlidableAction(
-                    onPressed: (_) => _deleteRecord(context, store, record),
-                    backgroundColor: palette.dangerSoft,
-                    foregroundColor: palette.danger,
-                    icon: Icons.delete_outline_rounded,
-                    label: '删除',
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ],
-              )
-            : null,
-        child: AppCard(
-          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-          radius: 18,
-          onTap: () => showRecordDetail(context, record),
-          child: Row(
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+      radius: 18,
+      onTap: () => showRecordDetail(context, record),
+      child: Row(
             children: [
               SoftIcon(
                 icon: recordIcon(record),
@@ -1760,9 +1851,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
-        ),
-      ),
-    );
+        );
   }
 
   Widget _pendingSyncBadge(AppPalette palette) {
@@ -1781,24 +1870,6 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     );
-  }
-
-  Future<void> _deleteRecord(
-      BuildContext context, AppStore store, CareRecord record) async {
-    final confirmed = await showConfirmDialog(
-      context,
-      title: '删除这条记录？',
-      message: '删除后统计会立即更新，且无法恢复。',
-      confirmText: '删除',
-      danger: true,
-    );
-    if (!confirmed || !context.mounted) return;
-    try {
-      await store.deleteRecord(record.id);
-      if (context.mounted) showToast(context, '记录已删除');
-    } on ApiException catch (e) {
-      if (context.mounted) showToast(context, e.message);
-    }
   }
 
   // ------------------------------------------------------------- bottom area

@@ -24,8 +24,8 @@
 
 当代码、注释、个人记忆与设计文档冲突时，严格按以下优先级裁决，**绝不静默偏离**：
 
-1. **[api/openapi.yaml](api/openapi.yaml)** — HTTP 接口、字段名、类型、枚举、错误码、`operationId` 的唯一契约（当前基线：128 paths / 159 operations / 105 schemas）。
-2. **[server/migrations/](server/migrations/)** — 数据库 25 张表、约束、索引、触发器与种子数据的唯一结构基准（`000001`–`000004`）。
+1. **[api/openapi.yaml](api/openapi.yaml)** — HTTP 接口、字段名、类型、枚举、错误码、`operationId` 的唯一契约（当前基线：142 paths / 176 operations / 146 schemas，以 `make validate-openapi` 输出为准）。
+2. **[server/migrations/](server/migrations/)** — 数据库表、约束、索引、触发器与种子数据的唯一结构基准（PostgreSQL `000001`–`000018`，SQLite 增量另见 `migrations/sqlite/`）。
 3. **[docs/API-SPEC.md](docs/API-SPEC.md)** — `detail_payload` JSONB 契约、原子 SQL 语义、Redis Key 规范、RBAC 权限矩阵与安全边界。
 4. **[docs/PRD.md](docs/PRD.md)** — V1.0 移动端 + v3.0 管理后台产品逻辑与交互细节。
 5. **[docs/design/README.md](docs/design/README.md)** — 当前版本界面与交互设计的唯一入口；版本设计契约见 [docs/superpowers/specs/](docs/superpowers/specs/)，原型事实源与同步规则见该文件。
@@ -63,7 +63,7 @@
 界面与交互变更必须遵循「设计契约 → 原型 → App」的顺序，禁止先改原型或 App 再补文档。
 
 1. **唯一入口**：`docs/design/README.md` 定义当前版本的权威链、原型事实源与同步命令。
-2. **事实源**：当前 V1.2.1 原型以外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v12` 为唯一编辑源；仓库 `design/prototypes/mobile-v12/` 是覆盖式交付副本，禁止在副本上直接迭代。
+2. **事实源**：当前 V1.4 原型以外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v14` 为唯一编辑源；仓库 `design/prototypes/mobile-v14/` 是覆盖式交付副本，禁止在副本上直接迭代（详见 [docs/design/README.md](docs/design/README.md)）。
 3. **同步**：修改设计文件或原型后，运行 `make design-sync` 覆盖仓库副本，再运行 `make design-check`；两项都必须通过。
 4. **契约先行**：Tab 顺序、默认落地页、分段顺序、首页拍照入口等交互约定，先写入 `docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md` 与 `DESIGN.md`，再实现。
 5. **一致性**：设计契约、原型副本、截图与 App 实现应在同一变更单元内保持一致；仅改一端视为未完成。
