@@ -58,12 +58,20 @@ class ServerCapabilities {
     this.videoAlbum = false,
     this.offlineGeo = false,
     this.lanDiscovery = false,
+    this.mediaThumbnails = false,
+    this.videoPoster = false,
   });
 
   final bool tusUpload;
   final bool videoAlbum;
   final bool offlineGeo;
   final bool lanDiscovery;
+
+  /// V1.4: server generates image thumbnails (older servers omit it).
+  final bool mediaThumbnails;
+
+  /// V1.4: server host has ffmpeg and can extract video poster frames.
+  final bool videoPoster;
 
   factory ServerCapabilities.fromJson(Map<String, dynamic>? json) {
     final map = json ?? const <String, dynamic>{};
@@ -72,6 +80,8 @@ class ServerCapabilities {
       videoAlbum: map['video_album'] as bool? ?? false,
       offlineGeo: map['offline_geo'] as bool? ?? false,
       lanDiscovery: map['lan_discovery'] as bool? ?? false,
+      mediaThumbnails: map['media_thumbnails'] as bool? ?? false,
+      videoPoster: map['video_poster'] as bool? ?? false,
     );
   }
 }

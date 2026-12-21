@@ -7,26 +7,51 @@ import (
 )
 
 // tableSet is every logical table in schema_epoch 1.
-var tableSet = func() map[string]bool {
-	names := []string{
-		"admin_sessions", "admin_users", "app_flags", "app_meta", "app_releases",
-		"audit_logs", "babies", "baby_album_items", "backup_jobs", "care_record_photos",
-		"care_records", "db_backups", "db_connection_configs", "diary_entry_photos",
-		"ephemeral_kv", "families", "family_custom_tags", "feedback_replies",
-		"feedback_screenshots", "feedback_tickets", "growth_diary_entries",
-		"growth_measurements", "health_document_files", "health_documents",
-		"invite_tokens", "member_oauth_bindings", "member_sessions", "members",
-		"messaging_logs", "milestone_catalog", "ops_requests", "password_reset_links",
-		"platform_settings", "registration_invite_redemptions", "registration_invites",
-		"schema_migrations", "sequences", "storage_configs", "storage_objects",
-		"upload_sessions", "vaccine_catalog", "vaccine_records", "voice_parse_logs",
-	}
-	out := make(map[string]bool, len(names))
-	for _, n := range names {
-		out[n] = true
-	}
-	return out
-}()
+var tableSet = map[string]bool{
+	"admin_sessions":                  true,
+	"admin_users":                     true,
+	"app_flags":                       true,
+	"app_meta":                        true,
+	"app_releases":                    true,
+	"audit_logs":                      true,
+	"babies":                          true,
+	"baby_album_items":                true,
+	"backup_jobs":                     true,
+	"care_record_photos":              true,
+	"care_records":                    true,
+	"db_backups":                      true,
+	"db_connection_configs":           true,
+	"diary_entry_photos":              true,
+	"ephemeral_kv":                    true,
+	"families":                        true,
+	"family_custom_tags":              true,
+	"feedback_replies":                true,
+	"feedback_screenshots":            true,
+	"feedback_tickets":                true,
+	"growth_diary_entries":            true,
+	"growth_measurements":             true,
+	"health_document_files":           true,
+	"health_documents":                true,
+	"invite_tokens":                   true,
+	"member_oauth_bindings":           true,
+	"member_sessions":                 true,
+	"members":                         true,
+	"messaging_logs":                  true,
+	"milestone_catalog":               true,
+	"ops_requests":                    true,
+	"password_reset_links":            true,
+	"platform_settings":               true,
+	"registration_invite_redemptions": true,
+	"registration_invites":            true,
+	"schema_migrations":               true,
+	"sequences":                       true,
+	"storage_configs":                 true,
+	"storage_objects":                 true,
+	"upload_sessions":                 true,
+	"vaccine_catalog":                 true,
+	"vaccine_records":                 true,
+	"voice_parse_logs":                true,
+}
 
 // excludedTables are never copied as row data.
 var excludedTables = map[string]bool{
@@ -74,9 +99,9 @@ var kindOverrides = map[string]map[string]ColumnKind{
 	"growth_diary_entries": {"entry_date": KindDate},
 	"health_documents":     {"document_date": KindDate},
 	// Non-UUID *_id columns: keep as text despite the id/_id UUID pin.
-	"audit_logs":             {"target_id": KindText},
-	"ops_requests":           {"target_id": KindText},
-	"member_oauth_bindings":  {"app_id": KindText, "open_id": KindText, "union_id": KindText},
+	"audit_logs":            {"target_id": KindText},
+	"ops_requests":          {"target_id": KindText},
+	"member_oauth_bindings": {"app_id": KindText, "open_id": KindText, "union_id": KindText},
 }
 
 // boolColumns lists the PostgreSQL BOOLEAN columns, which SQLite declares as

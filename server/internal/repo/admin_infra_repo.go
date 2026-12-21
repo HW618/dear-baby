@@ -507,10 +507,11 @@ func (r *AdminInfraRepo) ListOrphanObjects(ctx context.Context) (int, int64, []d
 }
 
 type CleanedOrphan struct {
-	ID        string
-	Bucket    string
-	ObjectKey string
-	SizeBytes int64
+	ID             string
+	Bucket         string
+	ObjectKey      string
+	ThumbObjectKey *string
+	SizeBytes      int64
 }
 
 func (r *AdminInfraRepo) MarkOrphansDeleted(ctx context.Context, objectIDs []string) ([]CleanedOrphan, error) {
@@ -522,7 +523,7 @@ func (r *AdminInfraRepo) MarkOrphansDeleted(ctx context.Context, objectIDs []str
 			SET status = 'deleted',
 			    deleted_at = clock_timestamp()
 			WHERE status = 'orphan' AND id = ANY($1::uuid[])
-			RETURNING id, bucket, object_key, size_bytes
+			RETURNING id, bucket, object_key, thumb_object_key, size_bytes
 		`, objectIDs)
 	} else {
 		rows, err = r.pg.Pool.Query(ctx, `
@@ -530,7 +531,7 @@ func (r *AdminInfraRepo) MarkOrphansDeleted(ctx context.Context, objectIDs []str
 			SET status = 'deleted',
 			    deleted_at = clock_timestamp()
 			WHERE status = 'orphan'
-			RETURNING id, bucket, object_key, size_bytes
+			RETURNING id, bucket, object_key, thumb_object_key, size_bytes
 		`)
 	}
 	if err != nil {
@@ -540,7 +541,7 @@ func (r *AdminInfraRepo) MarkOrphansDeleted(ctx context.Context, objectIDs []str
 	out := make([]CleanedOrphan, 0)
 	for rows.Next() {
 		var c CleanedOrphan
-		if err := rows.Scan(&c.ID, &c.Bucket, &c.ObjectKey, &c.SizeBytes); err != nil {
+		if err := rows.Scan(&c.ID, &c.Bucket, &c.ObjectKey, &c.ThumbObjectKey, &c.SizeBytes); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

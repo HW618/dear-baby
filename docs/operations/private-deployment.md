@@ -91,3 +91,15 @@ dearbaby-server migrate \
 - 归档时间精度为毫秒；可空 JSON 列无法区分 JSON 字面量 `null` 与 SQL NULL（归档统一写作 `null`）。
 - 已删除护理记录的照片行不迁移（见第 1 节）。
 - 新建的 NAS 服务器通常使用新的 `server_id`；客户端会把其视为新服务器。需要沿用旧身份时使用 `--identity adopt` 并同步 `config.json`。
+- V1.4 起服务端为图片生成 ≤960px 缩略图、为视频抽取首帧封面（见第 7 节）：图片走纯 Go 解码（零依赖），视频首帧为可选依赖。
+
+## 7. 可选依赖：ffmpeg 与视频封面（V1.4）
+
+服务端为 JPG/PNG/WebP 图片生成 ≤960px JPEG 缩略图（纯 Go 解码缩放，零外部依赖，`CGO_ENABLED=0` 交叉编译）；MP4/MOV 视频的封面帧需宿主机上的 `ffmpeg`：
+
+- 启动时按 `FFMPEG_PATH` 环境变量（若设置）→ `PATH` 顺序探测，探测结果决定 `GET /api/v1/public/server-info` 的 `capabilities.video_poster`；单次抽帧超时 30s（优先 0s、无帧回退 0.5s 处）。
+- 安装方式（任选其一，与现有部署方式匹配即可）：
+  - Debian / Ubuntu：`sudo apt-get update && sudo apt-get install -y ffmpeg`（非 root 容器镜像构建：`RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*`）；
+  - Alpine：`apk add --no-cache ffmpeg`；
+  - Docker 已有镜像场景：在 Dockerfile 中通过包管理器安装 ffmpeg 后再放入 `dearbaby-server` 二进制；二进制位置不在 `PATH` 时设置 `FFMPEG_PATH=/usr/bin/ffmpeg`（或其实际路径）。
+- **未安装时的降级行为**：服务照常启动，视频 `thumb_status` 置 `unavailable`、`thumb_url=null`、`video_poster=false`；原视频上传、Range 在线播放与图片缩略图均不受影响，客户端继续显示视频占位块。后续补装 ffmpeg 并重启服务后，存量视频会在启动补齐/下次读取时生成封面。

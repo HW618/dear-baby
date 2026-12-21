@@ -1,26 +1,29 @@
-# 「亲亲宝贝」V1.0 产品原型
+# 「亲亲宝贝」产品原型
 
-基于 [PRD v3.1](../../docs/PRD.md)、[V1.2 设计契约](../../docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md) 与 [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) 产出的高保真、可点击原型，使用 OpenDesign 生成。设计契约入口与同步规则见 [`docs/design/README.md`](../../docs/design/README.md)。
+基于 [PRD](../../docs/PRD.md)、[V1.4 设计契约](../../docs/superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md) 与 [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) 产出的高保真、可点击原型，使用 OpenDesign 生成。设计契约入口与同步规则见 [`docs/design/README.md`](../../docs/design/README.md)。
 
 ## 入口
 
 | 原型 | 入口文件 | 说明 |
 | :--- | :--- | :--- |
-| 原型总览 | [`index.html`](index.html) | 三套原型的导航页与设计语言说明 |
+| 原型总览 | [`index.html`](index.html) | V1.0 基础原型与官网的导航页与设计语言说明 |
+| 移动端 V1.4 导航与媒体体验 | [`mobile-v14/index.html`](mobile-v14/index.html) | 宝宝养成回今天/整页滑切日期、相册 PageView 大图、缩略图/原图、缩放与沉浸模式、视频时长与蜂窝提醒、保存到系统相册、分区缓存治理；设计说明见 [`mobile-v14/DESIGN.md`](mobile-v14/DESIGN.md) |
+| 移动端 V1.3 私有化部署与相册导入 | [`mobile-v13/index.html`](mobile-v13/index.html) | 首次连接服务器、上传中心、图片 + 视频混合导入、Range 播放与设置扩展；设计说明见 [`mobile-v13/DESIGN.md`](mobile-v13/DESIGN.md) |
 | 移动端 App | [`mobile/index.html`](mobile/index.html) | Android 优先，412×915 手机外框，桌面居中展示 |
 | 移动端 V1.2 记录增强与成长中心 | [`mobile-v12/index.html`](mobile-v12/index.html) | 语音快记与语音模型选择、拍照后直接存相册并可编辑、健康半屏入口面板（体温 / 吃药 / 皮肤 / 生病 / 成长 / 疫苗）、提醒轮播、相册批量删除、成长中心（里程碑 / 测量曲线 / 相册 + FAB）；设计说明见 [`mobile-v12/DESIGN.md`](mobile-v12/DESIGN.md)，V1.0 原型保持不变 |
+| 管理后台 V1.3 | [`admin-v13/index.html`](admin-v13/index.html) | 私有化部署 6 步向导、服务健康、后端设置、备份与系统设置；设计说明见 [`admin-v13/DESIGN.md`](admin-v13/DESIGN.md) |
 | 网页管理后台 | [`admin/index.html`](admin/index.html) | 桌面端，1440 宽优先，兼容 1280 |
 | 公网产品官网 | [`site/index.html`](site/index.html) | 面向访客的单功能聚焦官网：一屏一个功能，下滑切换下一项 |
 
-直接双击 `index.html` 即可在浏览器中打开，无需安装依赖或启动服务。三套原型均为单文件 HTML（内嵌 CSS/JS），图表用内联 SVG 绘制。关键界面截图见 [`screenshots/`](screenshots/)。
+直接双击 `index.html` 即可在浏览器中打开，无需安装依赖或启动服务。各版本原型均为单文件 HTML（内嵌 CSS/JS），图表用内联 SVG 绘制。关键界面截图见 [`screenshots/`](screenshots/)。
 
 ## 设计契约与同步
 
-- **唯一编辑源**：外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v12`。
-- **仓库副本**：`design/prototypes/mobile-v12/`，只做覆盖式交付，不在此目录直接迭代。
-- **同步**：`make design-sync` 从 OpenDesign 覆盖 `index.html` 与 `DESIGN.md`。
-- **校验**：`make design-check` 校验 Tab 顺序、默认分段、图表优先、拍照入口、截图与副本一致性。
-- **变更顺序**：版本设计契约 → `mobile-v12/DESIGN.md` → OpenDesign 原型 → `make design-sync` → 截图 → `make design-check` → App 实现。
+- **唯一编辑源**：外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v14` 与 `dear-baby-prototypes/admin-v13`。
+- **仓库副本**：`design/prototypes/mobile-v14/` 与 `design/prototypes/admin-v13/`，只做覆盖式交付，不在此目录直接迭代。
+- **同步**：`make design-sync` 从 OpenDesign 覆盖当前 `index.html`、`DESIGN.md` 与对应截图；源工程可访问时同时刷新 `mobile-v13/` 与 `mobile-v12/` 历史副本。
+- **校验**：`make design-check` 校验设计契约、关键交互、截图与副本一致性。
+- **变更顺序**：版本设计契约 → 对应 `DESIGN.md` → OpenDesign 原型 → `make design-sync` → 截图 → `make design-check` → App 实现。
 
 ## 设计语言
 
@@ -57,6 +60,12 @@
 
 | 截图 | 内容 |
 | :--- | :--- |
+| [`screenshots/mobile-v14-history-date.png`](screenshots/mobile-v14-history-date.png) | 宝宝养成历史日期指示条与返回今天入口 |
+| [`screenshots/mobile-v14-album-video.png`](screenshots/mobile-v14-album-video.png) | 相册视频封面与 `m:ss` 时长角标 |
+| [`screenshots/mobile-v14-album-lightbox.png`](screenshots/mobile-v14-album-lightbox.png) | 大图预览、预览图角标与按需查看原图 |
+| [`screenshots/mobile-v14-cellular-video.png`](screenshots/mobile-v14-cellular-video.png) | 蜂窝网络播放视频前的流量确认 |
+| [`screenshots/mobile-v14-save-permission.png`](screenshots/mobile-v14-save-permission.png) | 保存系统相册时的权限被拒引导与重试 |
+| [`screenshots/mobile-v14-storage-cache.png`](screenshots/mobile-v14-storage-cache.png) | 设置页存储与缓存分区、上限与清理入口 |
 | [`screenshots/mobile-notification-stack.png`](screenshots/mobile-notification-stack.png) | 首页条件通知栈与「还有 1 条」叠放层级 |
 | [`screenshots/mobile-growth-quick.png`](screenshots/mobile-growth-quick.png) | 首页左滑快捷条中的「成长」入口 |
 | [`screenshots/mobile-growth-sheet.png`](screenshots/mobile-growth-sheet.png) | 成长测量 Sheet：身高、体重、kg/斤与头围 |

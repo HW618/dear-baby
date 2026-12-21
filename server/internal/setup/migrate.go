@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/HW618/dear-baby/server/migrations"
 	"github.com/jackc/pgx/v5"
@@ -218,58 +217,4 @@ func MigrationVersionLabel(name string) string {
 		return "000000_unknown"
 	}
 	return name
-}
-
-// UpsertAppMeta writes a key/value pair into app_meta.
-func UpsertAppMeta(ctx context.Context, conn *pgx.Conn, key, value string) error {
-	_, err := conn.Exec(ctx, `
-		INSERT INTO app_meta (key, value, updated_at) VALUES ($1, $2, clock_timestamp())
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = clock_timestamp()`,
-		key, value)
-	return err
-}
-
-// ReadAppMeta reads one app_meta value.
-func ReadAppMeta(ctx context.Context, conn *pgx.Conn, key string) (string, bool, error) {
-	var value string
-	err := conn.QueryRow(ctx, `SELECT value FROM app_meta WHERE key = $1`, key).Scan(&value)
-	if err == pgx.ErrNoRows {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return value, true, nil
-}
-
-// WaitForDatabase pings until the deadline so setup can be used while a
-// database container is still starting.
-func WaitForDatabase(ctx context.Context, dsn string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	var lastErr error
-	for time.Now().Before(deadline) {
-		connCfg, err := pgx.ParseConfig(dsn)
-		if err != nil {
-			return err
-		}
-		connCfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
-		conn, err := pgx.ConnectConfig(ctx, connCfg)
-		if err == nil {
-			err = conn.Ping(ctx)
-			_ = conn.Close(context.Background())
-			if err == nil {
-				return nil
-			}
-		}
-		lastErr = err
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("database not reachable within %s", timeout)
-	}
-	return lastErr
 }

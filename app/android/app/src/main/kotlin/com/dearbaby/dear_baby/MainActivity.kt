@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -15,6 +16,7 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     companion object {
         private const val EXPORT_CHANNEL = "com.dearbaby.dear_baby/export"
+        private const val SYSTEM_CHANNEL = "com.dearbaby.dear_baby/system"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -37,6 +39,23 @@ class MainActivity : FlutterActivity() {
                         result.success(payload)
                     } catch (e: Exception) {
                         result.error("EXPORT_FAILED", e.message ?: "Export failed", null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "openAppSettings") {
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", packageName, null)
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
                     }
                 } else {
                     result.notImplemented()

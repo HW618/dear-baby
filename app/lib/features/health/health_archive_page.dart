@@ -246,7 +246,7 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
   Widget _card(AppPalette palette, HealthDocument doc) {
     final thumb = doc.files
         .where((f) => !f.isPdf && f.url.isNotEmpty)
-        .map((f) => f.url)
+        .map((f) => f.previewUrl)
         .firstOrNull;
     return GestureDetector(
       onTap: () async {
@@ -384,6 +384,85 @@ class _HealthArchivePageState extends State<HealthArchivePage> {
   }
 }
 
+/// Thumbnail-first health photo preview (V1.4 §6.1): the server thumbnail
+/// renders instantly; tapping loads the original diagnostic image.
+class _HealthPhotoPreview extends StatefulWidget {
+  const _HealthPhotoPreview({required this.file});
+
+  final HealthDocFile file;
+
+  @override
+  State<_HealthPhotoPreview> createState() => _HealthPhotoPreviewState();
+}
+
+class _HealthPhotoPreviewState extends State<_HealthPhotoPreview> {
+  bool _showOriginal = false;
+  String? _freshUrl;
+  bool _resigning = false;
+
+  /// Signed URLs expire after 15 minutes and health documents are not part
+  /// of the store's batch re-sign, so re-sign this file once on failure.
+  Future<void> _resignOriginal() async {
+    if (_resigning || _freshUrl != null) return;
+    _resigning = true;
+    try {
+      final store = StoreProvider.of(context);
+      final urls = await store.api.resolveMediaURLs(store.baby.id, [
+        widget.file.storageObjectId,
+      ]);
+      final next = urls[widget.file.storageObjectId];
+      if (mounted && next != null) setState(() => _freshUrl = next.url);
+    } catch (_) {
+      // Stay on the broken-image placeholder; the user can reopen.
+    } finally {
+      _resigning = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final file = widget.file;
+    final showOriginal = _showOriginal || !file.hasThumb;
+    return Dialog(
+      backgroundColor: Colors.black,
+      insetPadding: const EdgeInsets.all(10),
+      child: GestureDetector(
+        onTap: () {
+          if (!showOriginal) setState(() => _showOriginal = true);
+        },
+        child: InteractiveViewer(
+          child: showOriginal
+              ? Image.network(
+                  CdnImage.resolve(context, _freshUrl ?? file.url),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) {
+                    WidgetsBinding.instance.addPostFrameCallback(
+                      (_) => _resignOriginal(),
+                    );
+                    return const Icon(
+                      Icons.broken_image_outlined,
+                      color: Colors.white54,
+                      size: 44,
+                    );
+                  },
+                )
+              : CdnThumbnail(
+                  url: file.thumbUrl!,
+                  logicalWidth: MediaQuery.sizeOf(context).width,
+                  maxWidth: 960,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white54,
+                    size: 44,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 class HealthDocumentDetailPage extends StatelessWidget {
   const HealthDocumentDetailPage({super.key, required this.document});
 
@@ -489,7 +568,7 @@ class HealthDocumentDetailPage extends StatelessWidget {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: CdnThumbnail(
-                        url: file.url,
+                        url: file.previewUrl,
                         logicalWidth: MediaQuery.sizeOf(context).width / 3,
                         maxWidth: 640,
                         fit: BoxFit.cover,
@@ -515,16 +594,7 @@ class HealthDocumentDetailPage extends StatelessWidget {
   void _preview(BuildContext context, HealthDocFile file) {
     showDialog<void>(
       context: context,
-      builder: (_) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(10),
-        child: InteractiveViewer(
-          child: Image.network(
-            CdnImage.resolve(context, file.url),
-            fit: BoxFit.contain,
-          ),
-        ),
-      ),
+      builder: (_) => _HealthPhotoPreview(file: file),
     );
   }
 }
@@ -566,6 +636,8 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
               contentType: f.contentType,
               sizeBytes: f.sizeBytes,
               url: f.url,
+              thumbUrl: f.thumbUrl,
+              thumbStatus: f.thumbStatus,
             ))
         .toList();
     _pdfFile = (existing?.files ?? const []).where((f) => f.isPdf).firstOrNull;
@@ -913,7 +985,7 @@ class _HealthDocumentSheetState extends State<HealthDocumentSheet> {
   }
 
   Widget _thumb(MediaAttachment image, AppPalette palette) {
-    final url = image.url ?? '';
+    final url = image.previewUrl;
     final cacheWidth = (100 * MediaQuery.devicePixelRatioOf(context)).round();
     if (url.isNotEmpty) {
       return CdnThumbnail(

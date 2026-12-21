@@ -1,11 +1,15 @@
 package config
 
 import (
+	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/HW618/dear-baby/server/internal/domain"
 )
 
 // Config holds runtime configuration loaded from environment variables.
@@ -13,7 +17,6 @@ type Config struct {
 	ServerAddr                string
 	AppEnv                    string
 	LogLevel                  string
-	TimeZone                  string
 	PublicBaseURL             string
 	AdminPath                 string
 	CORSAllowedOrigins        []string
@@ -63,28 +66,36 @@ type Config struct {
 	WeChatMiniAppSecret       string
 
 	// V1.3 runtime identity, backend selection and setup state.
-	ServerID           string
-	DisplayName        string
-	DataDir            string
-	ConfigPath         string
-	ConfigSource       string
-	EnvOverrides       []string
-	DatabaseBackend    string
-	CacheBackend       string
-	StorageBackend     string
-	SetupCompleted     bool
+	ServerID            string
+	DisplayName         string
+	DataDir             string
+	ConfigPath          string
+	ConfigSource        string
+	EnvOverrides        []string
+	DatabaseBackend     string
+	CacheBackend        string
+	StorageBackend      string
+	SetupCompleted      bool
 	LANBaseURL          string
 	WANBaseURL          string
 	LANDiscoveryEnabled bool
 	LocalStorageRoot    string
-	MediaSigningSecret string
-	Runtime            *Runtime
+	MediaSigningSecret  string
+	Runtime             *Runtime
 }
 
 // LoadFromEnv reads configuration from environment variables with local dev defaults.
 func LoadFromEnv() Config {
 	dbURL := getEnv("DATABASE_URL", "postgres://dearbaby:dearbaby_dev_change_me@127.0.0.1:5433/dear_baby?sslmode=disable")
-	pgHost, pgPort, pgDB, pgUser, pgPass := parsePostgresDefaults(dbURL)
+	baseHost, basePort, baseDB, baseUser, basePass := parsePostgresDefaults(dbURL)
+	pgHost := getEnv("POSTGRES_HOST", baseHost)
+	pgPort := getInt("POSTGRES_PORT", basePort)
+	pgDB := getEnv("POSTGRES_DB", baseDB)
+	pgUser := getEnv("POSTGRES_USER", baseUser)
+	pgPass := getEnv("POSTGRES_PASSWORD", basePass)
+	if pgHost != baseHost || pgPort != basePort || pgDB != baseDB || pgUser != baseUser || pgPass != basePass {
+		dbURL = rebuildPostgresURL(dbURL, pgHost, pgPort, pgDB, pgUser, pgPass)
+	}
 
 	bootstrapPassword := os.Getenv("BOOTSTRAP_ADMIN_PASSWORD")
 	bootstrapPasswordProvided := strings.TrimSpace(bootstrapPassword) != ""
@@ -96,17 +107,16 @@ func LoadFromEnv() Config {
 		ServerAddr:                getEnv("SERVER_ADDR", "0.0.0.0:8080"),
 		AppEnv:                    getEnv("APP_ENV", "development"),
 		LogLevel:                  getEnv("LOG_LEVEL", "debug"),
-		TimeZone:                  getEnv("TZ", "Asia/Shanghai"),
 		PublicBaseURL:             strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
 		AdminPath:                 normalizeConfigAdminPath(getEnv("ADMIN_PATH", "/admin")),
 		CORSAllowedOrigins:        splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "*")),
 		TrustedProxyCIDRs:         splitCSV(os.Getenv("TRUSTED_PROXY_CIDRS")),
 		DatabaseURL:               dbURL,
-		PostgresHost:              getEnv("POSTGRES_HOST", pgHost),
-		PostgresPort:              getInt("POSTGRES_PORT", pgPort),
-		PostgresDB:                getEnv("POSTGRES_DB", pgDB),
-		PostgresUser:              getEnv("POSTGRES_USER", pgUser),
-		PostgresPassword:          getEnv("POSTGRES_PASSWORD", pgPass),
+		PostgresHost:              pgHost,
+		PostgresPort:              pgPort,
+		PostgresDB:                pgDB,
+		PostgresUser:              pgUser,
+		PostgresPassword:          pgPass,
 		RedisAddr:                 getEnv("REDIS_ADDR", "127.0.0.1:6379"),
 		RedisPassword:             os.Getenv("REDIS_PASSWORD"),
 		RedisDB:                   getInt("REDIS_DB", 0),
@@ -116,7 +126,7 @@ func LoadFromEnv() Config {
 		S3Bucket:                  getEnv("S3_BUCKET", "dear-baby-dev"),
 		S3AccessKey:               getEnv("S3_ACCESS_KEY", "dearbaby_minio"),
 		S3SecretKey:               getEnv("S3_SECRET_KEY", "dearbaby_minio_dev_change_me"),
-		S3UsePathStyle:            getEnv("S3_USE_PATH_STYLE", "true") == "true",
+		S3UsePathStyle:            getBool("S3_USE_PATH_STYLE", true),
 		JWTMemberSecret:           getEnv("JWT_MEMBER_SECRET", "dev-member-jwt-secret-change-in-prod-min-32-bytes"),
 		JWTAdminSecret:            getEnv("JWT_ADMIN_SECRET", "dev-admin-jwt-secret-change-in-prod-min-32-bytes"),
 		JWTAccessTTL:              getDuration("JWT_ACCESS_TTL", 2*time.Hour),
@@ -188,6 +198,27 @@ func parsePostgresDefaults(raw string) (host string, port int, dbName, user, pas
 	return
 }
 
+func rebuildPostgresURL(baseURL, host string, port int, dbName, user, pass string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme == "" {
+		return postgresDSN(PostgresConfig{
+			Host: host, Port: port, DBName: dbName, DBUser: user, Password: pass,
+		})
+	}
+	u.Host = net.JoinHostPort(host, strconv.Itoa(port))
+	u.Path = "/" + strings.TrimPrefix(dbName, "/")
+	if user != "" {
+		if pass != "" {
+			u.User = url.UserPassword(user, pass)
+		} else {
+			u.User = url.User(user)
+		}
+	} else {
+		u.User = nil
+	}
+	return u.String()
+}
+
 func getEnv(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
@@ -197,18 +228,22 @@ func getEnv(key, fallback string) string {
 
 func getInt(key string, fallback int) int {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
+		n, err := strconv.Atoi(v)
+		if err == nil {
 			return n
 		}
+		slog.Warn("invalid integer config env value; using default", "key", key, "value", v, "default", fallback, "err", err)
 	}
 	return fallback
 }
 
 func getDuration(key string, fallback time.Duration) time.Duration {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
+		d, err := time.ParseDuration(v)
+		if err == nil {
 			return d
 		}
+		slog.Warn("invalid duration config env value; using default", "key", key, "value", v, "default", fallback, "err", err)
 	}
 	return fallback
 }
@@ -228,20 +263,8 @@ func splitCSV(raw string) []string {
 }
 
 func normalizeConfigAdminPath(raw string) string {
-	p := strings.ToLower(strings.TrimSpace(raw))
-	if p == "" {
-		return "/admin"
-	}
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	p = strings.TrimRight(p, "/")
-	if len(p) < 2 || len(p) > 32 {
-		return "/admin"
-	}
-	first := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 2)[0]
-	switch first {
-	case "api", "invite", "join", "reset", "static", ".well-known", "healthz", "readyz":
+	p, err := domain.NormalizeAdminPath(raw)
+	if err != nil {
 		return "/admin"
 	}
 	return p

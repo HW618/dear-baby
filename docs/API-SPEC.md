@@ -357,7 +357,7 @@ LIMIT 1;
 - **同步来源**：成长日记以 `GET /api/v1/babies/{babyId}/growth/sync?include_diary=true` 为唯一增量来源；相册以 `GET /api/v1/babies/{babyId}/album/sync` 为增量来源。两者均按 `(updated_at, id)` 元组游标分页（`since` / `since_id`），游标持久化在客户端本地。
 - **缓存优先渲染**：App 在本地存储缓存日记条目与相册条目的元数据（不含二进制），冷启动先渲染缓存，再发起增量同步刷新；服务端返回 `is_deleted=true` 的墓碑用于本地删除。
 - **预签名 URL 刷新**：预签名 GET URL 短时有效，同步完成后 App 收集缓存中的 `storage_object_id`，以 ≤100 个为一批调用 `POST /api/v1/babies/{babyId}/media-urls`，按 `storage_object_id` 回填缓存中的 `url`，不重新拉取列表。
-- **视频按需缓存**：视频二进制仅在用户显式选择“缓存到本机”时下载；缓存文件在本地建立索引，可单独移除或整体清理。图片不批量下载，使用网络加载与 Flutter 内存缓存。
+- **视频按需缓存**：视频二进制仅在用户显式选择“缓存到本机”时下载；缓存文件在本地建立索引，可单独移除或整体清理。列表与相册网格默认只下服务端缩略图（见 §10.5.1）；相册网格与大图经受管磁盘缓存（缩略图/原图分区、LRU 上限）命中复用，其余界面图片使用网络加载与 Flutter 内存缓存。
 - **家庭隔离清理**：登出与切换家庭时清除本地媒体文件、家庭范围内的元数据与同步游标；设置页提供“清理缓存”入口。
 - **批量刷新安全边界**：`/media-urls` 只返回调用者同家庭、purpose 为 `diary_photo` 或 `baby_album`、status 为 `active` 的对象；非法、已删除、他家的 ID 一律省略，绝不泄露对象是否存在。
 
@@ -501,8 +501,17 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 
 ### 10.5 统一短时签名媒体代理（`/api/v1/media/{mediaId}`）
 
-- **统一相对 URL**：所有响应中的 `url`（`BabyProfile.avatar_url`、`BabyAlbumItem.url`、`MediaAttachment.url`、`HealthDocumentFile.url`、`BatchMediaURLItem.url` 等）固定返回相对路径 `/api/v1/media/{mediaId}?exp=<unix>&sig=<base64url>`，由 Flutter 按当前 `activeBaseUrl` 拼接加载。
+- **统一短时签名媒体代理**：所有响应中的 `url`（`BabyProfile.avatar_url`、`BabyAlbumItem.url`、`MediaAttachment.url`、`HealthDocumentFile.url`、`BatchMediaURLItem.url` 等）固定返回相对路径 `/api/v1/media/{mediaId}?exp=<unix>&sig=<base64url>`，由 Flutter 按当前 `activeBaseUrl` 拼接加载。
 - **校验与流式代理**：服务端校验 `sig = Base64URL(HMAC-SHA256(media_signing_secret, mediaId + ":" + exp))`、当前时间 `<= exp`（默认 TTL 受系统设置控制）、`storage_objects.status = 'active'` 且对应家庭非 `disabled`，随后由后端从 `local` 文件或 `s3` 代理读取并输出 `Accept-Ranges: bytes`、`ETag`、`Cache-Control` 与 `200`/`206`（`Range` 越界返回 `416`）。
+
+#### 10.5.1 服务端缩略图 variant 与派生数据口径（V1.4）
+
+- **variant 签名**：`GET /api/v1/media/{mediaId}?variant=thumb&exp=<unix>&sig=<base64url>`；签名兼容规则——无 `variant` 时载荷为 `mediaId:exp`（旧客户端不变），`variant=thumb` 时载荷为 `mediaId:exp:thumb`，显式 `variant=original` 时新旧两种载荷（`mediaId:exp` 与 `mediaId:exp:original`）均可通过；未知 `variant` 值返回 `422 INVALID_ARGUMENT`，签名被篡改返回 `401`。`variant=thumb` 且缩略图未就绪（`none/pending/failed/unavailable`）返回 `404 MEDIA_THUMBNAIL_NOT_READY`，同时对 `none|failed` 懒入队生成；就绪后忽略 `Range` 固定返回 `200` 全量派生图，`ETag` 为不透明字符串 `"{mediaId}-thumb-{thumb_size_bytes}-{thumb_updated_at_unix}"`（缩略图重新生成后必然变化，客户端仅将其用于 `If-None-Match` → `304`）、`Cache-Control: private, max-age=300`、`Content-Type` 以派生对象为准（原图路径的 Range/ETag/304 语义不变）。派生图调试响应头可带 `X-Thumbnail: ready|unavailable`（非契约字段）。
+- **响应字段**：`MediaAttachment`、`BabyAlbumItem`、`HealthDocumentFile`、`BatchMediaURLItem`、`UploadCompleteResponse` 新增只读 `thumb_url`（仅 `thumb_status='ready'` 时签发短时相对签名 URL，否则 `null`）与 `thumb_status` 枚举 `none|pending|ready|failed|unavailable`（契约 schema `ThumbStatus`）；`GET /api/v1/public/server-info` 新增能力位 `media_thumbnails`、`video_poster`。
+- **storage_objects 派生列**（PG `000018` / SQLite `0005` 双引擎等价）：`thumb_status VARCHAR(12) NOT NULL DEFAULT 'none' CHECK(none|pending|ready|failed|unavailable)`、`thumb_object_key TEXT`、`thumb_content_type VARCHAR(64)`、`thumb_size_bytes BIGINT CHECK(>=0)`、`thumb_width/thumb_height INT CHECK(>0)`、`thumb_updated_at TIMESTAMPTZ`；部分索引 `idx_storage_objects_thumb_pending(status, thumb_status) WHERE status='active'`。
+- **生成管线**：上传完成入队；进程启动补齐扫描（`thumb_status='none'` 的适用对象，每次启动另重试一轮 `failed`）；读取侧对 `none|failed` 懒入队（`failed` 受单项冷却约束）。全程有界工作池 + per-media 单飞去重，派生键固定 `{原 object_key}.thumb.jpg`。图片纯 Go 解码缩放（长边 ≤960px、JPEG Q80，解码失败置 `failed`）；视频靠可选系统 `ffmpeg`（`FFMPEG_PATH` 或 `PATH`，超时 30s）抽首帧（0s 优先、失败回退 0.5s），无 `ffmpeg` 置 `unavailable` 且不影响原媒体链路。适用用途：`baby_album`、`diary_photo`、`diaper_photo`、`health_photo`、`health_document` 且内容为 `image/*`|`video/*`（PDF 与 `baby_avatar`、`feedback_screenshot` 不生成）。
+- **备份/归档口径**：派生文件与原文件同存储同目的地（`{key}.thumb.jpg`），本地全量备份按目录打包天然包含；S3 后端仅导清单（数据库导出含 `thumb_*` 六列元数据），完整恢复依赖外部对象备份。派生对象可由原文件确定性重建：离线迁移默认不搬媒体字节，迁后 `ready` 行可能无对应派生文件，由下述请求时自愈重建。
+- **就绪自愈与孤儿清理**：`thumb_status='ready'` 但派生文件缺失时，`variant=thumb` 请求把状态重置 `none` 并入队重建、返回 `404 MEDIA_THUMBNAIL_NOT_READY`。启动期补齐只扫 `thumb_status='none'`（不对存量 `ready` 逐个 HEAD 校验，成本不可控），一致性由请求时自愈兜底。删除口径：原对象软删仅置 `orphan`（行还在、派生键可查），管理员孤儿清理删除原文件时同步删除其派生文件；家庭注销硬删（含管理员按码注销、停用保留期自动清理）同删派生文件。孤儿清单以 `storage_objects` 行状态为准，派生文件无独立行、不会被当孤儿单独列出，清理前二次核对原行状态。
 
 ### 10.6 相册双媒体、去重、月分组与离线地理编码
 

@@ -3429,6 +3429,7 @@ paths:
       summary: 短时签名代理读取媒体对象（支持 Range 流式播放与 local/S3）（V1.3）
       description: |
         客户端拼接 `activeBaseUrl + url` 访问（不直连 S3/MinIO）。服务端校验 HMAC-SHA256 签名、`exp` 有效期、`storage_objects.status='active'` 与家庭未停用后，透传或流式输出字节流（支持 `Range` 206/416）。
+        V1.4 变体语义：缺省/`original` 返回原文件（签名载荷 `mediaId:exp`，显式 `original` 亦接受 `mediaId:exp:original`）；`variant=thumb`（签名载荷 `mediaId:exp:thumb`）返回长边 ≤960px 的派生 JPEG，忽略 `Range`（固定 200 全量）、`ETag` 为不透明字符串 `"{mediaId}-thumb-{thumb_size_bytes}-{thumb_updated_at_unix}"`（缩略图重新生成后必然变化，客户端仅将其用于 `If-None-Match`）；缩略图未就绪（或 ready 但派生文件缺失、自愈重建中）返回 `404` 且错误码 `MEDIA_THUMBNAIL_NOT_READY`；未知 `variant` 返回 `422 INVALID_ARGUMENT`。
       security: []
       parameters:
         - $ref: "#/components/parameters/MediaIdPath"
@@ -3440,8 +3441,16 @@ paths:
         - name: sig
           in: query
           required: true
-          description: HMAC-SHA256(media_signing_secret, mediaId + ":" + exp) 的 Base64URL 签名
+          description: HMAC-SHA256 签名；无 variant 时为 mediaId + ":" + exp，带 variant 时为 mediaId + ":" + exp + ":" + variant（Base64URL）
           schema: { type: string, minLength: 16 }
+        - name: variant
+          in: query
+          required: false
+          description: 媒体变体：original（默认原文件）或 thumb（长边 ≤960 JPEG 缩略图/视频首帧，未就绪返回 404 MEDIA_THUMBNAIL_NOT_READY）
+          schema:
+            type: string
+            enum: [original, thumb]
+            default: original
         - name: Range
           in: header
           required: false
@@ -3494,6 +3503,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
@@ -7757,6 +7768,12 @@ components:
         site_police_record: { type: string, maxLength: 80 }
         site_contact_email: { type: string, maxLength: 120 }
 
+    ThumbStatus:
+      type: string
+      enum: [none, pending, ready, failed, unavailable]
+      readOnly: true
+      description: 服务端缩略图状态（none 未生成 / pending 生成中 / ready 可用 / failed 失败 / unavailable 不适用或无 ffmpeg）
+
     MediaAttachment:
       type: object
       required: [storage_object_id, content_type, url]
@@ -7768,6 +7785,13 @@ components:
           type: string
           format: uri-reference
           description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
+        thumb_url:
+          type: string
+          format: uri-reference
+          nullable: true
+          description: 缩略图相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...&variant=thumb`（未就绪时为 null）
+        thumb_status:
+          $ref: "#/components/schemas/ThumbStatus"
         media_type:
           type: string
           enum: [image, video]
@@ -7792,6 +7816,13 @@ components:
           type: string
           format: uri-reference
           description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
+        thumb_url:
+          type: string
+          format: uri-reference
+          nullable: true
+          description: 缩略图相对短时签名代理路径（未就绪时为 null）
+        thumb_status:
+          $ref: "#/components/schemas/ThumbStatus"
         expires_in_seconds: { type: integer }
 
     BatchMediaURLsResponse:
@@ -8186,6 +8217,13 @@ components:
           type: string
           format: uri-reference
           description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
+        thumb_url:
+          type: string
+          format: uri-reference
+          nullable: true
+          description: 缩略图相对短时签名代理路径（未就绪时为 null）
+        thumb_status:
+          $ref: "#/components/schemas/ThumbStatus"
         taken_at: { type: string, format: date-time }
         taken_offset_minutes: { type: integer, minimum: -720, maximum: 840, nullable: true }
         taken_month: { type: string, pattern: "^\\d{4}-(0[1-9]|1[0-2])$" }
@@ -8313,6 +8351,13 @@ components:
           type: string
           format: uri-reference
           description: 相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
+        thumb_url:
+          type: string
+          format: uri-reference
+          nullable: true
+          description: 缩略图相对短时签名代理路径（图片就绪时有值，PDF 为 null）
+        thumb_status:
+          $ref: "#/components/schemas/ThumbStatus"
         media_kind: { type: string, enum: [image, pdf] }
         sort_order: { type: integer, minimum: 0, maximum: 11 }
 
@@ -8446,12 +8491,14 @@ components:
             $ref: "#/components/schemas/ServerEndpointCandidate"
         capabilities:
           type: object
-          required: [tus_upload, video_album, offline_geo, lan_discovery]
+          required: [tus_upload, video_album, offline_geo, lan_discovery, media_thumbnails, video_poster]
           properties:
             tus_upload: { type: boolean }
             video_album: { type: boolean }
             offline_geo: { type: boolean }
             lan_discovery: { type: boolean, default: true, description: 是否开启局域网 mDNS (_dearbaby._tcp) 自动发现，可通过 LAN_DISCOVERY_ENABLED 控制 }
+            media_thumbnails: { type: boolean, description: 服务端是否启用图片缩略图生成 }
+            video_poster: { type: boolean, description: 宿主机是否检测到 ffmpeg 并支持视频首帧封面生成 }
 
     DatabaseConfigInput:
       type: object
@@ -8993,6 +9040,13 @@ components:
           type: string
           format: uri-reference
           description: 可选相对短时签名代理路径 `/api/v1/media/{mediaId}?exp=...&sig=...`
+        thumb_url:
+          type: string
+          format: uri-reference
+          nullable: true
+          description: 可选缩略图相对短时签名代理路径（异步未就绪时为 null）
+        thumb_status:
+          $ref: "#/components/schemas/ThumbStatus"
 
     ReverseGeocodePoint:
       type: object

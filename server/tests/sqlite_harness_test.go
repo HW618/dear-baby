@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,6 +66,7 @@ func setupSQLiteHarness(t *testing.T) *testHarness {
 	adminAuthRepo := repo.NewAdminAuthRepo(pg)
 	adminInfraRepo := repo.NewAdminInfraRepo(pg)
 	adminOpsRepo := repo.NewAdminOpsRepo(pg)
+	uploadRepo := repo.NewUploadRepo(pg)
 
 	if err := service.Bootstrap(ctx, cfg, adminAuthRepo, adminInfraRepo); err != nil {
 		pg.Close()
@@ -80,6 +82,7 @@ func setupSQLiteHarness(t *testing.T) *testHarness {
 	jwtSvc := service.NewJWTService(cfg)
 	cronSched := service.NewCronScheduler(pg, storage)
 	cronSched.SetRetentionDeps(rdb, adminOpsRepo, 180)
+	cronSched.SetUploadDeps(uploadRepo)
 	cronSched.Start(ctx)
 
 	authSvc := service.NewAuthService(cfg, authRepo, adminAuthRepo, adminInfraRepo, rdb, storage, jwtSvc)
@@ -93,7 +96,8 @@ func setupSQLiteHarness(t *testing.T) *testHarness {
 	healthDocSvc := service.NewHealthDocumentService(healthDocRepo, careRepo, familyRepo, storage)
 	vaccineSvc := service.NewVaccineService(vaccineRepo, careRepo)
 	feedbackSvc := service.NewFeedbackService(feedbackRepo, storage)
-	uploadSvc := service.NewUploadService(cfg, repo.NewUploadRepo(pg), babyRepo, albumRepo, authRepo, storage)
+	thumbSvc := service.NewThumbnailService(uploadRepo, storage)
+	uploadSvc := service.NewUploadService(cfg, uploadRepo, babyRepo, albumRepo, authRepo, storage, thumbSvc)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, rdb, jwtSvc)
 	adminOpsRepo.SetDefaultAdminPath(cfg.AdminPath)
 	adminSvc := service.NewAdminService(cfg, pg, rdb, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
@@ -134,6 +138,7 @@ func setupSQLiteHarness(t *testing.T) *testHarness {
 	h.sqlitePath = dbPath
 	t.Cleanup(func() {
 		cronSched.Stop()
+		thumbSvc.Stop()
 		pg.Close()
 	})
 	return h
@@ -337,6 +342,97 @@ func TestV13SQLiteEndToEnd(t *testing.T) {
 	dl := h.doReq(http.MethodGet, tk.URL, nil, nil)
 	if dl.Code != http.StatusOK || dl.Body.Len() == 0 || dl.Body.Bytes()[0] != 0x1f {
 		t.Fatalf("download: %d bytes=%d", dl.Code, dl.Body.Len())
+	}
+}
+
+func TestCronExpiresStaleUploadSessionAndRemovesStaging(t *testing.T) {
+	h := setupSQLiteHarness(t)
+	ctx := context.Background()
+	suffix := fmt.Sprintf("cron_%d", time.Now().UnixNano()%1e9)
+	reg := h.doReq(http.MethodPost, "/api/v1/auth/register-family", map[string]any{
+		"email": suffix + "@example.com", "password": "Smoke-Pass-123!", "family_code": suffix,
+		"family_name": "过期上传清理之家", "admin_username": "妈妈", "privacy_consent": true,
+		"baby": map[string]any{"nickname": "小橙子", "gender": "boy", "birthday": "2026-06-01"},
+	}, nil)
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("register: %d %s", reg.Code, reg.Body.String())
+	}
+	var regOut struct {
+		Babies []struct {
+			ID string `json:"id"`
+		} `json:"babies"`
+	}
+	_ = json.Unmarshal(reg.Body.Bytes(), &regOut)
+	babyID := regOut.Babies[0].ID
+
+	var familyID, memberID string
+	if err := h.pg.Pool.QueryRow(ctx, `SELECT id::text FROM families LIMIT 1`).Scan(&familyID); err != nil {
+		t.Fatalf("family: %v", err)
+	}
+	if err := h.pg.Pool.QueryRow(ctx, `SELECT id::text FROM members WHERE family_id = $1 LIMIT 1`, familyID).Scan(&memberID); err != nil {
+		t.Fatalf("member: %v", err)
+	}
+
+	dir := t.TempDir()
+	stalePath := filepath.Join(dir, "stale.part")
+	freshPath := filepath.Join(dir, "fresh.part")
+	for _, p := range []string{stalePath, freshPath} {
+		if err := os.WriteFile(p, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uploads := repo.NewUploadRepo(h.pg)
+	base := repo.UploadSession{
+		FamilyID: familyID, BabyID: &babyID, MemberID: memberID,
+		Purpose: "baby_album", Filename: "a.png", ContentType: "image/png", SizeBytes: 10,
+	}
+	stale := base
+	stale.ID = uuidNew()
+	stale.UploadTokenHash = "cron-stale-token-hash"
+	stale.Status = "uploading"
+	stale.StagingPath = stalePath
+	stale.ExpiresAt = time.Now().UTC().Add(-time.Hour)
+	if err := uploads.CreateSession(ctx, stale); err != nil {
+		t.Fatalf("create stale session: %v", err)
+	}
+	fresh := base
+	fresh.ID = uuidNew()
+	fresh.UploadTokenHash = "cron-fresh-token-hash"
+	fresh.Status = "created"
+	fresh.StagingPath = freshPath
+	fresh.ExpiresAt = time.Now().UTC().Add(24 * time.Hour)
+	if err := uploads.CreateSession(ctx, fresh); err != nil {
+		t.Fatalf("create fresh session: %v", err)
+	}
+
+	h.cron.RunMaintenanceOnce(ctx)
+
+	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
+		t.Fatalf("stale staging file still present (stat err=%v)", err)
+	}
+	gotStale, err := uploads.GetSessionByTokenHash(ctx, "cron-stale-token-hash")
+	if err != nil {
+		t.Fatalf("get stale session: %v", err)
+	}
+	if gotStale.Status != "expired" || gotStale.StagingPath != "" {
+		t.Fatalf("stale session after sweep: status=%q staging_path=%q, want expired/empty", gotStale.Status, gotStale.StagingPath)
+	}
+	if _, err := os.Stat(freshPath); err != nil {
+		t.Fatalf("fresh staging file was removed: %v", err)
+	}
+	gotFresh, err := uploads.GetSessionByTokenHash(ctx, "cron-fresh-token-hash")
+	if err != nil {
+		t.Fatalf("get fresh session: %v", err)
+	}
+	if gotFresh.Status != "created" || gotFresh.StagingPath != freshPath {
+		t.Fatalf("fresh session after sweep: status=%q staging_path=%q, want created/%s", gotFresh.Status, gotFresh.StagingPath, freshPath)
+	}
+
+	// A second sweep is a no-op for the already-cleaned stale session.
+	h.cron.RunMaintenanceOnce(ctx)
+	gotStale, err = uploads.GetSessionByTokenHash(ctx, "cron-stale-token-hash")
+	if err != nil || gotStale.Status != "expired" {
+		t.Fatalf("stale session after second sweep: %+v err=%v", gotStale, err)
 	}
 }
 

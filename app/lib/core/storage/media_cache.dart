@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -207,27 +208,126 @@ class MediaCacheManager {
   SessionStorage? _session;
   final AvatarBytesDownloader? _downloader;
   final CacheDirProvider? _dirProvider;
-  final Map<String, ({String babyId, String localPath, int bytes})> _index = {};
+  final Map<String, ({String babyId, String localPath, int bytes, String partition, int lastUsedMs})> _index = {};
+  final Map<String, Future<String?>> _inFlight = {};
+  // Invalidation counters: a download that completes after its entry (or the
+  // whole cache) was cleared must not resurrect the file/index entry.
+  int _cacheEpoch = 0;
+  final Map<String, int> _keyInvalidations = {};
+
+  /// Cache partitions, counted and evicted independently (design V1.4 §7).
+  static const String partitionThumb = 'thumb';
+  static const String partitionOriginal = 'original';
+  static const int thumbCapBytes = 200 * 1024 * 1024;
+  static const int originalCapBytes = 500 * 1024 * 1024;
 
   void attachSession(SessionStorage session) {
     _session = session;
-    _index
-      ..clear()
-      ..addAll(session.readMediaCacheIndex());
+    _index.clear();
+    var migrated = false;
+    for (final entry in session.readMediaCacheIndex().entries) {
+      final key = entry.key;
+      // Pre-V1.4 indexes keyed originals by the bare object hash.
+      if (key.startsWith('${partitionThumb}_') ||
+          key.startsWith('${partitionOriginal}_')) {
+        _index[key] = entry.value;
+      } else {
+        _index['${partitionOriginal}_$key'] = entry.value;
+        migrated = true;
+      }
+    }
+    if (migrated) unawaited(session.writeMediaCacheIndex(_index));
   }
 
-  static String? _keyForUrl(String? url) => AvatarCacheManager.stableKeyForUrl(url);
+  static String? _keyForUrl(String? url, {String partition = partitionOriginal}) {
+    final base = AvatarCacheManager.stableKeyForUrl(url);
+    if (base == null) return null;
+    return '${partition}_$base';
+  }
 
   /// Resolves the cached file path for [url] if a file was downloaded for its
   /// stable object path and still exists on disk.
   String? resolveCachedPath(String babyId, String? url) {
     if (babyId.isEmpty || url == null || url.trim().isEmpty) return null;
-    final key = _keyForUrl(url);
+    final key = _keyForUrl(url, partition: partitionOriginal);
     if (key == null) return null;
     final entry = _index[key];
-    if (entry == null || entry.babyId != babyId) return null;
+    if (entry == null ||
+        entry.babyId != babyId ||
+        entry.partition != partitionOriginal) {
+      return null;
+    }
     if (!File(entry.localPath).existsSync()) return null;
+    _touch(key);
     return entry.localPath;
+  }
+
+  /// Resolves a cached image for [partition] ('thumb' or 'original'),
+  /// refreshing its LRU timestamp on a hit.
+  String? resolveCachedImage(String babyId, String? url, String partition) {
+    if (babyId.isEmpty || url == null || url.trim().isEmpty) return null;
+    final key = _keyForUrl(url, partition: partition);
+    if (key == null) return null;
+    final entry = _index[key];
+    if (entry == null ||
+        entry.babyId != babyId ||
+        entry.partition != partition) {
+      return null;
+    }
+    if (!File(entry.localPath).existsSync()) return null;
+    _touch(key);
+    return entry.localPath;
+  }
+
+  int _lastTouchPersistMs = 0;
+
+  void _touch(String key) {
+    final entry = _index[key];
+    if (entry == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _index[key] = (
+      babyId: entry.babyId,
+      localPath: entry.localPath,
+      bytes: entry.bytes,
+      partition: entry.partition,
+      lastUsedMs: now,
+    );
+    // Persist LRU timestamps at most every 5s so grid hits do not turn
+    // into a prefs write per image; the next explicit write also flushes.
+    if (_session != null && now - _lastTouchPersistMs > 5000) {
+      _lastTouchPersistMs = now;
+      unawaited(_session!.writeMediaCacheIndex(_index));
+    }
+  }
+
+  /// Actual on-disk length of [entry]'s file, healing the indexed byte
+  /// count when it has drifted (V1.4 §7.1 self-correction).
+  Future<int> _actualBytes(
+    String key,
+    ({String babyId, String localPath, int bytes, String partition, int lastUsedMs}) entry,
+  ) async {
+    try {
+      final file = File(entry.localPath);
+      if (!await file.exists()) {
+        _index.remove(key);
+        unawaited(_session?.writeMediaCacheIndex(_index));
+        return 0;
+      }
+      final actual = await file.length();
+      if (actual != entry.bytes) {
+        _index[key] = (
+          babyId: entry.babyId,
+          localPath: entry.localPath,
+          bytes: actual,
+          partition: entry.partition,
+          lastUsedMs: entry.lastUsedMs,
+        );
+        unawaited(_session?.writeMediaCacheIndex(_index));
+      }
+      return actual;
+    } catch (_) {
+      return entry.bytes;
+    }
   }
 
   /// Downloads [url] and stores it under the media cache directory. Returns the
@@ -238,34 +338,143 @@ class MediaCacheManager {
     String? contentType,
   }) async {
     if (babyId.isEmpty || url.trim().isEmpty) return null;
-    final key = _keyForUrl(url);
+    final key = _keyForUrl(url, partition: partitionOriginal);
     if (key == null) return null;
 
     final existing = _index[key];
     if (existing != null &&
         existing.babyId == babyId &&
         await File(existing.localPath).exists()) {
+      _touch(key);
       return existing.localPath;
     }
 
-    final bytes = await _download(url);
-    if (bytes == null || bytes.isEmpty) return null;
-
+    final epoch = _cacheEpoch;
+    final keyGen = _keyInvalidations[key] ?? 0;
     final dir = await _mediaCacheDir();
     final safeBabyId = babyId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     final ext = _extensionFor(contentType, url);
     final target = File('${dir.path}/media_${safeBabyId}_$key$ext');
-    await target.writeAsBytes(bytes, flush: true);
+    // Stream to file: loading a whole video into memory risks OOM on
+    // low-end devices.
+    final written = await _downloadToFile(url, target);
+    if (written == null || written <= 0) return null;
+    if (epoch != _cacheEpoch || (_keyInvalidations[key] ?? 0) != keyGen) {
+      try {
+        await target.delete();
+      } catch (_) {}
+      return null;
+    }
 
-    _index[key] =
-        (babyId: babyId, localPath: target.path, bytes: bytes.length);
+    _index[key] = (
+      babyId: babyId,
+      localPath: target.path,
+      bytes: written,
+      partition: partitionOriginal,
+      lastUsedMs: DateTime.now().millisecondsSinceEpoch,
+    );
     await _session?.writeMediaCacheIndex(_index);
+    await _evictPartition(babyId, partitionOriginal, protectKey: key);
+    return target.path;
+  }
+
+  /// Downloads an image to disk under [partition], stream-to-file so large
+  /// originals never sit fully in memory. Concurrent requests for the same
+  /// stable object path share one download. Returns the local path or null.
+  Future<String?> cacheImage(
+    String babyId,
+    String url, {
+    required String partition,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) {
+    if (babyId.isEmpty || url.trim().isEmpty) return Future.value(null);
+    final key = _keyForUrl(url, partition: partition);
+    if (key == null) return Future.value(null);
+    final pending = _inFlight[key];
+    if (pending != null) {
+      // A cancellable joiner must not receive a result after cancelling;
+      // the underlying shared download still completes for other joiners.
+      if (cancelToken != null) {
+        return pending.then(
+          (path) => cancelToken.isCancelled ? null : path,
+        );
+      }
+      return pending;
+    }
+    final future = _cacheImageUncached(
+      babyId,
+      url,
+      key,
+      partition: partition,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      epoch: _cacheEpoch,
+      keyGen: _keyInvalidations[key] ?? 0,
+    );
+    // A cancellable download is never shared: joiners would inherit its
+    // owner's cancellation and progress callback.
+    if (cancelToken != null) return future;
+    _inFlight[key] = future;
+    return future.whenComplete(() => _inFlight.remove(key));
+  }
+
+  Future<String?> _cacheImageUncached(
+    String babyId,
+    String url,
+    String key, {
+    required String partition,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+    required int epoch,
+    required int keyGen,
+  }) async {
+    final existing = _index[key];
+    if (existing != null &&
+        existing.babyId == babyId &&
+        existing.partition == partition &&
+        await File(existing.localPath).exists()) {
+      _touch(key);
+      return existing.localPath;
+    }
+
+    final dir = await _mediaCacheDir();
+    final safeBabyId = babyId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final guessedExt = _extensionFor(null, url);
+    final ext = guessedExt == '.bin' ? '.jpg' : guessedExt;
+    final target = File('${dir.path}/img_${safeBabyId}_$key$ext');
+    final bytes = await _downloadToFile(
+      url,
+      target,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    if (bytes == null || bytes <= 0) return null;
+    if (epoch != _cacheEpoch || (_keyInvalidations[key] ?? 0) != keyGen) {
+      // Cleared (or this entry removed) while downloading: do not resurrect.
+      try {
+        await target.delete();
+      } catch (_) {}
+      return null;
+    }
+
+    _index[key] = (
+      babyId: babyId,
+      localPath: target.path,
+      bytes: bytes,
+      partition: partition,
+      lastUsedMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _session?.writeMediaCacheIndex(_index);
+    await _evictPartition(babyId, partition, protectKey: key);
     return target.path;
   }
 
   Future<void> removeMedia(String babyId, String? url) async {
-    final key = _keyForUrl(url);
+    final key = _keyForUrl(url, partition: partitionOriginal);
     if (key == null) return;
+    _keyInvalidations[key] = (_keyInvalidations[key] ?? 0) + 1;
+    _inFlight.remove(key);
     final entry = _index[key];
     if (entry == null || entry.babyId != babyId) return;
     _index.remove(key);
@@ -281,6 +490,9 @@ class MediaCacheManager {
   /// Deletes only indexed media files and empties the index. Avatar files are
   /// untouched.
   Future<void> clearAll() async {
+    _cacheEpoch++;
+    _keyInvalidations.clear();
+    _inFlight.clear();
     for (final entry in _index.values) {
       final file = File(entry.localPath);
       if (await file.exists()) {
@@ -295,13 +507,136 @@ class MediaCacheManager {
 
   Future<int> totalBytes(String babyId) async {
     var total = 0;
-    for (final entry in _index.values) {
-      if (entry.babyId != babyId) continue;
-      if (await File(entry.localPath).exists()) {
-        total += entry.bytes;
-      }
+    for (final entry in _index.entries.toList()) {
+      if (entry.value.babyId != babyId) continue;
+      total += await _actualBytes(entry.key, entry.value);
     }
     return total;
+  }
+
+  /// On-disk bytes of one partition for [babyId] (settings statistics).
+  /// Sums actual file lengths rather than indexed counts so manual cache
+  /// edits and interrupted writes self-heal (V1.4 §7.1).
+  Future<int> partitionBytes(String babyId, String partition) async {
+    var total = 0;
+    for (final entry in _index.entries.toList()) {
+      if (entry.value.babyId != babyId || entry.value.partition != partition) {
+        continue;
+      }
+      total += await _actualBytes(entry.key, entry.value);
+    }
+    return total;
+  }
+
+  /// Deletes every cached file of one partition for [babyId].
+  Future<void> clearPartition(String babyId, String partition) async {
+    _cacheEpoch++;
+    _keyInvalidations.clear();
+    _inFlight.clear();
+    final doomed = _index.entries
+        .where((e) =>
+            e.value.babyId == babyId && e.value.partition == partition)
+        .toList();
+    for (final entry in doomed) {
+      _index.remove(entry.key);
+      final file = File(entry.value.localPath);
+      if (await file.exists()) {
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+    }
+    await _session?.writeMediaCacheIndex(_index);
+  }
+
+  /// Evicts least-recently-used files of [partition] while it exceeds its
+  /// cap. The just-written [protectKey] entry is evicted last and kept if
+  /// it alone exceeds the cap.
+  Future<void> _evictPartition(
+    String babyId,
+    String partition, {
+    String? protectKey,
+  }) async {
+    final cap = partition == partitionThumb
+        ? thumbCapBytes
+        : originalCapBytes;
+    // Heal indexed sizes against real file lengths first so drift cannot
+    // mis-evict (or under-evict) the partition.
+    for (final e in _index.entries
+        .where((e) =>
+            e.value.babyId == babyId && e.value.partition == partition)
+        .toList()) {
+      await _actualBytes(e.key, e.value);
+    }
+    var changed = false;
+    while (true) {
+      final entries = _index.entries
+          .where((e) =>
+              e.value.babyId == babyId && e.value.partition == partition)
+          .toList();
+      final total =
+          entries.fold<int>(0, (sum, e) => sum + e.value.bytes);
+      if (total <= cap || entries.length <= 1) break;
+      entries.sort((a, b) => a.value.lastUsedMs.compareTo(b.value.lastUsedMs));
+      final victim =
+          entries.firstWhere((e) => e.key != protectKey, orElse: () => entries.first);
+      if (victim.key == protectKey) break;
+      _index.remove(victim.key);
+      changed = true;
+      final file = File(victim.value.localPath);
+      if (await file.exists()) {
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+    }
+    if (changed) {
+      await _session?.writeMediaCacheIndex(_index);
+    }
+  }
+
+  Future<int?> _downloadToFile(
+    String url,
+    File target, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    if (_downloader != null) {
+      final bytes = await _downloader(url);
+      if (bytes == null ||
+          bytes.isEmpty ||
+          (cancelToken?.isCancelled ?? false)) {
+        return null;
+      }
+      await target.writeAsBytes(bytes, flush: true);
+      onProgress?.call(bytes.length, bytes.length);
+      return bytes.length;
+    }
+    final part =
+        File('${target.path}.${DateTime.now().microsecondsSinceEpoch}.part');
+    try {
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 60),
+        ),
+      );
+      await dio.download(
+        url,
+        part.path,
+        onReceiveProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+      if (!await part.exists()) return null;
+      final bytes = await part.length();
+      await part.rename(target.path);
+      return bytes;
+    } catch (_) {
+      try {
+        if (await part.exists()) await part.delete();
+      } catch (_) {}
+      return null;
+    }
   }
 
   static String _extensionFor(String? contentType, String url) {
@@ -317,27 +652,6 @@ class MediaCacheManager {
       if (path.endsWith(ext)) return ext;
     }
     return '.bin';
-  }
-
-  Future<Uint8List?> _download(String url) async {
-    if (_downloader != null) {
-      return _downloader(url);
-    }
-    try {
-      final dio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 10),
-          receiveTimeout: const Duration(seconds: 60),
-          responseType: ResponseType.bytes,
-        ),
-      );
-      final resp = await dio.get<List<int>>(url);
-      final data = resp.data;
-      if (data == null || data.isEmpty) return null;
-      return Uint8List.fromList(data);
-    } catch (_) {
-      return null;
-    }
   }
 
   Future<Directory> _mediaCacheDir({bool create = true}) async {

@@ -27,10 +27,6 @@ func (r *HealthDocumentRepo) CreateStorageObject(ctx context.Context, familyID, 
 	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
-func (r *HealthDocumentRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
-	return getStorageObjectMetaByID(ctx, r.pg.Pool, objectID)
-}
-
 func (r *HealthDocumentRepo) GetStorageObjectsByIDs(ctx context.Context, objectIDs []string) (map[string]StorageObjectMeta, error) {
 	return getStorageObjectMetasByIDs(ctx, r.pg.Pool, objectIDs)
 }
@@ -110,7 +106,7 @@ func (r *HealthDocumentRepo) loadFiles(ctx context.Context, familyID string, doc
 		return out, nil
 	}
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT f.document_id, so.id, so.content_type, so.size_bytes, so.bucket, so.object_key, f.sort_order
+		SELECT f.document_id, so.id, so.content_type, so.size_bytes, COALESCE(so.thumb_status, 'none'), so.bucket, so.object_key, f.sort_order
 		FROM health_document_files f
 		JOIN storage_objects so ON so.id = f.storage_object_id AND so.family_id = f.family_id
 		WHERE f.family_id = $1 AND f.document_id = ANY($2::uuid[]) AND so.status = 'active'
@@ -123,7 +119,7 @@ func (r *HealthDocumentRepo) loadFiles(ctx context.Context, familyID string, doc
 	for rows.Next() {
 		var docID string
 		var f domain.HealthDocumentFile
-		if err := rows.Scan(&docID, &f.StorageObjectID, &f.ContentType, &f.SizeBytes, &f.Bucket, &f.ObjectKey, &f.SortOrder); err != nil {
+		if err := rows.Scan(&docID, &f.StorageObjectID, &f.ContentType, &f.SizeBytes, &f.ThumbStatus, &f.Bucket, &f.ObjectKey, &f.SortOrder); err != nil {
 			return out, err
 		}
 		f.MediaKind = mediaKindFor(f.ContentType)

@@ -452,22 +452,29 @@ class SessionStorage {
     }
   }
 
-  Map<String, ({String babyId, String localPath, int bytes})>
+  Map<String, ({String babyId, String localPath, int bytes, String partition, int lastUsedMs})>
       readMediaCacheIndex() {
     final raw = _prefs.getString(_k(_mediaFilesIndexKey));
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
-      final result = <String, ({String babyId, String localPath, int bytes})>{};
+      final result = <String, ({String babyId, String localPath, int bytes, String partition, int lastUsedMs})>{};
       for (final entry in decoded.entries) {
         final v = entry.value;
         if (v is Map) {
           final babyId = v['babyId'] as String? ?? '';
           final localPath = v['localPath'] as String? ?? '';
           final bytes = (v['bytes'] as num?)?.toInt() ?? 0;
+          final partition = v['partition'] as String? ?? 'original';
+          final lastUsedMs = (v['lastUsedMs'] as num?)?.toInt() ?? 0;
           if (babyId.isNotEmpty && localPath.isNotEmpty) {
-            result[entry.key] =
-                (babyId: babyId, localPath: localPath, bytes: bytes);
+            result[entry.key] = (
+              babyId: babyId,
+              localPath: localPath,
+              bytes: bytes,
+              partition: partition,
+              lastUsedMs: lastUsedMs,
+            );
           }
         }
       }
@@ -478,7 +485,7 @@ class SessionStorage {
   }
 
   Future<void> writeMediaCacheIndex(
-    Map<String, ({String babyId, String localPath, int bytes})> index,
+    Map<String, ({String babyId, String localPath, int bytes, String partition, int lastUsedMs})> index,
   ) async {
     final encoded = <String, dynamic>{
       for (final entry in index.entries)
@@ -486,6 +493,8 @@ class SessionStorage {
           'babyId': entry.value.babyId,
           'localPath': entry.value.localPath,
           'bytes': entry.value.bytes,
+          'partition': entry.value.partition,
+          'lastUsedMs': entry.value.lastUsedMs,
         },
     };
     await _prefs.setString(_k(_mediaFilesIndexKey), jsonEncode(encoded));

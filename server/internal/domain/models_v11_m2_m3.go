@@ -4,13 +4,15 @@ import "time"
 
 // MediaAttachment represents an active presigned media object linked to a record or diary entry.
 type MediaAttachment struct {
-	StorageObjectID string `json:"storage_object_id"`
-	Bucket          string `json:"-"`
-	ObjectKey       string `json:"-"`
-	ContentType     string `json:"content_type"`
-	SizeBytes       int64  `json:"size_bytes"`
-	URL             string `json:"url"`
-	MediaType       string `json:"media_type,omitempty"`
+	StorageObjectID string  `json:"storage_object_id"`
+	Bucket          string  `json:"-"`
+	ObjectKey       string  `json:"-"`
+	ContentType     string  `json:"content_type"`
+	SizeBytes       int64   `json:"size_bytes"`
+	URL             string  `json:"url"`
+	ThumbURL        *string `json:"thumb_url"`
+	ThumbStatus     string  `json:"thumb_status"`
+	MediaType       string  `json:"media_type,omitempty"`
 }
 
 // ObjectUploadURLResponse is returned by presigned upload URL endpoints.
@@ -293,6 +295,8 @@ type BabyAlbumItem struct {
 	ContentType        string    `json:"content_type"`
 	SizeBytes          int64     `json:"size_bytes"`
 	URL                string    `json:"url"`
+	ThumbURL           *string   `json:"thumb_url"`
+	ThumbStatus        string    `json:"thumb_status"`
 	TakenAt            time.Time `json:"taken_at"`
 	TakenOffsetMinutes *int      `json:"taken_offset_minutes"`
 	TakenMonth         string    `json:"taken_month"`
@@ -385,9 +389,11 @@ type BatchMediaURLsRequest struct {
 
 // BatchMediaURLItem is one resolved presigned media URL.
 type BatchMediaURLItem struct {
-	StorageObjectID  string `json:"storage_object_id"`
-	URL              string `json:"url"`
-	ExpiresInSeconds int    `json:"expires_in_seconds"`
+	StorageObjectID  string  `json:"storage_object_id"`
+	URL              string  `json:"url"`
+	ThumbURL         *string `json:"thumb_url"`
+	ThumbStatus      string  `json:"thumb_status"`
+	ExpiresInSeconds int     `json:"expires_in_seconds"`
 }
 
 // BatchMediaURLsResponse is returned by POST /babies/{babyId}/media-urls.

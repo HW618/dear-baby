@@ -86,7 +86,7 @@ func (s *FamilyService) PurgeFamily(ctx context.Context, p domain.MemberPrincipa
 			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			for _, ref := range refs {
-				_ = s.storage.RemoveObject(bgCtx, ref.Bucket, ref.ObjectKey)
+				removeObjectWithThumbnail(bgCtx, s.storage, ref.Bucket, ref.ObjectKey, ref.ThumbObjectKey)
 			}
 		}(objs)
 	}

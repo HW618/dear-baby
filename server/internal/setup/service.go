@@ -47,9 +47,6 @@ func NewService(rt *config.Runtime, logger *slog.Logger, version string) *Servic
 	}
 }
 
-// Runtime exposes the runtime for handlers that need server identity.
-func (s *Service) Runtime() *config.Runtime { return s.rt }
-
 // Prepare ensures server identity and a setup token exist. It prints the
 // plaintext token once, only to the host console/log.
 func (s *Service) Prepare() error {

@@ -93,6 +93,28 @@ class AlbumSyncResult {
   final List<String> deletedItemIds;
 }
 
+/// One `BatchMediaURLItem` from `POST .../media-urls` (V1.4 adds the
+/// thumbnail pair alongside the original signed URL).
+class BatchMediaUrl {
+  const BatchMediaUrl({
+    required this.url,
+    this.thumbUrl,
+    this.thumbStatus = 'none',
+  });
+
+  final String url;
+  final String? thumbUrl;
+  final String thumbStatus;
+
+  factory BatchMediaUrl.fromJson(Map<dynamic, dynamic> json) {
+    return BatchMediaUrl(
+      url: json['url'] as String? ?? '',
+      thumbUrl: json['thumb_url'] as String?,
+      thumbStatus: json['thumb_status'] as String? ?? 'none',
+    );
+  }
+}
+
 class ApiRepository implements TusUploadApi {
   ApiRepository(this.client, {bool Function()? tusUploadsEnabled})
       : _tusUploadsEnabled = tusUploadsEnabled;
@@ -1119,7 +1141,7 @@ class ApiRepository implements TusUploadApi {
   }
 
   /// Refreshes short-lived presigned GET URLs for cached media in one batch.
-  Future<Map<String, String>> resolveMediaURLs(
+  Future<Map<String, BatchMediaUrl>> resolveMediaURLs(
     String babyId,
     List<String> objectIds,
   ) async {
@@ -1128,11 +1150,11 @@ class ApiRepository implements TusUploadApi {
       '/api/v1/babies/$babyId/media-urls',
       body: {'storage_object_ids': objectIds},
     );
-    final out = <String, String>{};
+    final out = <String, BatchMediaUrl>{};
     for (final raw in ((json['items'] as List?) ?? const []).whereType<Map>()) {
       final id = raw['storage_object_id'] as String? ?? '';
-      final url = raw['url'] as String? ?? '';
-      if (id.isNotEmpty && url.isNotEmpty) out[id] = url;
+      final parsed = BatchMediaUrl.fromJson(raw);
+      if (id.isNotEmpty && parsed.url.isNotEmpty) out[id] = parsed;
     }
     return out;
   }

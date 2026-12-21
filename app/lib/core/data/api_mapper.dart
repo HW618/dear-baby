@@ -820,6 +820,8 @@ class ApiMapper {
       contentType: json['content_type'] as String? ?? '',
       sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
       url: json['url'] as String? ?? '',
+      thumbUrl: json['thumb_url'] as String?,
+      thumbStatus: json['thumb_status'] as String? ?? 'none',
       takenAt: _parseDateTime(json['taken_at']) ?? DateTime.now(),
       ageLabel: json['age_label_at_taken'] as String? ?? '',
       takenOffsetMinutes: (json['taken_offset_minutes'] as num?)?.toInt(),
@@ -934,6 +936,8 @@ class ApiMapper {
         storageObjectId: m['storage_object_id'] as String? ?? '',
         contentType: contentType,
         url: m['url'] as String? ?? '',
+        thumbUrl: m['thumb_url'] as String?,
+        thumbStatus: m['thumb_status'] as String? ?? 'none',
         sizeBytes: (m['size_bytes'] as num?)?.toInt(),
         mediaType: m['media_type'] as String? ??
             (contentType.startsWith('video/') ? 'video' : 'image'),
@@ -1036,6 +1040,8 @@ class ApiMapper {
                 contentType: m['content_type'] as String? ?? '',
                 sizeBytes: (m['size_bytes'] as num?)?.toInt() ?? 0,
                 url: m['url'] as String? ?? '',
+                thumbUrl: m['thumb_url'] as String?,
+                thumbStatus: m['thumb_status'] as String? ?? 'none',
                 mediaKind: m['media_kind'] as String? ?? 'image',
                 sortOrder: (m['sort_order'] as num?)?.toInt() ?? 0,
               ))
