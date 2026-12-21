@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:dear_baby/core/data/app_store.dart';
@@ -7,6 +9,7 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/core/widgets/horizontal_swipe_detector.dart';
 import 'package:dear_baby/features/care/feeding_sheet.dart';
 import 'package:dear_baby/features/care/record_utils.dart';
 import 'package:dear_baby/features/care/sleep_sheet.dart';
@@ -72,6 +75,29 @@ class StatusPage extends StatelessWidget {
     }
   }
 
+  void _shiftSelectedDate(AppStore store, int deltaDays) {
+    final first = dateOnly(store.baby.birthday);
+    final today = dateOnly(DateTime.now());
+    final current = dateOnly(store.selectedDate);
+    final target =
+        DateTime(current.year, current.month, current.day + deltaDays);
+    if (target.isBefore(first) || target.isAfter(today)) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    store.selectDate(target);
+    unawaited(store.ensureDateRangeLoaded(
+      DateTime(target.year, target.month, target.day - 1),
+      DateTime(target.year, target.month, target.day + 1),
+    ));
+  }
+
+  Widget _withDateSwipe(AppStore store, Widget child) {
+    return HorizontalSwipeDetector(
+      onSwipeLeft: () => _shiftSelectedDate(store, 1),
+      onSwipeRight: () => _shiftSelectedDate(store, -1),
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = StoreProvider.of(context);
@@ -133,7 +159,7 @@ class StatusPage extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: ListView(
+              child: _withDateSwipe(store, ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
                 children: [
                   Container(
@@ -243,7 +269,7 @@ class StatusPage extends StatelessWidget {
                         ),
                       ),
                 ],
-              ),
+              )),
             ),
             if (store.canRecord)
               Container(

@@ -1285,6 +1285,7 @@ html.elder .date-chip, html.elder .back-today { min-height: 44px; font-size: 13p
 .calendar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .calendar-head strong { font-size: 15px; font-weight: 800; }
 .calendar-nav { width: 40px; height: 40px; border-radius: 50%; background: var(--bg-deep); display: grid; place-items: center; color: var(--muted-ink); }
+.calendar-nav:disabled { opacity: .32; pointer-events: none; }
 .calendar-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 3px; }
 .calendar-week span { text-align: center; font-size: 9px; color: var(--muted-ink); padding: 4px 0; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
@@ -5064,6 +5065,38 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
     setTimeout(() => {
       queue.forEach((d) => { state.v14.preloadedDates[d] = true; });
     }, 120);
+  }
+
+  function attachHorizontalSwipe(target, options = {}) {
+    if (!target) return;
+    const { canStart = () => true, ignoreSelector = '', onSwipe } = options;
+    let sx = 0, sy = 0, st = 0, tracking = false;
+    target.addEventListener('pointerdown', (e) => {
+      if (!canStart(e)) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (ignoreSelector && e.target instanceof Element && e.target.closest(ignoreSelector)) return;
+      sx = e.clientX; sy = e.clientY; st = Date.now(); tracking = true;
+    });
+    target.addEventListener('pointermove', (e) => {
+      if (!tracking) return;
+      const dx = e.clientX - sx;
+      const dy = e.clientY - sy;
+      if (Math.abs(dy) > Math.abs(dx) + 8 && Math.abs(dy) > 12) tracking = false;
+    });
+    const finish = (e) => {
+      if (!tracking) return;
+      tracking = false;
+      if (!canStart(e)) return;
+      const dx = e.clientX - sx;
+      const dy = e.clientY - sy;
+      const dt = Math.max(1, Date.now() - st);
+      const vx = Math.abs(dx) / dt;
+      if (Math.abs(dx) > Math.abs(dy) * 1.25 && (Math.abs(dx) >= 72 || (Math.abs(dx) >= 24 && vx >= 0.5))) {
+        if (typeof onSwipe === 'function') onSwipe(dx < 0 ? 'left' : 'right');
+      }
+    };
+    target.addEventListener('pointerup', finish);
+    target.addEventListener('pointercancel', () => { tracking = false; });
   }
 
   function stepSelectedDate(delta, directionHint) {
@@ -9190,10 +9223,27 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
       footer: '<div class="calendar-foot"><button type="button" class="btn btn-ghost" id="calCancelBtn">取消</button><button type="button" class="btn btn-soft calendar-today-btn" id="calTodayBtn">今天</button><button type="button" class="btn btn-primary calendar-confirm-btn" id="calConfirmBtn">查看</button></div>',
       onMount() {
         const content = $('#calendarContent');
+        let suppressCalendarClick = false;
+        let suppressTimer = null;
+        const monthIndex = (d) => d.getFullYear() * 12 + d.getMonth();
+        const minMonth = monthIndex(dateFromISO(babyBirthISO()));
+        const maxMonth = monthIndex(dateFromISO(todayISO()));
+        const canShiftMonth = (delta) => {
+          const next = monthIndex(state.calendarCursor) + delta;
+          return next >= minMonth && next <= maxMonth;
+        };
+        const shiftMonth = (delta) => {
+          if (!canShiftMonth(delta)) return false;
+          state.calendarCursor = new Date(state.calendarCursor.getFullYear(), state.calendarCursor.getMonth() + delta, 1);
+          draw();
+          return true;
+        };
         const draw = () => {
           const cursor = state.calendarCursor;
           const year = cursor.getFullYear();
           const month = cursor.getMonth();
+          const canPrev = monthIndex(cursor) > minMonth;
+          const canNext = monthIndex(cursor) < maxMonth;
           const first = new Date(year, month, 1);
           const offset = (first.getDay() + 6) % 7;
           const today = nowDate();
@@ -9212,20 +9262,29 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
           const todayCount = recordsForDate(todayStr).length;
           const pickedDateObj = dateFromISO(pendingISO);
           const pickedLong = (pickedDateObj.getMonth() + 1) + '月' + pickedDateObj.getDate() + '日 · 周' + '日一二三四五六'[pickedDateObj.getDay()];
-          content.innerHTML = '<div class="calendar-head"><button type="button" class="calendar-nav" data-cal-nav="-1" aria-label="上个月">' + icon('chevron-left') + '</button><strong>' + year + ' 年 ' + (month + 1) + ' 月</strong><button type="button" class="calendar-nav" data-cal-nav="1" aria-label="下个月">' + icon('chevron-right') + '</button></div>' +
+          content.innerHTML = '<div class="calendar-head"><button type="button" class="calendar-nav" data-cal-nav="-1" aria-label="上个月"' + (canPrev ? '' : ' disabled') + '>' + icon('chevron-left') + '</button><strong>' + year + ' 年 ' + (month + 1) + ' 月</strong><button type="button" class="calendar-nav" data-cal-nav="1" aria-label="下个月"' + (canNext ? '' : ' disabled') + '>' + icon('chevron-right') + '</button></div>' +
             '<div class="calendar-week"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>' +
             '<div class="calendar-grid">' + days.join('') + '</div>' +
             '<div class="calendar-note">' + (pendingISO === todayStr ? '今天有 ' + todayCount + ' 条记录。点击「查看」回到今天，或先选择其他日期。' : '已选中 ' + pickedLong + '，共 ' + pickedCount + ' 条记录。' + (pickedCount ? '点击「查看」切换。' : '点击「查看」后可补录这一天的数据。')) + '</div>';
         };
         content.addEventListener('click', (e) => {
+          if (suppressCalendarClick) { suppressCalendarClick = false; return; }
           const nav = e.target.closest('[data-cal-nav]');
-          if (nav) { state.calendarCursor = new Date(state.calendarCursor.getFullYear(), state.calendarCursor.getMonth() + Number(nav.dataset.calNav), 1); draw(); return; }
+          if (nav) { shiftMonth(Number(nav.dataset.calNav)); return; }
           const day = e.target.closest('[data-cal-day]');
           if (day) {
             pendingISO = day.dataset.calDay;
             const d = dateFromISO(pendingISO);
             state.calendarCursor = new Date(d.getFullYear(), d.getMonth(), 1);
             draw();
+          }
+        });
+        attachHorizontalSwipe(content, {
+          onSwipe: (direction) => {
+            shiftMonth(direction === 'left' ? 1 : -1);
+            suppressCalendarClick = true;
+            clearTimeout(suppressTimer);
+            suppressTimer = setTimeout(() => { suppressCalendarClick = false; }, 80);
           }
         });
         $('#calTodayBtn').addEventListener('click', () => {
@@ -10764,42 +10823,21 @@ button.gc-card:active { transform: scale(.995); background: var(--card-soft); }
   const historyNextDayBtn = $('#historyNextDay');
   if (historyNextDayBtn) historyNextDayBtn.addEventListener('click', () => stepSelectedDate(1, 'left'));
 
-  (() => {
-    const homeScroll = $('#homeScroll');
-    if (!homeScroll) return;
-    let sx = 0, sy = 0, st = 0, tracking = false;
-    const isOverlayBlocked = () => {
-      const lb = $('#photoLightbox');
-      return state.screen !== 'home' || !sheet.hidden || !modalLayer.hidden || !!(lb && !lb.hidden);
-    };
-    homeScroll.addEventListener('pointerdown', (e) => {
-      if (isOverlayBlocked()) return;
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      if (e.target.closest('.home-bottom, .quickbar, .composer, .banner-menu, .history-date-arrow')) return;
-      sx = e.clientX; sy = e.clientY; st = Date.now(); tracking = true;
+  const isOverlayOpen = () => {
+    const lb = $('#photoLightbox');
+    return !sheet.hidden || !modalLayer.hidden || !!(lb && !lb.hidden);
+  };
+  attachHorizontalSwipe($('#homeScroll'), {
+    canStart: () => state.screen === 'home' && !isTodaySelected() && !isOverlayOpen(),
+    ignoreSelector: '.home-bottom, .quickbar, .composer, .banner-menu, .history-date-arrow',
+    onSwipe: (direction) => stepSelectedDate(direction === 'left' ? 1 : -1, direction)
+  });
+  $$('.status-scroll').forEach((scroller) => {
+    attachHorizontalSwipe(scroller, {
+      canStart: () => state.screen.indexOf('status-') === 0 && !isOverlayOpen(),
+      onSwipe: (direction) => stepSelectedDate(direction === 'left' ? 1 : -1, direction)
     });
-    homeScroll.addEventListener('pointermove', (e) => {
-      if (!tracking) return;
-      const dx = e.clientX - sx;
-      const dy = e.clientY - sy;
-      if (Math.abs(dy) > Math.abs(dx) + 8 && Math.abs(dy) > 12) tracking = false;
-    });
-    const finishHomeSwipe = (e) => {
-      if (!tracking) return;
-      tracking = false;
-      if (isOverlayBlocked()) return;
-      const dx = e.clientX - sx;
-      const dy = e.clientY - sy;
-      const dt = Math.max(1, Date.now() - st);
-      const vx = Math.abs(dx) / dt;
-      if (Math.abs(dx) > Math.abs(dy) * 1.25 && (Math.abs(dx) >= 72 || (Math.abs(dx) >= 42 && vx >= 0.45))) {
-        if (dx < 0) stepSelectedDate(1, 'left');
-        else stepSelectedDate(-1, 'right');
-      }
-    };
-    homeScroll.addEventListener('pointerup', finishHomeSwipe);
-    homeScroll.addEventListener('pointercancel', () => { tracking = false; });
-  })();
+  });
   const headerAvatarBtn = $('#headerAvatarBtn');
   if (headerAvatarBtn) headerAvatarBtn.addEventListener('click', openAvatarSheet);
   const avatarFileInput = $('#avatarFileInput');

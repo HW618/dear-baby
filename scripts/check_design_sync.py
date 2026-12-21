@@ -536,11 +536,25 @@ def main() -> int:
         "V1.4 history date bar must expose previous/next controls and label",
     )
     check(
-        "stepSelectedDate(1, 'left')" in v14
-        and "stepSelectedDate(-1, 'right')" in v14
+        "state.screen === 'home' && !isTodaySelected()" in v14
+        and "ignoreSelector: '.home-bottom, .quickbar, .composer, .banner-menu, .history-date-arrow'" in v14
         and "Math.abs(dx) >= 72" in v14
         and "Math.abs(dx) > Math.abs(dy) * 1.25" in v14,
-        "V1.4 home swipe must use horizontal-dominant left-next/right-previous threshold",
+        "V1.4 home swipe must only be enabled on history dates, exclude bottom areas and use horizontal-dominant thresholds",
+    )
+    check(
+        "$$('.status-scroll').forEach" in v14
+        and "state.screen.indexOf('status-') === 0" in v14
+        and "stepSelectedDate(direction === 'left' ? 1 : -1, direction)" in v14,
+        "V1.4 milk/pee/poop/sleep status pages must support horizontal day switching",
+    )
+    check(
+        "const minMonth = monthIndex(dateFromISO(babyBirthISO()))" in v14
+        and "const maxMonth = monthIndex(dateFromISO(todayISO()))" in v14
+        and "const canShiftMonth = (delta) =>" in v14
+        and "attachHorizontalSwipe(content" in v14
+        and "suppressCalendarClick" in v14,
+        "V1.4 month calendar must swipe between months within birth/current bounds without selecting a date",
     )
     check(
         "scroller.scrollTo({ top: 0, behavior: 'smooth' })" in v14

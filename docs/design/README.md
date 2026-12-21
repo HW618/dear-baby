@@ -7,7 +7,7 @@
 | 层级 | 权威文件 | 职责 |
 | :--- | :--- | :--- |
 | 1 | [`docs/PRD.md`](../PRD.md) | 产品定位、范围、业务规则与版本变更记录 |
-| 2 | [`docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md`](../superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md)<br>[`docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md`](../superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md)<br>[`docs/superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md`](../superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md) | 界面与交互设计契约：V1.2.1 成长中心基线 + V1.3 私有化连接/上传中心/双媒体相册导入与后台后端设置 + V1.4 导航回今天/整页滑切日期/媒体缩略图与相册浏览 |
+| 2 | [`docs/superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md`](../superpowers/specs/2026-12-10-v1.2-growth-health-archive-design.md)<br>[`docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md`](../superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md)<br>[`docs/superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md`](../superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md) | 界面与交互设计契约：V1.2.1 成长中心基线 + V1.3 私有化连接/上传中心/双媒体相册导入与后台后端设置 + V1.4 导航回今天/历史日期与专项页逐日滑动/月历滑动换月/媒体缩略图与相册浏览 |
 | 3 | [`design/prototypes/mobile-v14/DESIGN.md`](../../design/prototypes/mobile-v14/DESIGN.md)<br>[`design/prototypes/admin-v13/DESIGN.md`](../../design/prototypes/admin-v13/DESIGN.md) | 当前原型的实现级说明：信息架构、状态、组件复用与同步记录；V1.3 与 V1.2.1 说明保留为历史基线 |
 | 4 | 外部 OpenDesign 工程 `dear-baby-prototypes/mobile-v14/` 与 `dear-baby-prototypes/admin-v13/` | 当前版本原型 HTML 的唯一编辑源 |
 | 5 | [`design/prototypes/mobile-v14/`](../../design/prototypes/mobile-v14/)<br>[`design/prototypes/admin-v13/`](../../design/prototypes/admin-v13/) | 从 OpenDesign 覆盖同步的当前仓库交付副本，不直接手改；`mobile-v13/`、`mobile-v12/` 与 `admin/` 保留可追溯 |
@@ -54,7 +54,9 @@ make design-sync
 ### V1.4 增量锁定项（仅移动端；管理后台保持 V1.3）
 
 - 从其他 Tab 切回「宝宝养成」时日期重置为今天；页内再次点击当前 Tab，历史日期回今天，今天则回到顶部；已在今天且位于顶部时不操作。
-- 宝宝养成主体区左滑下一天、右滑上一天；水平位移主导且达到阈值才触发，今天时左滑不进入未来，出生日为下限；底部快捷区、输入区与弹层不参与整页滑动。
+- 宝宝养成主页仅历史日期启用主体区逐日滑动：左滑下一天、右滑上一天；今天视角禁用，滑回今天后立即禁用；水平位移主导且达到阈值才触发，出生日为下限；底部快捷区、输入区、提醒轮播与弹层不参与日期滑动。
+- 「奶量 / 嘘嘘 / 便便 / 睡眠」四个状态专项页始终支持内容区左右滑动逐日切换，并同步全局 `selectedDate`；范围限制在宝宝生日至今天，返回首页后日期一致。
+- 月历支持左右滑动切换显示月份（左滑下个月、右滑上个月）；仅改变显示月份，不改变已选日期、不自动确认；边界为宝宝生日所在月至当前月，月份箭头保留。
 - 历史日期显示 `‹ M月D日 周X ›` 指示条，左右箭头热区 ≥44px；日期变化后静默预加载相邻日期。
 - 时间轴护理/成长卡片不再支持左滑编辑或删除；卡片点击进入详情，详情内的权限、编辑/删除入口与二次确认保持不变。
 - 相册与日记媒体默认使用缩略图/视频封面；视频显示 `m:ss` 时长角标，原图按需加载并展示体积与进度。
@@ -107,7 +109,7 @@ make design-sync
 
 ## 5. V1.4 原型交付范围（已同步）
 
-- **移动端**：`mobile-v14` 继承 V1.3 全部连接、上传、相册导入与 Range 播放能力，新增宝宝养成 Tab 回今天/回顶、整页滑切日期、历史日期指示条、时间轴取消左滑、相册 PageView 大图、缩略图/原图两阶段加载、双击缩放、沉浸模式、视频封面与时长角标、蜂窝播放提醒、保存到系统相册、权限被拒引导、存储与缓存分区清理。
+- **移动端**：`mobile-v14` 继承 V1.3 全部连接、上传、相册导入与 Range 播放能力，新增宝宝养成 Tab 回今天/回顶、历史日期逐日滑动、四大状态专项页逐日滑动、月历左右滑动换月、历史日期指示条、时间轴取消左滑、相册 PageView 大图、缩略图/原图两阶段加载、双击缩放、沉浸模式、视频封面与时长角标、蜂窝播放提醒、保存到系统相册、权限被拒引导、存储与缓存分区清理。
 - **管理后台**：保持 `admin-v13`，本版无后台页面变更。
 - **截图**：`design/prototypes/screenshots/mobile-v14-*.png` 与 `admin-v13-*.png`。
 - **历史交付**：`mobile-v13/`、`mobile-v12/` 与 `admin/` 原样保留，可追溯上一版视觉与交互。
