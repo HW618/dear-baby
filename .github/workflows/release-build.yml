@@ -98,15 +98,31 @@ jobs:
 
       # instabox's Android SDK ships a single NDK; install the exact NDK
       # version this Flutter release expects (used when stripping .so files).
+      # Best-effort only: runner images may not put sdkmanager on PATH, and
+      # Gradle resolves/downloads the NDK (ndkVersion = flutter.ndkVersion)
+      # on its own, so a missing/failing sdkmanager must not fail the build.
       - name: Install Flutter's Android NDK
         run: |
+          sdk_manager="$(command -v sdkmanager || true)"
+          if [ -z "$sdk_manager" ]; then
+            for cand in \
+              "${ANDROID_HOME:-}/cmdline-tools/latest/bin/sdkmanager" \
+              "${ANDROID_SDK_ROOT:-}/cmdline-tools/latest/bin/sdkmanager" \
+              "$HOME/Android/Sdk/cmdline-tools/latest/bin/sdkmanager"; do
+              if [ -x "$cand" ]; then
+                sdk_manager="$cand"
+                break
+              fi
+            done
+          fi
           ndk_version="$(grep -oE 'ndkVersion: String = "[0-9.]+"' \
             "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt" \
             | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
-          if [ -n "$ndk_version" ]; then
-            sdkmanager --install "ndk;${ndk_version}"
+          if [ -n "$ndk_version" ] && [ -n "$sdk_manager" ]; then
+            "$sdk_manager" --install "ndk;${ndk_version}" \
+              || echo "Warning: sdkmanager NDK install failed; Gradle will resolve it."
           else
-            echo "Could not detect the Flutter NDK version; Gradle will resolve it."
+            echo "No usable sdkmanager or no detected NDK version (ndk_version='${ndk_version:-}'); Gradle will resolve it."
           fi
 
       # Optional release signing: set all four secrets to sign with the
