@@ -215,6 +215,30 @@ class GrowthTrendHelper {
     final pathParts = <String>[];
     final dotsBuf = StringBuffer();
     final valBuf = StringBuffer();
+    // Same de-overlap rule as the on-screen painter: skip value labels
+    // that would overprint a placed one (e.g. a measurement taken within
+    // days of the birth point).
+    final axisMinRect = Rect.fromLTWH(
+      4,
+      bottom - 7,
+      _estimateTextWidth(
+        formatMetricValue(minVal, metric, weightUnit: weightUnit),
+        7,
+      ),
+      7,
+    );
+    final placedValueRects = <Rect>[
+      Rect.fromLTWH(
+        4,
+        top + 3 - 7,
+        _estimateTextWidth(
+          formatMetricValue(maxVal, metric, weightUnit: weightUnit),
+          7,
+        ),
+        7,
+      ),
+      axisMinRect,
+    ];
     for (var i = 0; i < points.length; i++) {
       final p = points[i];
       final x = xFor(p.at);
@@ -223,8 +247,14 @@ class GrowthTrendHelper {
       dotsBuf.write(
         '<circle cx="${x.toStringAsFixed(1)}" cy="${y.toStringAsFixed(1)}" r="3.4" fill="$color" stroke="#FFFDF9" stroke-width="1.6"></circle>',
       );
+      final label = formatMetricValue(p.value, metric, weightUnit: weightUnit);
+      final labelW = _estimateTextWidth(label, 7.5);
+      final cx = _clampCenterX(x, labelW, width);
+      final rect = Rect.fromLTWH(cx - labelW / 2, y - 14, labelW, 8);
+      if (_labelCollides(rect, placedValueRects)) continue;
+      placedValueRects.add(rect);
       valBuf.write(
-        '<text x="${x.toStringAsFixed(1)}" y="${(y - 7).toStringAsFixed(1)}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#776354">${formatMetricValue(p.value, metric, weightUnit: weightUnit)}</text>',
+        '<text x="${cx.toStringAsFixed(1)}" y="${(y - 7).toStringAsFixed(1)}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#776354">$label</text>',
       );
     }
 
@@ -239,23 +269,23 @@ class GrowthTrendHelper {
     String dateLabel(GrowthChartPoint p) =>
         p.isBirth ? '出生' : '${p.at.month}/${p.at.day}';
 
-    if (points.length == 1) {
-      final x = xFor(points.first.at).toStringAsFixed(1);
+    // First/last date labels win over the mid label when points cluster
+    // near the birth date (see painter).
+    final dateCandidates = <int>[
+      0,
+      if (points.length > 1) points.length - 1,
+      if (points.length > 2) points.length ~/ 2,
+    ];
+    final placedDateRects = <Rect>[axisMinRect];
+    for (final idx in dateCandidates) {
+      final label = dateLabel(points[idx]);
+      final labelW = _estimateTextWidth(label, 7);
+      final cx = _clampCenterX(xFor(points[idx].at), labelW, width);
+      final rect = Rect.fromLTWH(cx - labelW / 2, 126 - 7, labelW, 7);
+      if (_labelCollides(rect, placedDateRects)) continue;
+      placedDateRects.add(rect);
       buf.write(
-        '<text x="$x" y="126" text-anchor="middle" font-size="7" fill="#8A7566">${dateLabel(points.first)}</text>',
-      );
-    } else {
-      buf.write(
-        '<text x="${xFor(points.first.at).toStringAsFixed(1)}" y="126" text-anchor="middle" font-size="7" fill="#8A7566">${dateLabel(points.first)}</text>',
-      );
-      if (points.length > 2) {
-        final mid = points[points.length ~/ 2];
-        buf.write(
-          '<text x="${xFor(mid.at).toStringAsFixed(1)}" y="126" text-anchor="middle" font-size="7" fill="#8A7566">${dateLabel(mid)}</text>',
-        );
-      }
-      buf.write(
-        '<text x="${xFor(points.last.at).toStringAsFixed(1)}" y="126" text-anchor="middle" font-size="7" fill="#8A7566">${dateLabel(points.last)}</text>',
+        '<text x="${cx.toStringAsFixed(1)}" y="126" text-anchor="middle" font-size="7" fill="#8A7566">$label</text>',
       );
     }
 
@@ -302,7 +332,9 @@ class GrowthTrendChartPainter extends CustomPainter {
     const left = 36.0;
     const right = 12.0;
     const top = 18.0;
-    final bottom = size.height - 22.0;
+    // Reserve a little more room below the axis so the date labels sit
+    // clear of the axis min label in the bottom-left corner.
+    final bottom = size.height - 24.0;
     final plotW = math.max(1.0, size.width - left - right);
     final plotH = math.max(1.0, bottom - top);
     final color = lineColor ??
@@ -346,20 +378,28 @@ class GrowthTrendChartPainter extends CustomPainter {
       }
     }
 
-    _drawText(
-      canvas,
-      GrowthTrendHelper.formatMetricValue(maxVal, metric, weightUnit: weightUnit),
-      const Offset(2, top - 5),
-      8.0,
-      labelColor,
-    );
-    _drawText(
-      canvas,
-      GrowthTrendHelper.formatMetricValue(minVal, metric, weightUnit: weightUnit),
-      Offset(2, bottom - 6),
-      8.0,
-      labelColor,
-    );
+    // Axis labels occupy the left margin; reserve their rects so point
+    // value/date labels near the edges never paint over them.
+    final reservedRects = <Rect>[];
+    for (final (text, offset) in <(String, Offset)>[
+      (
+        GrowthTrendHelper.formatMetricValue(maxVal, metric,
+            weightUnit: weightUnit),
+        const Offset(2, top - 5),
+      ),
+      (
+        GrowthTrendHelper.formatMetricValue(minVal, metric,
+            weightUnit: weightUnit),
+        Offset(2, bottom - 7),
+      ),
+    ]) {
+      final painter = _measureLabel(text, 8.0, labelColor);
+      painter.paint(canvas, offset);
+      reservedRects.add(
+        Rect.fromLTWH(offset.dx, offset.dy, painter.width, painter.height),
+      );
+    }
+    final axisMinRect = reservedRects.last;
 
     final coords = <Offset>[
       for (final p in points) Offset(xFor(p.at), yFor(p.value)),
@@ -381,6 +421,10 @@ class GrowthTrendChartPainter extends CustomPainter {
       );
     }
 
+    // Points taken shortly after birth sit almost on top of the birth
+    // point, so their value labels would collide. Measure each label and
+    // skip any that overlap an already placed one (dots/lines still draw).
+    final placedValueRects = <Rect>[...reservedRects];
     for (var i = 0; i < points.length; i++) {
       final p = points[i];
       final pos = coords[i];
@@ -393,55 +437,55 @@ class GrowthTrendChartPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.6,
       );
-      _drawCenteredText(
+      final text = GrowthTrendHelper.formatMetricValue(
+        p.value,
+        metric,
+        weightUnit: weightUnit,
+      );
+      final painter = _measureLabel(text, 8.2, valueColor, bold: true);
+      final centerX = _clampCenterX(pos.dx, painter.width, size.width);
+      final labelTop = (pos.dy - 14).clamp(0.0, size.height);
+      final rect = Rect.fromLTWH(
+        centerX - painter.width / 2,
+        labelTop,
+        painter.width,
+        painter.height,
+      );
+      if (_labelCollides(rect, placedValueRects)) continue;
+      placedValueRects.add(rect);
+      painter.paint(
         canvas,
-        GrowthTrendHelper.formatMetricValue(
-          p.value,
-          metric,
-          weightUnit: weightUnit,
-        ),
-        Offset(pos.dx, pos.dy - 14),
-        8.2,
-        valueColor,
-        bold: true,
+        Offset(centerX - painter.width / 2, labelTop),
       );
     }
 
     String dateLabel(GrowthChartPoint p) =>
         p.isBirth ? '出生' : '${p.at.month}/${p.at.day}';
 
-    if (points.length == 1) {
-      _drawCenteredText(
-        canvas,
-        dateLabel(points.first),
-        Offset(coords.first.dx, bottom + 5),
-        8.0,
-        labelColor,
+    // Date labels: first/last win over the mid label. The mid point is
+    // often a measurement taken days after birth, so its date sits a few
+    // pixels from "出生" and the two used to overprint each other.
+    final dateCandidates = <int>[
+      0,
+      if (points.length > 1) points.length - 1,
+      if (points.length > 2) points.length ~/ 2,
+    ];
+    final placedDateRects = <Rect>[axisMinRect];
+    for (final idx in dateCandidates) {
+      final painter = _measureLabel(dateLabel(points[idx]), 8.0, labelColor);
+      final centerX = _clampCenterX(coords[idx].dx, painter.width, size.width);
+      final labelTop = bottom + 6;
+      final rect = Rect.fromLTWH(
+        centerX - painter.width / 2,
+        labelTop,
+        painter.width,
+        painter.height,
       );
-    } else {
-      _drawCenteredText(
+      if (_labelCollides(rect, placedDateRects)) continue;
+      placedDateRects.add(rect);
+      painter.paint(
         canvas,
-        dateLabel(points.first),
-        Offset(coords.first.dx, bottom + 5),
-        8.0,
-        labelColor,
-      );
-      if (points.length > 2) {
-        final midIdx = points.length ~/ 2;
-        _drawCenteredText(
-          canvas,
-          dateLabel(points[midIdx]),
-          Offset(coords[midIdx].dx, bottom + 5),
-          8.0,
-          labelColor,
-        );
-      }
-      _drawCenteredText(
-        canvas,
-        dateLabel(points.last),
-        Offset(coords.last.dx, bottom + 5),
-        8.0,
-        labelColor,
+        Offset(centerX - painter.width / 2, labelTop),
       );
     }
   }
@@ -496,32 +540,13 @@ class GrowthSparklinePainter extends CustomPainter {
       oldDelegate.points != points || oldDelegate.color != color;
 }
 
-void _drawText(
-  Canvas canvas,
+TextPainter _measureLabel(
   String text,
-  Offset offset,
-  double fontSize,
-  Color color,
-) {
-  final painter = TextPainter(
-    text: TextSpan(
-      text: text,
-      style: TextStyle(fontSize: fontSize, color: color),
-    ),
-    textDirection: TextDirection.ltr,
-  )..layout();
-  painter.paint(canvas, offset);
-}
-
-void _drawCenteredText(
-  Canvas canvas,
-  String text,
-  Offset centerTop,
   double fontSize,
   Color color, {
   bool bold = false,
 }) {
-  final painter = TextPainter(
+  return TextPainter(
     text: TextSpan(
       text: text,
       style: TextStyle(
@@ -532,5 +557,34 @@ void _drawCenteredText(
     ),
     textDirection: TextDirection.ltr,
   )..layout();
+}
+
+/// Clamps a centered label so it stays fully inside the canvas instead of
+/// spilling past the left/right edge (first/last points sit at the edges).
+double _clampCenterX(double centerX, double labelWidth, double canvasWidth) {
+  if (labelWidth >= canvasWidth) return canvasWidth / 2;
+  return centerX.clamp(labelWidth / 2, canvasWidth - labelWidth / 2);
+}
+
+/// True when [rect] (with a small gap) hits any already placed label.
+bool _labelCollides(Rect rect, List<Rect> placed, {double gap = 2}) =>
+    placed.any((other) => rect.inflate(gap).overlaps(other));
+
+void _drawCenteredText(
+  Canvas canvas,
+  String text,
+  Offset centerTop,
+  double fontSize,
+  Color color, {
+  bool bold = false,
+}) {
+  final painter = _measureLabel(text, fontSize, color, bold: bold);
   painter.paint(canvas, Offset(centerTop.dx - painter.width / 2, centerTop.dy));
 }
+
+/// Rough text width estimate for the SVG export, where no TextPainter
+/// measurement is available: Latin glyphs ~0.62em, CJK glyphs ~1em.
+double _estimateTextWidth(String text, double fontSize) => text.runes.fold(
+      0.0,
+      (sum, rune) => sum + (rune > 0xFF ? fontSize : fontSize * 0.62),
+    );
