@@ -58,6 +58,8 @@ class UploadCompleteResult {
     required this.sizeBytes,
     required this.sha256,
     this.url,
+    this.thumbUrl,
+    this.thumbStatus = 'none',
   });
 
   final String storageObjectId;
@@ -65,6 +67,8 @@ class UploadCompleteResult {
   final int sizeBytes;
   final String sha256;
   final String? url;
+  final String? thumbUrl;
+  final String thumbStatus;
 
   factory UploadCompleteResult.fromJson(Map<String, dynamic> json) {
     return UploadCompleteResult(
@@ -73,6 +77,8 @@ class UploadCompleteResult {
       sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
       sha256: json['sha256'] as String? ?? '',
       url: json['url'] as String?,
+      thumbUrl: json['thumb_url'] as String?,
+      thumbStatus: json['thumb_status'] as String? ?? 'none',
     );
   }
 }

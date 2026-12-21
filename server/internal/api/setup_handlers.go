@@ -58,10 +58,12 @@ type serverInfoBackends struct {
 }
 
 type serverInfoCapabilities struct {
-	TUSUpload    bool `json:"tus_upload"`
-	VideoAlbum   bool `json:"video_album"`
-	OfflineGeo   bool `json:"offline_geo"`
-	LANDiscovery bool `json:"lan_discovery"`
+	TUSUpload       bool `json:"tus_upload"`
+	VideoAlbum      bool `json:"video_album"`
+	OfflineGeo      bool `json:"offline_geo"`
+	LANDiscovery    bool `json:"lan_discovery"`
+	MediaThumbnails bool `json:"media_thumbnails"`
+	VideoPoster     bool `json:"video_poster"`
 }
 
 // minAppVersion keeps the public server-info gate in sync with the release
@@ -94,10 +96,12 @@ func (h *setupHandler) getServerInfo(w http.ResponseWriter, r *http.Request) {
 			// TUS uploads are implemented; the offline geo dataset is not
 			// bundled in this build, so the endpoint advertises false and
 			// returns 503 GEO_NOT_AVAILABLE.
-			TUSUpload:    true,
-			VideoAlbum:   true,
-			OfflineGeo:   false,
-			LANDiscovery: h.cfg.LANDiscoveryEnabled,
+			TUSUpload:       true,
+			VideoAlbum:      true,
+			OfflineGeo:      false,
+			LANDiscovery:    h.cfg.LANDiscoveryEnabled,
+			MediaThumbnails: service.HasActiveThumbnailService(),
+			VideoPoster:     service.HasActiveFFmpeg(),
 		},
 	}
 	if required {

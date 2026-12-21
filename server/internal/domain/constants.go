@@ -210,9 +210,16 @@ const (
 	ErrCodeUploadSessionExpired           = "UPLOAD_SESSION_EXPIRED"
 	ErrCodeUploadSessionNotFound          = "UPLOAD_SESSION_NOT_FOUND"
 	ErrCodeMediaSignatureInvalid          = "MEDIA_SIGNATURE_INVALID"
-	ErrCodeGeoNotAvailable                = "GEO_NOT_AVAILABLE"
-	ErrCodeBackendUnavailable             = "BACKEND_UNAVAILABLE"
-	ErrCodeServerIDMismatch               = "SERVER_ID_MISMATCH"
+	ErrCodeMediaThumbnailNotReady         = "MEDIA_THUMBNAIL_NOT_READY"
+
+	ThumbStatusNone           = "none"
+	ThumbStatusPending        = "pending"
+	ThumbStatusReady          = "ready"
+	ThumbStatusFailed         = "failed"
+	ThumbStatusUnavailable    = "unavailable"
+	ErrCodeGeoNotAvailable    = "GEO_NOT_AVAILABLE"
+	ErrCodeBackendUnavailable = "BACKEND_UNAVAILABLE"
+	ErrCodeServerIDMismatch   = "SERVER_ID_MISMATCH"
 )
 
 // DefaultTimeZone is the default calendar day timezone for aggregations.

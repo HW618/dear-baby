@@ -284,7 +284,7 @@ func (r *GrowthRepo) loadDiaryPhotos(ctx context.Context, familyID string, entry
 		return out, nil
 	}
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT dp.entry_id, so.id, so.bucket, so.object_key, so.content_type, so.size_bytes,
+		SELECT dp.entry_id, so.id, so.bucket, so.object_key, so.content_type, so.size_bytes, COALESCE(so.thumb_status, 'none'),
 		       CASE WHEN so.content_type LIKE 'video/%' THEN 'video' ELSE 'image' END
 		FROM diary_entry_photos dp
 		JOIN storage_objects so ON so.id = dp.storage_object_id AND so.family_id = dp.family_id
@@ -298,7 +298,7 @@ func (r *GrowthRepo) loadDiaryPhotos(ctx context.Context, familyID string, entry
 	for rows.Next() {
 		var eid string
 		var att domain.MediaAttachment
-		if err := rows.Scan(&eid, &att.StorageObjectID, &att.Bucket, &att.ObjectKey, &att.ContentType, &att.SizeBytes, &att.MediaType); err != nil {
+		if err := rows.Scan(&eid, &att.StorageObjectID, &att.Bucket, &att.ObjectKey, &att.ContentType, &att.SizeBytes, &att.ThumbStatus, &att.MediaType); err != nil {
 			return out, err
 		}
 		out[eid] = append(out[eid], att)

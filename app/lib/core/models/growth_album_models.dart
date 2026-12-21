@@ -12,6 +12,8 @@ class AlbumItem {
     required this.contentType,
     required this.sizeBytes,
     required this.url,
+    this.thumbUrl,
+    this.thumbStatus = 'none',
     required this.takenAt,
     required this.ageLabel,
     this.takenOffsetMinutes,
@@ -48,7 +50,16 @@ class AlbumItem {
   final String contentType;
   final int sizeBytes;
   final String url;
+  final String? thumbUrl;
+  final String thumbStatus;
   final DateTime takenAt;
+
+  /// Best URL for grid/preview thumbnails: server thumbnail when ready,
+  /// otherwise falls back to the original URL.
+  String get previewUrl =>
+      (thumbUrl != null && thumbUrl!.isNotEmpty) ? thumbUrl! : url;
+
+  bool get hasThumb => thumbUrl != null && thumbUrl!.isNotEmpty;
   final String ageLabel;
   final int? takenOffsetMinutes;
 
@@ -111,6 +122,8 @@ class AlbumItem {
         'contentType': contentType,
         'sizeBytes': sizeBytes,
         'url': url,
+        'thumbUrl': thumbUrl,
+        'thumbStatus': thumbStatus,
         'takenAt': takenAt.toIso8601String(),
         'ageLabel': ageLabel,
         'takenOffsetMinutes': takenOffsetMinutes,
@@ -147,6 +160,8 @@ class AlbumItem {
         contentType: json['contentType'] as String? ?? '',
         sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
         url: json['url'] as String? ?? '',
+        thumbUrl: json['thumbUrl'] as String?,
+        thumbStatus: json['thumbStatus'] as String? ?? 'none',
         takenAt: DateTime.tryParse(json['takenAt'] as String? ?? '') ??
             DateTime.fromMillisecondsSinceEpoch(0),
         ageLabel: json['ageLabel'] as String? ?? '',
@@ -185,6 +200,9 @@ class AlbumItem {
     bool? milestoneLinked,
     int? version,
     String? url,
+    String? thumbUrl,
+    String? thumbStatus,
+    bool clearThumbUrl = false,
   }) {
     return AlbumItem(
       id: id,
@@ -196,6 +214,8 @@ class AlbumItem {
       contentType: contentType,
       sizeBytes: sizeBytes,
       url: url ?? this.url,
+      thumbUrl: clearThumbUrl ? null : (thumbUrl ?? this.thumbUrl),
+      thumbStatus: thumbStatus ?? this.thumbStatus,
       takenAt: takenAt,
       ageLabel: ageLabel,
       takenOffsetMinutes: takenOffsetMinutes,
@@ -337,6 +357,8 @@ class DiaryPhoto {
     required this.storageObjectId,
     required this.contentType,
     required this.url,
+    this.thumbUrl,
+    this.thumbStatus = 'none',
     this.sizeBytes,
     this.mediaType = 'image',
   });
@@ -344,15 +366,25 @@ class DiaryPhoto {
   final String storageObjectId;
   final String contentType;
   final String url;
+  final String? thumbUrl;
+  final String thumbStatus;
   final int? sizeBytes;
   final String mediaType;
 
   bool get isVideo => mediaType == 'video';
 
+  /// Best URL for list/grid display: server thumbnail, else original.
+  String get previewUrl =>
+      (thumbUrl != null && thumbUrl!.isNotEmpty) ? thumbUrl! : url;
+
+  bool get hasThumb => thumbUrl != null && thumbUrl!.isNotEmpty;
+
   Map<String, dynamic> toJson() => {
         'storageObjectId': storageObjectId,
         'contentType': contentType,
         'url': url,
+        'thumbUrl': thumbUrl,
+        'thumbStatus': thumbStatus,
         'sizeBytes': sizeBytes,
         'mediaType': mediaType,
       };
@@ -361,9 +393,28 @@ class DiaryPhoto {
         storageObjectId: json['storageObjectId'] as String? ?? '',
         contentType: json['contentType'] as String? ?? '',
         url: json['url'] as String? ?? '',
+        thumbUrl: json['thumbUrl'] as String?,
+        thumbStatus: json['thumbStatus'] as String? ?? 'none',
         sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
         mediaType: json['mediaType'] as String? ?? 'image',
       );
+
+  DiaryPhoto copyWith({
+    String? url,
+    String? thumbUrl,
+    String? thumbStatus,
+    bool clearThumbUrl = false,
+  }) {
+    return DiaryPhoto(
+      storageObjectId: storageObjectId,
+      contentType: contentType,
+      url: url ?? this.url,
+      thumbUrl: clearThumbUrl ? null : (thumbUrl ?? this.thumbUrl),
+      thumbStatus: thumbStatus ?? this.thumbStatus,
+      sizeBytes: sizeBytes,
+      mediaType: mediaType,
+    );
+  }
 }
 
 /// A built-in milestone catalog entry with derived achievement state.
@@ -489,6 +540,8 @@ class HealthDocFile {
     required this.contentType,
     required this.sizeBytes,
     required this.url,
+    this.thumbUrl,
+    this.thumbStatus = 'none',
     required this.mediaKind,
     required this.sortOrder,
   });
@@ -497,10 +550,19 @@ class HealthDocFile {
   final String contentType;
   final int sizeBytes;
   final String url;
+  final String? thumbUrl;
+  final String thumbStatus;
   final String mediaKind;
   final int sortOrder;
 
   bool get isPdf => mediaKind == 'pdf';
+
+  /// Best URL for list/grid display: server thumbnail, else original.
+  /// PDF files never carry a thumbnail, so they keep their document URL.
+  String get previewUrl =>
+      (thumbUrl != null && thumbUrl!.isNotEmpty) ? thumbUrl! : url;
+
+  bool get hasThumb => thumbUrl != null && thumbUrl!.isNotEmpty;
 }
 
 class HealthDocument {

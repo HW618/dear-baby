@@ -39,7 +39,7 @@ func (r *AlbumRepo) GetStorageObjectMetas(ctx context.Context, familyID string, 
 		return out, nil
 	}
 	rows, err := r.pg.Pool.Query(ctx, `
-		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes
+		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes, COALESCE(thumb_status, 'none')
 		FROM storage_objects
 		WHERE family_id = $1 AND id = ANY($2::uuid[])
 	`, familyID, objectIDs)
@@ -52,7 +52,7 @@ func (r *AlbumRepo) GetStorageObjectMetas(ctx context.Context, familyID string, 
 	defer rows.Close()
 	for rows.Next() {
 		var m StorageObjectMeta
-		if err := rows.Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes); err != nil {
+		if err := rows.Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes, &m.ThumbStatus); err != nil {
 			return out, err
 		}
 		out[m.ID] = m
@@ -62,7 +62,7 @@ func (r *AlbumRepo) GetStorageObjectMetas(ctx context.Context, familyID string, 
 
 const albumSelectCols = `
 	ba.id, ba.baby_id, ba.uploader_id, u.username, ba.storage_object_id,
-	so.bucket, so.object_key, so.content_type, so.size_bytes,
+	so.bucket, so.object_key, so.content_type, so.size_bytes, COALESCE(so.thumb_status, 'none'),
 	ba.media_type, ba.taken_at, ba.taken_offset_minutes, ba.taken_month, ba.taken_latitude, ba.taken_longitude,
 	ba.location_city, ba.location_district, ba.location_source, ba.metadata_source, ba.content_hash,
 	ba.title, ba.description, ba.message, ba.caption, ba.tags,
@@ -88,7 +88,7 @@ func scanAlbumItem(row pgx.Row) (domain.BabyAlbumItem, error) {
 	var bday time.Time
 	err := row.Scan(
 		&it.ID, &it.BabyID, &it.UploaderID, &it.UploaderName, &it.StorageObjectID,
-		&it.Bucket, &it.ObjectKey, &it.ContentType, &it.SizeBytes,
+		&it.Bucket, &it.ObjectKey, &it.ContentType, &it.SizeBytes, &it.ThumbStatus,
 		&it.MediaType, &it.TakenAt, &it.TakenOffsetMinutes, &it.TakenMonth, &it.TakenLatitude, &it.TakenLongitude,
 		&it.LocationCity, &it.LocationDistrict, &it.LocationSource, &it.MetadataSource, &it.ContentHash,
 		&it.Title, &it.Description, &it.Message, &it.Caption, &tags,

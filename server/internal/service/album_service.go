@@ -30,6 +30,12 @@ func NewAlbumService(albumRepo *repo.AlbumRepo, careRepo *repo.CareRepo, familyR
 func (s *AlbumService) resolveAlbumURL(ctx context.Context, it *domain.BabyAlbumItem) {
 	if !it.IsDeleted {
 		it.URL = MediaURL(it.StorageObjectID)
+		it.ThumbStatus = NormalizeThumbStatus(it.ThumbStatus)
+		it.ThumbURL = ThumbURLFor(it.ThumbStatus, it.StorageObjectID)
+		EnqueueThumbnailForStatus(it.ThumbStatus, it.StorageObjectID)
+	} else {
+		it.ThumbStatus = domain.ThumbStatusNone
+		it.ThumbURL = nil
 	}
 }
 
@@ -90,9 +96,13 @@ func (s *AlbumService) ResolveMediaURLs(ctx context.Context, p domain.MemberPrin
 		if url == "" {
 			continue
 		}
+		thumbStatus := NormalizeThumbStatus(meta.ThumbStatus)
+		EnqueueThumbnailForStatus(thumbStatus, id)
 		resp.Items = append(resp.Items, domain.BatchMediaURLItem{
 			StorageObjectID:  id,
 			URL:              url,
+			ThumbURL:         ThumbURLFor(thumbStatus, id),
+			ThumbStatus:      thumbStatus,
 			ExpiresInSeconds: MediaURLTTLSeconds(),
 		})
 		_ = ttl

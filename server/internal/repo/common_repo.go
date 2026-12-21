@@ -200,10 +200,10 @@ func getStorageObjectMetaByID(ctx context.Context, db DBTX, objectID string) (St
 	var m StorageObjectMeta
 	err := db.QueryRow(ctx, `
 		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes,
-		       ref_entity_type, ref_entity_id::text
+		       COALESCE(thumb_status, 'none'), ref_entity_type, ref_entity_id::text
 		FROM storage_objects
 		WHERE id = $1
-	`, objectID).Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes, &m.RefEntityType, &m.RefEntityID)
+	`, objectID).Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes, &m.ThumbStatus, &m.RefEntityType, &m.RefEntityID)
 	if IsInvalidTextRep(err) {
 		return m, domain.ErrValidation("文件对象 ID 须为合法 UUID")
 	}
@@ -222,7 +222,7 @@ func getStorageObjectMetasByIDs(ctx context.Context, db DBTX, objectIDs []string
 	}
 	rows, err := db.Query(ctx, `
 		SELECT id, COALESCE(family_id::text, ''), bucket, object_key, purpose, status, content_type, size_bytes,
-		       ref_entity_type, ref_entity_id::text
+		       COALESCE(thumb_status, 'none'), ref_entity_type, ref_entity_id::text
 		FROM storage_objects
 		WHERE id = ANY($1::uuid[])
 	`, objectIDs)
@@ -235,7 +235,7 @@ func getStorageObjectMetasByIDs(ctx context.Context, db DBTX, objectIDs []string
 	defer rows.Close()
 	for rows.Next() {
 		var m StorageObjectMeta
-		if err := rows.Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes, &m.RefEntityType, &m.RefEntityID); err != nil {
+		if err := rows.Scan(&m.ID, &m.FamilyID, &m.Bucket, &m.ObjectKey, &m.Purpose, &m.Status, &m.ContentType, &m.SizeBytes, &m.ThumbStatus, &m.RefEntityType, &m.RefEntityID); err != nil {
 			return out, err
 		}
 		out[m.ID] = m

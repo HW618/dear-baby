@@ -106,6 +106,7 @@ func TestPostgresToSQLiteRoundTrip(t *testing.T) {
 
 	// Album object statuses and tombstones survive the export/import.
 	assertSQLiteStorageObject(t, ctx, dst, liveAlbumObjectID, "active", "")
+	assertSQLiteThumbMetadata(t, ctx, dst, liveAlbumObjectID)
 	assertSQLiteStorageObject(t, ctx, dst, orphanAlbumObjectID, "orphan", "")
 	assertSQLiteStorageObject(t, ctx, dst, deletedAlbumObjectID, "deleted", deletedAlbumObjectDeletedAt)
 
@@ -182,6 +183,7 @@ func TestPostgresToPostgresRoundTrip(t *testing.T) {
 	if detail != "120" {
 		t.Fatalf("detail_payload.amount_ml = %q, want 120", detail)
 	}
+	assertPGThumbMetadata(t, ctx, dst, liveAlbumObjectID)
 	var last int64
 	var called bool
 	if err := dst.Pool.QueryRow(ctx, `SELECT last_value, is_called FROM public.family_code_seq`).Scan(&last, &called); err != nil {
@@ -264,6 +266,7 @@ func TestSQLiteToPostgresRoundTrip(t *testing.T) {
 
 	// Album object statuses and deleted_at survive the SQLite -> PG direction.
 	assertPGStorageObject(t, ctx, pg, liveAlbumObjectID, "active", "")
+	assertPGThumbMetadata(t, ctx, pg, liveAlbumObjectID)
 	assertPGStorageObject(t, ctx, pg, orphanAlbumObjectID, "orphan", "")
 	assertPGStorageObject(t, ctx, pg, deletedAlbumObjectID, "deleted", deletedAlbumObjectDeletedAt)
 
@@ -734,6 +737,8 @@ func seedMigrationPostgres(t *testing.T, ctx context.Context, pool *repo.Postgre
 		exec(`INSERT INTO storage_objects (id, family_id, object_key, bucket, purpose, content_type, size_bytes, status, storage_backend) VALUES ($1,$2,$3,'local',$4,'image/jpeg',10,'active','local')`,
 			obj.id, minimalFamilyID, obj.key, obj.purpose)
 	}
+	// V1.4 thumbnail metadata on the live album object must round-trip (§5.6).
+	exec(`UPDATE storage_objects SET thumb_status = 'ready', thumb_object_key = 'albums/live.jpg.thumb.jpg', thumb_content_type = 'image/jpeg', thumb_size_bytes = 42, thumb_width = 960, thumb_height = 720, thumb_updated_at = '2026-06-06T01:02:03.456Z' WHERE id = $1`, liveAlbumObjectID)
 
 	exec(`INSERT INTO babies (id, family_id, nickname, birthday, privacy_consent_at, privacy_consent_member_id, avatar_object_id) VALUES ($1,$2,'小橙子','2026-06-01','2026-06-02T03:04:05.678Z',$3,$4)`,
 		minimalBabyID, minimalFamilyID, minimalMemberID, avatarObjectID)
@@ -838,6 +843,8 @@ func seedMigrationSQLiteMedia(t *testing.T, ctx context.Context, d *db) {
 	mustExec(t, ctx, d, `UPDATE storage_objects SET status = 'orphan' WHERE id = $1`, orphanAlbumObjectID)
 	mustExec(t, ctx, d, `UPDATE baby_album_items SET is_deleted = 1, deleted_at = $2 WHERE id = $1`, deletedAlbumItemID, deletedAlbumItemDeletedAt)
 	mustExec(t, ctx, d, `UPDATE storage_objects SET status = 'deleted', deleted_at = $2 WHERE id = $1`, deletedAlbumObjectID, deletedAlbumObjectDeletedAt)
+	// V1.4 thumbnail metadata must round-trip SQLite -> PG as well (§5.6).
+	mustExec(t, ctx, d, `UPDATE storage_objects SET thumb_status = 'ready', thumb_object_key = 'albums/live.jpg.thumb.jpg', thumb_content_type = 'image/jpeg', thumb_size_bytes = 42, thumb_width = 960, thumb_height = 720, thumb_updated_at = '2026-06-06T01:02:03.456Z' WHERE id = $1`, liveAlbumObjectID)
 
 	// Diary tombstone with a photo on an orphan object.
 	mustExec(t, ctx, d,
@@ -914,6 +921,35 @@ func assertPGStorageObject(t *testing.T, ctx context.Context, pg *repo.Postgres,
 	}
 	if deletedAt != wantDeletedAt {
 		t.Fatalf("storage_objects %s deleted_at = %q, want %q", id, deletedAt, wantDeletedAt)
+	}
+}
+
+// assertSQLiteThumbMetadata checks the six V1.4 thumbnail columns seeded on
+// the live album object survive export/import into SQLite.
+func assertSQLiteThumbMetadata(t *testing.T, ctx context.Context, d *db, id string) {
+	t.Helper()
+	var status, key, ct, updated string
+	var size, w, h int64
+	if err := d.QueryRow(ctx, `SELECT thumb_status, COALESCE(thumb_object_key,''), COALESCE(thumb_content_type,''), COALESCE(thumb_size_bytes,0), COALESCE(thumb_width,0), COALESCE(thumb_height,0), COALESCE(thumb_updated_at,'') FROM storage_objects WHERE id = $1`, id).Scan(&status, &key, &ct, &size, &w, &h, &updated); err != nil {
+		t.Fatalf("thumb metadata sqlite %s: %v", id, err)
+	}
+	if status != "ready" || key != "albums/live.jpg.thumb.jpg" || ct != "image/jpeg" || size != 42 || w != 960 || h != 720 || updated == "" {
+		t.Fatalf("thumb metadata sqlite = (%q,%q,%q,%d,%dx%d,%q), want ready seeded values", status, key, ct, size, w, h, updated)
+	}
+}
+
+// assertPGThumbMetadata checks the six V1.4 thumbnail columns seeded on the
+// live album object survive export/import into PostgreSQL.
+func assertPGThumbMetadata(t *testing.T, ctx context.Context, pg *repo.Postgres, id string) {
+	t.Helper()
+	var status, key, ct, updated string
+	var size int64
+	var w, h int
+	if err := pg.Pool.QueryRow(ctx, `SELECT thumb_status, COALESCE(thumb_object_key,''), COALESCE(thumb_content_type,''), COALESCE(thumb_size_bytes,0), COALESCE(thumb_width,0), COALESCE(thumb_height,0), COALESCE(to_char(thumb_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'') FROM storage_objects WHERE id = $1`, id).Scan(&status, &key, &ct, &size, &w, &h, &updated); err != nil {
+		t.Fatalf("thumb metadata pg %s: %v", id, err)
+	}
+	if status != "ready" || key != "albums/live.jpg.thumb.jpg" || ct != "image/jpeg" || size != 42 || w != 960 || h != 720 || updated != "2026-06-06T01:02:03.456Z" {
+		t.Fatalf("thumb metadata pg = (%q,%q,%q,%d,%dx%d,%q), want ready seeded values", status, key, ct, size, w, h, updated)
 	}
 }
 

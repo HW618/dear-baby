@@ -1069,3 +1069,57 @@ BEGIN
   VALUES (gen_random_uuid(), 'android', '1.3.1', 4, 'a2.apk', 10, repeat('a', 64), 'k5');
   RAISE NOTICE 'PASS app_releases constraints and soft-delete uniqueness';
 END $$;
+
+\echo 'T58 storage_objects thumbnail metadata (000018)'
+DO $$
+DECLARE fam UUID; obj UUID;
+BEGIN
+  INSERT INTO families (id, family_code, name, super_admin_email)
+  VALUES ('11111111-1111-1111-1111-111111111111', 'thumbtest', '缩略图测试家庭', 'thumb@example.com')
+  ON CONFLICT (id) DO NOTHING
+  RETURNING id INTO fam;
+  IF fam IS NULL THEN SELECT id INTO fam FROM families WHERE id = '11111111-1111-1111-1111-111111111111'; END IF;
+
+  INSERT INTO storage_objects (family_id, object_key, bucket, purpose, content_type, size_bytes)
+  VALUES (fam, 'test/thumb-default.jpg', 'test-bucket', 'baby_album', 'image/jpeg', 10)
+  RETURNING id INTO obj;
+  IF (SELECT thumb_status FROM storage_objects WHERE id = obj) <> 'none' THEN
+    RAISE EXCEPTION 'FAILED: new storage object thumb_status is not none';
+  END IF;
+  RAISE NOTICE 'PASS thumb_status defaults to none';
+
+  BEGIN
+    UPDATE storage_objects SET thumb_status = 'bogus' WHERE id = obj;
+    RAISE EXCEPTION 'FAILED: invalid thumb_status accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected invalid thumb_status';
+  END;
+
+  BEGIN
+    UPDATE storage_objects SET thumb_size_bytes = -1 WHERE id = obj;
+    RAISE EXCEPTION 'FAILED: negative thumb_size_bytes accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected negative thumb_size_bytes';
+  END;
+
+  BEGIN
+    UPDATE storage_objects SET thumb_width = 0 WHERE id = obj;
+    RAISE EXCEPTION 'FAILED: zero thumb_width accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected zero thumb_width';
+  END;
+
+  BEGIN
+    UPDATE storage_objects SET thumb_height = -1 WHERE id = obj;
+    RAISE EXCEPTION 'FAILED: negative thumb_height accepted';
+  EXCEPTION WHEN check_violation THEN
+    RAISE NOTICE 'PASS rejected negative thumb_height';
+  END;
+
+  UPDATE storage_objects
+  SET thumb_status = 'ready', thumb_object_key = object_key || '.thumb.jpg',
+      thumb_content_type = 'image/jpeg', thumb_size_bytes = 5, thumb_width = 960, thumb_height = 720,
+      thumb_updated_at = clock_timestamp()
+  WHERE id = obj;
+  RAISE NOTICE 'PASS thumb metadata update to ready';
+END $$;

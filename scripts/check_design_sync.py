@@ -7,6 +7,7 @@
 检查项:
   1. 设计契约入口与版本设计文档存在
   1a. V1.3 移动端 / 管理后台原型与设计说明存在，且关键契约状态齐全
+  1b. V1.4 移动端原型与设计说明存在，且导航/媒体/缓存关键契约齐全
   2. 底部导航顺序为 成长中心 / 宝宝养成 / 我的家
   3. 启动默认页仍为宝宝养成
   4. 成长中心默认分段为里程碑，分段顺序为 里程碑 / 测量曲线 / 相册
@@ -22,7 +23,7 @@
  14. 命名统一为健康数据导出 / 健康报告，报告接口直接改名 /health-report
  15. 面向用户的文案不出现「喂奶」
  16. DESIGN.md 与版本设计文档包含当前锁定项
- 17. 关键截图存在
+ 17. V1.2.1 / V1.3 / V1.4 关键截图存在
  18. 仓库副本与 OpenDesign 源工程一致（源工程可访问时）
 """
 from __future__ import annotations
@@ -40,6 +41,9 @@ DESIGN = PROTO_DIR / "DESIGN.md"
 V13_PROTO_DIR = ROOT / "design/prototypes/mobile-v13"
 V13_PROTO = V13_PROTO_DIR / "index.html"
 V13_DESIGN = V13_PROTO_DIR / "DESIGN.md"
+V14_PROTO_DIR = ROOT / "design/prototypes/mobile-v14"
+V14_PROTO = V14_PROTO_DIR / "index.html"
+V14_DESIGN = V14_PROTO_DIR / "DESIGN.md"
 ADMIN13_PROTO_DIR = ROOT / "design/prototypes/admin-v13"
 ADMIN13_PROTO = ADMIN13_PROTO_DIR / "index.html"
 ADMIN13_DESIGN = ADMIN13_PROTO_DIR / "DESIGN.md"
@@ -51,6 +55,10 @@ DESIGN_SPEC = (
 V13_DESIGN_SPEC = (
     ROOT
     / "docs/superpowers/specs/2026-12-12-v1.3-private-deployment-album-stability-design.md"
+)
+V14_DESIGN_SPEC = (
+    ROOT
+    / "docs/superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md"
 )
 SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/mobile-v12-home-camera.png",
@@ -81,6 +89,14 @@ V13_SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/mobile-v13-video-player.png",
     ROOT / "design/prototypes/screenshots/mobile-v13-settings.png",
 ]
+V14_SCREENSHOTS = [
+    ROOT / "design/prototypes/screenshots/mobile-v14-history-date.png",
+    ROOT / "design/prototypes/screenshots/mobile-v14-album-video.png",
+    ROOT / "design/prototypes/screenshots/mobile-v14-album-lightbox.png",
+    ROOT / "design/prototypes/screenshots/mobile-v14-cellular-video.png",
+    ROOT / "design/prototypes/screenshots/mobile-v14-save-permission.png",
+    ROOT / "design/prototypes/screenshots/mobile-v14-storage-cache.png",
+]
 ADMIN13_SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/admin-v13-setup.png",
     ROOT / "design/prototypes/screenshots/admin-v13-health.png",
@@ -98,6 +114,9 @@ DEFAULT_V13_MOBILE_SOURCE = Path(
 )
 DEFAULT_V13_ADMIN_SOURCE = Path(
     "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/admin-v13"
+)
+DEFAULT_V14_MOBILE_SOURCE = Path(
+    "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v14"
 )
 
 failures: list[str] = []
@@ -129,6 +148,9 @@ def main() -> int:
         V13_DESIGN_SPEC,
         V13_PROTO,
         V13_DESIGN,
+        V14_DESIGN_SPEC,
+        V14_PROTO,
+        V14_DESIGN,
         ADMIN13_PROTO,
         ADMIN13_DESIGN,
     ):
@@ -483,6 +505,160 @@ def main() -> int:
         "docs/design/README.md must point to both V1.3 prototype workspaces",
     )
 
+    # ---- V1.4 mobile prototype ----
+    v14 = read(V14_PROTO)
+    v14_design = read(V14_DESIGN)
+    v14_spec = read(V14_DESIGN_SPEC)
+
+    v14_tabs = re.findall(r'data-tab="([^"]+)"', v14)
+    check(
+        v14_tabs == ["growth-center", "home", "family"],
+        f"V1.4 tab order must remain growth-center/home/family, got {v14_tabs}",
+    )
+    check(
+        bool(re.search(r"\bscreen:\s*'home'", v14)),
+        "V1.4 default screen must remain home (宝宝养成)",
+    )
+    check(
+        bool(re.search(r"\bsegment:\s*'diary'", v14)),
+        "V1.4 growth center default segment must remain diary (里程碑)",
+    )
+    v14_segments = re.findall(r'data-gc-seg="([^"]+)"', v14)
+    check(
+        v14_segments == ["diary", "measure", "album"],
+        f"V1.4 segment order must be diary/measure/album, got {v14_segments}",
+    )
+    check(
+        'id="historyDateBar"' in v14
+        and 'id="historyPrevDay"' in v14
+        and 'id="historyNextDay"' in v14
+        and 'id="historyDateLabel"' in v14,
+        "V1.4 history date bar must expose previous/next controls and label",
+    )
+    check(
+        "stepSelectedDate(1, 'left')" in v14
+        and "stepSelectedDate(-1, 'right')" in v14
+        and "Math.abs(dx) >= 72" in v14
+        and "Math.abs(dx) > Math.abs(dy) * 1.25" in v14,
+        "V1.4 home swipe must use horizontal-dominant left-next/right-previous threshold",
+    )
+    check(
+        "scroller.scrollTo({ top: 0, behavior: 'smooth' })" in v14
+        and "if (!isTodaySelected()) selectDate(todayISO());" in v14,
+        "V1.4 home tab must reset history to today or scroll to top on today",
+    )
+    check(
+        "silentPreloadAdjacentDates" in v14 and "state.v14.preloadedDates" in v14,
+        "V1.4 date changes must preload adjacent dates",
+    )
+    check(
+        v14.count("attachSwipe(") == 1,
+        "V1.4 timeline must not invoke the legacy record left-swipe editor",
+    )
+    check(
+        "lightboxTrack" in v14
+        and "lightbox-slide" in v14
+        and "function goLightboxPage" in v14,
+        "V1.4 album lightbox must render a PageView-style slide track",
+    )
+    check(
+        "function startLightboxOriginalDownload" in v14
+        and "function saveLightboxMediaToSystemAlbum" in v14
+        and "查看原图 ·" in v14
+        and "预览图" in v14,
+        "V1.4 media lightbox must load originals on demand and save to system album",
+    )
+    check(
+        "lightboxZoom = lightboxZoom > 1 ? 1 : 2.2;" in v14
+        and "dragging = lightboxZoom <= 1;" in v14,
+        "V1.4 double-tap zoom must lock horizontal paging while enlarged",
+    )
+    check(
+        "lightboxImmersed" in v14 and "is-immersed" in v14,
+        "V1.4 lightbox must support immersion mode",
+    )
+    check(
+        "lightbox-video-dur" in v14
+        and "formatDuration" in v14
+        and "非 Wi-Fi 网络提醒" in v14
+        and "当前非 Wi-Fi 网络，继续播放？" in v14
+        and "cellularVideoWarnToggle" in v14,
+        "V1.4 video media must expose duration badges and cellular playback warning",
+    )
+    check(
+        "已保存到手机相册" in v14
+        and "去系统设置" in v14
+        and "重试" in v14
+        and "无法保存到系统相册" in v14,
+        "V1.4 save-to-album must cover success and permission-denied guidance",
+    )
+    check(
+        "storageCacheSection" in v14
+        and "clearThumbCacheBtn" in v14
+        and "clearOrigCacheBtn" in v14
+        and "clearOtherCacheBtn" in v14
+        and "clearCacheBtn" in v14,
+        "V1.4 settings must expose partitioned and full cache clearing",
+    )
+    check(
+        "已缓存缩略图" in v14
+        and "上限 200 MB" in v14
+        and "已缓存原图与视频" in v14
+        and "上限 500 MB" in v14
+        and "其他本地数据" in v14
+        and "清理全部缓存" in v14
+        and "不影响服务器数据与已保存到手机相册的文件" in v14,
+        "V1.4 storage cache must document partitions, limits and safe clear scope",
+    )
+    check(
+        ".modal-scrim { z-index: 11; }" in v14
+        and bool(re.search(r"\.modal-layer \{[^}]*z-index: 12", v14))
+        and bool(re.search(r"\.toast \{[^}]*z-index: 13", v14)),
+        "V1.4 modal and toast overlays must stay above the lightbox layer",
+    )
+    for index, line in enumerate(v14.splitlines(), start=1):
+        if "喂奶" not in line:
+            continue
+        if "奶粉|喝奶|喂奶|奶" in line:
+            continue
+        failures.append(f"V1.4 user-facing 喂奶 found at mobile-v14/index.html:{index}")
+
+    for phrase in (
+        "V1.4",
+        "V1.4-A",
+        "V1.4-C",
+        "页面与状态清单",
+        "宝宝养成日期交互状态机",
+        "相册大图（Lightbox PageView）状态机",
+        "存储与缓存分区",
+        "关键文案表",
+        "复用组件与原型限制",
+        "同步记录",
+    ):
+        check(phrase in v14_design, f"V1.4 DESIGN.md missing section/phrase: {phrase}")
+    check(
+        "已按评审通过结果同步至" in v14_design
+        and "design/prototypes/mobile-v14" in v14_design,
+        "V1.4 DESIGN.md must record the completed repository sync",
+    )
+    for phrase in (
+        "V1.4-A",
+        "V1.4-B",
+        "V1.4-C",
+        "thumb_url",
+        "PageView",
+        "蜂窝网络下播放视频前提醒",
+        "200MB",
+        "500MB",
+    ):
+        check(phrase in v14_spec, f"V1.4 design spec missing phrase: {phrase}")
+    check(
+        "mobile-v14" in read(CONTRACT_INDEX)
+        and "admin-v13" in read(CONTRACT_INDEX)
+        and "2026-12-20-v1.4" in read(CONTRACT_INDEX),
+        "docs/design/README.md must point to V1.4 mobile and V1.3 admin workspaces",
+    )
+
     # ---- V1.3 admin prototype ----
     admin = read(ADMIN13_PROTO)
     admin_design = read(ADMIN13_DESIGN)
@@ -578,34 +754,24 @@ def main() -> int:
 
     for shot in SCREENSHOTS:
         check(shot.is_file(), f"missing screenshot: {shot.relative_to(ROOT)}")
-    for shot in V13_SCREENSHOTS + ADMIN13_SCREENSHOTS:
+    for shot in V14_SCREENSHOTS + V13_SCREENSHOTS + ADMIN13_SCREENSHOTS:
         check(shot.is_file(), f"missing screenshot: {shot.relative_to(ROOT)}")
 
-    source = Path(os.environ.get("OD_PROTOTYPE_SOURCE", str(DEFAULT_SOURCE)))
-    if (source / "index.html").is_file():
-        check(
-            sha256(source / "index.html") == sha256(PROTO),
-            "repo prototype differs from OpenDesign source; run make design-sync",
-        )
-        if (source / "DESIGN.md").is_file():
-            check(
-                sha256(source / "DESIGN.md") == sha256(DESIGN),
-                "repo DESIGN.md differs from OpenDesign source; run make design-sync",
-            )
-    else:
-        warnings.append(
-            f"OpenDesign source not found at {source}; skipped byte-for-byte sync check"
-        )
-
+    v12_source = Path(os.environ.get("OD_LEGACY_MOBILE_SOURCE", str(DEFAULT_SOURCE)))
     v13_source = Path(
+        os.environ.get("OD_LEGACY_MOBILE_V13_SOURCE", str(DEFAULT_V13_MOBILE_SOURCE))
+    )
+    v14_source = Path(
         os.environ.get(
             "OD_MOBILE_SOURCE",
-            os.environ.get("OD_PROTOTYPE_SOURCE", str(DEFAULT_V13_MOBILE_SOURCE)),
+            os.environ.get("OD_PROTOTYPE_SOURCE", str(DEFAULT_V14_MOBILE_SOURCE)),
         )
     )
     admin_source = Path(os.environ.get("OD_ADMIN_SOURCE", str(DEFAULT_V13_ADMIN_SOURCE)))
     for label, src, proto, design_path in (
+        ("mobile-v12", v12_source, PROTO, DESIGN),
         ("mobile-v13", v13_source, V13_PROTO, V13_DESIGN),
+        ("mobile-v14", v14_source, V14_PROTO, V14_DESIGN),
         ("admin-v13", admin_source, ADMIN13_PROTO, ADMIN13_DESIGN),
     ):
         if (src / "index.html").is_file():

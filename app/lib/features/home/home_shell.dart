@@ -239,6 +239,14 @@ class _HomeShellState extends State<HomeShell> {
       child: GestureDetector(
         onTap: () {
           FocusManager.instance.primaryFocus?.unfocus();
+          final store = StoreProvider.read(context);
+          if (index == 1) {
+            if (!store.selectedDateIsToday) {
+              store.goToToday();
+            } else if (_index == 1) {
+              homeScrollToTopRequest.value++;
+            }
+          }
           setState(() {
             _index = index;
             _visited.add(index);

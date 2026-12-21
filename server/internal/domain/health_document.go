@@ -23,12 +23,14 @@ type HealthDocument struct {
 
 // HealthDocumentFile is one attachment of a health document.
 type HealthDocumentFile struct {
-	StorageObjectID string `json:"storage_object_id"`
-	ContentType     string `json:"content_type"`
-	SizeBytes       int64  `json:"size_bytes"`
-	URL             string `json:"url"`
-	MediaKind       string `json:"media_kind"`
-	SortOrder       int    `json:"sort_order"`
+	StorageObjectID string  `json:"storage_object_id"`
+	ContentType     string  `json:"content_type"`
+	SizeBytes       int64   `json:"size_bytes"`
+	URL             string  `json:"url"`
+	ThumbURL        *string `json:"thumb_url"`
+	ThumbStatus     string  `json:"thumb_status"`
+	MediaKind       string  `json:"media_kind"`
+	SortOrder       int     `json:"sort_order"`
 
 	Bucket    string `json:"-"`
 	ObjectKey string `json:"-"`

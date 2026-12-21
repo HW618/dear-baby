@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ type CronScheduler struct {
 	retentionMu      sync.Mutex
 	releaseSvc       *ReleaseService
 	lastReleasePrune time.Time
+	uploadRepo       *repo.UploadRepo
 	mu               sync.RWMutex
 	jobs             []domain.CronJobItem
 	stopCh           chan struct{}
@@ -120,7 +122,7 @@ func (c *CronScheduler) runRetentionPass(ctx context.Context) {
 					bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()
 					for _, ref := range refs {
-						_ = c.storage.RemoveObject(bg, ref.Bucket, ref.ObjectKey)
+						removeObjectWithThumbnail(bg, c.storage, ref.Bucket, ref.ObjectKey, ref.ThumbObjectKey)
 					}
 				}(objs)
 			}
@@ -134,6 +136,12 @@ func (c *CronScheduler) runRetentionPass(ctx context.Context) {
 	if ran {
 		c.lastRetention = time.Now().UTC()
 	}
+}
+
+// SetUploadDeps wires the stale upload-session expiry sweep (database rows
+// plus their staging files) into the maintenance pass. Call before Start.
+func (c *CronScheduler) SetUploadDeps(uploads *repo.UploadRepo) {
+	c.uploadRepo = uploads
 }
 
 // SetReleaseDeps wires the daily app release retention job. Call before Start.
@@ -182,6 +190,32 @@ func (c *CronScheduler) runMaintenancePass(ctx context.Context) {
 	_, err1 := c.pg.Pool.Exec(ctx, `DELETE FROM member_sessions WHERE revoked_at IS NOT NULL AND expires_at < clock_timestamp() - interval '7 days'`)
 	_, err2 := c.pg.Pool.Exec(ctx, `DELETE FROM admin_sessions WHERE revoked_at IS NOT NULL AND expires_at < clock_timestamp() - interval '7 days'`)
 	_, err3 := c.pg.Pool.Exec(ctx, `UPDATE password_reset_links SET status = 'expired' WHERE status = 'pending' AND expires_at <= clock_timestamp()`)
+	// Expire stale upload sessions and remove their partial staging files.
+	var errUploadExpire error
+	expiredUploads := 0
+	if c.uploadRepo != nil {
+		paths, err := c.uploadRepo.ExpireStale(ctx, time.Now().UTC())
+		if err != nil {
+			errUploadExpire = err
+		} else {
+			removed := make([]string, 0, len(paths))
+			for _, p := range paths {
+				if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+					slog.Warn("remove expired upload staging file failed", "path", p, "err", err)
+				} else {
+					removed = append(removed, p)
+				}
+			}
+			expiredUploads = len(paths)
+			if _, err := c.uploadRepo.ClearExpiredStagingPaths(ctx, removed); err != nil {
+				errUploadExpire = err
+			}
+		}
+		if _, err := c.uploadRepo.ResetStalePendingThumbnails(ctx, time.Now().UTC().Add(-thumbPendingStaleAge)); err != nil {
+			slog.Warn("reset stale pending thumbnails failed", "err", err)
+		}
+	}
+	SweepStaleVideoTempFiles(thumbTempStaleAge)
 	// Auto-complete any stale in_progress sleep older than 24h so DB max_24h invariant holds
 	_, _ = c.pg.Pool.Exec(ctx, `
 		UPDATE care_records
@@ -235,7 +269,7 @@ func (c *CronScheduler) runMaintenancePass(ctx context.Context) {
 			c.jobs[i].LastRunAt = &now
 			c.jobs[i].NextRunAt = &next15
 			c.jobs[i].DurationMs = &durSess
-			if err1 != nil || err2 != nil || err3 != nil {
+			if err1 != nil || err2 != nil || err3 != nil || errUploadExpire != nil {
 				c.jobs[i].Status = "warning"
 			} else {
 				c.jobs[i].Status = "ok"
@@ -257,5 +291,5 @@ func (c *CronScheduler) runMaintenancePass(ctx context.Context) {
 			c.jobs[i].Status = "ok"
 		}
 	}
-	slog.Debug("cron maintenance pass completed", "orphan_objects", orphanCnt, "newly_orphaned_uploads", flagged)
+	slog.Debug("cron maintenance pass completed", "orphan_objects", orphanCnt, "newly_orphaned_uploads", flagged, "expired_upload_sessions", expiredUploads)
 }

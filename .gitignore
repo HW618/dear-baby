@@ -97,3 +97,6 @@ coverage.txt
 **/macos/Flutter/ephemeral/
 **/macos/Pods/
 **/macos/**/xcuserdata/
+
+# Local audit artifacts (logs, screenshots, test accounts) - never commit
+.audit/

@@ -142,6 +142,34 @@ services:
           echo "Applying 000010_feeding_terminology.up.sql ..."
           psql -v ON_ERROR_STOP=1 -f "/migrations/000010_feeding_terminology.up.sql"
         fi
+        check_and_apply "public.health_documents" "000011_health_photos_and_archive.up.sql"
+        has_m12=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_baby_album_title');")
+        if [ "$$has_m12" != "t" ]; then
+          echo "Applying 000012_album_diary_fields.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000012_album_diary_fields.up.sql"
+        fi
+        has_m13=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relkind = 'i' AND relname = 'idx_care_records_family_dedup');")
+        if [ "$$has_m13" != "t" ]; then
+          echo "Applying 000013_care_records_family_dedup.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000013_care_records_family_dedup.up.sql"
+        fi
+        has_m14=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'diary_entry_photos_sort_order_check' AND pg_get_constraintdef(oid) LIKE '%<= 3%');")
+        if [ "$$has_m14" != "t" ]; then
+          echo "Applying 000014_diary_media_limits.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000014_diary_media_limits.up.sql"
+        fi
+        check_and_apply "public.upload_sessions" "000015_v13_private_deployment.up.sql"
+        has_m16=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'set_baby_album_taken_month' AND prosrc LIKE '%IS DISTINCT FROM%');")
+        if [ "$$has_m16" != "t" ]; then
+          echo "Applying 000016_album_taken_month_update.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000016_album_taken_month_update.up.sql"
+        fi
+        check_and_apply "public.app_releases" "000017_app_releases.up.sql"
+        has_m18=$$(psql -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'storage_objects' AND column_name = 'thumb_status');")
+        if [ "$$has_m18" != "t" ]; then
+          echo "Applying 000018_media_thumbnails.up.sql ..."
+          psql -v ON_ERROR_STOP=1 -f "/migrations/000018_media_thumbnails.up.sql"
+        fi
         echo "Migrations up to date."
     restart: "no"
 

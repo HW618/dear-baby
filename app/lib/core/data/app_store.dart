@@ -287,9 +287,13 @@ class AppStore extends ChangeNotifier {
             onSessionExpired: _handleSessionExpired,
             onEndpointFailover: _failoverActiveEndpoint,
             // V1.2 servers still expose the presigned endpoints; V1.3 servers
-            // advertise TUS and reject the legacy paths.
+            // advertise TUS and reject the legacy paths. Unknown (probe
+            // failed or not yet run) must assume modern: a probed V1.2 server
+            // reports tusUpload=false explicitly, while defaulting to legacy
+            // on unknown would silently send uploads to a presigned storage
+            // URL phones typically cannot reach.
             tusUploadsEnabled: () =>
-                _serverInfo?.capabilities.tusUpload ?? false,
+                _serverInfo?.capabilities.tusUpload ?? true,
           );
       updateService = UpdateService(
         dio: Dio(),
@@ -1363,6 +1367,42 @@ class AppStore extends ChangeNotifier {
 
   Future<int> mediaCacheBytes() => _mediaCache.totalBytes(baby.id);
 
+  /// On-disk bytes of one cache partition ('thumb' / 'original') for the
+  /// current baby, backing the 设置页分区统计.
+  Future<int> mediaCachePartitionBytes(String partition) =>
+      _mediaCache.partitionBytes(baby.id, partition);
+
+  /// Clears one cache partition for the current baby; files are re-fetched
+  /// from the server on next display.
+  Future<void> clearMediaPartition(String partition) =>
+      _mediaCache.clearPartition(baby.id, partition);
+
+  /// Synchronous disk-cache lookup for managed images (null on miss).
+  String? cachedImagePath(String babyId, String? url, String partition) =>
+      _mediaCache.resolveCachedImage(babyId, url, partition);
+
+  /// Downloads [url] into the managed disk cache under [partition] and
+  /// returns the local path (also used before saving to the system album).
+  Future<String?> ensureImageCached(
+    String babyId,
+    String url, {
+    required String partition,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      _mediaCache.cacheImage(
+        babyId,
+        url,
+        partition: partition,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  /// Partition names re-exported for UI code.
+  static const String cachePartitionThumb = MediaCacheManager.partitionThumb;
+  static const String cachePartitionOriginal =
+      MediaCacheManager.partitionOriginal;
+
   void _hydrateGrowthCaches() {
     final session = _session;
     if (session == null) return;
@@ -1584,6 +1624,38 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Re-signs every cached diary/album media URL immediately, bypassing the
+  /// one-minute throttle. Used when a signed original URL has expired
+  /// (V1.4 §6.2). Returns false when offline or not logged in.
+  Future<bool> forceRefreshMediaURLs() async {
+    final api = _api;
+    if (api == null || !loggedIn || baby.id.isEmpty) return false;
+    _mediaURLsRefreshedAt = null;
+    try {
+      await _refreshMediaURLs(api, baby.id);
+    } catch (_) {
+      return false;
+    }
+    return _mediaURLsRefreshedAt != null;
+  }
+
+  AlbumItem? albumItemById(String id) {
+    for (final item in _albumItems) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  DiaryPhoto? diaryPhotoByObjectId(String storageObjectId) {
+    if (storageObjectId.isEmpty) return null;
+    for (final entry in _diaryEntries) {
+      for (final photo in entry.photos) {
+        if (photo.storageObjectId == storageObjectId) return photo;
+      }
+    }
+    return null;
+  }
+
   /// Re-signs cached media URLs in batches of up to 100. Throttled to once a
   /// minute so ordinary refreshes do not re-sign unchanged URLs.
   Future<void> _refreshMediaURLs(ApiRepository api, String babyId) async {
@@ -1603,7 +1675,7 @@ class AppStore extends ChangeNotifier {
     }
     if (ids.isEmpty) return;
     final idList = ids.toList();
-    final urls = <String, String>{};
+    final urls = <String, BatchMediaUrl>{};
     var refreshed = false;
     for (var i = 0; i < idList.length; i += 100) {
       final chunk = idList.sublist(i, min(i + 100, idList.length));
@@ -1624,14 +1696,18 @@ class AppStore extends ChangeNotifier {
       var entryChanged = false;
       final photos = entry.photos.map((p) {
         final next = urls[p.storageObjectId];
-        if (next == null || next == p.url) return p;
+        if (next == null) return p;
+        if (next.url == p.url &&
+            next.thumbUrl == p.thumbUrl &&
+            next.thumbStatus == p.thumbStatus) {
+          return p;
+        }
         entryChanged = true;
-        return DiaryPhoto(
-          storageObjectId: p.storageObjectId,
-          contentType: p.contentType,
-          url: next,
-          sizeBytes: p.sizeBytes,
-          mediaType: p.mediaType,
+        return p.copyWith(
+          url: next.url,
+          thumbUrl: next.thumbUrl,
+          thumbStatus: next.thumbStatus,
+          clearThumbUrl: next.thumbUrl == null,
         );
       }).toList();
       if (entryChanged) {
@@ -1642,10 +1718,19 @@ class AppStore extends ChangeNotifier {
     for (var i = 0; i < _albumItems.length; i++) {
       final item = _albumItems[i];
       final next = urls[item.storageObjectId];
-      if (next != null && next != item.url) {
-        _albumItems[i] = item.copyWith(url: next);
-        changed = true;
+      if (next == null) continue;
+      if (next.url == item.url &&
+          next.thumbUrl == item.thumbUrl &&
+          next.thumbStatus == item.thumbStatus) {
+        continue;
       }
+      _albumItems[i] = item.copyWith(
+        url: next.url,
+        thumbUrl: next.thumbUrl,
+        thumbStatus: next.thumbStatus,
+        clearThumbUrl: next.thumbUrl == null,
+      );
+      changed = true;
     }
     if (changed) {
       await _persistDiaryCache();
@@ -2252,7 +2337,9 @@ class AppStore extends ChangeNotifier {
     if (from.isAfter(to)) return;
 
     final missing = <DateTime>[];
-    for (var d = from; !d.isAfter(to); d = d.add(const Duration(days: 1))) {
+    for (var d = from;
+        !d.isAfter(to);
+        d = DateTime(d.year, d.month, d.day + 1)) {
       final key = dateKey(d);
       if (!_hydratedDates.contains(key)) {
         _hydratedDates.add(key);
@@ -2283,8 +2370,10 @@ class AppStore extends ChangeNotifier {
   }
 
   void goToToday() {
-    selectedDate = dateOnly(DateTime.now());
-    notifyListeners();
+    // Route through selectDate so the birthday/today clamp and the
+    // per-date hydration trigger apply exactly as for calendar picks
+    // (V1.4 §4.1: switching back to 宝宝养成 reuses selectDate(today)).
+    selectDate(dateOnly(DateTime.now()));
   }
 
   bool get selectedDateIsToday => isSameDate(selectedDate, DateTime.now());
@@ -3232,6 +3321,11 @@ class AppStore extends ChangeNotifier {
 
   Future<void> setTemperatureUnit(TemperatureUnit unit) async {
     settings = settings.copyWith(temperatureUnit: unit);
+    await save();
+  }
+
+  Future<void> setCellularVideoReminder(bool enabled) async {
+    settings = settings.copyWith(cellularVideoReminder: enabled);
     await save();
   }
 

@@ -96,7 +96,30 @@ func resolveMediaAttachmentURLs(ctx context.Context, storage repo.ObjectStore, a
 	for i := range attachments {
 		if attachments[i].StorageObjectID != "" {
 			attachments[i].URL = MediaURL(attachments[i].StorageObjectID)
+			attachments[i].ThumbStatus = NormalizeThumbStatus(attachments[i].ThumbStatus)
+			attachments[i].ThumbURL = ThumbURLFor(attachments[i].ThumbStatus, attachments[i].StorageObjectID)
+			EnqueueThumbnailForStatus(attachments[i].ThumbStatus, attachments[i].StorageObjectID)
+		} else {
+			attachments[i].ThumbStatus = NormalizeThumbStatus(attachments[i].ThumbStatus)
 		}
+	}
+}
+
+// removeObjectWithThumbnail deletes an original object together with its
+// derived thumbnail. The derived key is deterministic ({object_key}.thumb.jpg);
+// when the recorded thumb_object_key is known it is used instead. Missing
+// objects are not errors.
+func removeObjectWithThumbnail(ctx context.Context, storage repo.ObjectStore, bucket, objectKey string, thumbObjectKey *string) {
+	if storage == nil {
+		return
+	}
+	_ = storage.RemoveObject(ctx, bucket, objectKey)
+	thumbKey := objectKey + ".thumb.jpg"
+	if thumbObjectKey != nil && strings.TrimSpace(*thumbObjectKey) != "" {
+		thumbKey = *thumbObjectKey
+	}
+	if thumbKey != "" && thumbKey != objectKey {
+		_ = storage.RemoveObject(ctx, bucket, thumbKey)
 	}
 }
 
@@ -114,16 +137,16 @@ func verifyUploadedMediaObject(ctx context.Context, storage repo.ObjectStore, bu
 		return 0, "", domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
 	}
 	if info.Size < 1 || info.Size > maxBytes {
-		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		removeObjectWithThumbnail(ctx, storage, bucket, objectKey, nil)
 		return 0, "", domain.ErrValidation("上传文件大小超出限制")
 	}
 	if declaredSize > 0 && info.Size != declaredSize {
-		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		removeObjectWithThumbnail(ctx, storage, bucket, objectKey, nil)
 		return 0, "", domain.ErrValidation("上传文件大小与申请声明不一致")
 	}
 	ct := strings.TrimSpace(strings.Split(info.ContentType, ";")[0])
 	if ct != "" && !isAllowedMediaMIME(ct, allowImage, allowVideo) {
-		_ = storage.RemoveObject(ctx, bucket, objectKey)
+		removeObjectWithThumbnail(ctx, storage, bucket, objectKey, nil)
 		return 0, "", domain.ErrValidation("上传文件格式不支持或与媒体类型不匹配")
 	}
 	return info.Size, ct, nil

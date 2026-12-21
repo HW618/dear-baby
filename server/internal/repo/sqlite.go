@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -78,7 +79,7 @@ func mustRegisterSQLiteFunctions() {
 		}
 		pattern, _ := args[0].(string)
 		value, _ := args[1].(string)
-		re, err := regexp.Compile(pattern)
+		re, err := compileSQLiteRegexp(pattern)
 		if err != nil {
 			return nil, err
 		}
@@ -194,6 +195,7 @@ func applySQLiteMigrations(ctx context.Context, db *sql.DB) error {
 		{2, "0002_seed", "sqlite/0002_seed.sql"},
 		{3, "0003_album_taken_month_update", "sqlite/0003_album_taken_month_update.sql"},
 		{4, "0004_app_releases", "sqlite/0004_app_releases.sql"},
+		{5, "0005_media_thumbnails", "sqlite/0005_media_thumbnails.sql"},
 	}
 	for _, m := range list {
 		var exists int
@@ -337,9 +339,21 @@ func trimSQLLeadingComments(stmt string) string {
 	return s
 }
 
+func compileSQLiteRegexp(pattern string) (*regexp.Regexp, error) {
+	if v, ok := sqliteRegexpMemo.load(pattern); ok {
+		return v.(*regexp.Regexp), nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	sqliteRegexpMemo.store(pattern, re)
+	return re, nil
+}
+
 func triggerEnds(stmt string) bool {
 	s := strings.TrimSpace(stmt)
-	return regexp.MustCompile(`(?is)\bEND\s*$`).MatchString(s)
+	return reTriggerEnd.MatchString(s)
 }
 
 func (p *Postgres) sqliteMetrics(ctx context.Context) (domain.DatabaseMetricsView, error) {
@@ -834,10 +848,49 @@ var (
 	reSQLiteJSONBSet           = regexp.MustCompile(`(?is)jsonb_set\(\s*([a-z_][a-z0-9_.]*)\s*,\s*'\{([a-z0-9_]+)\}'\s*,\s*([^()]*)\)`)
 )
 
+// sqliteMemoLimit bounds each memo so dynamically built SQL or patterns cannot
+// grow memory without limit; past the cap results are computed but not stored.
+const sqliteMemoLimit = 1024
+
+type boundedMemo struct {
+	entries sync.Map
+	size    atomic.Int64
+}
+
+func (m *boundedMemo) load(key string) (any, bool) {
+	return m.entries.Load(key)
+}
+
+func (m *boundedMemo) store(key string, value any) {
+	if m.size.Load() >= sqliteMemoLimit {
+		return
+	}
+	if _, loaded := m.entries.LoadOrStore(key, value); !loaded {
+		m.size.Add(1)
+	}
+}
+
+var (
+	rewriteSQLMemo   boundedMemo
+	sqliteRegexpMemo boundedMemo
+	reTriggerEnd     = regexp.MustCompile(`(?is)\bEND\s*$`)
+)
+
 // rewriteSQL translates the small PostgreSQL dialect surface used by the
-// repositories into SQLite. It is deliberately narrow and documented; services
-// never branch on the dialect.
+// repositories into SQLite. Repository SQL is a fixed set of literals, so the
+// translation is memoized.
 func rewriteSQL(query string) string {
+	if v, ok := rewriteSQLMemo.load(query); ok {
+		return v.(string)
+	}
+	q := translateSQL(query)
+	rewriteSQLMemo.store(query, q)
+	return q
+}
+
+// translateSQL is deliberately narrow and documented; services never branch on
+// the dialect.
+func translateSQL(query string) string {
 	q := reSQLiteForUpdate.ReplaceAllString(query, "")
 	q = reSQLiteJSONBContainsTrue.ReplaceAllString(q, `json_extract($1, '$.$2') = 1`)
 	q = reSQLiteCast.ReplaceAllString(q, "")
