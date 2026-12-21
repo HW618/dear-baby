@@ -6,6 +6,7 @@ import 'package:video_player/video_player.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/growth/video_cellular_prompt.dart';
 
 /// In-app video playback through the signed media proxy.
 ///
@@ -15,11 +16,13 @@ class VideoPlaybackPage extends StatefulWidget {
   const VideoPlaybackPage({
     super.key,
     required this.url,
+    this.sizeBytes = 0,
     this.localPath,
     this.title,
   });
 
   final String url;
+  final int sizeBytes;
   final String? localPath;
   final String? title;
 
@@ -40,10 +43,22 @@ class _VideoPlaybackPageState extends State<VideoPlaybackPage> {
 
   Future<void> _init() async {
     final local = widget.localPath;
-    if (local != null &&
-        local.isNotEmpty &&
-        File(local).existsSync() &&
+    final hasLocal =
+        local != null && local.isNotEmpty && File(local).existsSync();
+    if (hasLocal &&
         await _start(VideoPlayerController.file(File(local)))) {
+      return;
+    }
+    if (!mounted) return;
+    // A local copy that exists but cannot be opened falls back to streaming;
+    // that network playback must still honor the cellular data reminder.
+    if (hasLocal &&
+        !await confirmCellularVideoPlayback(
+          context,
+          sizeBytes: widget.sizeBytes,
+          localPath: null,
+        )) {
+      if (mounted) Navigator.of(context).maybePop();
       return;
     }
     if (!mounted) return;

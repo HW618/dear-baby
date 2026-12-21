@@ -209,7 +209,13 @@ class MediaCacheManager {
   final AvatarBytesDownloader? _downloader;
   final CacheDirProvider? _dirProvider;
   final Map<String, ({String babyId, String localPath, int bytes, String partition, int lastUsedMs})> _index = {};
-  final Map<String, Future<String?>> _inFlight = {};
+  final Map<String, _InFlightDownload> _inFlight = {};
+  // Tracks every in-progress attempt (including non-shared cacheMedia and
+  // cancellable cacheImage calls) so clearPartition can invalidate only the
+  // keys that belong to the cleared partition/baby.
+  final Map<int, _ActiveDownload> _activeDownloads = {};
+  int _downloadSeq = 0;
+  int _fileSeq = 0;
   // Invalidation counters: a download that completes after its entry (or the
   // whole cache) was cleared must not resurrect the file/index entry.
   int _cacheEpoch = 0;
@@ -351,31 +357,41 @@ class MediaCacheManager {
 
     final epoch = _cacheEpoch;
     final keyGen = _keyInvalidations[key] ?? 0;
-    final dir = await _mediaCacheDir();
-    final safeBabyId = babyId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final ext = _extensionFor(contentType, url);
-    final target = File('${dir.path}/media_${safeBabyId}_$key$ext');
-    // Stream to file: loading a whole video into memory risks OOM on
-    // low-end devices.
-    final written = await _downloadToFile(url, target);
-    if (written == null || written <= 0) return null;
-    if (epoch != _cacheEpoch || (_keyInvalidations[key] ?? 0) != keyGen) {
-      try {
-        await target.delete();
-      } catch (_) {}
-      return null;
-    }
+    final activeID = ++_downloadSeq;
+    _activeDownloads[activeID] =
+        _ActiveDownload(key: key, babyId: babyId, partition: partitionOriginal);
+    try {
+      final dir = await _mediaCacheDir();
+      final safeBabyId = babyId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final ext = _extensionFor(contentType, url);
+      // A unique per-attempt path keeps a stale download from deleting the
+      // file a newer download for the same key has already written.
+      final target =
+          File('${dir.path}/media_${safeBabyId}_$key.${_nextFileId()}$ext');
+      // Stream to file: loading a whole video into memory risks OOM on
+      // low-end devices.
+      final written = await _downloadToFile(url, target);
+      if (written == null || written <= 0) return null;
+      if (epoch != _cacheEpoch || (_keyInvalidations[key] ?? 0) != keyGen) {
+        try {
+          await target.delete();
+        } catch (_) {}
+        return null;
+      }
 
-    _index[key] = (
-      babyId: babyId,
-      localPath: target.path,
-      bytes: written,
-      partition: partitionOriginal,
-      lastUsedMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    await _session?.writeMediaCacheIndex(_index);
-    await _evictPartition(babyId, partitionOriginal, protectKey: key);
-    return target.path;
+      _index[key] = (
+        babyId: babyId,
+        localPath: target.path,
+        bytes: written,
+        partition: partitionOriginal,
+        lastUsedMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      await _session?.writeMediaCacheIndex(_index);
+      await _evictPartition(babyId, partitionOriginal, protectKey: key);
+      return target.path;
+    } finally {
+      _activeDownloads.remove(activeID);
+    }
   }
 
   /// Downloads an image to disk under [partition], stream-to-file so large
@@ -396,11 +412,11 @@ class MediaCacheManager {
       // A cancellable joiner must not receive a result after cancelling;
       // the underlying shared download still completes for other joiners.
       if (cancelToken != null) {
-        return pending.then(
+        return pending.future.then(
           (path) => cancelToken.isCancelled ? null : path,
         );
       }
-      return pending;
+      return pending.future;
     }
     final future = _cacheImageUncached(
       babyId,
@@ -415,8 +431,17 @@ class MediaCacheManager {
     // A cancellable download is never shared: joiners would inherit its
     // owner's cancellation and progress callback.
     if (cancelToken != null) return future;
-    _inFlight[key] = future;
-    return future.whenComplete(() => _inFlight.remove(key));
+    _inFlight[key] = _InFlightDownload(
+      future: future,
+      babyId: babyId,
+      partition: partition,
+    );
+    return future.whenComplete(() {
+      final current = _inFlight[key];
+      if (current != null && identical(current.future, future)) {
+        _inFlight.remove(key);
+      }
+    });
   }
 
   Future<String?> _cacheImageUncached(
@@ -429,45 +454,53 @@ class MediaCacheManager {
     required int epoch,
     required int keyGen,
   }) async {
-    final existing = _index[key];
-    if (existing != null &&
-        existing.babyId == babyId &&
-        existing.partition == partition &&
-        await File(existing.localPath).exists()) {
-      _touch(key);
-      return existing.localPath;
-    }
+    final activeID = ++_downloadSeq;
+    _activeDownloads[activeID] =
+        _ActiveDownload(key: key, babyId: babyId, partition: partition);
+    try {
+      final existing = _index[key];
+      if (existing != null &&
+          existing.babyId == babyId &&
+          existing.partition == partition &&
+          await File(existing.localPath).exists()) {
+        _touch(key);
+        return existing.localPath;
+      }
 
-    final dir = await _mediaCacheDir();
-    final safeBabyId = babyId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final guessedExt = _extensionFor(null, url);
-    final ext = guessedExt == '.bin' ? '.jpg' : guessedExt;
-    final target = File('${dir.path}/img_${safeBabyId}_$key$ext');
-    final bytes = await _downloadToFile(
-      url,
-      target,
-      onProgress: onProgress,
-      cancelToken: cancelToken,
-    );
-    if (bytes == null || bytes <= 0) return null;
-    if (epoch != _cacheEpoch || (_keyInvalidations[key] ?? 0) != keyGen) {
-      // Cleared (or this entry removed) while downloading: do not resurrect.
-      try {
-        await target.delete();
-      } catch (_) {}
-      return null;
-    }
+      final dir = await _mediaCacheDir();
+      final safeBabyId = babyId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final guessedExt = _extensionFor(null, url);
+      final ext = guessedExt == '.bin' ? '.jpg' : guessedExt;
+      final target =
+          File('${dir.path}/img_${safeBabyId}_$key.${_nextFileId()}$ext');
+      final bytes = await _downloadToFile(
+        url,
+        target,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+      if (bytes == null || bytes <= 0) return null;
+      if (epoch != _cacheEpoch || (_keyInvalidations[key] ?? 0) != keyGen) {
+        // Cleared (or this entry removed) while downloading: do not resurrect.
+        try {
+          await target.delete();
+        } catch (_) {}
+        return null;
+      }
 
-    _index[key] = (
-      babyId: babyId,
-      localPath: target.path,
-      bytes: bytes,
-      partition: partition,
-      lastUsedMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    await _session?.writeMediaCacheIndex(_index);
-    await _evictPartition(babyId, partition, protectKey: key);
-    return target.path;
+      _index[key] = (
+        babyId: babyId,
+        localPath: target.path,
+        bytes: bytes,
+        partition: partition,
+        lastUsedMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      await _session?.writeMediaCacheIndex(_index);
+      await _evictPartition(babyId, partition, protectKey: key);
+      return target.path;
+    } finally {
+      _activeDownloads.remove(activeID);
+    }
   }
 
   Future<void> removeMedia(String babyId, String? url) async {
@@ -530,15 +563,32 @@ class MediaCacheManager {
 
   /// Deletes every cached file of one partition for [babyId].
   Future<void> clearPartition(String babyId, String partition) async {
-    _cacheEpoch++;
-    _keyInvalidations.clear();
-    _inFlight.clear();
+    final invalidatedKeys = <String>{};
     final doomed = _index.entries
         .where((e) =>
             e.value.babyId == babyId && e.value.partition == partition)
         .toList();
     for (final entry in doomed) {
+      invalidatedKeys.add(entry.key);
       _index.remove(entry.key);
+    }
+    final staleInFlight = _inFlight.entries
+        .where((e) =>
+            e.value.babyId == babyId && e.value.partition == partition)
+        .toList();
+    for (final entry in staleInFlight) {
+      invalidatedKeys.add(entry.key);
+      _inFlight.remove(entry.key);
+    }
+    for (final active in _activeDownloads.values) {
+      if (active.babyId == babyId && active.partition == partition) {
+        invalidatedKeys.add(active.key);
+      }
+    }
+    for (final key in invalidatedKeys) {
+      _keyInvalidations[key] = (_keyInvalidations[key] ?? 0) + 1;
+    }
+    for (final entry in doomed) {
       final file = File(entry.value.localPath);
       if (await file.exists()) {
         try {
@@ -654,6 +704,9 @@ class MediaCacheManager {
     return '.bin';
   }
 
+  String _nextFileId() =>
+      '${DateTime.now().microsecondsSinceEpoch}_${++_fileSeq}';
+
   Future<Directory> _mediaCacheDir({bool create = true}) async {
     Directory base;
     if (_dirProvider != null) {
@@ -673,4 +726,28 @@ class MediaCacheManager {
     }
     return dir;
   }
+}
+
+class _InFlightDownload {
+  const _InFlightDownload({
+    required this.future,
+    required this.babyId,
+    required this.partition,
+  });
+
+  final Future<String?> future;
+  final String babyId;
+  final String partition;
+}
+
+class _ActiveDownload {
+  const _ActiveDownload({
+    required this.key,
+    required this.babyId,
+    required this.partition,
+  });
+
+  final String key;
+  final String babyId;
+  final String partition;
 }
