@@ -12,7 +12,7 @@ import (
 
 func TestHealthAndWellKnownRoutes(t *testing.T) {
 	cfg := config.LoadFromEnv()
-	handler := api.NewRouter(cfg)
+	handler := api.NewRouterWithDeps(api.AppDeps{Config: cfg})
 
 	t.Run("GET /healthz", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)

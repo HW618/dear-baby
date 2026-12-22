@@ -466,7 +466,7 @@ func (s *GrowthService) CreateDiaryEntry(ctx context.Context, p domain.MemberPri
 		return domain.GrowthDiaryEntry{}, false, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 	}
 	if len(req.PhotoObjectIDs) > 0 {
-		imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, req.ID, req.PhotoObjectIDs)
+		imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectsByIDs, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, req.ID, req.PhotoObjectIDs)
 		if err != nil {
 			return domain.GrowthDiaryEntry{}, false, err
 		}
@@ -531,7 +531,7 @@ func (s *GrowthService) UpdateDiaryEntry(ctx context.Context, p domain.MemberPri
 			return domain.GrowthDiaryEntry{}, domain.ErrValidation("每条日记最多附带 3 张图片 + 1 段视频")
 		}
 		if len(*req.PhotoObjectIDs) > 0 {
-			imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, entryID, *req.PhotoObjectIDs)
+			imgN, vidN, err := validateOwnedActiveObjects(ctx, s.storage, s.growthRepo.GetStorageObjectsByIDs, p.FamilyID, domain.StoragePurposeDiaryPhoto, domain.MaxMediaObjectBytes, true, true, entryID, *req.PhotoObjectIDs)
 			if err != nil {
 				return domain.GrowthDiaryEntry{}, err
 			}

@@ -232,6 +232,7 @@ class _GrowthSheetState extends State<GrowthSheet> {
           : isPast
               ? '补录 ${formatMonthDay(_measuredAt)} 的测量'
               : '身高、体重与可选的更多测量',
+      errorText: _error,
       footer: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -466,22 +467,6 @@ class _GrowthSheetState extends State<GrowthSheet> {
             onCustomChanged: (v) => setState(() => _customTime = v),
             onChanged: (next) => setState(() => _measuredAt = next),
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Icon(Icons.error_outline_rounded,
-                    size: 16, color: palette.danger),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    _error!,
-                    style: TextStyle(fontSize: 12, color: palette.danger),
-                  ),
-                ),
-              ],
-            ),
-          ],
         ],
       ),
     );

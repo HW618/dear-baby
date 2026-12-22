@@ -34,12 +34,6 @@ DateTime foodObservationReminderTime({required DateTime watchUntil}) {
   return watchUntil;
 }
 
-DateTime breastSideReminderTime({
-  required DateTime sideStartedAt,
-  required int maxMinutes,
-}) =>
-    sideStartedAt.add(Duration(minutes: maxMinutes));
-
 /// Remaining wall-clock time until the accumulated side time reaches the
 /// per-device limit. Uses already-elapsed seconds so pausing and resuming does
 /// not restart the countdown.

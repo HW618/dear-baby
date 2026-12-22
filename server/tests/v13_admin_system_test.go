@@ -62,7 +62,17 @@ func TestV13_AdminSystemDatabaseCacheAndBackups(t *testing.T) {
 		t.Fatalf("backup items should be an empty array, got null")
 	}
 
-	// Create is honest about a missing pg_dump; if the tool exists it returns 202.
+	// V1.5: configure destination + key first, then create is honest about a
+	// missing pg_dump; if the tool exists it returns 202.
+	destRoot := t.TempDir()
+	h.mustJSON(h.doReq("PUT", "/api/v1/admin/system/backup-config", map[string]any{
+		"admin_password": h.cfg.BootstrapAdminPassword, "ack": true, "destination_type": "local_mount",
+		"db_config_path": destRoot + "/config-backups", "media_path": destRoot + "/media-backup",
+		"retention_keep": 14, "enabled": true,
+	}, auth), http.StatusOK, nil)
+	h.mustJSON(h.doReq("POST", "/api/v1/admin/system/backup-key", map[string]any{
+		"admin_password": h.cfg.BootstrapAdminPassword, "ack": true, "reason": "PG 集成备份密钥", "backup_key": "pg-integration-backup-key-123456",
+	}, auth), http.StatusOK, nil)
 	create := h.doReq("POST", "/api/v1/admin/system/backups", map[string]any{
 		"reason": "integration backup probe", "admin_password": h.cfg.BootstrapAdminPassword, "ack": true, "include_media": false,
 	}, auth)

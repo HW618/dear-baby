@@ -243,6 +243,10 @@ LIMIT 1;
 | 处理反馈（改状态、备注、回复） | ✅ | ❌ | ✅ |
 | 注册开关 / 验证开关 / 生成延期撤销注册邀请 | ✅ | ✅ | 只读 |
 | 数据库 & 对象存储配置修改 / 孤儿清理 / 服务重启 / 清缓存 | ✅ | ✅ | ❌ |
+| 备份目的地配置查看/保存、创建备份、媒体同步、完整导出创建/取消 | ✅ | ✅ | ❌ |
+| 备份归档与完整导出列表查看 | ✅ | ✅ | ❌ |
+| 备份密钥设置 / 更换 / 随机生成（`backup.key.manage`） | ✅ | ❌ | ❌ |
+| 归档下载票据 / 删除归档、完整导出下载票据 / 删除导出（`backup.archive.download`） | ✅ | ❌ | ❌ |
 | 疫苗目录维护与批量导入 | ✅ | ✅ | ❌ |
 | 管理员账号创建 / 改角色 / 强踢 / 停用 | ✅ | 只读 | ❌ |
 | 重置管理员密码 / 重发初始化链接 | ✅ | ❌ | ❌ |
@@ -549,15 +553,22 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 ### 10.8 备份、恢复与管理端敏感操作边界
 
 - **敏感操作审计**：`PUT /api/v1/admin/system/backends`、`POST /api/v1/admin/system/backups`、`POST .../download-ticket`、`POST .../delete` 全部强制携带 `SensitiveActionGuard`（`reason` 最短长度统一为 **`4`** 字符）并写入只追加审计日志；`ops_requests` 保留 `service_restart` 与 `family_export`（历史 `manual_backup`/`backup_download` 行保留只读）。
-- **备份包规范（严禁泄露密钥）**：
-  - 内容：`manifest.json`（含 schema 版本、`server_id`、后端类型、对象数量、大小与哈希）+ 数据库转储（SQLite `VACUUM INTO`/在线备份 或 PG `pg_dump`）+（`storage=local` 且 `include_media=true` 默认值时）本地媒体副本。
-  - **禁止项**：绝不包含 `config.json`、`jwt_member_secret`、`jwt_admin_secret`、`totp_enc_key`、`media_signing_secret`、数据库密码、Redis 密码或 S3 Secret；`AdminBackupJob.includes_secrets` 恒为 `false`。S3 存储仅输出媒体清单，**不承诺代下载或离线完整恢复第三方 S3 桶内媒体**。
+- **备份包规范（V1.5 加密归档，取代 V1.3 明文禁令）**：
+  - 数据库与配置全量归档：内层 tar.gz（数据库转储 + 完整 `config.json` + `manifest.json`（scheme 2、`includes_secrets=true`、`key_id`、`server_id`、后端类型、对象清单）），外层 `DEARB0001` 加密容器（AES-256-GCM 1MiB 分块；HKDF-SHA256 以 `server_id` 为盐、固定 info 派生加密密钥与 KeyID（`KID-XXXX-...`））。`AdminBackupJob.key_id` / `archive_filename` / `destination_type` 记录归属。备份密钥明文仅在设置/随机生成响应中出现一次，落库仅存 KEK 包裹值，永不回显、不写日志；生成接口的明文必须由管理员当场保存，丢失后只能轮换新密钥且旧归档不可恢复。
+  - `storage=s3` 时仅备份数据库、配置与对象元数据清单，**不经应用服务器中转 S3 对象字节**、不承诺代下载第三方桶内媒体。
+  - 旧 V1.3 明文归档（`includes_secrets=false`、不含密钥）仍可下载；恢复含密钥归档必须走解密路径，KeyID / `server_id` 不匹配或解密失败在写盘前拒绝（`BACKUP_KEY_MISMATCH` / `BACKUP_DECRYPTION_FAILED`，均为 401）。
+- **备份目的地与路径**：`local_mount` / `webdav` 二选一，`db_config_path`（数据库与配置保存路径）与 `media_path`（媒体保存路径）独立且必填；规范化去尾斜杠，拒绝 `..`、根目录、两路径相同或互相包含；本地路径禁止与 `DATA_DIR` / `DATA_DIR/media` / `DATA_DIR/incoming` 重叠。错误码：`BACKUP_PATH_INVALID`（格式类）/ `BACKUP_PATH_OVERLAP`（重叠类），均 400。WebDAV 未填密码拒绝保存（`400 WEBDAV_PASSWORD_REQUIRED`）；`webdav_skip_tls=true` 必须携带守卫 `ack=true` 并二次验密、审计；WebDAV 密码落库包裹、不回显，`GET backup-config` 仅返回 `webdav_password_configured`。
+- **权限与二次验密**：`backup.config.read/write`、`backup.run`、媒体同步与完整导出创建（`platform_super`/`ops`）；`backup.key.manage`（仅 `platform_super`）；`backup.archive.read`（列表）；`backup.archive.download`（下载票据、删除归档、导出下载/删除，仅 `platform_super`）。设置/更换密钥、生成密钥、下载、删除类敏感操作必须 `SensitiveActionGuard`（`ack=true` + `reason` 4–300 字 + 管理员密码二次校验）并写审计。
+- **媒体增量同步**（仅 `storage=local`；S3 返回 `409 MEDIA_SYNC_UNAVAILABLE_S3`）：按相对路径组织，大小+mtime 快速跳过、内容 SHA-256 比对判定新增/变更；默认仅同步 `originals/`（含 legacy `families/**`），配置 `sync_thumbnails=true` 后才同步 `thumbnails/`；单文件失败落 `backup_media_failures`（相对路径+状态码/原因），可 `retry-failed` 仅重试失败项；源文件删除不删除备份目的地历史文件。运行中重复触发 `409 MEDIA_SYNC_IN_PROGRESS`。
+- **完整归档导出**：异步作业，创建先预检输出磁盘余量（`409 EXPORT_DISK_INSUFFICIENT`），状态含进度字节数、可取消（重复创建 `409 EXPORT_IN_PROGRESS`）、72h 到期自动清理、下载票据 60s 单次、完成时落 SHA-256；媒体按拍摄/记录年月（入档盖章 `storage_objects.archive_month`，Asia/Shanghai）组织且不加密、不含缩略图；database/config/catalog 部分强制加密。
+- **保留策略**：每目的地保留最新 `retention_keep` 份 + 每月首份（V1.5 设计 §4.4），超限归档在备份成功后清理并审计。
+- **通知**：`admin_notifications`（`dedup_key` 唯一去重）供后台铃铛读取，受系统设置 `notify_backup_failure` / `notify_cert_expiring` 开关门控；HTTPS 证书临期（≤30 天）/过期通知联动服务健康 API 节点状态（warning/down）。`GET /api/v1/admin/system/tls-certificate` 返回模式（`builtin_self_signed`/`custom`/`reverse_proxy`/`disabled`）、主题/SAN/签发者/有效期/剩余天数/SHA-256 指纹，永不返回私钥。
 - **下载两步票据**：先 `POST /download-ticket`（`AdminBearerAuth` + `SensitiveActionGuard`）签发 60 秒单次有效相对 `download_url`，再 `GET /download?ticket=...`（`security: []`、原子消费 `ticket`，不允许直传 Bearer 绕过下载流）。
 - **离线 CLI**：
   - `dearbaby-server archive export --from sqlite|postgres --dsn <dsn> --out <archive.tar.gz> [--drop-media]`
   - `dearbaby-server archive import --to sqlite|postgres --dsn <dsn> --in <archive.tar.gz> [--identity keep|adopt] [--secrets keep|strip] [--reset-admin-2fa] [--report <json>]`
   - `dearbaby-server migrate --from <backend> --from-dsn <dsn> --to <backend> --to-dsn <dsn> [--drop-media] [--identity keep|adopt] [--secrets keep|strip] [--reset-admin-2fa] [--report <json>] [--keep-archive <path>]`
-  - `dearbaby-server restore --backup <tar.gz> --config <config.json>`（恢复后校验 `server_id` 与完整性，重置全库 `token_version` 强制全端重登）。
+  - `dearbaby-server restore --backup <tar.gz.enc> --config <config.json> --backup-key <密钥>（或 --backup-key-file <path>）[--media <备份媒体目录>]`（V1.5 加密归档先解密到临时文件、校验 KeyID 与 `server_id` 后再解包恢复；恢复后重置全库 `token_version` 强制全端重登；`--media` 按相对路径拷回备份媒体树）。不提供在线一键覆盖恢复接口。
   - 归档格式 `dear-baby-archive` v1：`manifest.json`、`schema.json`、`sequences.json`、`data/<table>.jsonl`、`checksums.sha256`；时间统一 UTC 毫秒；不含任何密钥。`archive export|import` 与 `migrate` 均为离线、双向、引擎中立；`migrate` 是两者组合，中间归档默认写临时文件。
   - v1 只导入空目标（`families=0` 且 `admin_users=0`），不支持合并、热迁移或双写；媒体字节不在范围内，`--drop-media` 用于「只迁记录」，`migrate-media` 不提供。
   - `migrate-media`（`local` ↔ `s3` 对象搬迁并更新 `storage_backend`）尚未实现，不在本迁移命令范围内。
@@ -574,6 +585,17 @@ V1.3 废除所有 V1.0–V1.2 直传签名接口（`*/upload-url`、`*/photo-upl
 | `409` | `BACKEND_SWITCH_REQUIRES_MIGRATION` | 目标库/存储非空且未传 `acknowledge_no_migration: true` | `{ "target": string, "backend": string, "existing_count": int }` | 提示运行 CLI 迁移工具或显式二次确认覆盖关联 |
 | `409` | `RESTART_REQUIRED` | 已有待重启变更时执行冲突运维操作 | `{ "changed_at": "RFC3339" }` | 提示宿主机重启服务生效 |
 | `409` | `BACKUP_IN_PROGRESS` | 已有备份任务处于 `running` 状态时重复触发 | `{ "running_backup_id": uuid }` | 提示等待当前备份完成 |
+| `400` | `BACKUP_PATH_INVALID` | 备份路径为空 / 相对路径 / 根目录 / 含 `..` 段 | `{}` | 按提示修正路径（须为独立子目录） |
+| `400` | `BACKUP_PATH_OVERLAP` | 两条保存路径相同或互相包含，或本地路径与 `DATA_DIR` 及其 `media`/`incoming` 子目录重叠 | `{}` | 改用与运行目录不重叠的独立路径 |
+| `400` | `WEBDAV_PASSWORD_REQUIRED` | WebDAV 目的地未设置密码 | `{}` | 填写 WebDAV 密码后重试 |
+| `401` | `BACKUP_KEY_MISMATCH` | 恢复（CLI）时密钥 KeyID 与归档头不一致 | `{}` | 使用归档 `key_id` 对应的密钥；不自动重试 |
+| `401` | `BACKUP_DECRYPTION_FAILED` | 恢复（CLI）时解密或完整性校验失败 | `{}` | 核对密钥与归档完整性，不写盘 |
+| `409` | `BACKUP_KEY_NOT_CONFIGURED` | 未设置备份密钥时创建备份或完整导出 | `{}` | 先由平台超管设置备份密钥 |
+| `409` | `BACKUP_DESTINATION_NOT_READY` | 备份目的地未配置完成（含 cron 表达式非法） | `{}` | 完成目的地配置并通过连通测试 |
+| `409` | `MEDIA_SYNC_UNAVAILABLE_S3` | `storage=s3` 时触发媒体增量同步 | `{}` | 依赖 S3 版本/生命周期或外部备份 |
+| `409` | `MEDIA_SYNC_IN_PROGRESS` | 已有媒体同步 `running` 时重复触发 | `{}` | 等待当前同步完成 |
+| `409` | `EXPORT_IN_PROGRESS` | 已有完整导出运行中重复创建 | `{}` | 等待完成或先取消 |
+| `409` | `EXPORT_DISK_INSUFFICIENT` | 输出位置磁盘余量不足以预估导出体积 | `{}` | 释放空间或更换输出位置 |
 | `409` | `UPLOAD_OFFSET_MISMATCH` | `PATCH` `Upload-Offset` 或 `/complete` 总字节与服务端不一致 | `{ "expected_offset": int64, "received_offset": int64 }` | 先发 `HEAD /api/v1/uploads/{id}` 对齐后重传（最多纠偏 3 次） |
 | `410` | `SETUP_ALREADY_COMPLETED` | 设置完成后访问 `/setup/{verify,options,test,apply}` | `{ "completed_at": "RFC3339" }` | 引导跳转登录页，停止调用向导接口 |
 | `410` | `UPLOAD_SESSION_EXPIRED` | 上传会话超过 24h 过期或已取消 | `{ "expired_at": "RFC3339" }` | 重建上传会话并从第 0 片重新上传 |

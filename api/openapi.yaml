@@ -4092,6 +4092,511 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/admin/system/backup-config:
+    get:
+      operationId: getAdminBackupConfig
+      tags: [AdminInfra]
+      summary: 读取备份目的地与路径配置（密码不回显，V1.5）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 备份配置（含 WebDAV 最终拼接 URL 预览与就绪状态）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupDestinationConfig"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: updateAdminBackupConfig
+      tags: [AdminInfra]
+      summary: 保存备份目的地、独立保存路径、计划与保留策略（V1.5）
+      description: |
+        - 目的地类型 `local_mount`（两条独立绝对路径）或 `webdav`（基础地址 + 以 `/` 开头的子目录路径，服务端回显最终拼接 URL）。
+        - 路径经规范化（去尾斜杠、拒绝 `..`）并校验两条路径不相同/不包含；`local_mount` 另禁止与 `DATA_DIR`、`DATA_DIR/media`、`DATA_DIR/incoming` 重叠。
+        - WebDAV 密码保存后不回显；留空表示沿用已保存密码，首次配置或切换后无已存密码时必填（`WEBDAV_PASSWORD_REQUIRED`）。
+        - 将 `webdav_skip_tls` 由 false 改为 true 时必须携带完整 `SensitiveActionGuard` 二次验密。
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBackupDestinationConfigRequest"
+      responses:
+        "200":
+          description: 已保存的备份配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupDestinationConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backup-config/test:
+    post:
+      operationId: testAdminBackupDestination
+      tags: [AdminInfra]
+      summary: 测试备份目的地连接与两条路径可写性（V1.5）
+      description: 以请求草稿（未保存亦可）执行与保存相同的路径校验；`local_mount` 做目录创建与探针写入，`webdav` 做 PROPFIND/MKCOL 探测。
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBackupDestinationConfigRequest"
+      responses:
+        "200":
+          description: 逐项连接/写入检查结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupDestinationTestResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backup-key:
+    get:
+      operationId: getAdminBackupKeyStatus
+      tags: [AdminInfra]
+      summary: 查看备份密钥状态与 KeyID（不回显密钥，V1.5）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 密钥是否已设置、KeyID 短摘要与最近更新时间
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupKeyStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: setAdminBackupKey
+      tags: [AdminInfra]
+      summary: 设置/更换备份加密密钥（仅平台超管 + 二次验密，V1.5）
+      description: 密钥以服务端秘密包裹后落库，响应与日志永不回显；KeyID 由带 `server_id` 盐的 KDF 派生并写入后续归档头；更换不重写历史归档。
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetBackupKeyRequest"
+      responses:
+        "200":
+          description: 新密钥的 KeyID 与更新时间
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupKeyStatus"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backup-key/generate:
+    post:
+      operationId: generateAdminBackupKey
+      tags: [AdminInfra]
+      summary: 随机生成备份加密密钥（明文仅本次响应回显一次，V1.5）
+      description: 与设置密钥相同：仅平台超管 + `SensitiveActionGuard` 二次验密；管理员应立即在浏览器复制或下载 `.key` 文件离线保存，丢失不可恢复。
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "201":
+          description: 一次性明文密钥与 KeyID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateBackupKeyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backups/media-sync:
+    get:
+      operationId: getAdminBackupMediaSyncStatus
+      tags: [AdminInfra]
+      summary: 查看最近媒体增量同步结果与失败文件清单（V1.5）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 最近一次媒体同步运行与失败明细
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupMediaSyncStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: triggerAdminBackupMediaSync
+      tags: [AdminInfra]
+      summary: 立即执行媒体增量同步（V1.5）
+      description: 仅 `storage=local` 可用；`storage=s3` 返回 409 `MEDIA_SYNC_UNAVAILABLE_S3`。默认仅同步 `originals/`，`sync_thumbnails=true` 时同时同步 `thumbnails/`；按相对路径+大小+修改时间+SHA-256 跳过未变化文件；源文件删除不删除目的地历史文件。
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "202":
+          description: 媒体同步运行已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupMediaRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: S3 模式禁用 / 已有同步运行中 / 密钥或目的地未就绪
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backups/media-sync/retry-failed:
+    post:
+      operationId: retryAdminBackupMediaSyncFailed
+      tags: [AdminInfra]
+      summary: 仅重试最近一次媒体同步的失败文件（V1.5）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "202":
+          description: 失败项重试运行已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupMediaRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backup-exports:
+    get:
+      operationId: listAdminBackupExports
+      tags: [AdminInfra]
+      summary: 列出完整归档导出任务（V1.5）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: 完整导出任务列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupExportListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createAdminBackupExport
+      tags: [AdminInfra]
+      summary: 创建异步完整归档导出（V1.5）
+      description: |
+        - 创建前执行磁盘余量预检（按活跃对象总字节估算），不足返回 400 `EXPORT_DISK_INSUFFICIENT`。
+        - 异步生成：媒体按拍摄/记录年月组织且不加密（不含缩略图），数据库、完整配置与对象关系清单强制加密（归档头含 KeyID）。
+        - `output_location=host` 产物存入宿主机导出目录并默认 72 小时后到期清理；`destination` 直接写入已配置备份目的地（不设到期）。
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBackupExportRequest"
+      responses:
+        "202":
+          description: 导出任务已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupExportJob"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backup-exports/{exportId}:
+    parameters:
+      - name: exportId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAdminBackupExport
+      tags: [AdminInfra]
+      summary: 查看完整导出任务进度（V1.5）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 导出任务详情（阶段计数、已写体积、到期时间）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupExportJob"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/system/backup-exports/{exportId}/cancel:
+    parameters:
+      - name: exportId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: cancelAdminBackupExport
+      tags: [AdminInfra]
+      summary: 取消正在生成的完整导出并清理半成品（V1.5）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 已取消的导出任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupExportJob"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backup-exports/{exportId}/download-ticket:
+    parameters:
+      - name: exportId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: createAdminBackupExportDownloadTicket
+      tags: [AdminInfra]
+      summary: 申请完整导出一次性下载票据（仅平台超管 + 二次验密，V1.5）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "201":
+          description: 一次性下载票据与相对下载路径
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupDownloadTicketResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/backup-exports/{exportId}/download:
+    parameters:
+      - name: exportId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: ticket
+        in: query
+        required: true
+        schema: { type: string, minLength: 16 }
+    get:
+      operationId: downloadAdminBackupExport
+      tags: [AdminInfra]
+      summary: 凭一次性 ticket 流式下载完整导出归档（V1.5）
+      security: []
+      responses:
+        "200":
+          description: 完整导出二进制流（application/gzip）
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string }
+          content:
+            application/gzip:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "410":
+          $ref: "#/components/responses/Gone"
+  /api/v1/admin/system/backup-exports/{exportId}/delete:
+    parameters:
+      - name: exportId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: deleteAdminBackupExport
+      tags: [AdminInfra]
+      summary: 删除完整导出并释放空间（仅平台超管 + 二次验密，V1.5）
+      security:
+        - AdminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensitiveActionGuard"
+      responses:
+        "200":
+          description: 导出已删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/admin/system/tls-certificate:
+    get:
+      operationId: getAdminSystemTLSCertificate
+      tags: [AdminInfra]
+      summary: 查看服务器 TLS 模式与证书元数据（不返回私钥，V1.5）
+      description: 内置 TLS 时展示主题/SAN/签发者/有效期/剩余天数/SHA-256 指纹；反向代理终止 TLS 时指纹为空并提示在反代侧核对；未开启 HTTPS 时 mode=disabled。
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: TLS 模式与证书元数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminTLSCertificate"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/notifications:
+    get:
+      operationId: listAdminNotifications
+      tags: [AdminAudit]
+      summary: 查看管理后台通知（备份失败/证书临期，V1.5）
+      security:
+        - AdminBearerAuth: []
+      parameters:
+        - name: unread_only
+          in: query
+          required: false
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: 通知列表与未读计数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminNotificationListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/notifications/{notificationId}/read:
+    parameters:
+      - name: notificationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: markAdminNotificationRead
+      tags: [AdminAudit]
+      summary: 标记通知为已读（V1.5）
+      security:
+        - AdminBearerAuth: []
+      responses:
+        "200":
+          description: 已标记已读
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/admin/system/cache:
     get:
       operationId: getAdminCache
@@ -4160,10 +4665,12 @@ paths:
     post:
       operationId: createAdminSystemBackup
       tags: [AdminInfra]
-      summary: 立即触发受控备份任务（需 SensitiveActionGuard，直落审计）（V1.3）
+      summary: 立即触发受控备份任务（需 SensitiveActionGuard，直落审计）（V1.5）
       description: |
-        - 备份包固定包含数据库快照/转储与 `manifest.json`（含 `server_id`）；`storage=local` 时可包含本地媒体副本；`storage=s3` 时仅包含媒体清单。
-        - 备份包严禁包含 `config.json` 或任何数据库/Redis/S3/JWT 密钥。
+        - V1.5：每次生成全量压缩加密的数据库与配置归档 `db-config-*.tar.gz.enc`（含一致性快照、完整 `config.json` 与敏感配置，归档头记录带 `server_id` 盐 KDF 派生的 KeyID），写入已配置的备份目的地；未设置密钥或目的地未就绪返回 409。
+        - `storage=local` 且 `include_media=true` 时随后执行媒体真实路径增量同步（默认仅 `originals/`，不打包、不加密）；媒体部分失败且归档成功时任务状态为 `partial`。
+        - `storage=s3` 时仅备份数据库、配置与对象元数据清单，不经应用服务器中转媒体本体。
+        - 旧版明文 `.tar.gz` 归档仍可经下载票据下载、经离线 CLI 恢复，但不再由本接口新生成。
       security:
         - AdminBearerAuth: []
       requestBody:
@@ -4245,7 +4752,7 @@ paths:
           schema: { type: string, minLength: 16 }
       responses:
         "200":
-          description: 备份归档二进制流（application/gzip）
+          description: 备份归档二进制流（application/gzip；加密 .enc 归档为 application/octet-stream）
           headers:
             Content-Disposition:
               schema: { type: string }
@@ -4253,6 +4760,10 @@ paths:
               schema: { type: string }
           content:
             application/gzip:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
               schema:
                 type: string
                 format: binary
@@ -6406,6 +6917,12 @@ components:
         code:
           type: string
           example: INVALID_ARGUMENT
+          description: >-
+            机器可读错误码。V1.5 备份相关取值：BACKUP_KEY_NOT_CONFIGURED (409)、
+            BACKUP_KEY_MISMATCH (401，仅 CLI 恢复路径)、BACKUP_DESTINATION_NOT_READY (409)、
+            BACKUP_PATH_INVALID (400)、BACKUP_PATH_OVERLAP (400)、MEDIA_SYNC_IN_PROGRESS (409)、
+            MEDIA_SYNC_UNAVAILABLE_S3 (409)、WEBDAV_PASSWORD_REQUIRED (400)、
+            EXPORT_IN_PROGRESS (409)、EXPORT_DISK_INSUFFICIENT (400)、BACKUP_DECRYPTION_FAILED (401，仅 CLI 恢复路径)。
         message:
           type: string
         details:
@@ -7726,6 +8243,8 @@ components:
         notify_feedback: { type: boolean }
         notify_invite: { type: boolean }
         notify_family: { type: boolean }
+        notify_backup_failure: { type: boolean, description: 定时/手动备份失败（含部分失败）时通知后台铃铛与已配置邮件通道（V1.5） }
+        notify_cert_expiring: { type: boolean, description: HTTPS 证书临期（≤30 天）或过期时通知后台铃铛与已配置邮件通道（V1.5） }
         disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
         admin_path: { type: string, minLength: 2, maxLength: 32, description: 自定义管理端入口路径，默认 /admin（保留 /setup 禁止占用） }
         lan_base_url: { type: string, format: uri, nullable: true, maxLength: 500, description: V1.3 局域网发现基地址（受 network.lan_base_url 环境变量覆盖校验） }
@@ -7753,6 +8272,8 @@ components:
         notify_feedback: { type: boolean }
         notify_invite: { type: boolean }
         notify_family: { type: boolean }
+        notify_backup_failure: { type: boolean, description: 定时/手动备份失败（含部分失败）时通知后台铃铛与已配置邮件通道（V1.5） }
+        notify_cert_expiring: { type: boolean, description: HTTPS 证书临期（≤30 天）或过期时通知后台铃铛与已配置邮件通道（V1.5） }
         disabled_family_retention_days: { type: integer, enum: [90, 180, 365] }
         admin_path: { type: string, minLength: 2, maxLength: 32 }
         lan_base_url: { type: string, format: uri, nullable: true, maxLength: 500 }
@@ -8499,6 +9020,7 @@ components:
             lan_discovery: { type: boolean, default: true, description: 是否开启局域网 mDNS (_dearbaby._tcp) 自动发现，可通过 LAN_DISCOVERY_ENABLED 控制 }
             media_thumbnails: { type: boolean, description: 服务端是否启用图片缩略图生成 }
             video_poster: { type: boolean, description: 宿主机是否检测到 ffmpeg 并支持视频首帧封面生成 }
+            https: { type: boolean, default: false, description: 当前端点是否经 HTTPS 提供服务（内置 TLS 或反向代理终止 TLS），供客户端 TOFU 流程判断（V1.5） }
 
     DatabaseConfigInput:
       type: object
@@ -8930,10 +9452,17 @@ components:
         database_backend: { type: string, enum: [sqlite, postgres] }
         storage_backend: { type: string, enum: [local, s3] }
         include_media: { type: boolean }
-        includes_secrets: { type: boolean, enum: [false] }
+        includes_secrets: { type: boolean, description: V1.5 起数据库与配置归档强制加密并包含敏感配置，成功归档为 true；旧版明文归档为 false }
+        key_id: { type: string, nullable: true, description: 归档头记录的 KDF 派生 KeyID（V1.5） }
+        archive_filename: { type: string, nullable: true, description: 目的地中的归档文件名，如 db-config-20261221-030000.tar.gz.enc（V1.5） }
+        destination_type: { type: string, nullable: true, enum: [local_mount, webdav], description: 归档写入的备份目的地类型（V1.5） }
+        media_added: { type: integer, description: 本次运行媒体新增数（storage=local 时有意义，V1.5） }
+        media_changed: { type: integer, description: 本次运行媒体变更重传数（V1.5） }
+        media_skipped: { type: integer, description: 本次运行跳过未变化数（V1.5） }
+        media_failed: { type: integer, description: 本次运行媒体失败数，>0 且归档成功时 status=partial（V1.5） }
         size_bytes: { type: integer, format: int64 }
         duration_ms: { type: integer }
-        status: { type: string, enum: [running, success, failed] }
+        status: { type: string, enum: [running, success, partial, failed] }
         error_message: { type: string, nullable: true }
         created_by_name: { type: string, nullable: true }
         started_at: { type: string, format: date-time }
@@ -9187,3 +9716,206 @@ components:
             download_enabled: { type: boolean }
             ios_store_url: { type: string, format: uri, nullable: true, maxLength: 500 }
             retention: { type: integer, minimum: 1, maximum: 20 }
+
+    BackupDestinationConfig:
+      type: object
+      required: [destination_type, db_config_path, media_path, webdav_password_configured, webdav_skip_tls, sync_thumbnails, retention_keep, enabled, destination_ready]
+      properties:
+        destination_type: { type: string, enum: [local_mount, webdav] }
+        db_config_path: { type: string, description: 数据库与配置加密归档保存路径；local_mount 为绝对路径，webdav 为相对基础地址的子目录 }
+        media_path: { type: string, description: 媒体增量备份保存路径，语义同 db_config_path }
+        webdav_url: { type: string, nullable: true, description: WebDAV 基础地址（仅 webdav 类型） }
+        webdav_username: { type: string, nullable: true }
+        webdav_password_configured: { type: boolean, description: 是否已保存 WebDAV 密码（永不回显明文） }
+        webdav_skip_tls: { type: boolean }
+        db_config_final_url: { type: string, nullable: true, description: WebDAV 拼接后的最终完整目标 URL（仅 webdav） }
+        media_final_url: { type: string, nullable: true, description: WebDAV 拼接后的媒体最终完整目标 URL（仅 webdav） }
+        sync_thumbnails: { type: boolean, description: 是否同时同步 thumbnails/（默认 false，仅 originals/） }
+        schedule_cron: { type: string, nullable: true, description: 定时备份 5 段 cron 表达式，null 表示未启用定时 }
+        retention_keep: { type: integer, minimum: 1, description: 数据库与配置归档保留份数（默认 14，另保留每月首份） }
+        enabled: { type: boolean }
+        destination_ready: { type: boolean, description: 目的地与路径是否已配置完整且可执行备份 }
+        not_ready_reason: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    UpdateBackupDestinationConfigRequest:
+      type: object
+      required: [destination_type, db_config_path, media_path]
+      description: 部分更新时未传字段保持原值；两条路径字段若传入必须通过规范化与重叠校验。开启 webdav_skip_tls（false→true）必须同时通过 reason/admin_password/ack 二次验密。
+      properties:
+        destination_type: { type: string, enum: [local_mount, webdav] }
+        db_config_path: { type: string, maxLength: 1000 }
+        media_path: { type: string, maxLength: 1000 }
+        webdav_url: { type: string, format: uri, nullable: true, maxLength: 1000 }
+        webdav_username: { type: string, nullable: true, maxLength: 200 }
+        webdav_password: { type: string, nullable: true, description: 留空/null 表示沿用已保存密码；响应永不回显 }
+        webdav_skip_tls: { type: boolean }
+        sync_thumbnails: { type: boolean }
+        schedule_cron: { type: string, nullable: true, maxLength: 64 }
+        retention_keep: { type: integer, minimum: 1, maximum: 365 }
+        enabled: { type: boolean }
+        reason: { type: string, minLength: 4, maxLength: 300, description: 开启跳过 WebDAV TLS 时必填 }
+        admin_password: { type: string, minLength: 6, description: 开启跳过 WebDAV TLS 时必填 }
+        ack: { type: boolean, enum: [true], description: 开启跳过 WebDAV TLS 时必填 true }
+
+    BackupDestinationCheck:
+      type: object
+      required: [name, status, detail]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [ok, failed, skipped] }
+        detail: { type: string }
+
+    BackupDestinationTestResponse:
+      type: object
+      required: [ok, destination_type, checks]
+      properties:
+        ok: { type: boolean }
+        destination_type: { type: string, enum: [local_mount, webdav] }
+        db_config_final_url: { type: string, nullable: true }
+        media_final_url: { type: string, nullable: true }
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupDestinationCheck"
+
+    BackupKeyStatus:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        key_id: { type: string, nullable: true, description: 带 server_id 盐 KDF 派生的 KeyID 短摘要 }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    SetBackupKeyRequest:
+      allOf:
+        - $ref: "#/components/schemas/SensitiveActionGuard"
+        - type: object
+          required: [backup_key]
+          properties:
+            backup_key: { type: string, minLength: 16, maxLength: 512, description: 手动输入或 .key 文件内容；服务端包裹存储，永不回显或写日志 }
+
+    GenerateBackupKeyResponse:
+      type: object
+      required: [backup_key, key_id, configured]
+      properties:
+        backup_key: { type: string, description: 一次性明文密钥，请立即复制或下载 .key 离线保存 }
+        key_id: { type: string }
+        configured: { type: boolean }
+
+    BackupMediaFailure:
+      type: object
+      required: [relative_path, message]
+      properties:
+        relative_path: { type: string }
+        status_code: { type: integer, nullable: true, description: WebDAV/写入失败时的 HTTP 状态码或系统错误码 }
+        message: { type: string }
+
+    BackupMediaRun:
+      type: object
+      required: [id, status, trigger_type, added_count, changed_count, skipped_count, failed_count, uploaded_bytes, started_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [running, success, partial, failed] }
+        trigger_type: { type: string, enum: [manual, scheduled, retry_failed] }
+        added_count: { type: integer }
+        changed_count: { type: integer }
+        skipped_count: { type: integer }
+        failed_count: { type: integer }
+        uploaded_bytes: { type: integer, format: int64 }
+        error_message: { type: string, nullable: true }
+        failures:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupMediaFailure"
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+
+    BackupMediaSyncStatus:
+      type: object
+      required: [storage_backend, media_sync_available]
+      properties:
+        storage_backend: { type: string, enum: [local, s3] }
+        media_sync_available: { type: boolean, description: storage=s3 时为 false }
+        unavailable_reason: { type: string, nullable: true }
+        latest_run:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/BackupMediaRun"
+
+    CreateBackupExportRequest:
+      type: object
+      required: [output_location]
+      properties:
+        output_location: { type: string, enum: [host, destination], description: host=宿主机导出目录（72 小时到期清理）；destination=已配置备份目的地子目录 }
+
+    BackupExportJob:
+      type: object
+      required: [id, status, output_location, total_objects, done_objects, bytes_written, started_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, success, failed, cancelled] }
+        output_location: { type: string, enum: [host, destination] }
+        output_path: { type: string, description: 产物路径（宿主机）或目的地最终 URL/路径 }
+        key_id: { type: string, nullable: true }
+        total_objects: { type: integer }
+        done_objects: { type: integer }
+        bytes_written: { type: integer, format: int64 }
+        error_message: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true, description: 宿主机导出到期清理时间（默认创建后 72 小时） }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+
+    BackupExportListResponse:
+      type: object
+      required: [total, page, page_size, items]
+      properties:
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupExportJob"
+
+    AdminTLSCertificate:
+      type: object
+      required: [tls_mode, alert_level]
+      properties:
+        tls_mode: { type: string, enum: [builtin_self_signed, builtin_custom, reverse_proxy, disabled], description: 内置自签名 / 内置自定义证书 / 反向代理终止 TLS / 未开启 HTTPS }
+        subject: { type: string, nullable: true }
+        issuer: { type: string, nullable: true }
+        san_dns:
+          type: array
+          items: { type: string }
+        san_ip:
+          type: array
+          items: { type: string }
+        not_before: { type: string, format: date-time, nullable: true }
+        not_after: { type: string, format: date-time, nullable: true }
+        days_remaining: { type: integer, nullable: true }
+        sha256_fingerprint: { type: string, nullable: true, description: 证书 DER 的 SHA-256 指纹（冒号分隔大写十六进制）；反代模式为空 }
+        is_self_signed: { type: boolean }
+        alert_level: { type: string, enum: [none, expiring, expired], description: 剩余 ≤30 天为 expiring，过期为 expired }
+        reverse_proxy_note: { type: string, nullable: true }
+
+    AdminNotification:
+      type: object
+      required: [id, kind, title, body, is_read, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [backup_failure, cert_expiring, cert_expired] }
+        title: { type: string }
+        body: { type: string }
+        is_read: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    AdminNotificationListResponse:
+      type: object
+      required: [items, unread_count]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminNotification"
+        unread_count: { type: integer }

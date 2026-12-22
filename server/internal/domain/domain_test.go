@@ -6,23 +6,6 @@ import (
 	"time"
 )
 
-func TestGenerateFamilyCodeBijection(t *testing.T) {
-	seen := make(map[string]int64, 5000)
-	for seq := int64(1); seq <= 5000; seq++ {
-		code, err := GenerateFamilyCode(seq, "test-feistel-secret")
-		if err != nil {
-			t.Fatalf("seq=%d failed: %v", seq, err)
-		}
-		if len(code) != 6 || code[0] < '1' || code[0] > '9' {
-			t.Fatalf("invalid family code %q", code)
-		}
-		if prev, dup := seen[code]; dup {
-			t.Fatalf("collision on %q between seq %d and %d", code, prev, seq)
-		}
-		seen[code] = seq
-	}
-}
-
 func TestArgon2idAndCryptoHelpers(t *testing.T) {
 	hash, err := HashPassword("dearbaby2026")
 	if err != nil {

@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 
 import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/network/server_tls_policy.dart';
 
 class AuthTokenPair {
   AuthTokenPair({
@@ -47,15 +48,17 @@ class ApiClient {
     TokenPairWriter? writeTokens,
     SessionExpiredCallback? onSessionExpired,
     EndpointFailoverCallback? onEndpointFailover,
+    ServerTlsPolicy? tlsPolicy,
   })  : baseUrl = _normalizeBaseUrl(baseUrl ?? AppConfig.apiBaseUrl),
+        _tlsPolicy = tlsPolicy ?? ServerTlsPolicy.instance,
         _baseUrlProvider = baseUrlProvider,
         _readTokens = readTokens,
         _writeTokens = writeTokens,
         _onSessionExpired = onSessionExpired,
         _onEndpointFailover = onEndpointFailover,
         _dio = dio ??
-            Dio(
-              BaseOptions(
+            (tlsPolicy ?? ServerTlsPolicy.instance).createDio(
+              options: BaseOptions(
                 baseUrl: _normalizeBaseUrl(baseUrl ?? AppConfig.apiBaseUrl),
                 connectTimeout: const Duration(seconds: 10),
                 receiveTimeout: const Duration(seconds: 20),
@@ -133,8 +136,9 @@ class ApiClient {
   // One retained client for byte transfers. The TUS protocol sends many
   // PATCH chunks to the same host, so a per-request Dio would throw away the
   // keep-alive connection and pay a fresh TCP/TLS handshake per chunk.
-  late final Dio _uploadClient = Dio(
-    BaseOptions(
+  final ServerTlsPolicy _tlsPolicy;
+  late final Dio _uploadClient = _tlsPolicy.createDio(
+    options: BaseOptions(
       connectTimeout: const Duration(seconds: 15),
       receiveTimeout: const Duration(minutes: 5),
       sendTimeout: const Duration(minutes: 5),
@@ -149,7 +153,7 @@ class ApiClient {
 
   static String _normalizeBaseUrl(String raw) {
     var trimmed = raw.trim();
-    if (trimmed.isEmpty) trimmed = 'http://localhost:8080';
+    if (trimmed.isEmpty) trimmed = AppConfig.apiBaseUrl;
     while (trimmed.endsWith('/')) {
       trimmed = trimmed.substring(0, trimmed.length - 1);
     }

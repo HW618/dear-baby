@@ -338,7 +338,7 @@ func (r *AuthRepo) RegisterFamily(ctx context.Context, p RegisterFamilyParams) (
 		&out.Family.Status, &out.Family.AllowMutualEdit, &out.Family.CreatedAt,
 	)
 	if err != nil {
-		if constraint, ok := domainOrPgUnique(err); ok {
+		if constraint, ok := IsUniqueViolation(err); ok {
 			if strings.Contains(constraint, "email") {
 				return out, domain.ErrConflict(domain.ErrCodeEmailAlreadyExists, "该邮箱已注册家庭")
 			}
@@ -486,10 +486,6 @@ func generateInitialVaccinesTx(ctx context.Context, tx Tx, familyID, babyID stri
 		}
 	}
 	return nil
-}
-
-func domainOrPgUnique(err error) (string, bool) {
-	return IsUniqueViolation(err)
 }
 
 func insertMemberSessionTx(ctx context.Context, db DBTX, memberID, familyID, refreshHash, deviceName, platform, clientIP string, expiresAt time.Time) error {

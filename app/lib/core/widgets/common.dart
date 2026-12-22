@@ -511,6 +511,7 @@ class SheetFrame extends StatelessWidget {
     this.subtitle,
     required this.child,
     this.footer,
+    this.errorText,
     this.onClose,
     this.maxHeightFactor = .9,
     this.scrollPhysics,
@@ -520,6 +521,12 @@ class SheetFrame extends StatelessWidget {
   final String? subtitle;
   final Widget child;
   final Widget? footer;
+
+  /// Validation/server error rendered in the fixed bottom area above
+  /// [footer]. Sheets must pass their error here instead of placing it at
+  /// the end of the scrollable body, where it sits below the fold while
+  /// the submit button stays fixed and visible.
+  final String? errorText;
   final VoidCallback? onClose;
   final double maxHeightFactor;
   final ScrollPhysics? scrollPhysics;
@@ -615,14 +622,31 @@ class SheetFrame extends StatelessWidget {
                 ),
               ),
             ),
-            if (footer != null)
+            if (footer != null || errorText != null)
               Container(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                 decoration: BoxDecoration(
                   color: palette.bg,
                   border: Border(top: BorderSide(color: palette.line)),
                 ),
-                child: SafeArea(top: false, child: footer!),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (errorText != null) ...[
+                        Text(
+                          errorText!,
+                          style:
+                              TextStyle(fontSize: 12.5, color: palette.danger),
+                        ),
+                        if (footer != null) const SizedBox(height: 8),
+                      ],
+                      if (footer != null) footer!,
+                    ],
+                  ),
+                ),
               ),
           ],
         ),

@@ -330,19 +330,6 @@ class SessionStorage {
     );
   }
 
-  Set<String> readHydratedDates(String babyId) {
-    if (babyId.isEmpty) return {};
-    final raw = _prefs.getString(_k(_hydratedDatesKey));
-    if (raw == null || raw.isEmpty) return {};
-    try {
-      final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
-      final list = (map[babyId] as List?)?.whereType<String>() ?? const [];
-      return list.toSet();
-    } catch (_) {
-      return {};
-    }
-  }
-
   Future<void> writeHydratedDates(String babyId, Set<String> dates) async {
     if (babyId.isEmpty) return;
     Map<String, dynamic> map = {};

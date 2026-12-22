@@ -523,14 +523,6 @@ func (r *AdminOpsRepo) PatchRegistrationPolicy(
 	return tx.Commit(ctx)
 }
 
-func (r *AdminOpsRepo) GetRegistrationInviteByCode(ctx context.Context, code string) (inviteNo string, maxUses, usedCount int, state string, expiresAt time.Time, err error) {
-	err = r.pg.Pool.QueryRow(ctx, `
-		SELECT invite_no, max_uses, used_count, state, expires_at
-		FROM registration_invites WHERE code = $1
-	`, code).Scan(&inviteNo, &maxUses, &usedCount, &state, &expiresAt)
-	return
-}
-
 func (r *AdminOpsRepo) ListRegistrationInvites(ctx context.Context, q, status, publicBaseURL string, page, pageSize int, now time.Time) (domain.RegInviteStats, int, []domain.RegistrationInviteItem, error) {
 	if page < 1 {
 		page = 1
@@ -1251,6 +1243,8 @@ func (r *AdminOpsRepo) GetSystemSettings(ctx context.Context) (domain.AdminSyste
 		NotifyFeedback:              true,
 		NotifyInvite:                true,
 		NotifyFamily:                false,
+		NotifyBackupFailure:         true,
+		NotifyCertExpiring:          true,
 		DisabledFamilyRetentionDays: 180,
 		AdminPath:                   site.AdminPath,
 		SiteBrandTitle:              site.BrandTitle,
@@ -1301,6 +1295,12 @@ func (r *AdminOpsRepo) UpdateSystemSettings(ctx context.Context, req domain.Upda
 	if req.NotifyFamily != nil {
 		cur.NotifyFamily = *req.NotifyFamily
 	}
+	if req.NotifyBackupFailure != nil {
+		cur.NotifyBackupFailure = *req.NotifyBackupFailure
+	}
+	if req.NotifyCertExpiring != nil {
+		cur.NotifyCertExpiring = *req.NotifyCertExpiring
+	}
 	if req.DisabledFamilyRetentionDays != nil {
 		cur.DisabledFamilyRetentionDays = *req.DisabledFamilyRetentionDays
 	}
@@ -1312,9 +1312,11 @@ func (r *AdminOpsRepo) UpdateSystemSettings(ctx context.Context, req domain.Upda
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	notifPayload := map[string]bool{
-		"notify_feedback": cur.NotifyFeedback,
-		"notify_invite":   cur.NotifyInvite,
-		"notify_family":   cur.NotifyFamily,
+		"notify_feedback":       cur.NotifyFeedback,
+		"notify_invite":         cur.NotifyInvite,
+		"notify_family":         cur.NotifyFamily,
+		"notify_backup_failure": cur.NotifyBackupFailure,
+		"notify_cert_expiring":  cur.NotifyCertExpiring,
 	}
 	if err := upsertPlatformSetting(ctx, tx, domain.SettingAdminNotificationPrefs, notifPayload, &adminID); err != nil {
 		return cur, err

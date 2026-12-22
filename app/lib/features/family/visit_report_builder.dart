@@ -770,7 +770,7 @@ class VisitReportHtmlRenderer {
     if (docs.isEmpty) return '';
     final rows = docs
         .map((doc) => '<div class="rd-list-row">'
-            '<span>${_htmlEsc(_healthDocTypeLabel(doc.docType))} · ${_htmlEsc(doc.title)}</span>'
+            '<span>${_htmlEsc(doc.docType.label)} · ${_htmlEsc(doc.title)}</span>'
             '<span>${_htmlEsc('${doc.documentDate.year}-${_two(doc.documentDate.month)}-${_two(doc.documentDate.day)}')}'
             '${(doc.organization ?? '').trim().isEmpty ? '' : ' · ${_htmlEsc(doc.organization!.trim())}'}</span>'
             '</div>')
@@ -778,19 +778,6 @@ class VisitReportHtmlRenderer {
     return '<section class="rd-section"><h2>健康档案索引</h2>'
         '<p class="note">仅列出报告周期内的档案元数据，文件内容请在 App「健康档案」中打开。</p>'
         '<div class="rd-list">$rows</div></section>';
-  }
-
-  static String _healthDocTypeLabel(HealthDocType type) {
-    switch (type) {
-      case HealthDocType.vaccineBook:
-        return '疫苗本';
-      case HealthDocType.labReport:
-        return '化验单';
-      case HealthDocType.visitRecord:
-        return '就诊记录';
-      case HealthDocType.other:
-        return '其他';
-    }
   }
 
   static String _two(int value) => value.toString().padLeft(2, '0');

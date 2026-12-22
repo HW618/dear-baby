@@ -774,10 +774,8 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (ApplyResponse, e
 		adminCreated = true
 	}
 
-	if changed, err := s.rt.EnsureIdentity(); err != nil {
+	if _, err := s.rt.EnsureIdentity(); err != nil {
 		return ApplyResponse{}, err
-	} else if changed {
-		// Persisted below with the rest of the config.
 	}
 	if err := db.UpsertAppMeta(ctx, "server_id", s.rt.ServerID); err != nil {
 		return ApplyResponse{}, domain.ErrInternal("写入 server_id 失败")

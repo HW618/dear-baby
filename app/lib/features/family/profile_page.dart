@@ -427,6 +427,7 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
     return SheetFrame(
       title: '编辑宝宝档案',
       subtitle: '档案由管理员维护，全家人同步看到',
+      errorText: _error,
       footer: SizedBox(
         width: double.infinity,
         child: FilledButton(onPressed: _save, child: const Text('保存档案')),
@@ -569,10 +570,6 @@ class _BabyEditorSheetState extends State<_BabyEditorSheet> {
             maxLines: 4,
             decoration: const InputDecoration(hintText: '例如：夜里容易在 2 点左右醒一次'),
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!, style: TextStyle(color: palette.danger, fontSize: 12.5)),
-          ],
         ],
       ),
     );

@@ -26,8 +26,9 @@ type mediaStatTarget struct {
 }
 
 type mediaStatResult struct {
-	Size int64
-	Err  error
+	Size        int64
+	ContentType string
+	Err         error
 }
 
 // statMediaObjectsConcurrently HEADs every target in parallel and returns the
@@ -48,7 +49,7 @@ func statMediaObjectsConcurrently(ctx context.Context, storage repo.ObjectStore,
 			defer func() { <-sem }()
 			info, err := storage.StatObject(ctx, target.Bucket, target.ObjectKey)
 			mu.Lock()
-			results[target.Index] = mediaStatResult{Size: info.Size, Err: err}
+			results[target.Index] = mediaStatResult{Size: info.Size, ContentType: info.ContentType, Err: err}
 			mu.Unlock()
 		}(target)
 	}
@@ -127,31 +128,6 @@ func isAllowedMediaMIME(ct string, allowImage, allowVideo bool) bool {
 	return (allowImage && domain.IsAllowedImageMIME(ct)) || (allowVideo && domain.IsAllowedAlbumVideoMIME(ct))
 }
 
-func verifyUploadedMediaObject(ctx context.Context, storage repo.ObjectStore, bucket, objectKey string, declaredSize, maxBytes int64, allowImage, allowVideo bool) (int64, string, error) {
-	if storage == nil {
-		return declaredSize, "", nil
-	}
-	info, err := storage.StatObject(ctx, bucket, objectKey)
-	if err != nil {
-		slog.Warn("storage stat media object failed", "bucket", bucket, "object_key", objectKey, "err", err)
-		return 0, "", domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
-	}
-	if info.Size < 1 || info.Size > maxBytes {
-		removeObjectWithThumbnail(ctx, storage, bucket, objectKey, nil)
-		return 0, "", domain.ErrValidation("上传文件大小超出限制")
-	}
-	if declaredSize > 0 && info.Size != declaredSize {
-		removeObjectWithThumbnail(ctx, storage, bucket, objectKey, nil)
-		return 0, "", domain.ErrValidation("上传文件大小与申请声明不一致")
-	}
-	ct := strings.TrimSpace(strings.Split(info.ContentType, ";")[0])
-	if ct != "" && !isAllowedMediaMIME(ct, allowImage, allowVideo) {
-		removeObjectWithThumbnail(ctx, storage, bucket, objectKey, nil)
-		return 0, "", domain.ErrValidation("上传文件格式不支持或与媒体类型不匹配")
-	}
-	return info.Size, ct, nil
-}
-
 func buildMediaObjectKey(familyID, babyID, scope, contentType string) string {
 	ext := mimeExt(contentType)
 	if ext == "bin" {
@@ -168,13 +144,16 @@ func buildMediaObjectKey(familyID, babyID, scope, contentType string) string {
 func validateOwnedActiveObjects(
 	ctx context.Context,
 	storage repo.ObjectStore,
-	lookup func(context.Context, string) (repo.StorageObjectMeta, error),
+	lookup func(context.Context, []string) (map[string]repo.StorageObjectMeta, error),
 	familyID, expectedPurpose string,
 	maxBytes int64,
 	allowImage, allowVideo bool,
 	currentEntityID string,
 	objectIDs []string,
 ) (imageCount, videoCount int, err error) {
+	if len(objectIDs) == 0 {
+		return 0, 0, nil
+	}
 	seen := make(map[string]struct{}, len(objectIDs))
 	for _, id := range objectIDs {
 		if _, err := uuid.Parse(id); err != nil {
@@ -184,9 +163,33 @@ func validateOwnedActiveObjects(
 			return 0, 0, domain.ErrValidation("附件对象 ID 不能重复")
 		}
 		seen[id] = struct{}{}
-		meta, err := lookup(ctx, id)
-		if err != nil {
-			return 0, 0, err
+	}
+
+	metas, err := lookup(ctx, objectIDs)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	var stats map[int]mediaStatResult
+	if storage != nil {
+		targets := make([]mediaStatTarget, 0, len(objectIDs))
+		for i, id := range objectIDs {
+			meta, ok := metas[id]
+			if !ok || meta.FamilyID != familyID || meta.Purpose != expectedPurpose || meta.Status != domain.StorageStatusActive {
+				continue
+			}
+			if meta.RefEntityID != nil && *meta.RefEntityID != "" && *meta.RefEntityID != currentEntityID {
+				continue
+			}
+			targets = append(targets, mediaStatTarget{Index: i, Bucket: meta.Bucket, ObjectKey: meta.ObjectKey})
+		}
+		stats = statMediaObjectsConcurrently(ctx, storage, targets)
+	}
+
+	for i, id := range objectIDs {
+		meta, ok := metas[id]
+		if !ok {
+			return 0, 0, domain.ErrUnprocessable("文件对象元数据不存在")
 		}
 		if meta.FamilyID != familyID {
 			return 0, 0, domain.ErrForbidden("无权绑定其他家庭的存储对象")
@@ -201,11 +204,28 @@ func validateOwnedActiveObjects(
 		if metaCT != "" && !isAllowedMediaMIME(metaCT, allowImage, allowVideo) {
 			return 0, 0, domain.ErrValidation("文件 MIME 类型与目标媒体类型不匹配")
 		}
-		_, verifiedCT, err := verifyUploadedMediaObject(ctx, storage, meta.Bucket, meta.ObjectKey, meta.SizeBytes, maxBytes, allowImage, allowVideo)
-		if err != nil {
-			return 0, 0, err
+		verifiedCT := ""
+		if storage != nil {
+			stat := stats[i]
+			if stat.Err != nil {
+				slog.Warn("storage stat media object failed", "bucket", meta.Bucket, "object_key", meta.ObjectKey, "err", stat.Err)
+				return 0, 0, domain.ErrUnprocessable("文件尚未上传至对象存储或已失效")
+			}
+			if stat.Size < 1 || stat.Size > maxBytes {
+				removeObjectWithThumbnail(ctx, storage, meta.Bucket, meta.ObjectKey, nil)
+				return 0, 0, domain.ErrValidation("上传文件大小超出限制")
+			}
+			if meta.SizeBytes > 0 && stat.Size != meta.SizeBytes {
+				removeObjectWithThumbnail(ctx, storage, meta.Bucket, meta.ObjectKey, nil)
+				return 0, 0, domain.ErrValidation("上传文件大小与申请声明不一致")
+			}
+			verifiedCT = strings.TrimSpace(strings.Split(stat.ContentType, ";")[0])
+			if verifiedCT != "" && !isAllowedMediaMIME(verifiedCT, allowImage, allowVideo) {
+				removeObjectWithThumbnail(ctx, storage, meta.Bucket, meta.ObjectKey, nil)
+				return 0, 0, domain.ErrValidation("上传文件格式不支持或与媒体类型不匹配")
+			}
 		}
-		ct := strings.TrimSpace(strings.Split(verifiedCT, ";")[0])
+		ct := verifiedCT
 		if ct == "" {
 			ct = metaCT
 		}

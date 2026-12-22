@@ -41,11 +41,6 @@ type AppDeps struct {
 	RegisterWeb  func(mux *http.ServeMux)
 }
 
-// NewRouter constructs a minimal router without DB dependencies (used by lightweight health tests).
-func NewRouter(cfg config.Config) http.Handler {
-	return NewRouterWithDeps(AppDeps{Config: cfg})
-}
-
 // NewSetupRouter serves the first-run wizard only: public discovery, setup
 // APIs and static assets. Every other API path returns SETUP_REQUIRED and
 // browser paths are redirected to /setup.

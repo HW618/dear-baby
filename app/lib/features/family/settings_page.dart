@@ -12,6 +12,7 @@ import 'package:dear_baby/core/quick_actions.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/server/certificate_widgets.dart';
 import 'package:dear_baby/features/server/server_connect_page.dart';
 import 'package:dear_baby/features/server/server_network_page.dart';
 import 'package:dear_baby/features/update/update_dialog.dart';
@@ -95,6 +96,8 @@ class SettingsPage extends StatelessWidget {
                               ? '${store.serverConnectionLabel} · 点击查看候选地址'
                               : '扫码或手动输入地址',
                           icon: Icons.dns_rounded,
+                          showUnverifiedBadge:
+                              store.hasUnverifiedCertificateEndpoint,
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute(
@@ -597,6 +600,7 @@ class SettingsPage extends StatelessWidget {
     required String subtitle,
     required IconData icon,
     required VoidCallback onTap,
+    bool showUnverifiedBadge = false,
   }) {
     return Material(
       color: Colors.transparent,
@@ -635,6 +639,11 @@ class SettingsPage extends StatelessWidget {
                   ],
                 ),
               ),
+              if (showUnverifiedBadge) ...[
+                const SizedBox(width: 8),
+                const UnverifiedCertificateBadge(),
+                const SizedBox(width: 4),
+              ],
               Icon(
                 Icons.chevron_right_rounded,
                 size: 18,
@@ -856,7 +865,7 @@ class SettingsPage extends StatelessWidget {
 
 正式版本中，家庭数据仅对已加入同一家庭的成员可见；服务端通过 JWT 派生家庭 ID，绝不信任客户端传入的 tenant 字段。宝宝头像、反馈截图等对象存储内容仅家庭成员可访问。
 
-我们采用最小必要原则收集信息，不收集与照护无关的个人信息。你可以随时在「我的家 → 本地设置」中清除本机数据或退出登录。''';
+我们采用最小必要原则收集信息，不收集与照护无关的个人信息。你可以随时在「我的家 → 个性化与账号」中清除本机数据或退出登录。''';
 
   static const _childPolicyText = '''
 本应用面向婴幼儿家庭。创建宝宝档案前，监护人需确认已阅读并同意《儿童个人信息保护规则及监护人须知》。

@@ -17,7 +17,6 @@ class ServerInfoEndpoint {
   final String url;
   final int priority;
 
-  String get normalizedUrl => ServerUrlPolicy.normalize(url) ?? url;
 
   factory ServerInfoEndpoint.fromJson(Map<String, dynamic> json) {
     final rawType = (json['type'] as String? ?? 'wan').toLowerCase();

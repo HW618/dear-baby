@@ -94,18 +94,14 @@ const (
 // Storage object purposes and statuses.
 const (
 	StoragePurposeBabyAvatar         = "baby_avatar"
-	StoragePurposeMedicalExport      = "medical_export"
 	StoragePurposeFeedbackScreenshot = "feedback_screenshot"
-	StoragePurposeDBBackup           = "db_backup"
 	StoragePurposeDiaperPhoto        = "diaper_photo"
 	StoragePurposeDiaryPhoto         = "diary_photo"
 	StoragePurposeBabyAlbum          = "baby_album"
 	StoragePurposeHealthPhoto        = "health_photo"
 	StoragePurposeHealthDocument     = "health_document"
 
-	StorageStatusActive  = "active"
-	StorageStatusOrphan  = "orphan"
-	StorageStatusDeleted = "deleted"
+	StorageStatusActive = "active"
 )
 
 // Ops request types and statuses.
@@ -115,10 +111,9 @@ const (
 	OpsTypeFamilyExport   = "family_export"
 	OpsTypeManualBackup   = "manual_backup"
 
-	OpsStatusPending   = "pending"
-	OpsStatusApproved  = "approved"
-	OpsStatusRejected  = "rejected"
-	OpsStatusCompleted = "completed"
+	OpsStatusPending  = "pending"
+	OpsStatusApproved = "approved"
+	OpsStatusRejected = "rejected"
 )
 
 // Audit log modules & risk levels.
@@ -203,14 +198,27 @@ const (
 	ErrCodeSetupEnvOverride               = "SETUP_ENV_OVERRIDE"
 	ErrCodeBackendTestFailed              = "BACKEND_TEST_FAILED"
 	ErrCodeBackendSwitchRequiresMigration = "BACKEND_SWITCH_REQUIRES_MIGRATION"
-	ErrCodeRestartRequired                = "RESTART_REQUIRED"
 	ErrCodeBackupInProgress               = "BACKUP_IN_PROGRESS"
-	ErrCodeUploadOffsetMismatch           = "UPLOAD_OFFSET_MISMATCH"
-	ErrCodeUploadHashMismatch             = "UPLOAD_HASH_MISMATCH"
-	ErrCodeUploadSessionExpired           = "UPLOAD_SESSION_EXPIRED"
-	ErrCodeUploadSessionNotFound          = "UPLOAD_SESSION_NOT_FOUND"
-	ErrCodeMediaSignatureInvalid          = "MEDIA_SIGNATURE_INVALID"
-	ErrCodeMediaThumbnailNotReady         = "MEDIA_THUMBNAIL_NOT_READY"
+
+	// V1.5 backup destination, key, media-sync and export error codes
+	// (2026-12-21 V1.5 design §4 / §9.2).
+	ErrCodeBackupKeyNotConfigured    = "BACKUP_KEY_NOT_CONFIGURED"
+	ErrCodeBackupKeyMismatch         = "BACKUP_KEY_MISMATCH"
+	ErrCodeBackupDestinationNotReady = "BACKUP_DESTINATION_NOT_READY"
+	ErrCodeBackupPathInvalid         = "BACKUP_PATH_INVALID"
+	ErrCodeBackupPathOverlap         = "BACKUP_PATH_OVERLAP"
+	ErrCodeWebDAVPasswordRequired    = "WEBDAV_PASSWORD_REQUIRED"
+	ErrCodeMediaSyncS3Unavailable    = "MEDIA_SYNC_UNAVAILABLE_S3"
+	ErrCodeMediaSyncInProgress       = "MEDIA_SYNC_IN_PROGRESS"
+	ErrCodeExportInProgress          = "EXPORT_IN_PROGRESS"
+	ErrCodeExportDiskInsufficient    = "EXPORT_DISK_INSUFFICIENT"
+	ErrCodeBackupDecryptionFailed    = "BACKUP_DECRYPTION_FAILED"
+	ErrCodeUploadOffsetMismatch      = "UPLOAD_OFFSET_MISMATCH"
+	ErrCodeUploadHashMismatch        = "UPLOAD_HASH_MISMATCH"
+	ErrCodeUploadSessionExpired      = "UPLOAD_SESSION_EXPIRED"
+	ErrCodeUploadSessionNotFound     = "UPLOAD_SESSION_NOT_FOUND"
+	ErrCodeMediaSignatureInvalid     = "MEDIA_SIGNATURE_INVALID"
+	ErrCodeMediaThumbnailNotReady    = "MEDIA_THUMBNAIL_NOT_READY"
 
 	ThumbStatusNone           = "none"
 	ThumbStatusPending        = "pending"
@@ -231,8 +239,6 @@ const (
 	MaxTagsPerRecord       = 3
 	MaxAlbumTags           = 5
 	MaxBabiesPerFamily     = 10
-	MaxUploadBytes         = 5 * 1024 * 1024
-	MaxAlbumVideoBytes     = 50 * 1024 * 1024
 	MaxMediaObjectBytes    = 50 * 1024 * 1024
 	MaxCarePhotoBytes      = 1 * 1024 * 1024
 	MaxVoiceAudioBytes     = 10 * 1024 * 1024

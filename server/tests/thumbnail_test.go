@@ -23,6 +23,20 @@ import (
 	"github.com/google/uuid"
 )
 
+// derivedThumbKey mirrors service.thumbnailObjectKey (V1.5 layout):
+// originals/{YYYY}/{MM}/... thumbs live under the parallel thumbnails/
+// root; legacy keys keep the ".thumb.jpg" suffix form.
+func derivedThumbKey(objectKey string) string {
+	if strings.HasPrefix(objectKey, "originals/") {
+		rest := strings.TrimPrefix(objectKey, "originals/")
+		if ext := filepath.Ext(rest); ext != "" {
+			rest = strings.TrimSuffix(rest, ext)
+		}
+		return "thumbnails/" + rest + ".thumb.jpg"
+	}
+	return objectKey + ".thumb.jpg"
+}
+
 func testPNGBytes(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -267,7 +281,7 @@ func TestV14ThumbnailLifecycle(t *testing.T) {
 	if err := h.pg.Pool.QueryRow(ctx, `SELECT object_key FROM storage_objects WHERE id = $1`, objID).Scan(&objectKey); err != nil {
 		t.Fatal(err)
 	}
-	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, objectKey+".thumb.jpg")
+	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, derivedThumbKey(objectKey))
 	if _, err := os.Stat(thumbPath); err != nil {
 		t.Fatalf("derived thumb missing before heal test: %v", err)
 	}
@@ -376,7 +390,7 @@ func TestV14ThumbnailOrphanCleanDeletesDerived(t *testing.T) {
 		t.Fatal(err)
 	}
 	origPath := filepath.Join(h.cfg.LocalStorageRoot, objectKey)
-	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, objectKey+".thumb.jpg")
+	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, derivedThumbKey(objectKey))
 	if _, err := os.Stat(origPath); err != nil {
 		t.Fatalf("original missing: %v", err)
 	}
