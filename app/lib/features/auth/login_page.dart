@@ -13,6 +13,7 @@ import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/widgets/common.dart';
 import 'package:dear_baby/features/auth/qr_invite_scanner.dart';
+import 'package:dear_baby/features/server/certificate_widgets.dart';
 import 'package:dear_baby/features/server/server_connect_page.dart';
 import 'package:dear_baby/features/server/server_network_page.dart';
 
@@ -480,9 +481,18 @@ class _LoginPageState extends State<LoginPage> {
                       style: TextStyle(
                         fontSize: 11,
                         height: 1.4,
-                        color: connected ? palette.sageInk : palette.muted,
+                        color: store.hasUnverifiedCertificateEndpoint
+                            ? palette.amberInk
+                            : (connected ? palette.sageInk : palette.muted),
                       ),
                     ),
+                    if (store.hasUnverifiedCertificateEndpoint) ...[
+                      const SizedBox(height: 5),
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: UnverifiedCertificateBadge(),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1284,6 +1294,13 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
     if (picked != null) setState(() => _birthday = picked);
   }
 
+  // Errors render only in the fixed footer above submit (see build). The
+  // in-form error spot is below the fold and SnackBars do not surface over
+  // this modal sheet, so either spot alone makes a failed tap look dead.
+  void _fail(String message) {
+    setState(() => _error = message);
+  }
+
   Future<void> _submit() async {
     final store = StoreProvider.read(context);
     final email = _email.text.trim();
@@ -1292,37 +1309,37 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
     final adminName = _adminName.text.trim();
     final babyNick = _babyNick.text.trim();
     if (!email.contains('@')) {
-      setState(() => _error = '请输入有效邮箱');
+      _fail('请输入有效邮箱');
       return;
     }
     if (!_isValidFamilyCodeFormat(famCode)) {
-      setState(() => _error = '家庭 ID 须为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字');
+      _fail('家庭 ID 须为 6–20 位字母、数字或下划线，且至少包含 1 个字母或数字');
       return;
     }
     if (_codeCheck != null && !_codeCheck!.available) {
-      setState(() => _error = _codeCheck!.message.isNotEmpty
+      _fail(_codeCheck!.message.isNotEmpty
           ? '${_codeCheck!.message}，请修改或点击下方推荐 ID'
           : '该家庭 ID 不可用，请更换');
       return;
     }
     if (_password.text.length < 6 || _password.text.length > 64) {
-      setState(() => _error = '密码需为 6–64 位字符');
+      _fail('密码需为 6–64 位字符');
       return;
     }
     if (famName.isEmpty || famName.runes.length > 40) {
-      setState(() => _error = '家庭名称需为 1–40 字');
+      _fail('家庭名称需为 1–40 字');
       return;
     }
     if (adminName.runes.length < 2 || adminName.runes.length > 12) {
-      setState(() => _error = '管理员称呼需为 2–12 字');
+      _fail('管理员称呼需为 2–12 字');
       return;
     }
     if (babyNick.isEmpty || babyNick.runes.length > 12) {
-      setState(() => _error = '宝宝小名需为 1–12 字');
+      _fail('宝宝小名需为 1–12 字');
       return;
     }
     if (!_consent) {
-      setState(() => _error = '请阅读并同意《儿童个人信息保护规则及监护人须知》');
+      _fail('请阅读并同意《儿童个人信息保护规则及监护人须知》');
       return;
     }
     setState(() {
@@ -1400,20 +1417,21 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
           _persistDraftIfNeeded();
           Navigator.of(context).pop();
         },
+        errorText: _error,
         footer: SizedBox(
-        width: double.infinity,
-        child: FilledButton(
-          onPressed: _busy ? null : _submit,
-          child: _busy
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2.2, color: Colors.white),
-                )
-              : const Text('创建并进入'),
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _busy ? null : _submit,
+            child: _busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2.2, color: Colors.white),
+                  )
+                : const Text('创建并进入'),
+          ),
         ),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1658,10 +1676,6 @@ class _RegisterFamilySheetState extends State<_RegisterFamilySheet> {
               ),
             ),
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 6),
-            Text(_error!, style: TextStyle(fontSize: 12, color: palette.danger)),
-          ],
         ],
       ),
     ),

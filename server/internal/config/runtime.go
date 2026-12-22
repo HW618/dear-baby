@@ -120,7 +120,6 @@ type SecretsConfig struct {
 	JWTAdminSecret       string `json:"jwt_admin_secret"`
 	TOTPEncKey           string `json:"totp_enc_key"`
 	MediaSigningSecret   string `json:"media_signing_secret"`
-	FamilyCodeFeistelKey string `json:"family_code_feistel_key"`
 }
 
 // Runtime is the parsed config.json plus the metadata needed by the setup
@@ -431,9 +430,6 @@ func (r *Runtime) applyEnvOverrides() {
 	if v := strings.TrimSpace(os.Getenv("MEDIA_SIGNING_SECRET")); v != "" {
 		r.Secrets.MediaSigningSecret = v
 	}
-	if v := strings.TrimSpace(os.Getenv("FAMILY_CODE_FEISTEL_KEY")); v != "" {
-		r.Secrets.FamilyCodeFeistelKey = v
-	}
 
 	if len(overrides) > 0 {
 		r.Overrides = make([]string, 0, len(overrides))
@@ -508,10 +504,6 @@ func (r *Runtime) EnsureIdentity() (changed bool, err error) {
 		r.Secrets.MediaSigningSecret = randomHex(32)
 		changed = true
 	}
-	if r.Secrets.FamilyCodeFeistelKey == "" {
-		r.Secrets.FamilyCodeFeistelKey = randomHex(32)
-		changed = true
-	}
 	return changed, nil
 }
 
@@ -578,10 +570,6 @@ func (r *Runtime) Save() error {
 	r.FileExists = true
 	return nil
 }
-
-// AppliedConfigFingerprint is the persisted backend selection used to detect
-// staged changes that need a restart.
-func (r *Runtime) AppliedConfigFingerprint() string { return r.stagedFingerprint() }
 
 // RestartRequired compares the on-disk config with the boot-time snapshot.
 func (r *Runtime) RestartRequired() bool {
@@ -657,9 +645,6 @@ func (r *Runtime) ApplyTo(base Config) Config {
 	}
 	if r.Secrets.MediaSigningSecret != "" {
 		cfg.MediaSigningSecret = r.Secrets.MediaSigningSecret
-	}
-	if r.Secrets.FamilyCodeFeistelKey != "" {
-		cfg.FamilyCodeSecretKey = r.Secrets.FamilyCodeFeistelKey
 	}
 
 	if r.Database.Backend == BackendPostgres {

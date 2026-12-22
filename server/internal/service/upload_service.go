@@ -554,5 +554,9 @@ func buildUploadObjectKey(familyID, purpose, contentType string) string {
 			ext = "pdf"
 		}
 	}
-	return fmt.Sprintf("families/%s/%s/%s.%s", familyID, purpose, uuid.NewString(), ext)
+	// V1.5 (§3.2): real storage is rooted at originals/{YYYY}/{MM} with the
+	// archive (ingest) month; the same logical prefix applies to S3. Legacy
+	// families/... keys remain readable through their stored object_key.
+	month := time.Now().In(shanghaiLocation).Format("2006/01")
+	return fmt.Sprintf("originals/%s/%s/%s/%s.%s", month, familyID, purpose, uuid.NewString(), ext)
 }

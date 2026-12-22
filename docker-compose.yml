@@ -170,6 +170,7 @@ services:
           echo "Applying 000018_media_thumbnails.up.sql ..."
           psql -v ON_ERROR_STOP=1 -f "/migrations/000018_media_thumbnails.up.sql"
         fi
+        check_and_apply "public.backup_configs" "000019_v15_backup_reliability.up.sql"
         echo "Migrations up to date."
     restart: "no"
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dear_baby/core/config/app_config.dart';
 import 'package:dear_baby/core/config/server_profile.dart';
+import 'package:dear_baby/core/network/server_certificate.dart';
 import 'package:dear_baby/core/network/server_info.dart';
 
 /// Probes a candidate base URL and returns its public `server-info`.
@@ -52,6 +53,8 @@ class ServerProbeResult {
     this.info,
     this.error,
     this.latencyMs = 0,
+    this.certificate,
+    this.certificateError,
   });
 
   final ServerCandidate candidate;
@@ -59,6 +62,15 @@ class ServerProbeResult {
   final ServerInfo? info;
   final String? error;
   final int latencyMs;
+
+  /// Certificate presented by this endpoint, when the probe captured one
+  /// (only set on a certificate rejection; a systems-valid certificate is
+  /// never observed by the client).
+  final ServerCertificateInfo? certificate;
+
+  /// Set when this endpoint's TLS check blocked the probe. Kept on the
+  /// result so a failover to a healthy endpoint still surfaces the risk.
+  final ServerCertificateUntrustedException? certificateError;
 
   bool matches(String serverId) =>
       reachable && info != null && info!.serverId == serverId;
@@ -77,12 +89,6 @@ class ServerResolution {
   final String activeBaseUrl;
   final List<ServerProbeResult> probes;
 
-  ServerProbeResult? get activeProbe {
-    for (final probe in probes) {
-      if (probe.candidate.url == activeBaseUrl) return probe;
-    }
-    return probes.isEmpty ? null : probes.first;
-  }
 }
 
 class ServerIdMismatchException implements Exception {
@@ -162,25 +168,21 @@ class ServerEndpointResolver {
 
   ServerProfile? _profile;
   String _activeBaseUrl;
-  ServerInfo? _activeInfo;
   List<ServerProbeResult> _lastProbes = const [];
 
   ServerProfile? get profile => _profile;
   String get activeBaseUrl => _activeBaseUrl;
-  ServerInfo? get activeInfo => _activeInfo;
   List<ServerProbeResult> get lastProbes => List.unmodifiable(_lastProbes);
 
   void useProfile(ServerProfile? profile) {
     _profile = profile;
     _activeBaseUrl = profile?.preferredUrl ?? '';
-    _activeInfo = null;
     _lastProbes = const [];
   }
 
   void adopt(ServerResolution resolution) {
     _profile = resolution.profile;
     _activeBaseUrl = resolution.activeBaseUrl;
-    _activeInfo = resolution.info;
     _lastProbes = resolution.probes;
   }
 
@@ -226,6 +228,20 @@ class ServerEndpointResolver {
         .toList(growable: false);
 
     if (matched.isEmpty) {
+      // No healthy endpoint: a certificate block is more actionable than a
+      // generic "unreachable", and a rotated fingerprint must stay visible.
+      ServerCertificateUntrustedException? certError;
+      for (final probe in probes) {
+        certError ??= probe.certificateError;
+        if (probe.certificateError?.isFingerprintChanged == true) {
+          certError = probe.certificateError;
+          break;
+        }
+      }
+      if (certError != null) {
+        _lastProbes = probes;
+        throw certError;
+      }
       throw ServerUnreachableException(probes);
     }
 
@@ -266,7 +282,6 @@ class ServerEndpointResolver {
     if (adopt) {
       _profile = effectiveProfile;
       _activeBaseUrl = preferred.candidate.url;
-      _activeInfo = info;
     }
 
     return ServerResolution(
@@ -287,6 +302,17 @@ class ServerEndpointResolver {
         reachable: true,
         info: info,
         latencyMs: stopwatch.elapsedMilliseconds,
+      );
+    } on ServerCertificateUntrustedException catch (error) {
+      return ServerProbeResult(
+        candidate: candidate,
+        reachable: false,
+        error: error.isFingerprintChanged
+            ? '服务器证书已变更'
+            : 'HTTPS 证书不受信任',
+        latencyMs: stopwatch.elapsedMilliseconds,
+        certificate: error.certificate,
+        certificateError: error,
       );
     } catch (error) {
       return ServerProbeResult(

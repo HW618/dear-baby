@@ -51,11 +51,6 @@ class AlbumImportItem {
   bool get hasEmbeddedTime => embeddedTakenAt != null;
   bool get isVideo => mediaType == 'video';
 
-  DateTime effectiveTakenAt({required bool useToday}) {
-    if (embeddedTakenAt != null) return embeddedTakenAt!;
-    return useToday ? DateTime.now() : fileTime;
-  }
-
   String get metadataSource {
     if (embeddedTakenAt != null) return 'exif';
     return 'file';

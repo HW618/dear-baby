@@ -26,6 +26,20 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
+// thumbnailObjectKey derives the thumbnail key for an original. V1.5
+// originals live under originals/{YYYY}/{MM}/... and their thumbnails under
+// the parallel thumbnails/ root (§3.2); legacy keys keep the suffix form.
+func thumbnailObjectKey(objectKey string) string {
+	if strings.HasPrefix(objectKey, "originals/") {
+		rest := strings.TrimPrefix(objectKey, "originals/")
+		if ext := filepath.Ext(rest); ext != "" {
+			rest = strings.TrimSuffix(rest, ext)
+		}
+		return "thumbnails/" + rest + ".thumb.jpg"
+	}
+	return objectKey + ".thumb.jpg"
+}
+
 const (
 	thumbMaxLongEdge          = 960
 	thumbJPEGQuality          = 80
@@ -456,7 +470,7 @@ func (s *ThumbnailService) process(mediaID string) {
 		return
 	}
 
-	thumbKey := obj.ObjectKey + ".thumb.jpg"
+	thumbKey := thumbnailObjectKey(obj.ObjectKey)
 	thumbCT := "image/jpeg"
 	thumbSize := int64(len(jpegBytes))
 	if err := s.storage.PutObjectStream(ctx, thumbKey, thumbCT, bytes.NewReader(jpegBytes), thumbSize); err != nil {

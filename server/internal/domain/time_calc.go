@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,23 @@ func parseFixedOffsetLocation(tz string) (*time.Location, bool) {
 	return time.FixedZone("UTC"+s, totalMinutes*60), true
 }
 
+// locationCache memoizes successful IANA loads. time.LoadLocation re-reads
+// and re-parses the tzdata file on every call, and callers invoke it once
+// per record; *time.Location values are immutable and safe to share.
+var locationCache sync.Map // string -> *time.Location
+
+func loadLocationCached(name string) (*time.Location, error) {
+	if cached, ok := locationCache.Load(name); ok {
+		return cached.(*time.Location), nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := locationCache.LoadOrStore(name, loc)
+	return actual.(*time.Location), nil
+}
+
 // LoadLocation loads the requested IANA timezone or falls back to Asia/Shanghai.
 func LoadLocation(tz string) *time.Location {
 	trimmed := strings.TrimSpace(tz)
@@ -41,9 +59,9 @@ func LoadLocation(tz string) *time.Location {
 	if loc, ok := parseFixedOffsetLocation(trimmed); ok {
 		return loc
 	}
-	loc, err := time.LoadLocation(trimmed)
+	loc, err := loadLocationCached(trimmed)
 	if err != nil {
-		loc, err = time.LoadLocation(DefaultTimeZone)
+		loc, err = loadLocationCached(DefaultTimeZone)
 		if err != nil {
 			return time.FixedZone("CST", 8*3600)
 		}
@@ -61,7 +79,7 @@ func LoadLocationStrict(tz string) (*time.Location, error) {
 	if loc, ok := parseFixedOffsetLocation(trimmed); ok {
 		return loc, nil
 	}
-	loc, err := time.LoadLocation(trimmed)
+	loc, err := loadLocationCached(trimmed)
 	if err != nil {
 		return nil, ErrUnprocessable("无效的 IANA 时区: " + trimmed)
 	}

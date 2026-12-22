@@ -1109,19 +1109,6 @@ class _GrowthTrendRangeCard extends StatelessWidget {
 
 /// Visual paper-style medical visit report widget mirroring
 /// `assets/templates/visit_report.html` and the product prototype.
-String _healthDocTypeLabel(HealthDocType type) {
-  switch (type) {
-    case HealthDocType.vaccineBook:
-      return '疫苗本';
-    case HealthDocType.labReport:
-      return '化验单';
-    case HealthDocType.visitRecord:
-      return '就诊记录';
-    case HealthDocType.other:
-      return '其他';
-  }
-}
-
 class VisitReportDocument extends StatelessWidget {
   const VisitReportDocument({super.key, required this.data});
 
@@ -1488,7 +1475,7 @@ class VisitReportDocument extends StatelessWidget {
               _sectionHeader('健康档案索引'),
               for (final doc in data.healthDocumentsInRange)
                 _docListRow(
-                  '${_healthDocTypeLabel(doc.docType)} · ${doc.title}',
+                  '${doc.docType.label} · ${doc.title}',
                   '${doc.documentDate.year}-${doc.documentDate.month.toString().padLeft(2, '0')}-${doc.documentDate.day.toString().padLeft(2, '0')}${(doc.organization ?? '').trim().isEmpty ? '' : ' · ${doc.organization!.trim()}'}',
                 ),
             ],

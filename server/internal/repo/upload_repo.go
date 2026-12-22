@@ -240,9 +240,9 @@ func (r *UploadRepo) CreateUploadedObject(ctx context.Context, id, familyID, mem
 	_, err := r.pg.Pool.Exec(ctx, `
 		INSERT INTO storage_objects (
 			id, family_id, object_key, bucket, purpose, content_type, size_bytes,
-			status, uploaded_by_member_id, storage_backend, content_hash
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10)
-	`, id, familyID, objectKey, bucket, purpose, contentType, sizeBytes, memberID, storageBackend, nullableString(contentHash))
+			status, uploaded_by_member_id, storage_backend, content_hash, archive_month
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11)
+	`, id, familyID, objectKey, bucket, purpose, contentType, sizeBytes, memberID, storageBackend, nullableString(contentHash), domain.ArchiveMonthOf(time.Now()))
 	return err
 }
 

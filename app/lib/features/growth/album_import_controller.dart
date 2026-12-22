@@ -97,9 +97,6 @@ class AlbumImportController {
     }
   }
 
-  int missingTimeCount(List<AlbumImportItem> items) =>
-      items.where((item) => !item.hasEmbeddedTime).length;
-
   Future<int> enqueue({
     required UploadQueue queue,
     required String babyId,

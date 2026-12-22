@@ -3,9 +3,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:dear_baby/core/config/server_profile.dart';
 import 'package:dear_baby/core/data/app_store.dart';
+import 'package:dear_baby/core/network/server_certificate.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/server/certificate_widgets.dart';
 import 'package:dear_baby/features/server/server_connect_page.dart';
 
 /// Server profile / LAN-WAN status page reachable from the login page and
@@ -117,11 +119,6 @@ class _ServerNetworkPageState extends State<ServerNetworkPage> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: _busy ? null : _refresh,
-                    tooltip: '重新检测',
-                    icon: Icon(Icons.refresh_rounded, color: palette.coralInk),
-                  ),
                 ],
               ),
             ),
@@ -131,7 +128,15 @@ class _ServerNetworkPageState extends State<ServerNetworkPage> {
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
                       children: [
+                        if (store.certificateError != null) ...[
+                          _certificateBlockerCard(palette, store),
+                          const SizedBox(height: 12),
+                        ] else if (store.hasUnverifiedCertificateEndpoint) ...[
+                          _riskStrip(palette),
+                          const SizedBox(height: 12),
+                        ],
                         _profileCard(palette, store, profile),
+                        _httpsCertCard(palette, store),
                         if (store.serverSetupRequired) ...[
                           const SizedBox(height: 12),
                           _setupBanner(palette, store),
@@ -171,8 +176,8 @@ class _ServerNetworkPageState extends State<ServerNetworkPage> {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          '地址切换只认稳定的 server_id；不一致时会立即阻断并保留原连接。'
-                          '客户端不会展示 Bucket、object_key 或任何密钥。',
+                          '地址切换只认稳定的服务器编号；不一致时会立即阻断并保留原连接。'
+                          '客户端不会展示存储桶、对象键或任何密钥。',
                           style: TextStyle(
                             fontSize: 10.8,
                             height: 1.55,
@@ -227,6 +232,327 @@ class _ServerNetworkPageState extends State<ServerNetworkPage> {
     );
   }
 
+  Future<void> _approveBlockedCertificate() async {
+    final store = StoreProvider.read(context);
+    final error = store.certificateError;
+    if (error == null || _busy) return;
+    final changed = error.isFingerprintChanged;
+    final confirmed = await showCertificateRiskConfirm(
+      context,
+      title: changed ? '重新信任新指纹？' : '跳过 HTTPS 证书校验？',
+      confirmText: changed ? '核对后重新信任新指纹' : '仍然跳过证书校验',
+      message: changed
+          ? '请确认已在管理后台「系统设置」中核对新指纹。确认后仅对当前'
+              '地址更新指纹信任，不影响公网连接。'
+          : '这将允许中间人读取登录令牌、健康记录、相册和上传内容。'
+              '仅对当前地址的这枚证书指纹恢复信任，不影响公网连接。',
+    );
+    if (!confirmed || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await store.approveCertificateForActiveServer();
+      if (mounted) showToast(context, '已信任当前端点证书，正在重新连接');
+    } catch (_) {
+      if (mounted) {
+        showToast(context, store.serverConnectionError ?? '重新连接失败，请稍后重试');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _disableSkipVerification(String origin) async {
+    final store = StoreProvider.read(context);
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      // Closing the pin re-probes immediately: a self-signed endpoint blocks
+      // again instead of being relabeled as system-trusted.
+      await store.disableCertificatePin(origin);
+      if (mounted) showToast(context, '已关闭跳过校验，连接已按系统证书校验重新检测');
+    } on ServerCertificateUntrustedException {
+      if (mounted) showToast(context, 'HTTPS 证书不受信任，已阻断连接');
+    } catch (_) {
+      if (mounted) {
+        showToast(context, store.serverConnectionError ?? '重新检测失败，请稍后重试');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _riskStrip(AppPalette palette) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: palette.amberSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.amber.withValues(alpha: .5)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 18, color: palette.amberInk),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '当前连接未校验证书 · 仅信任此端点指纹（不影响公网连接）',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: palette.amberInk,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fingerprintBlock(AppPalette palette, String label, String value) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: palette.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: palette.muted,
+            ),
+          ),
+          const SizedBox(height: 4),
+          SelectableText(
+            value,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.5,
+              fontFamily: 'monospace',
+              fontWeight: FontWeight.w600,
+              color: palette.inkSoft,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _certificateBlockerCard(AppPalette palette, AppStore store) {
+    final error = store.certificateError!;
+    final cert = error.certificate;
+    final changed = error.isFingerprintChanged;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: changed ? palette.dangerSoft : palette.amberSoft,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: (changed ? palette.danger : palette.amber)
+              .withValues(alpha: .5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CertificateWarningArt(),
+          const SizedBox(height: 12),
+          Text(
+            changed ? '服务器证书已变更' : 'HTTPS 证书不受信任',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: changed ? palette.danger : palette.ink,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            changed
+                ? '这台服务器返回的证书指纹与你上次信任的记录不一致。可能是'
+                    '服务器更换了证书，也可能是网络拦截；请先在管理后台核对'
+                    '新指纹。在确认前，连接已阻断。'
+                : '连接被证书校验阻止。请对照管理后台「系统设置」中的证书'
+                    '指纹核对后再决定；系统不会自动跳过校验。',
+            style: TextStyle(fontSize: 12.5, height: 1.6, color: palette.inkSoft),
+          ),
+          const SizedBox(height: 14),
+          if (changed) ...[
+            _fingerprintBlock(
+              palette,
+              '上次信任的旧指纹',
+              formatCertificateFingerprint(error.expectedFingerprint ?? ''),
+            ),
+            const SizedBox(height: 10),
+            _fingerprintBlock(
+              palette,
+              '本次收到的新指纹',
+              cert.formattedFingerprint,
+            ),
+          ] else
+            CertificateInfoRows(certificate: cert),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: certificateCopyButton(context, cert),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: _busy ? null : _refresh,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  child: const Text('返回检查'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _busy ? null : _approveBlockedCertificate,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  child: Text(changed ? '核对后重新信任新指纹' : '了解风险并继续'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _httpsCertCard(AppPalette palette, AppStore store) {
+    final url = store.activeServerBaseUrl;
+    final uri = Uri.tryParse(url);
+    // Plain HTTP has no HTTPS certificate to show; never fabricate one.
+    if (uri == null || uri.scheme != 'https') {
+      return const SizedBox.shrink();
+    }
+    final pin = store.activeCertificatePin;
+    final cert = store.activeCertificate;
+    // A callback-accepted certificate is never "system trusted", even before
+    // the corresponding pin has been persisted.
+    final unverified = pin != null ||
+        (cert != null &&
+            store.tlsPolicy.wasAcceptedViaCallback(url, cert.fingerprint));
+    return Column(
+      children: [
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: palette.card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: palette.line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'HTTPS 证书',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: palette.ink,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (unverified)
+                    const UnverifiedCertificateBadge()
+                  else
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.verified_user_outlined,
+                            size: 15, color: palette.sageInk),
+                        const SizedBox(width: 4),
+                        Text(
+                          '系统可信',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: palette.sageInk,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (cert != null) ...[
+                CertificateInfoRows(certificate: cert),
+                const SizedBox(height: 14),
+                if (pin != null) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _busy
+                              ? null
+                              : () =>
+                                  showCertificateDetailsSheet(context, cert),
+                          icon: const Icon(Icons.shield_outlined, size: 17),
+                          label: const Text('查看证书详情'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _busy
+                              ? null
+                              : () => _disableSkipVerification(url),
+                          icon: const Icon(Icons.verified_user_outlined, size: 17),
+                          label: const Text('关闭跳过校验'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                            backgroundColor: palette.sageInk,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '公网 WAN 端点仍使用系统证书校验，不受此内网指纹影响。',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.5,
+                      color: palette.muted,
+                    ),
+                  ),
+                ],
+              ] else
+                Text(
+                  '当前端点通过系统证书链校验。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.5,
+                    color: palette.muted,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _profileCard(
     AppPalette palette,
     AppStore store,
@@ -254,12 +580,27 @@ class _ServerNetworkPageState extends State<ServerNetworkPage> {
         children: [
           Row(
             children: [
-              SoftIcon(
-                icon: Icons.verified_user_outlined,
-                background: palette.sageSoft,
-                foreground: palette.sageInk,
-                size: 44,
-              ),
+              if (store.certificateError != null)
+                SoftIcon(
+                  icon: Icons.warning_amber_rounded,
+                  background: palette.amberSoft,
+                  foreground: palette.danger,
+                  size: 44,
+                )
+              else if (store.hasUnverifiedCertificateEndpoint)
+                SoftIcon(
+                  icon: Icons.shield_outlined,
+                  background: palette.amberSoft,
+                  foreground: palette.amberInk,
+                  size: 44,
+                )
+              else
+                SoftIcon(
+                  icon: Icons.verified_user_outlined,
+                  background: palette.sageSoft,
+                  foreground: palette.sageInk,
+                  size: 44,
+                ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -291,7 +632,7 @@ class _ServerNetworkPageState extends State<ServerNetworkPage> {
             ],
           ),
           const SizedBox(height: 12),
-          _line(palette, 'server_id', profile.serverId),
+          _line(palette, '服务器编号', profile.serverId),
           const SizedBox(height: 5),
           _line(palette, '当前地址', activeUrl.isEmpty ? '尚未检测' : activeUrl),
           if (insecure) ...[
@@ -305,10 +646,19 @@ class _ServerNetworkPageState extends State<ServerNetworkPage> {
               child: Text(
                 '内网直连 · 非加密',
                 style: TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                   color: palette.amberInk,
                 ),
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              '此连接使用内网 HTTP，不适用 HTTPS 证书校验；不要在公共 Wi-Fi 下输入密码。',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.5,
+                color: palette.amberInk,
               ),
             ),
           ],

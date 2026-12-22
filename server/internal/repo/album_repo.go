@@ -27,8 +27,8 @@ func (r *AlbumRepo) CreateStorageObject(ctx context.Context, familyID, memberID,
 	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
-func (r *AlbumRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
-	return getStorageObjectMetaByID(ctx, r.pg.Pool, objectID)
+func (r *AlbumRepo) GetStorageObjectsByIDs(ctx context.Context, objectIDs []string) (map[string]StorageObjectMeta, error) {
+	return getStorageObjectMetasByIDs(ctx, r.pg.Pool, objectIDs)
 }
 
 // GetStorageObjectMetas loads metadata for the given object IDs scoped to one family in a single query.

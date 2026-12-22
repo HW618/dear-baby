@@ -64,6 +64,7 @@ type serverInfoCapabilities struct {
 	LANDiscovery    bool `json:"lan_discovery"`
 	MediaThumbnails bool `json:"media_thumbnails"`
 	VideoPoster     bool `json:"video_poster"`
+	HTTPS           bool `json:"https"`
 }
 
 // minAppVersion keeps the public server-info gate in sync with the release
@@ -102,6 +103,7 @@ func (h *setupHandler) getServerInfo(w http.ResponseWriter, r *http.Request) {
 			LANDiscovery:    h.cfg.LANDiscoveryEnabled,
 			MediaThumbnails: service.HasActiveThumbnailService(),
 			VideoPoster:     service.HasActiveFFmpeg(),
+			HTTPS:           h.httpsEnabled(r),
 		},
 	}
 	if required {
@@ -110,6 +112,30 @@ func (h *setupHandler) getServerInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// httpsEnabled reports whether this deployment terminates HTTPS (built-in
+// TLS cert/key, https base URLs, or the current request arrived over TLS /
+// a trusted forwarded proto). It exposes no certificate material — clients
+// read the fingerprint from the TLS handshake itself (§7).
+func (h *setupHandler) httpsEnabled(r *http.Request) bool {
+	if strings.TrimSpace(h.cfg.TLSCertFile) != "" && strings.TrimSpace(h.cfg.TLSKeyFile) != "" {
+		return true
+	}
+	for _, u := range []string{h.cfg.WANBaseURL, h.cfg.PublicBaseURL, h.cfg.LANBaseURL} {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(u)), "https://") {
+			return true
+		}
+	}
+	if r != nil && r.TLS != nil {
+		return true
+	}
+	if r != nil {
+		if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto == "https" {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *setupHandler) endpointCandidates(r *http.Request) []serverEndpointCandidate {

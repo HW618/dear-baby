@@ -319,6 +319,29 @@ func TestV13SQLiteEndToEnd(t *testing.T) {
 	if integrity.Code != http.StatusOK || !strings.Contains(integrity.Body.String(), `"ok":true`) {
 		t.Fatalf("integrity: %d %s", integrity.Code, integrity.Body.String())
 	}
+	// V1.5: configure destination + backup key before creating a backup.
+	destRoot := t.TempDir()
+	cfgResp := h.doReq(http.MethodPut, "/api/v1/admin/system/backup-config", map[string]any{
+		"admin_password":   h.cfg.BootstrapAdminPassword,
+		"ack":              true,
+		"destination_type": "local_mount",
+		"db_config_path":   destRoot + "/config-backups",
+		"media_path":       destRoot + "/media-backup",
+		"retention_keep":   14,
+		"enabled":          true,
+	}, ah)
+	if cfgResp.Code != http.StatusOK {
+		t.Fatalf("backup-config: %d %s", cfgResp.Code, cfgResp.Body.String())
+	}
+	keyResp := h.doReq(http.MethodPost, "/api/v1/admin/system/backup-key", map[string]any{
+		"admin_password": h.cfg.BootstrapAdminPassword,
+		"ack":            true,
+		"reason":         "SQLite 端到端备份密钥",
+		"backup_key":     "sqlite-e2e-backup-key-material-1",
+	}, ah)
+	if keyResp.Code != http.StatusOK {
+		t.Fatalf("backup-key: %d %s", keyResp.Code, keyResp.Body.String())
+	}
 	backup := h.doReq(http.MethodPost, "/api/v1/admin/system/backups", map[string]any{
 		"include_media": true, "reason": "SQLite 端到端备份", "admin_password": h.cfg.BootstrapAdminPassword, "ack": true,
 	}, ah)
@@ -340,7 +363,7 @@ func TestV13SQLiteEndToEnd(t *testing.T) {
 	}
 	_ = json.Unmarshal(ticket.Body.Bytes(), &tk)
 	dl := h.doReq(http.MethodGet, tk.URL, nil, nil)
-	if dl.Code != http.StatusOK || dl.Body.Len() == 0 || dl.Body.Bytes()[0] != 0x1f {
+	if dl.Code != http.StatusOK || dl.Body.Len() == 0 || !strings.HasPrefix(dl.Body.String(), "DEARB0001") {
 		t.Fatalf("download: %d bytes=%d", dl.Code, dl.Body.Len())
 	}
 }

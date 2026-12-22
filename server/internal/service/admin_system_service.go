@@ -2,16 +2,13 @@ package service
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -332,6 +329,13 @@ type BackupJob struct {
 	StorageBackend  string     `json:"storage_backend"`
 	IncludeMedia    bool       `json:"include_media"`
 	IncludesSecrets bool       `json:"includes_secrets"`
+	KeyID           *string    `json:"key_id"`
+	ArchiveFilename *string    `json:"archive_filename"`
+	DestinationType *string    `json:"destination_type"`
+	MediaAdded      int        `json:"media_added"`
+	MediaChanged    int        `json:"media_changed"`
+	MediaSkipped    int        `json:"media_skipped"`
+	MediaFailed     int        `json:"media_failed"`
 	SizeBytes       int64      `json:"size_bytes"`
 	DurationMs      int        `json:"duration_ms"`
 	Status          string     `json:"status"`
@@ -340,6 +344,7 @@ type BackupJob struct {
 	StartedAt       time.Time  `json:"started_at"`
 	CompletedAt     *time.Time `json:"completed_at"`
 	ArchivePath     string     `json:"-"`
+	ManifestSHA256  string     `json:"-"`
 }
 
 // BackupsResponse mirrors components.schemas.AdminBackupListResponse.
@@ -352,8 +357,8 @@ type BackupsResponse struct {
 }
 
 func (s *AdminService) ListBackups(ctx context.Context, p domain.AdminPrincipal, page, pageSize int) (BackupsResponse, error) {
-	if p.Role != domain.AdminRolePlatformSuper {
-		return BackupsResponse{}, domain.ErrForbidden("仅平台超级管理员可查看备份")
+	if !domain.HasPermission(p.Role, domain.PermBackupArchiveRead) {
+		return BackupsResponse{}, domain.ErrForbidden("仅平台超管或运维可查看备份")
 	}
 	if page < 1 {
 		page = 1
@@ -368,7 +373,9 @@ func (s *AdminService) ListBackups(ctx context.Context, p domain.AdminPrincipal,
 	rows, err := s.pg.Pool.Query(ctx, `
 		SELECT id, backup_type, database_backend, storage_backend, include_media,
 		       size_bytes, duration_ms, status, error_message, started_at, completed_at,
-		       archive_path, COALESCE((SELECT name FROM admin_users WHERE id = backup_jobs.created_by), '')
+		       archive_path, COALESCE((SELECT name FROM admin_users WHERE id = backup_jobs.created_by), ''),
+		       COALESCE(key_id,''), COALESCE(archive_filename,''), COALESCE(destination_type,''),
+		       media_added, media_changed, media_skipped, media_failed
 		FROM backup_jobs
 		ORDER BY started_at DESC
 		LIMIT $1 OFFSET $2
@@ -380,167 +387,61 @@ func (s *AdminService) ListBackups(ctx context.Context, p domain.AdminPrincipal,
 	items := make([]BackupJob, 0, pageSize)
 	for rows.Next() {
 		var job BackupJob
-		var createdByName string
+		var createdByName, keyID, archiveFilename, destType string
 		if err := rows.Scan(&job.ID, &job.BackupType, &job.DatabaseBackend, &job.StorageBackend, &job.IncludeMedia,
 			&job.SizeBytes, &job.DurationMs, &job.Status, &job.ErrorMessage, &job.StartedAt, &job.CompletedAt,
-			&job.ArchivePath, &createdByName); err != nil {
+			&job.ArchivePath, &createdByName, &keyID, &archiveFilename, &destType,
+			&job.MediaAdded, &job.MediaChanged, &job.MediaSkipped, &job.MediaFailed); err != nil {
 			return BackupsResponse{}, err
 		}
-		job.IncludesSecrets = false
+		job.IncludesSecrets = keyID != ""
+		if keyID != "" {
+			job.KeyID = &keyID
+		}
+		if archiveFilename != "" {
+			job.ArchiveFilename = &archiveFilename
+		} else if job.ArchivePath != "" {
+			base := filepath.Base(job.ArchivePath)
+			job.ArchiveFilename = &base
+		}
+		if destType != "" {
+			job.DestinationType = &destType
+		}
 		if createdByName != "" {
 			job.CreatedByName = &createdByName
 		}
 		items = append(items, job)
 	}
-	notice := "S3 后端仅备份媒体清单，不复制对象本体；完整媒体恢复依赖 S3 版本/生命周期或外部备份。"
+	notice := "数据库与配置每次全量压缩加密；媒体保留真实路径增量备份（默认仅 originals/）。"
+	if nonEmptyString(s.cfg.StorageBackend, "s3") == "s3" {
+		notice = "S3 后端仅备份数据库、配置与对象元数据清单，不复制媒体本体；完整媒体恢复依赖 S3 版本/生命周期或外部备份。"
+	}
 	return BackupsResponse{Total: total, Page: page, PageSize: pageSize, StorageBackupNotice: notice, Items: items}, rows.Err()
 }
 
 func (s *AdminService) CreateBackup(ctx context.Context, p domain.AdminPrincipal, guard domain.SensitiveActionGuard, includeMedia bool, clientIP string) (BackupJob, error) {
-	if p.Role != domain.AdminRolePlatformSuper {
-		return BackupJob{}, domain.ErrForbidden("仅平台超级管理员可创建备份")
+	if !domain.HasPermission(p.Role, domain.PermBackupRun) {
+		return BackupJob{}, domain.ErrForbidden("仅平台超管或运维可创建备份")
 	}
 	if err := s.verifySensitiveGuard(ctx, p, guard); err != nil {
 		return BackupJob{}, err
 	}
-	var running int
-	_ = s.pg.Pool.QueryRow(ctx, `SELECT count(*)::int FROM backup_jobs WHERE status = 'running'`).Scan(&running)
-	if running > 0 {
-		return BackupJob{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeBackupInProgress, "已有备份任务正在运行")
+	job, err := s.createBackupInternal(ctx, &p, includeMedia, "manual")
+	if job.ID != "" {
+		reason := guard.Reason
+		s.RecordConfigAudit(ctx, p, "创建备份", &reason, clientIP, map[string]any{
+			"backup_id": job.ID, "database_backend": job.DatabaseBackend, "storage_backend": job.StorageBackend,
+			"include_media": job.IncludeMedia, "status": job.Status, "key_id": job.KeyID,
+			"destination_type": job.DestinationType,
+		})
 	}
-	databaseBackend := nonEmptyString(s.cfg.DatabaseBackend, "postgres")
-	storageBackend := nonEmptyString(s.cfg.StorageBackend, "s3")
-	if databaseBackend == "postgres" {
-		if _, err := exec.LookPath("pg_dump"); err != nil {
-			return BackupJob{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable,
-				"宿主机缺少 pg_dump，无法创建 PostgreSQL 备份", map[string]any{"backend": "database", "missing_tool": "pg_dump"})
+	if err != nil {
+		if job.ID != "" {
+			return job, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "备份创建失败："+sanitizeBackupError(err))
 		}
-	}
-	job := BackupJob{
-		ID: uuid.NewString(), BackupType: "manual", DatabaseBackend: databaseBackend,
-		StorageBackend: storageBackend, IncludeMedia: includeMedia && storageBackend == "local",
-		IncludesSecrets: false, Status: "running", StartedAt: time.Now().UTC(),
-	}
-	backupRoot := filepath.Join(s.cfg.DataDir, "backups")
-	if err := os.MkdirAll(backupRoot, 0o700); err != nil {
-		return BackupJob{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "无法创建备份目录")
-	}
-	job.ArchivePath = filepath.Join(backupRoot, job.ID+".tar.gz")
-	if _, err := s.pg.Pool.Exec(ctx, `
-		INSERT INTO backup_jobs (id, backup_type, database_backend, storage_backend, include_media, archive_path, status, created_by, started_at)
-		VALUES ($1,$2,$3,$4,$5,$6,'running',$7,$8)
-	`, job.ID, job.BackupType, job.DatabaseBackend, job.StorageBackend, job.IncludeMedia, job.ArchivePath, p.AdminID, job.StartedAt); err != nil {
-		return BackupJob{}, err
-	}
-	started := time.Now()
-	err := s.writeBackupArchive(ctx, &job)
-	duration := int(time.Since(started).Milliseconds())
-	finished := time.Now().UTC()
-	job.DurationMs = duration
-	job.CompletedAt = &finished
-	if err != nil {
-		job.Status = "failed"
-		msg := err.Error()
-		job.ErrorMessage = &msg
-	} else {
-		job.Status = "success"
-	}
-	_, _ = s.pg.Pool.Exec(ctx, `
-		UPDATE backup_jobs SET status=$2, error_message=$3, size_bytes=$4, duration_ms=$5, completed_at=$6
-		WHERE id=$1
-	`, job.ID, job.Status, job.ErrorMessage, job.SizeBytes, job.DurationMs, job.CompletedAt)
-	reason := guard.Reason
-	s.RecordConfigAudit(ctx, p, "创建备份", &reason, clientIP, map[string]any{
-		"backup_id": job.ID, "database_backend": job.DatabaseBackend, "storage_backend": job.StorageBackend,
-		"include_media": job.IncludeMedia, "status": job.Status,
-	})
-	if err != nil {
-		return job, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable, "备份创建失败："+err.Error())
+		return job, err
 	}
 	return job, nil
-}
-
-func (s *AdminService) writeBackupArchive(ctx context.Context, job *BackupJob) error {
-	fh, err := os.OpenFile(job.ArchivePath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer fh.Close()
-	hasher := sha256.New()
-	mw := io.MultiWriter(fh, hasher)
-	gz := gzip.NewWriter(mw)
-	tw := tar.NewWriter(gz)
-
-	dbDumpPath := filepath.Join(filepath.Dir(job.ArchivePath), job.ID+".sql")
-	if job.DatabaseBackend == "sqlite" {
-		sqliteDump := filepath.Join(filepath.Dir(job.ArchivePath), job.ID+".db")
-		if err := s.pg.SQLiteBackup(ctx, sqliteDump); err != nil {
-			return fmt.Errorf("sqlite backup failed: %w", err)
-		}
-		defer os.Remove(sqliteDump)
-		if err := addTarFile(tw, sqliteDump, "database.db"); err != nil {
-			return err
-		}
-	} else if job.DatabaseBackend == "postgres" {
-		cmd := exec.CommandContext(ctx, "pg_dump", "--no-owner", "--no-privileges")
-		cmd.Env = append(os.Environ(),
-			"PGHOST="+s.cfg.PostgresHost,
-			fmt.Sprintf("PGPORT=%d", s.cfg.PostgresPort),
-			"PGDATABASE="+s.cfg.PostgresDB,
-			"PGUSER="+s.cfg.PostgresUser,
-			"PGPASSWORD="+s.cfg.PostgresPassword,
-		)
-		out, err := cmd.Output()
-		if err != nil {
-			return fmt.Errorf("pg_dump failed: %w", err)
-		}
-		if err := os.WriteFile(dbDumpPath, out, 0o600); err != nil {
-			return err
-		}
-		defer os.Remove(dbDumpPath)
-		if err := addTarFile(tw, dbDumpPath, "database.sql"); err != nil {
-			return err
-		}
-	}
-
-	manifest := map[string]any{
-		"schema_version":   1,
-		"server_id":        s.serverID(),
-		"created_at":       job.StartedAt,
-		"database_backend": job.DatabaseBackend,
-		"storage_backend":  job.StorageBackend,
-		"include_media":    job.IncludeMedia,
-		"includes_secrets": false,
-	}
-	raw, _ := json.MarshalIndent(manifest, "", "  ")
-	if err := addTarBytes(tw, "manifest.json", raw); err != nil {
-		return err
-	}
-	if job.StorageBackend == "local" && job.IncludeMedia {
-		mediaRoot := s.cfg.LocalStorageRoot
-		if mediaRoot == "" {
-			mediaRoot = filepath.Join(s.cfg.DataDir, "media")
-		}
-		if err := addTarDir(tw, mediaRoot, "media"); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	if err := gz.Close(); err != nil {
-		return err
-	}
-	if err := fh.Sync(); err != nil {
-		return err
-	}
-	info, err := os.Stat(job.ArchivePath)
-	if err != nil {
-		return err
-	}
-	job.SizeBytes = info.Size()
-	_ = hasher
-	return nil
 }
 
 func (s *AdminService) serverID() string {
@@ -581,22 +482,6 @@ func addTarBytes(tw *tar.Writer, name string, data []byte) error {
 	return err
 }
 
-func addTarDir(tw *tar.Writer, root, prefix string) error {
-	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		return addTarFile(tw, path, filepath.Join(prefix, rel))
-	})
-}
-
 // Backup ticket store (60s, single use).
 type backupTicket struct {
 	BackupID  string
@@ -618,25 +503,40 @@ type BackupDownloadTicket struct {
 }
 
 func (s *AdminService) CreateBackupDownloadTicket(ctx context.Context, p domain.AdminPrincipal, backupID string, guard domain.SensitiveActionGuard, clientIP string) (BackupDownloadTicket, error) {
-	if p.Role != domain.AdminRolePlatformSuper {
+	if !domain.HasPermission(p.Role, domain.PermBackupArchiveDownload) {
 		return BackupDownloadTicket{}, domain.ErrForbidden("仅平台超级管理员可下载备份")
 	}
 	if err := s.verifySensitiveGuard(ctx, p, guard); err != nil {
 		return BackupDownloadTicket{}, err
 	}
-	var archivePath, status string
+	var archivePath, status, destType, archiveFilename string
+	var manifestSHA string
 	var sizeBytes int64
-	err := s.pg.Pool.QueryRow(ctx, `SELECT archive_path, status, size_bytes FROM backup_jobs WHERE id = $1`, backupID).Scan(&archivePath, &status, &sizeBytes)
+	err := s.pg.Pool.QueryRow(ctx, `SELECT archive_path, status, size_bytes, COALESCE(destination_type,''), COALESCE(archive_filename,''), COALESCE(manifest_sha256,'') FROM backup_jobs WHERE id = $1`, backupID).
+		Scan(&archivePath, &status, &sizeBytes, &destType, &archiveFilename, &manifestSHA)
 	if err != nil {
 		return BackupDownloadTicket{}, domain.ErrNotFound("备份不存在")
 	}
-	if status != "success" {
+	if status != "success" && status != "partial" {
 		return BackupDownloadTicket{}, domain.ErrConflict(domain.ErrCodeConflict, "备份未成功完成，无法下载")
 	}
-	if _, err := os.Stat(archivePath); err != nil {
-		return BackupDownloadTicket{}, domain.ErrNotFound("备份归档不存在")
+	filename := archiveFilename
+	if filename == "" {
+		filename = filepath.Base(archivePath)
 	}
-	sum, _ := fileSHA(archivePath)
+	sum := manifestSHA
+	if destType == domain.BackupDestinationWebDAV {
+		if sum == "" {
+			return BackupDownloadTicket{}, domain.ErrConflict(domain.ErrCodeConflict, "备份校验信息缺失，无法下载")
+		}
+	} else {
+		if _, err := os.Stat(archivePath); err != nil {
+			return BackupDownloadTicket{}, domain.ErrNotFound("备份归档不存在")
+		}
+		if sum == "" {
+			sum, _ = fileSHA(archivePath)
+		}
+	}
 	ticket := uuid.NewString()
 	backupTickets.Lock()
 	backupTickets.items[ticket] = backupTicket{BackupID: backupID, ExpiresAt: time.Now().Add(60 * time.Second)}
@@ -646,14 +546,15 @@ func (s *AdminService) CreateBackupDownloadTicket(ctx context.Context, p domain.
 	return BackupDownloadTicket{
 		DownloadURL:      "/api/v1/admin/system/backups/" + backupID + "/download?ticket=" + ticket,
 		ExpiresInSeconds: 60,
-		Filename:         filepath.Base(archivePath),
+		Filename:         filename,
 		SizeBytes:        sizeBytes,
 		SHA256:           sum,
 	}, nil
 }
 
-// ConsumeBackupTicket atomically consumes a download ticket.
-func (s *AdminService) ConsumeBackupTicket(backupID, ticket string) (string, error) {
+// OpenBackupDownload atomically consumes a download ticket and opens the
+// archive stream (local file or WebDAV GET).
+func (s *AdminService) OpenBackupDownload(ctx context.Context, backupID, ticket string) (io.ReadCloser, string, int64, error) {
 	backupTickets.Lock()
 	entry, ok := backupTickets.items[ticket]
 	if ok {
@@ -661,30 +562,62 @@ func (s *AdminService) ConsumeBackupTicket(backupID, ticket string) (string, err
 	}
 	backupTickets.Unlock()
 	if !ok || entry.BackupID != backupID || time.Now().After(entry.ExpiresAt) {
-		return "", domain.NewAppError(http.StatusGone, domain.ErrCodeGone, "下载票据已失效")
+		return nil, "", 0, domain.NewAppError(http.StatusGone, domain.ErrCodeGone, "下载票据已失效")
 	}
-	var archivePath, status string
-	if err := s.pg.Pool.QueryRow(context.Background(), `SELECT archive_path, status FROM backup_jobs WHERE id = $1`, backupID).Scan(&archivePath, &status); err != nil || status != "success" {
-		return "", domain.ErrNotFound("备份不存在")
+	var archivePath, status, destType, archiveFilename string
+	var sizeBytes int64
+	if err := s.pg.Pool.QueryRow(ctx, `SELECT archive_path, status, size_bytes, COALESCE(destination_type,''), COALESCE(archive_filename,'') FROM backup_jobs WHERE id = $1`, backupID).
+		Scan(&archivePath, &status, &sizeBytes, &destType, &archiveFilename); err != nil || (status != "success" && status != "partial") {
+		return nil, "", 0, domain.ErrNotFound("备份不存在")
 	}
-	return archivePath, nil
+	filename := archiveFilename
+	if filename == "" {
+		filename = filepath.Base(archivePath)
+	}
+	if destType == domain.BackupDestinationWebDAV {
+		row, err := s.loadBackupConfig(ctx)
+		if err != nil {
+			return nil, "", 0, err
+		}
+		client, err := s.webDAVClientFor(row)
+		if err != nil {
+			return nil, "", 0, err
+		}
+		rc, err := client.Get(ctx, archivePath)
+		if err != nil {
+			return nil, "", 0, domain.ErrNotFound("备份归档不存在")
+		}
+		return rc, filename, sizeBytes, nil
+	}
+	fh, err := os.Open(archivePath)
+	if err != nil {
+		return nil, "", 0, domain.ErrNotFound("备份归档不存在")
+	}
+	info, _ := fh.Stat()
+	var size int64
+	if info != nil {
+		size = info.Size()
+	} else {
+		size = sizeBytes
+	}
+	return fh, filename, size, nil
 }
 
 func (s *AdminService) DeleteBackup(ctx context.Context, p domain.AdminPrincipal, backupID string, guard domain.SensitiveActionGuard, clientIP string) error {
-	if p.Role != domain.AdminRolePlatformSuper {
+	if !domain.HasPermission(p.Role, domain.PermBackupArchiveDownload) {
 		return domain.ErrForbidden("仅平台超级管理员可删除备份")
 	}
 	if err := s.verifySensitiveGuard(ctx, p, guard); err != nil {
 		return err
 	}
-	var archivePath, status string
-	if err := s.pg.Pool.QueryRow(ctx, `SELECT archive_path, status FROM backup_jobs WHERE id = $1`, backupID).Scan(&archivePath, &status); err != nil {
+	var archivePath, status, destType string
+	if err := s.pg.Pool.QueryRow(ctx, `SELECT archive_path, status, COALESCE(destination_type,'') FROM backup_jobs WHERE id = $1`, backupID).Scan(&archivePath, &status, &destType); err != nil {
 		return domain.ErrNotFound("备份不存在")
 	}
 	if status == "running" {
 		return domain.ErrConflict(domain.ErrCodeConflict, "备份正在运行，不能删除")
 	}
-	_ = os.Remove(archivePath)
+	_ = s.deleteBackupArchiveRef(ctx, destType, archivePath)
 	if _, err := s.pg.Pool.Exec(ctx, `DELETE FROM backup_jobs WHERE id = $1`, backupID); err != nil {
 		return err
 	}

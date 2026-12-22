@@ -22,8 +22,11 @@ import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_client.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/network/server_certificate.dart';
 import 'package:dear_baby/core/network/server_endpoint_resolver.dart';
 import 'package:dear_baby/core/network/server_info.dart';
+import 'package:dear_baby/core/network/server_tls_policy.dart';
+import 'package:dear_baby/core/storage/certificate_pin_store.dart';
 import 'package:dear_baby/core/notifications/reminder_service.dart';
 import 'package:dear_baby/core/storage/media_cache.dart';
 import 'package:dear_baby/core/storage/server_token_store.dart';
@@ -49,12 +52,16 @@ class AppStore extends ChangeNotifier {
     MediaCacheManager? mediaCache,
     Stream<List<ConnectivityResult>>? connectivityStream,
     ServerInfoProbe? serverInfoProbe,
+    ServerTlsPolicy? tlsPolicy,
+    CertificatePinStore? certificatePinStore,
   })  : _injectedApi = api,
         _enableRemote = enableRemote || api != null,
         _avatarCache = avatarCache ?? AvatarCacheManager(),
         _mediaCache = mediaCache ?? MediaCacheManager(),
         _connectivityStream = connectivityStream,
-        _serverInfoProbe = serverInfoProbe;
+        _serverInfoProbe = serverInfoProbe,
+        _tlsPolicy = tlsPolicy ?? ServerTlsPolicy.instance,
+        _pinStoreOverride = certificatePinStore;
 
   final ApiRepository? _injectedApi;
   final bool _enableRemote;
@@ -62,6 +69,8 @@ class AppStore extends ChangeNotifier {
   final MediaCacheManager _mediaCache;
   final Stream<List<ConnectivityResult>>? _connectivityStream;
   final ServerInfoProbe? _serverInfoProbe;
+  final ServerTlsPolicy _tlsPolicy;
+  final CertificatePinStore? _pinStoreOverride;
 
   /// Exposes the active repository to feature sheets. Throws when the store is
   /// running in local-only mode (unit tests / demo data).
@@ -97,12 +106,19 @@ class AppStore extends ChangeNotifier {
   SharedPreferences? _prefs;
   ServerProfileStore? _profileStore;
   ServerTokenStore? _tokenStore;
+  CertificatePinStore? _pinStore;
+  Future<void>? _pinsLoadFuture;
+  bool _pinsLoaded = false;
   ServerEndpointResolver? _endpointResolver;
   ServerProfile? _activeServer;
   ServerInfo? _serverInfo;
   List<ServerProbeResult> _serverProbes = const [];
   bool serverProbing = false;
   String? serverConnectionError;
+
+  /// Current certificate block (untrusted first-connection certificate or a
+  /// rotated fingerprint on a pinned endpoint). Null when TLS is fine.
+  ServerCertificateUntrustedException? certificateError;
   Future<ServerResolution?>? _serverRefreshInFlight;
   String? _serverRefreshServerId;
   int _serverGeneration = 0;
@@ -166,13 +182,48 @@ class AppStore extends ChangeNotifier {
   List<ServerProbeResult> get serverProbes =>
       List<ServerProbeResult>.unmodifiable(_serverProbes);
   bool get hasServerProfile => _activeServer != null;
+  ServerTlsPolicy get tlsPolicy => _tlsPolicy;
+
+  /// True when any endpoint of the active server runs on a user-pinned
+  /// certificate instead of system validation. Drives the amber
+  /// "未校验证书" badges on the login and settings entries.
+  bool get hasUnverifiedCertificateEndpoint =>
+      _activeServer != null &&
+      _tlsPolicy.hasPinForServer(_activeServer!.serverId);
+
+  CertificatePin? get activeCertificatePin {
+    final profile = _activeServer;
+    if (profile == null) return null;
+    return _tlsPolicy.pinFor(profile.serverId, activeServerBaseUrl);
+  }
+
+  /// Certificate facts for the active endpoint. Always null for plain HTTP,
+  /// so HTTP connections never render a fabricated HTTPS certificate.
+  ServerCertificateInfo? get activeCertificate {
+    final url = activeServerBaseUrl;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https') return null;
+    return _tlsPolicy.certificateForOrigin(url);
+  }
+
   bool get serverSetupRequired => _serverInfo?.setupRequired ?? false;
   UploadQueue? get uploadQueue => _uploadQueue;
-  String get activeServerBaseUrl =>
-      _endpointResolver?.activeBaseUrl ?? AppConfig.apiBaseUrl;
+  String get activeServerBaseUrl {
+    final active = _endpointResolver?.activeBaseUrl ?? '';
+    // No profile yet: the resolver reports '', and every consumer must fall
+    // back to the compile-time endpoint (dart-define / platform default)
+    // instead of resolving media and setup URLs against an empty base.
+    return active.isNotEmpty ? active : AppConfig.apiBaseUrl;
+  }
 
   String get serverConnectionLabel {
     if (_activeServer == null) return '未连接家庭服务器';
+    final certError = certificateError;
+    if (certError != null) {
+      return certError.isFingerprintChanged
+          ? '服务器证书已变更 · 已阻断'
+          : 'HTTPS 证书不受信任';
+    }
     if (serverProbing) return '正在检测地址…';
     final active = _endpointResolver?.activeBaseUrl ?? '';
     for (final probe in _serverProbes) {
@@ -192,7 +243,7 @@ class AppStore extends ChangeNotifier {
     if (info == null) return '';
     final path = info.resolvedSetupUrl;
     if (path.startsWith('http://') || path.startsWith('https://')) return path;
-    final base = _endpointResolver?.activeBaseUrl ?? '';
+    final base = activeServerBaseUrl;
     return '$base$path';
   }
 
@@ -212,7 +263,6 @@ class AppStore extends ChangeNotifier {
       List.unmodifiable(_milestoneCatalog);
   bool get hasDiaryCache => _diaryEntries.isNotEmpty;
   bool get hasAlbumCache => _albumItems.isNotEmpty;
-  bool get hasMilestoneCatalogCache => _milestoneCatalog.isNotEmpty;
 
   Future<void> setPendingCameraAction(String action) async {
     await _prefs?.setString(_pendingCameraActionKey, action);
@@ -268,11 +318,20 @@ class AppStore extends ChangeNotifier {
       _profileStore = ServerProfileStore(_prefs!);
       await _profileStore!.load();
       _activeServer = _profileStore!.activeProfile;
+      _pinStore = _pinStoreOverride ?? CertificatePinStore(_prefs!);
+      // Secure-storage reads must not block load() (same rationale as the
+      // deferred upload-queue hydration): probe paths await `_ensurePinsLoaded`
+      // before any trust decision, so correctness is preserved without
+      // stalling first frame — or widget tests, where the platform channel
+      // never answers inside the fake-async zone.
+      _kickOffPinLoad();
       _tokenStore = ServerTokenStore(_prefs!);
       _session =
           SessionStorage(_prefs!, serverId: _activeServer?.serverId ?? '');
       _endpointResolver = ServerEndpointResolver(
-        probe: _serverInfoProbe ?? ApiRepository.probeServerInfo,
+        probe: _serverInfoProbe ??
+            (url, timeout) =>
+                ApiRepository.probeServerInfo(url, timeout, _tlsPolicy),
         profile: _activeServer,
       );
       _avatarCache.attachSession(_session!);
@@ -281,11 +340,12 @@ class AppStore extends ChangeNotifier {
       _api = _injectedApi ??
           ApiRepository.fromConfig(
             baseUrlProvider: () =>
-                _endpointResolver?.activeBaseUrl ?? AppConfig.apiBaseUrl,
+                activeServerBaseUrl,
             readTokens: _readActiveTokens,
             writeTokens: _writeActiveTokens,
             onSessionExpired: _handleSessionExpired,
             onEndpointFailover: _failoverActiveEndpoint,
+            tlsPolicy: _tlsPolicy,
             // V1.2 servers still expose the presigned endpoints; V1.3 servers
             // advertise TUS and reject the legacy paths. Unknown (probe
             // failed or not yet run) must assume modern: a probed V1.2 server
@@ -296,9 +356,9 @@ class AppStore extends ChangeNotifier {
                 _serverInfo?.capabilities.tusUpload ?? true,
           );
       updateService = UpdateService(
-        dio: Dio(),
+        dio: _tlsPolicy.createDio(),
         baseUrlProvider: () =>
-            _endpointResolver?.activeBaseUrl ?? AppConfig.apiBaseUrl,
+            activeServerBaseUrl,
         preferences: UpdatePreferences(_prefs!),
         currentVersion: () =>
             clientVersion ?? const AppVersion(AppConfig.appVersion, 0),
@@ -444,10 +504,12 @@ class AppStore extends ChangeNotifier {
     if (resolver == null) {
       throw StateError('服务器连接尚未初始化');
     }
+    await _ensurePinsLoaded();
     final provisional = draft.toProvisionalProfile();
     _validateServerTransport(provisional, allowPlainHttp: allowPlainHttp);
     serverProbing = true;
     serverConnectionError = null;
+    certificateError = null;
     notifyListeners();
     try {
       final resolution = await resolver.resolve(provisional, adopt: false);
@@ -456,6 +518,13 @@ class AppStore extends ChangeNotifier {
       serverProbing = false;
       notifyListeners();
       return resolution;
+    } on ServerCertificateUntrustedException catch (error) {
+      serverProbing = false;
+      _serverProbes = resolver.lastProbes;
+      certificateError = error;
+      serverConnectionError = _serverErrorText(error);
+      notifyListeners();
+      rethrow;
     } catch (error) {
       serverProbing = false;
       _serverProbes = resolver.lastProbes;
@@ -465,8 +534,105 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Stage one of first-connection trust: remember the presented certificate
+  /// in memory only, so the next probe can read `server-info`. Nothing is
+  /// persisted here — the pin is written by [saveServerResolution] after the
+  /// user confirms the server identity (or explicitly re-trusts a saved
+  /// server's rotated certificate).
+  void trustCertificateTemporarily(ServerCertificateInfo certificate) {
+    _tlsPolicy.setPending(certificate);
+    certificateError = null;
+    serverConnectionError = null;
+    notifyListeners();
+  }
+
+  /// Drops a temporary approval without persisting it (user backed out of the
+  /// first-connection flow).
+  void clearPendingCertificate(String origin) {
+    _tlsPolicy.clearPending(origin);
+    notifyListeners();
+  }
+
+  /// Explicitly trusts the currently blocked certificate for the active
+  /// server (rotated fingerprint after admin verification, or re-trust after
+  /// disabling). Persists the pin for that exact endpoint, then re-probes.
+  Future<ServerResolution?> approveCertificateForActiveServer() async {
+    final error = certificateError;
+    final profile = _activeServer;
+    if (error == null || profile == null) return null;
+    final cert = error.certificate;
+    _tlsPolicy.addPin(
+      CertificatePin(
+        serverId: profile.serverId,
+        endpointOrigin: error.endpointOrigin,
+        fingerprint: cert.fingerprint,
+        certificate: cert,
+      ),
+    );
+    await _persistPins();
+    _tlsPolicy.clearPending(error.endpointOrigin);
+    certificateError = null;
+    notifyListeners();
+    return refreshActiveServer();
+  }
+
+  /// Removes the pin for one endpoint and immediately re-probes it. A
+  /// self-signed endpoint blocks again with [certificateError] set — it is
+  /// never relabeled as system-trusted.
+  Future<ServerResolution?> disableCertificatePin(String origin) async {
+    final profile = _activeServer;
+    if (profile == null) return null;
+    _tlsPolicy.removePinFor(profile.serverId, origin);
+    await _persistPins();
+    certificateError = null;
+    notifyListeners();
+    return refreshActiveServer();
+  }
+
+  Future<void> _persistPins() async {
+    await _pinStore?.saveAll(_tlsPolicy.persistedPins);
+  }
+
+  void _kickOffPinLoad() {
+    final store = _pinStore;
+    if (store == null || _pinsLoadFuture != null) return;
+    _pinsLoadFuture = () async {
+      try {
+        _tlsPolicy.setPersistedPins(await store.loadAll());
+      } catch (_) {
+        _tlsPolicy.setPersistedPins(const []);
+      }
+      _pinsLoaded = true;
+      // A startup probe may have blocked on a certificate before the pins
+      // arrived; retry once with the full pin set available.
+      if (certificateError != null && _activeServer != null) {
+        await refreshActiveServer(silent: true).catchError((_) => null);
+      }
+      notifyListeners();
+    }();
+    unawaited(_pinsLoadFuture!.catchError((_) {}));
+  }
+
+  Future<void> _ensurePinsLoaded() async {
+    final future = _pinsLoadFuture;
+    if (!_pinsLoaded && future != null) {
+      await future;
+    }
+  }
+
   /// Persists a resolved server profile and makes it the active connection.
-  Future<void> saveServerResolution(ServerResolution resolution) async {
+  ///
+  /// [certificateToPin] is the certificate the user explicitly approved
+  /// during the probe (stage one). It is persisted only now — after identity
+  /// confirmation and the save tap — scoped to
+  /// `(server_id, endpoint_origin)`. When omitted, a certificate accepted
+  /// through the TLS callback for the active origin is pinned instead;
+  /// system-valid certificates are never pinned.
+  Future<void> saveServerResolution(
+    ServerResolution resolution, {
+    ServerCertificateInfo? certificateToPin,
+  }) async {
+    await _ensurePinsLoaded();
     final info = resolution.info;
     final merged = applyAdvertisedEndpoints(
       resolution.profile.copyWith(
@@ -488,8 +654,30 @@ class AppStore extends ChangeNotifier {
       ),
     );
     await _switchActiveServer(merged);
+    final origin = ServerTlsPolicy.normalizeOrigin(resolution.activeBaseUrl);
+    final activeUri = Uri.tryParse(origin);
+    final certToPin = certificateToPin ??
+        (activeUri != null && activeUri.scheme == 'https'
+            ? _tlsPolicy.acceptedFor(origin)
+            : null);
+    if (certToPin != null &&
+        activeUri != null &&
+        activeUri.scheme == 'https' &&
+        certToPin.endpointOrigin == origin) {
+      _tlsPolicy.addPin(
+        CertificatePin(
+          serverId: merged.serverId,
+          endpointOrigin: origin,
+          fingerprint: certToPin.fingerprint,
+          certificate: certToPin,
+        ),
+      );
+      await _persistPins();
+      _tlsPolicy.clearPending(origin);
+    }
     _serverInfo = info;
     _serverProbes = resolution.probes;
+    certificateError = null;
     serverConnectionError = null;
     notifyListeners();
   }
@@ -607,6 +795,7 @@ class AppStore extends ChangeNotifier {
   ) async {
     final resolver = _endpointResolver;
     if (resolver == null) return null;
+    await _ensurePinsLoaded();
     bool isStale() =>
         generation != _serverGeneration ||
         _activeServer?.serverId != profile.serverId;
@@ -635,6 +824,7 @@ class AppStore extends ChangeNotifier {
       _serverInfo = resolution.info;
       _serverProbes = resolution.probes;
       serverProbing = false;
+      certificateError = null;
       serverConnectionError = null;
       notifyListeners();
       return adopted;
@@ -642,6 +832,9 @@ class AppStore extends ChangeNotifier {
       if (isStale()) return null;
       serverProbing = false;
       _serverProbes = resolver.lastProbes;
+      if (error is ServerCertificateUntrustedException) {
+        certificateError = error;
+      }
       serverConnectionError = _serverErrorText(error);
       notifyListeners();
       rethrow;
@@ -660,6 +853,9 @@ class AppStore extends ChangeNotifier {
   Future<void> removeServer(String serverId) async {
     final wasActive = _activeServer?.serverId == serverId;
     await _tokenStore?.clear(serverId);
+    _tlsPolicy.removePinsForServer(serverId);
+    await _persistPins();
+    if (wasActive) certificateError = null;
     if (wasActive) {
       _serverGeneration++;
       _serverRefreshInFlight = null;
@@ -706,6 +902,7 @@ class AppStore extends ChangeNotifier {
       growthCenterSyncedAt = null;
       _serverInfo = null;
       _serverProbes = const [];
+      certificateError = null;
       loggedIn = false;
       mustChangePassword = false;
       _apply(_emptyOrDemoSnapshot());
@@ -798,6 +995,11 @@ class AppStore extends ChangeNotifier {
   }
 
   String _serverErrorText(Object error) {
+    if (error is ServerCertificateUntrustedException) {
+      return error.isFingerprintChanged
+          ? '服务器证书已变更，已阻断连接。请先对照管理后台核对新指纹。'
+          : 'HTTPS 证书不受信任，已阻断连接。';
+    }
     if (error is ServerIdMismatchException) {
       return '连接到了另一台服务器（server_id 不一致），已阻断。';
     }
@@ -1364,8 +1566,6 @@ class AppStore extends ChangeNotifier {
     // not blank after a manual cache clear.
     unawaited(refreshFromServer());
   }
-
-  Future<int> mediaCacheBytes() => _mediaCache.totalBytes(baby.id);
 
   /// On-disk bytes of one cache partition ('thumb' / 'original') for the
   /// current baby, backing the 设置页分区统计.
@@ -2390,8 +2590,6 @@ class AppStore extends ChangeNotifier {
 
   bool get isSleeping => activeSleepRecord != null;
 
-  DateTime? get sleepStartedAt => activeSleepRecord?.at;
-
   CareRecord? lastFeedOn(DateTime date) => latestFeedOn(activeRecords, date);
 
   /// Latest feeding before now, regardless of the selected calendar date.
@@ -2444,19 +2642,6 @@ class AppStore extends ChangeNotifier {
           record.amountMl != null)
       .fold<double>(0, (sum, record) => sum + record.amountMl!)
       .round();
-
-  int feedingCountOn(DateTime date) => activeRecords
-      .where((record) =>
-          record.type == CareType.feeding && isSameDate(record.at, date))
-      .length;
-
-  int bottleFeedingCountOn(DateTime date) => activeRecords
-      .where((record) =>
-          record.type == CareType.feeding &&
-          isSameDate(record.at, date) &&
-          (record.feedingMethod == FeedingMethod.formula ||
-              record.feedingMethod == FeedingMethod.bottle))
-      .length;
 
   int peeCountOn(DateTime date) => activeRecords
       .where((record) =>
@@ -3132,17 +3317,6 @@ class AppStore extends ChangeNotifier {
     }
 
     return reminders;
-  }
-
-  VaccineRecord? get bannerVaccine {
-    final first =
-        activeHomeReminders.where((r) => r.kind == 'vaccine').toList();
-    return first.isEmpty ? null : first.first.vaccine;
-  }
-
-  CareRecord? get firstTryObservation {
-    final first = activeHomeReminders.where((r) => r.kind == 'food').toList();
-    return first.isEmpty ? null : first.first.foodRecord;
   }
 
   bool get bannerVisible => activeHomeReminders.isNotEmpty;

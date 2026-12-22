@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dearbab
 
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates tzdata wget ffmpeg \
+RUN apk add --no-cache ca-certificates tzdata wget ffmpeg postgresql16-client \
     && adduser -D -u 10001 dearbaby \
     && mkdir -p /data \
     && chown dearbaby:dearbaby /data

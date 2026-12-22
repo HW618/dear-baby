@@ -8,6 +8,7 @@ import (
 
 // tableSet is every logical table in schema_epoch 1.
 var tableSet = map[string]bool{
+	"admin_notifications":             true,
 	"admin_sessions":                  true,
 	"admin_users":                     true,
 	"app_flags":                       true,
@@ -16,7 +17,13 @@ var tableSet = map[string]bool{
 	"audit_logs":                      true,
 	"babies":                          true,
 	"baby_album_items":                true,
+	"backup_configs":                  true,
+	"backup_export_jobs":              true,
 	"backup_jobs":                     true,
+	"backup_key_state":                true,
+	"backup_media_failures":           true,
+	"backup_media_manifest":           true,
+	"backup_media_runs":               true,
 	"care_record_photos":              true,
 	"care_records":                    true,
 	"db_backups":                      true,
@@ -53,11 +60,22 @@ var tableSet = map[string]bool{
 	"voice_parse_logs":                true,
 }
 
-// excludedTables are never copied as row data.
+// excludedTables are never copied as row data. The V1.5 backup tables are
+// host- and server_id-bound operational state (destination paths, wrapped
+// keys salted by server_id, media-sync manifest, host export artifacts);
+// the target deployment re-derives them, so they are registered to satisfy
+// source validation but intentionally not migrated.
 var excludedTables = map[string]bool{
-	"schema_migrations": true,
-	"ephemeral_kv":      true,
-	"sequences":         true,
+	"schema_migrations":     true,
+	"ephemeral_kv":          true,
+	"sequences":             true,
+	"admin_notifications":   true,
+	"backup_configs":        true,
+	"backup_export_jobs":    true,
+	"backup_key_state":      true,
+	"backup_media_failures": true,
+	"backup_media_manifest": true,
+	"backup_media_runs":     true,
 }
 
 // dropMediaTables are omitted entirely when --drop-media is set.

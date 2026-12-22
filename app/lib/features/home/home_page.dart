@@ -3046,7 +3046,7 @@ class _HomePageState extends State<HomePage> {
               context,
               icon: Icons.family_restroom_rounded,
               title: '我的家',
-              subtitle: '家庭 ID、宝宝档案、成员与本地设置',
+              subtitle: '家庭 ID、宝宝档案、成员与个性化设置',
               onTap: () {
                 Navigator.of(context).pop();
                 _push(context, const FamilyPage());

@@ -106,10 +106,10 @@ func (r *FeedbackRepo) CreateScreenshotObject(ctx context.Context, familyID, mem
 	err := r.pg.Pool.QueryRow(ctx, `
 		INSERT INTO storage_objects (
 			family_id, object_key, bucket, purpose, content_type, size_bytes,
-			ref_entity_type, status, uploaded_by_member_id
-		) VALUES ($1, $2, $3, 'feedback_screenshot', $4, $5, 'feedback_ticket', 'active', $6)
+			ref_entity_type, status, uploaded_by_member_id, archive_month
+		) VALUES ($1, $2, $3, 'feedback_screenshot', $4, $5, 'feedback_ticket', 'active', $6, $7)
 		RETURNING id
-	`, familyID, objectKey, bucket, contentType, sizeBytes, memberID).Scan(&id)
+	`, familyID, objectKey, bucket, contentType, sizeBytes, memberID, domain.ArchiveMonthOf(time.Now())).Scan(&id)
 	return id, err
 }
 

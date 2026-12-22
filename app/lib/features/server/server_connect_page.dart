@@ -6,10 +6,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:dear_baby/core/config/server_profile.dart';
 import 'package:dear_baby/core/network/lan_discovery.dart';
+import 'package:dear_baby/core/network/server_certificate.dart';
 import 'package:dear_baby/core/network/server_endpoint_resolver.dart';
 import 'package:dear_baby/core/store_provider.dart';
 import 'package:dear_baby/core/theme/app_theme.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/features/server/certificate_widgets.dart';
 import 'package:dear_baby/features/server/server_qr_scan_page.dart';
 
 /// First-run / add-server connection page.
@@ -36,12 +38,22 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
   ServerProfileDraft? _draft;
   ServerIdMismatchException? _mismatch;
   ServerAppVersionException? _versionError;
+  ServerCertificateUntrustedException? _certChallenge;
+  ServerCertificateInfo? _pendingCert;
   String? _error;
   bool _busy = false;
+  bool _saved = false;
   bool _allowPlainHttp = false;
 
   @override
   void dispose() {
+    // A temporary first-connection approval dies with this page unless the
+    // user saved the profile (which converts it into a persisted pin).
+    final pending = _pendingCert;
+    if (!_saved && pending != null) {
+      StoreProvider.maybeRead(context)
+          ?.clearPendingCertificate(pending.endpointOrigin);
+    }
     _manualController.dispose();
     super.dispose();
   }
@@ -95,6 +107,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
       _error = null;
       _mismatch = null;
       _versionError = null;
+      _certChallenge = null;
       _resolution = null;
     });
     try {
@@ -121,6 +134,14 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
       if (confirmed && mounted) {
         await _probeDraft(draft, allowPlainHttp: true);
       }
+    } on ServerCertificateUntrustedException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _draft = draft;
+        _allowPlainHttp = allowPlainHttp;
+        _certChallenge = error;
+      });
     } on ServerIdMismatchException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -139,6 +160,40 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
         _busy = false;
         _error = store.serverConnectionError ?? _fallbackError(error);
       });
+    }
+  }
+
+  /// Risk confirmation from a certificate block. Approval is temporary and
+  /// scoped to this endpoint + fingerprint: the probe that follows reads
+  /// `server-info`, then identity confirmation decides persistence. A
+  /// rotated fingerprint on a saved profile takes the re-trust wording.
+  Future<void> _continueWithRisk() async {
+    final challenge = _certChallenge;
+    if (challenge == null || _busy) return;
+    final changed = challenge.isFingerprintChanged;
+    final confirmed = await showCertificateRiskConfirm(
+      context,
+      title: changed ? '重新信任新指纹？' : '跳过 HTTPS 证书校验？',
+      confirmText: changed ? '核对后重新信任新指纹' : '仍然跳过证书校验',
+      message: changed
+          ? '这台服务器返回了与上次信任记录不同的证书。请先在管理后台'
+              '「系统设置」中核对新指纹；这可能是服务器更换了证书，也可能'
+              '是网络拦截。确认后仅对当前地址更新信任，不影响公网连接。'
+          : '这将允许中间人读取登录令牌、健康记录、相册和上传内容。'
+              '仅对当前地址的这枚证书指纹临时放行，用于读取服务器信息；'
+              '确认身份并保存档案后才记住此指纹。'
+              '不会由二维码或首次探测自动开启。',
+    );
+    if (!confirmed || !mounted) return;
+    final store = StoreProvider.read(context);
+    store.trustCertificateTemporarily(challenge.certificate);
+    setState(() {
+      _pendingCert = challenge.certificate;
+      _certChallenge = null;
+    });
+    final draft = _draft;
+    if (draft != null) {
+      await _probeDraft(draft, allowPlainHttp: _allowPlainHttp);
     }
   }
 
@@ -171,7 +226,11 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
     final store = StoreProvider.read(context);
     setState(() => _busy = true);
     try {
-      await store.saveServerResolution(resolution);
+      await store.saveServerResolution(
+        resolution,
+        certificateToPin: _pendingCert,
+      );
+      _saved = true;
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (_) {
@@ -310,7 +369,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
                     palette,
                     icon: Icons.wifi_rounded,
                     title: '在同一 Wi-Fi 下查找',
-                    subtitle: '自动发现同一局域网内运行的家庭服务器（mDNS）',
+                    subtitle: '通过 mDNS（_dearbaby._tcp）发现同一局域网内的家庭服务器',
                     onTap: _busy ? null : _openLanDiscovery,
                     accent: palette.blue,
                   ),
@@ -320,7 +379,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
                     const SizedBox(height: 8),
                     Center(
                       child: Text(
-                        '正在读取 server-info 并探测候选地址…',
+                        '正在读取服务器信息并探测候选地址…',
                         style: TextStyle(fontSize: 11.5, color: palette.muted),
                       ),
                     ),
@@ -332,6 +391,13 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
                   if (_versionError != null) ...[
                     const SizedBox(height: 18),
                     _versionCard(palette, _versionError!),
+                  ],
+                  if (_certChallenge != null) ...[
+                    const SizedBox(height: 18),
+                    if (_certChallenge!.isFingerprintChanged)
+                      _certChangedCard(palette, _certChallenge!)
+                    else
+                      _certUntrustedCard(palette, _certChallenge!),
                   ],
                   if (_error != null) ...[
                     const SizedBox(height: 18),
@@ -389,7 +455,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '连接后会校验 server_id 并保存为独立档案；'
+                  '连接后会校验服务器身份并保存为独立档案；'
                   '局域网优先，失败时自动回退公网。',
                   style: TextStyle(
                     fontSize: 11.8,
@@ -483,6 +549,193 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
     );
   }
 
+  Widget _certUntrustedCard(
+    AppPalette palette,
+    ServerCertificateUntrustedException challenge,
+  ) {
+    final cert = challenge.certificate;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.amberSoft,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: palette.amber.withValues(alpha: .5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CertificateWarningArt(),
+          const SizedBox(height: 12),
+          Text(
+            'HTTPS 证书不受信任',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: palette.ink,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '连接被证书校验阻止。它可能是家庭服务器使用的自签名证书，'
+            '也可能是中间人拦截；请对照管理后台「系统设置」中的证书'
+            '指纹核对后再决定。系统没有找到可信签发链，不会自动跳过校验。',
+            style: TextStyle(fontSize: 12.5, height: 1.6, color: palette.inkSoft),
+          ),
+          const SizedBox(height: 14),
+          CertificateInfoRows(certificate: cert),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: certificateCopyButton(context, cert),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _certChallenge = null),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  child: const Text('返回检查地址'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _busy ? null : _continueWithRisk,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  child: const Text('了解风险并继续'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '临时信任仅对当前地址的这枚证书指纹生效，用于读取服务器信息；'
+            '确认身份并保存档案后才固定指纹。不会影响公网 WAN 端点，'
+            '也不会由二维码或首次探测自动开启。',
+            style: TextStyle(fontSize: 11.5, height: 1.55, color: palette.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _certChangedCard(
+    AppPalette palette,
+    ServerCertificateUntrustedException challenge,
+  ) {
+    final cert = challenge.certificate;
+    final oldFingerprint =
+        formatCertificateFingerprint(challenge.expectedFingerprint ?? '');
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.dangerSoft,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: palette.danger.withValues(alpha: .45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CertificateWarningArt(),
+          const SizedBox(height: 12),
+          Text(
+            '服务器证书已变更',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: palette.danger,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '这台服务器返回的证书指纹与你上次信任的记录不一致。可能是'
+            '服务器更换了证书，也可能是网络拦截；请先在管理后台核对新'
+            '指纹。在确认前，连接已阻断，不会发送登录凭据或继续同步。',
+            style: TextStyle(fontSize: 12.5, height: 1.6, color: palette.inkSoft),
+          ),
+          const SizedBox(height: 14),
+          _fingerprintBlock(palette, '上次信任的旧指纹', oldFingerprint),
+          const SizedBox(height: 10),
+          _fingerprintBlock(palette, '本次收到的新指纹', cert.formattedFingerprint),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: certificateCopyButton(context, cert),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _certChallenge = null),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  child: const Text('返回检查地址'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _busy ? null : _continueWithRisk,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  child: const Text('核对后重新信任新指纹'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fingerprintBlock(AppPalette palette, String label, String value) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: palette.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: palette.muted,
+            ),
+          ),
+          const SizedBox(height: 4),
+          SelectableText(
+            value,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.5,
+              fontFamily: 'monospace',
+              fontWeight: FontWeight.w600,
+              color: palette.inkSoft,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _mismatchCard(AppPalette palette, ServerIdMismatchException error) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -512,7 +765,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            '目标服务器返回的 server_id 与档案不一致，已停止切换并保留原连接。'
+            '目标服务器返回的编号与档案不一致，已停止切换并保留原连接。'
             '请核对二维码或服务器地址后再试。',
             style: TextStyle(
               fontSize: 12.2,
@@ -521,9 +774,9 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
             ),
           ),
           const SizedBox(height: 10),
-          _monoLine(palette, '档案 server_id', error.expectedServerId),
+          _monoLine(palette, '档案编号', error.expectedServerId),
           const SizedBox(height: 4),
-          _monoLine(palette, '返回 server_id', error.actualServerId),
+          _monoLine(palette, '返回编号', error.actualServerId),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -654,8 +907,58 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
               ),
             ],
           ),
+          if (!setupRequired) ...[
+            const SizedBox(height: 12),
+            Text(
+              '这是你们家的服务器吗？',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: palette.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '请确认名称与下方地址无误；保存后才会记住服务器身份与证书指纹。',
+              style: TextStyle(
+                fontSize: 11.8,
+                height: 1.5,
+                color: palette.muted,
+              ),
+            ),
+          ],
+          if (_pendingCert != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              decoration: BoxDecoration(
+                color: palette.amberSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: palette.amber.withValues(alpha: .5)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded,
+                      size: 16, color: palette.amberInk),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      '当前连接未校验证书 · 仅信任此端点指纹（不影响公网连接）',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: palette.amberInk,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
-          _monoLine(palette, 'server_id', info.serverId),
+          _monoLine(palette, '服务器编号', info.serverId),
           const SizedBox(height: 8),
           Wrap(
             spacing: 6,
@@ -767,7 +1070,7 @@ class _ServerConnectPageState extends State<ServerConnectPage> {
           ],
           const SizedBox(height: 8),
           Text(
-            '连接码与 server-info 不包含密码、密钥或对象存储信息。',
+            '连接码与服务器信息不包含密码、密钥或对象存储信息。',
             style: TextStyle(fontSize: 10.5, color: palette.muted2),
           ),
         ],
