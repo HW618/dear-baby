@@ -218,7 +218,7 @@ func (s *AlbumService) CreateAlbumItem(ctx context.Context, p domain.MemberPrinc
 
 	allowImg := req.MediaType == "image"
 	allowVid := req.MediaType == "video"
-	if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.albumRepo.GetStorageObjectByID, p.FamilyID, domain.StoragePurposeBabyAlbum, domain.MaxMediaObjectBytes, allowImg, allowVid, req.ID, []string{req.StorageObjectID}); err != nil {
+	if _, _, err := validateOwnedActiveObjects(ctx, s.storage, s.albumRepo.GetStorageObjectsByIDs, p.FamilyID, domain.StoragePurposeBabyAlbum, domain.MaxMediaObjectBytes, allowImg, allowVid, req.ID, []string{req.StorageObjectID}); err != nil {
 		return domain.BabyAlbumItem{}, false, err
 	}
 

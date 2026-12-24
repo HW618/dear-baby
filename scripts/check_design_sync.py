@@ -8,6 +8,8 @@
   1. 设计契约入口与版本设计文档存在
   1a. V1.3 移动端 / 管理后台原型与设计说明存在，且关键契约状态齐全
   1b. V1.4 移动端原型与设计说明存在，且导航/媒体/缓存关键契约齐全
+  1c. V1.5 移动端仅保留证书交互；管理后台具备可编辑目的地、独立保存路径、
+      管理员密钥、配置全量加密归档与媒体真实路径增量备份
   2. 底部导航顺序为 成长中心 / 宝宝养成 / 我的家
   3. 启动默认页仍为宝宝养成
   4. 成长中心默认分段为里程碑，分段顺序为 里程碑 / 测量曲线 / 相册
@@ -23,7 +25,7 @@
  14. 命名统一为健康数据导出 / 健康报告，报告接口直接改名 /health-report
  15. 面向用户的文案不出现「喂奶」
  16. DESIGN.md 与版本设计文档包含当前锁定项
- 17. V1.2.1 / V1.3 / V1.4 关键截图存在
+17. V1.2.1 / V1.3 / V1.4 / V1.5 关键截图存在
  18. 仓库副本与 OpenDesign 源工程一致（源工程可访问时）
 """
 from __future__ import annotations
@@ -31,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -44,9 +47,15 @@ V13_DESIGN = V13_PROTO_DIR / "DESIGN.md"
 V14_PROTO_DIR = ROOT / "design/prototypes/mobile-v14"
 V14_PROTO = V14_PROTO_DIR / "index.html"
 V14_DESIGN = V14_PROTO_DIR / "DESIGN.md"
+V15_PROTO_DIR = ROOT / "design/prototypes/mobile-v15"
+V15_PROTO = V15_PROTO_DIR / "index.html"
+V15_DESIGN = V15_PROTO_DIR / "DESIGN.md"
 ADMIN13_PROTO_DIR = ROOT / "design/prototypes/admin-v13"
 ADMIN13_PROTO = ADMIN13_PROTO_DIR / "index.html"
 ADMIN13_DESIGN = ADMIN13_PROTO_DIR / "DESIGN.md"
+ADMIN14_PROTO_DIR = ROOT / "design/prototypes/admin-v14"
+ADMIN14_PROTO = ADMIN14_PROTO_DIR / "index.html"
+ADMIN14_DESIGN = ADMIN14_PROTO_DIR / "DESIGN.md"
 CONTRACT_INDEX = ROOT / "docs/design/README.md"
 DESIGN_SPEC = (
     ROOT
@@ -59,6 +68,10 @@ V13_DESIGN_SPEC = (
 V14_DESIGN_SPEC = (
     ROOT
     / "docs/superpowers/specs/2026-12-20-v1.4-navigation-media-performance-design.md"
+)
+V15_DESIGN_SPEC = (
+    ROOT
+    / "docs/superpowers/specs/2026-12-21-v1.5-private-reliability-backup-design.md"
 )
 SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/mobile-v12-home-camera.png",
@@ -97,6 +110,12 @@ V14_SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/mobile-v14-save-permission.png",
     ROOT / "design/prototypes/screenshots/mobile-v14-storage-cache.png",
 ]
+V15_SCREENSHOTS = [
+    ROOT / "design/prototypes/screenshots/mobile-v15-cert-untrusted.png",
+    ROOT / "design/prototypes/screenshots/mobile-v15-cert-skip.png",
+    ROOT / "design/prototypes/screenshots/mobile-v15-cert-changed.png",
+    ROOT / "design/prototypes/screenshots/mobile-v15-server-network-skipped.png",
+]
 ADMIN13_SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/admin-v13-setup.png",
     ROOT / "design/prototypes/screenshots/admin-v13-health.png",
@@ -105,6 +124,16 @@ ADMIN13_SCREENSHOTS = [
     ROOT / "design/prototypes/screenshots/admin-v13-settings-qr.png",
     ROOT / "design/prototypes/screenshots/admin-v13-permission.png",
     ROOT / "design/prototypes/screenshots/admin-v13-load-failed.png",
+]
+ADMIN14_SCREENSHOTS = [
+    ROOT / "design/prototypes/screenshots/admin-v14-backup-recovery.png",
+    ROOT / "design/prototypes/screenshots/admin-v14-destination-edit.png",
+    ROOT / "design/prototypes/screenshots/admin-v14-key-setup.png",
+    ROOT / "design/prototypes/screenshots/admin-v14-media-sync.png",
+    ROOT / "design/prototypes/screenshots/admin-v14-storage-paths.png",
+    ROOT / "design/prototypes/screenshots/admin-v14-tls-cert.png",
+    ROOT / "design/prototypes/screenshots/admin-v14-backup-s3.png",
+    ROOT / "design/prototypes/screenshots/admin-v14-export-running.png",
 ]
 DEFAULT_SOURCE = Path(
     "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v12"
@@ -117,6 +146,12 @@ DEFAULT_V13_ADMIN_SOURCE = Path(
 )
 DEFAULT_V14_MOBILE_SOURCE = Path(
     "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v14"
+)
+DEFAULT_V15_MOBILE_SOURCE = Path(
+    "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/mobile-v15"
+)
+DEFAULT_V14_ADMIN_SOURCE = Path(
+    "/Users/user/Documents/openlist-client/design/opendesign/dear-baby-prototypes/admin-v14"
 )
 
 failures: list[str] = []
@@ -139,6 +174,16 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def png_size(path: Path) -> tuple[int, int] | None:
+    try:
+        header = path.read_bytes()[:24]
+    except OSError:
+        return None
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return struct.unpack(">II", header[16:24])
+
+
 def main() -> int:
     for path in (
         CONTRACT_INDEX,
@@ -151,8 +196,13 @@ def main() -> int:
         V14_DESIGN_SPEC,
         V14_PROTO,
         V14_DESIGN,
+        V15_DESIGN_SPEC,
+        V15_PROTO,
+        V15_DESIGN,
         ADMIN13_PROTO,
         ADMIN13_DESIGN,
+        ADMIN14_PROTO,
+        ADMIN14_DESIGN,
     ):
         read(path)
     if failures:
@@ -536,11 +586,25 @@ def main() -> int:
         "V1.4 history date bar must expose previous/next controls and label",
     )
     check(
-        "stepSelectedDate(1, 'left')" in v14
-        and "stepSelectedDate(-1, 'right')" in v14
+        "state.screen === 'home' && !isTodaySelected()" in v14
+        and "ignoreSelector: '.home-bottom, .quickbar, .composer, .banner-menu, .history-date-arrow'" in v14
         and "Math.abs(dx) >= 72" in v14
         and "Math.abs(dx) > Math.abs(dy) * 1.25" in v14,
-        "V1.4 home swipe must use horizontal-dominant left-next/right-previous threshold",
+        "V1.4 home swipe must only be enabled on history dates, exclude bottom areas and use horizontal-dominant thresholds",
+    )
+    check(
+        "$$('.status-scroll').forEach" in v14
+        and "state.screen.indexOf('status-') === 0" in v14
+        and "stepSelectedDate(direction === 'left' ? 1 : -1, direction)" in v14,
+        "V1.4 milk/pee/poop/sleep status pages must support horizontal day switching",
+    )
+    check(
+        "const minMonth = monthIndex(dateFromISO(babyBirthISO()))" in v14
+        and "const maxMonth = monthIndex(dateFromISO(todayISO()))" in v14
+        and "const canShiftMonth = (delta) =>" in v14
+        and "attachHorizontalSwipe(content" in v14
+        and "suppressCalendarClick" in v14,
+        "V1.4 month calendar must swipe between months within birth/current bounds without selecting a date",
     )
     check(
         "scroller.scrollTo({ top: 0, behavior: 'smooth' })" in v14
@@ -659,6 +723,254 @@ def main() -> int:
         "docs/design/README.md must point to V1.4 mobile and V1.3 admin workspaces",
     )
 
+    # ---- V1.5 mobile prototype ----
+    v15 = read(V15_PROTO)
+    v15_design = read(V15_DESIGN)
+    v15_spec = read(V15_DESIGN_SPEC)
+
+    v15_tabs = re.findall(r'data-tab="([^"]+)"', v15)
+    check(
+        v15_tabs == ["growth-center", "home", "family"],
+        f"V1.5 tab order must remain growth-center/home/family, got {v15_tabs}",
+    )
+    check(
+        bool(re.search(r"\bscreen:\s*'home'", v15)),
+        "V1.5 default screen must remain home (宝宝养成)",
+    )
+    check(
+        bool(re.search(r"\bsegment:\s*'diary'", v15)),
+        "V1.5 growth center default segment must remain diary (里程碑)",
+    )
+    v15_segments = re.findall(r'data-gc-seg="([^"]+)"', v15)
+    check(
+        v15_segments == ["diary", "measure", "album"],
+        f"V1.5 segment order must be diary/measure/album, got {v15_segments}",
+    )
+    check(
+        "state.screen === 'home' && !isTodaySelected()" in v15
+        and "ignoreSelector: '.home-bottom, .quickbar, .composer, .banner-menu, .history-date-arrow'"
+        in v15
+        and "$$('.status-scroll').forEach" in v15
+        and "const canShiftMonth = (delta) =>" in v15,
+        "V1.5 mobile must retain V1.4 home/status/calendar swipe behavior",
+    )
+    check(
+        'data-screen="cert-untrusted"' in v15,
+        "V1.5 mobile missing screen: cert-untrusted",
+    )
+    check(
+        'data-screen="cert-changed"' in v15
+        and "function renderCertChanged" in v15
+        and "上次信任的旧指纹" in v15
+        and "本次收到的新指纹" in v15,
+        "V1.5 mobile must expose the fingerprint-change block screen",
+    )
+    for proto in ("cert-untrusted", "cert-skip", "cert-changed", "server-network-skipped"):
+        check(
+            f"proto === '{proto}'" in v15,
+            f"V1.5 mobile missing ?proto= route: {proto}",
+        )
+    for forbidden in (
+        "备份中心",
+        "完整导出",
+        "个人 WebDAV",
+        "客户端加密",
+        "renderBackup",
+        'data-screen="backup-center"',
+        'data-screen="export-upload"',
+        'data-screen="personal-webdav"',
+        'data-v15-action="open-backup-center"',
+    ):
+        check(
+            forbidden not in v15,
+            f"V1.5 mobile must not expose backup/export UI: {forbidden}",
+        )
+    check(
+        "function renderCertUntrusted" in v15
+        and "function openCertWarning" in v15
+        and "HTTPS 证书不受信任" in v15
+        and 'id="v15CertCancel"' in v15
+        and "仍然跳过证书校验" in v15
+        and "不会由二维码或首次探测自动开启" in v15,
+        "V1.5 self-signed HTTPS must show certificate details, risk confirm and safe default focus",
+    )
+    cert_untrusted_start = v15.find("function renderCertUntrusted")
+    cert_untrusted_end = v15.find("function renderCertChanged", cert_untrusted_start)
+    cert_untrusted_block = (
+        v15[cert_untrusted_start:cert_untrusted_end] if cert_untrusted_start >= 0 else ""
+    )
+    check(
+        "v15-alert-art" in cert_untrusted_block
+        and "v13-hero-art" not in cert_untrusted_block
+        and "SAN" in cert_untrusted_block
+        and "复制指纹" in cert_untrusted_block
+        and 'class="btn btn-primary" data-go="connect">返回检查地址' in cert_untrusted_block
+        and 'class="btn btn-ghost" data-v15-action="cert-continue">了解风险并继续'
+        in cert_untrusted_block,
+        "V1.5 cert-untrusted must use warning art, show SAN/fingerprint and keep safe exit primary",
+    )
+    cert_changed_start = v15.find("function renderCertChanged")
+    cert_changed_end = v15.find("function openCertWarning", cert_changed_start)
+    cert_changed_block = (
+        v15[cert_changed_start:cert_changed_end] if cert_changed_start >= 0 else ""
+    )
+    check(
+        "v15-alert-art" in cert_changed_block
+        and "v13-hero-art" not in cert_changed_block
+        and "上次信任的旧指纹" in cert_changed_block
+        and "本次收到的新指纹" in cert_changed_block,
+        "V1.5 cert-changed must compare old/new fingerprints with warning art",
+    )
+    open_warning_start = v15.find("function openCertWarning")
+    open_warning_end = v15.find("function openCertDetails", open_warning_start)
+    open_warning_block = (
+        v15[open_warning_start:open_warning_end] if open_warning_start >= 0 else ""
+    )
+    check(
+        "srv_demo_7f3a9c" not in open_warning_block
+        and "仅对当前地址" in open_warning_block
+        and "确认身份并保存档案后才记住此指纹" in open_warning_block
+        and 'id="v15CertCancel"' in open_warning_block,
+        "V1.5 first-connection warning must not fabricate server_id and must defer pinning until save",
+    )
+    check(
+        "pendingPin" in v15
+        and "pinnedEndpoints" in v15
+        and "previousFingerprint" in v15
+        and "function v15PinEndpoint" in v15
+        and "v15EndpointOriginFor" in v15
+        and "pendingPin = { serverId: null" in v15
+        and "pinnedEndpoints.push({ serverId, endpointOrigin, fingerprint" in v15,
+        "V1.5 TOFU pinning must be isolated by (server_id, endpoint_origin)",
+    )
+    skip_start = v15.find("if (action === 'enable-skip')")
+    skip_end = v15.find("if (action === 'disable-skip')", skip_start)
+    skip_block = v15[skip_start:skip_end] if skip_start >= 0 else ""
+    check(
+        "pendingPin = { serverId: null" in skip_block
+        and "runServerProbe('ready')" in skip_block
+        and "navigate('server-network')" not in skip_block,
+        "V1.5 first-connection skip must probe server-info before identity confirmation",
+    )
+    disable_start = v15.find("if (action === 'disable-skip')")
+    disable_end = v15.find("if (action === 'cert-changed-continue')", disable_start)
+    disable_block = v15[disable_start:disable_end] if disable_start >= 0 else ""
+    check(
+        "v15.rechecking = true" in disable_block
+        and "v15SyncTlsMode()" in disable_block
+        and "navigate('cert-untrusted')" in disable_block,
+        "V1.5 disabling skipped verification must immediately re-probe and never fake system trust",
+    )
+    check(
+        "仅对当前地址" in v15
+        and "公网 WAN 端点仍使用系统校验" in v15
+        and "server_id" in v15
+        and "当前连接未校验证书" in v15
+        and 'data-v15-action="disable-skip"' in v15
+        and 'class="btn btn-safe btn-sm" data-v15-action="disable-skip"' in v15
+        and "state.v15.tlsMode = 'skipped'" in v15
+        and "state.v15.tlsMode = 'trusted'" in v15,
+        "V1.5 certificate skip must be per-server, default-off, visible and reversible",
+    )
+    check(
+        "const http = state.server.httpWarn || state.v15.tlsMode === 'http'" in v15
+        and "也不会展示虚假的证书主题" in v15
+        and "此连接不适用 HTTPS 证书校验" in v15,
+        "V1.5 HTTP mode must hide the fake HTTPS certificate card",
+    )
+    check(
+        "const v15AnyUnverifiedEndpoint = () =>" in v15
+        and "unverifiedCert ? 'badge-amber'" in v15
+        and "settingsServerRow" in v15
+        and "未校验证书" in v15,
+        "V1.5 unverified-cert risk must propagate to settings and login cards",
+    )
+    check(
+        ".v15-tls-muted { color: var(--muted-ink); font-size: 11.5px;" in v15
+        and ".v15-code {" in v15
+        and "font-size: 11px;" in v15
+        and "html.elder .v15-tls-muted" in v15
+        and "html.elder .v15-inline-actions .btn" in v15
+        and "min-height: 48px" in v15,
+        "V1.5 certificate typography must meet 11.5px/11px minimums and elder-mode 48px targets",
+    )
+    check(
+        "state.server.version" in v15
+        and "version: 'v1.5.0'" in v15
+        and "_dearbaby._tcp" in v15,
+        "V1.5 mobile must show v1.5.0 and align discovery copy with mDNS",
+    )
+    check(
+        not re.search(
+            r"§6\.|TLS CERTIFICATE|UPLOAD SESSION|>SCOPE<|v13-kicker\">V1\.3",
+            v15,
+        ),
+        "V1.5 mobile must remove section numbers, V1.3 badges and English kickers from user-facing screens",
+    )
+    for index, line in enumerate(v15.splitlines(), start=1):
+        if "喂奶" not in line:
+            continue
+        if "奶粉|喝奶|喂奶|奶" in line:
+            continue
+        failures.append(f"V1.5 user-facing 喂奶 found at mobile-v15/index.html:{index}")
+
+    for phrase in (
+        "V1.5",
+        "页面与状态清单",
+        "状态矩阵",
+        "关键文案",
+        "原型直达与截图",
+        "组件复用与原型限制",
+        "同步记录",
+        "design/prototypes/mobile-v15",
+        "不包含备份中心",
+    ):
+        check(phrase in v15_design, f"V1.5 mobile DESIGN.md missing section/phrase: {phrase}")
+    check(
+        "已按 V1.5 契约及第八节修订清单完成改造" in v15_design
+        and "design/prototypes/mobile-v15" in v15_design
+        and "待原型" not in v15_design
+        and "待重拍" not in v15_design
+        and "待拍" not in v15_design,
+        "V1.5 mobile DESIGN.md must record completed prototype/screenshot sync",
+    )
+    for phrase in (
+        "V1.5",
+        "入档年月",
+        "拍摄或记录年月",
+        "SHA-256",
+        "每次全量",
+        "压缩",
+        "数据库与配置保存路径",
+        "媒体保存路径",
+        "增量上传",
+        "不打包",
+        "完整导出",
+        "WebDAV",
+        "数据库与配置",
+        "媒体不加密",
+        "跳过证书校验",
+        "server_id",
+        "离线 CLI",
+        "平滑升级",
+        "最近 14 份",
+        "客户端完全不展示",
+    ):
+        check(phrase in v15_spec, f"V1.5 design spec missing phrase: {phrase}")
+    check(
+        "mobile-v15" in read(CONTRACT_INDEX)
+        and "admin-v14" in read(CONTRACT_INDEX)
+        and "2026-12-21-v1.5" in read(CONTRACT_INDEX),
+        "docs/design/README.md must point to V1.5 mobile and V1.5 admin workspaces",
+    )
+    contract_index = read(CONTRACT_INDEX)
+    check(
+        "已完成 V1.5 契约" in contract_index
+        and "make design-sync && make design-check" in contract_index
+        and "待同步" not in contract_index,
+        "docs/design/README.md must record completed V1.5 prototype and screenshot sync",
+    )
+
     # ---- V1.3 admin prototype ----
     admin = read(ADMIN13_PROTO)
     admin_design = read(ADMIN13_DESIGN)
@@ -752,27 +1064,323 @@ def main() -> int:
         "V1.3 admin prototype must not contain real-looking AWS access keys",
     )
 
+    # ---- V1.5 admin prototype ----
+    admin14 = read(ADMIN14_PROTO)
+    admin14_design = read(ADMIN14_DESIGN)
+    check(
+        'data-view="backup"' in admin14
+        and "备份与恢复" in admin14
+        and "function renderBackup" in admin14
+        and "state.v15" in admin14,
+        "V1.5 admin must upgrade the backup workspace to 备份与恢复",
+    )
+    check(
+        'id="backupHeaderRun"' in admin14
+        and "立即备份" in admin14
+        and admin14.count('data-action="v15-destination-edit"') == 1,
+        "V1.5 admin backup header must use 立即备份 and keep a single 编辑备份配置 action",
+    )
+    check(
+        'id="tlsCertCard"' in admin14
+        and "HTTPS / TLS 证书" in admin14
+        and 'id="v15TlsFingerprint"' in admin14
+        and 'data-action="v15-copy-tls-fingerprint"' in admin14
+        and "function tlsAlertLevel" in admin14
+        and "function renderTlsCard" in admin14
+        and "当前由反向代理终止 TLS" in admin14
+        and "function healthNodes" in admin14
+        and "tlsAlertLevel()" in admin14
+        and "notifyBackupFail" in admin14
+        and "notifyCertExpiring" in admin14
+        and "HTTPS 证书即将过期提醒" in admin14
+        and "function allNotifications" in admin14,
+        "V1.5 admin must show the TLS certificate card with fingerprint, expiry alerts and notification links",
+    )
+    check(
+        'id="v15DestType"' in admin14
+        and 'value="local_mount"' in admin14
+        and 'value="webdav"' in admin14
+        and "本地 / 挂载目录" in admin14
+        and "通用 WebDAV" in admin14
+        and "function openDestinationEditModal" in admin14
+        and 'data-action="v15-destination-save"' in admin14,
+        "V1.5 admin backup destination must be editable across local/mount and WebDAV",
+    )
+    check(
+        "数据库与配置保存路径" in admin14
+        and "媒体保存路径" in admin14
+        and 'id="v15ConfigPath"' in admin14
+        and 'id="v15MediaPath"' in admin14
+        and "数据库与配置保存路径、媒体保存路径不能相同" in admin14
+        and "不能互相包含" in admin14,
+        "V1.5 admin must configure database/config and media save paths independently with overlap protection",
+    )
+    check(
+        "function normalizeStorePath" in admin14
+        and "function hasDotDotSegment" in admin14
+        and "function pathOverlaps" in admin14
+        and "function localPathProtectedIssue" in admin14
+        and "function webdavFinalUrl" in admin14
+        and "function readDestinationDraft" in admin14
+        and "function validateDestinationDraft" in admin14
+        and "function switchDestinationType" in admin14
+        and 'id="v15UrlPreview"' in admin14
+        and "最终完整目标 URL 预览" in admin14
+        and "保存路径不能包含 .. 路径片段" in admin14
+        and "本地保存路径不能与 DATA_DIR" in admin14
+        and "请填写 WebDAV 密码（已保存密码不会回显）" in admin14,
+        "V1.5 admin destination modal must validate paths, reject DATA_DIR overlaps and preview final WebDAV URLs",
+    )
+    check(
+        "function openBackupKeyModal" in admin14
+        and 'id="v15KeyNew"' in admin14
+        and 'id="v15KeyConfirm"' in admin14
+        and "设置密钥" in admin14
+        and "更换密钥" in admin14
+        and "密钥丢失不可恢复" in admin14
+        and 'data-action="v15-key-save"' in admin14,
+        "V1.5 admin must let the administrator set/change a non-echoed backup key with loss warning",
+    )
+    check(
+        "function switchKeyMode" in admin14
+        and "function generateBackupKey" in admin14
+        and "function downloadKeyFile" in admin14
+        and "随机生成高强度密钥" in admin14
+        and "v15-key-download" in admin14
+        and "v15-key-import" in admin14
+        and 'id="v15KeyFile"' in admin14
+        and "v15-key-toggle-vis" in admin14
+        and "KDF 派生" in admin14
+        and "KeyID" in admin14,
+        "V1.5 admin backup key modal must support random generation, .key download/import, visibility toggle and salted-KDF KeyID copy",
+    )
+    check(
+        "数据库与配置全量备份" in admin14
+        and "每次全量 · 压缩 · 加密" in admin14
+        and "db-config-" in admin14
+        and ".tar.gz.enc" in admin14
+        and "完整服务器配置" in admin14
+        and 'data-action="v15-archive-delete"' in admin14,
+        "V1.5 admin must create full compressed encrypted database/config archives",
+    )
+    check(
+        "媒体增量备份" in admin14
+        and "DATA_DIR/media" in admin14
+        and "保留真实路径" in admin14
+        and "不打包、不加密" in admin14
+        and "相对路径 + 大小 + 修改时间 + 内容 SHA-256" in admin14
+        and "源文件删除不会自动删除" in admin14
+        and 'data-action="v15-media-sync"' in admin14,
+        "V1.5 admin media backup must preserve real paths and incrementally upload only changed files",
+    )
+    check(
+        "同步缩略图缓存" in admin14
+        and "同时同步缩略图缓存" in admin14
+        and 'id="v15SyncThumbnails"' in admin14
+        and "syncThumbnails: false" in admin14
+        and "默认关闭：仅同步 originals/" in admin14
+        and "跳过未变化" in admin14
+        and "跳过失变化" not in admin14,
+        "V1.5 admin media backup must default to originals-only, keep the thumbnail toggle off and fix 跳过未变化",
+    )
+    check(
+        "S3 容灾说明" in admin14
+        and "媒体增量同步在此模式下禁用" in admin14
+        and "立即同步媒体（S3 模式不可用）" in admin14
+        and "对象元数据清单" in admin14,
+        "V1.5 admin must expose the S3 disaster-recovery branch and disable media sync",
+    )
+    check(
+        "失败文件清单" in admin14
+        and "仅重试失败项" in admin14
+        and 'data-action="v15-retry-failed"' in admin14
+        and "Insufficient Storage" in admin14,
+        "V1.5 admin backup failure must expose failed file details and retry-failed-only",
+    )
+    check(
+        "完整归档导出" in admin14
+        and "媒体按拍摄/记录年月组织且不加密" in admin14
+        and "数据库、完整配置与对象关系清单使用当前管理员密钥加密" in admin14
+        and "对象关系清单" in admin14,
+        "V1.5 admin full archive export must separate unencrypted media from encrypted sensitive data",
+    )
+    check(
+        "输出位置" in admin14
+        and "磁盘余量预检通过" in admin14
+        and "正在生成完整归档导出" in admin14
+        and "取消导出并清理临时文件" in admin14
+        and "删除释放空间" in admin14
+        and 'data-action="v15-export-confirm"' in admin14
+        and 'data-action="v15-export-cancel"' in admin14
+        and 'data-action="v15-export-download-confirm"' in admin14
+        and 'data-action="v15-export-delete-confirm"' in admin14,
+        "V1.5 admin export must cover output selection, disk precheck, async progress/cancel and downloadable/delete lifecycle",
+    )
+    check(
+        "function requestAdminReauth" in admin14
+        and "管理员二次验密" in admin14
+        and 'data-action="v15-reauth-confirm"' in admin14
+        and "下载完整导出 · 管理员二次验密" in admin14
+        and "删除完整导出 · 管理员二次验密" in admin14
+        and "跳过 WebDAV 证书校验 · 管理员二次验密" in admin14
+        and "更换备份加密密钥 · 管理员二次验密" in admin14,
+        "V1.5 admin must require admin re-authentication for sensitive backup, key and export actions",
+    )
+    check(
+        "宿主机离线恢复" in admin14
+        and "dear-baby restore --backup" in admin14
+        and "后台不提供在线一键恢复" in admin14
+        and "WebDAV 目的地" in admin14
+        and "先将 WebDAV 上的归档与媒体目录同步 / 挂载到宿主机本地" in admin14
+        and "local_mount" in admin14,
+        "V1.5 admin restore must stay offline and explain validation before cutover",
+    )
+    check(
+        "DATA_DIR/media/originals/YYYY/MM/<span class=\"np\">{family_id}</span>/<span class=\"np\">{purpose}</span>" in admin14
+        and "DATA_DIR/media/thumbnails/YYYY/MM/<span class=\"np\">{family_id}</span>/<span class=\"np\">{purpose}</span>" in admin14
+        and "真实存储按<b>入档年月</b>分目录" in admin14
+        and "完整归档导出按<b>拍摄或记录年月</b>组织" in admin14,
+        "V1.5 admin storage must separate original/thumbnail roots and archive month from export month",
+    )
+    check(
+        "(local ? '' : '<div class=\"kv-item\"><dt>访问密钥</dt>" in admin14
+        and "local ? '目录可写 / 小对象写读 / Range' : 'HeadBucket / 小对象写读 / Range'" in admin14
+        and "健康报告与护理照片" in admin14
+        and "就医长图" not in admin14
+        and '<span class="np">{family_id}</span>' in admin14
+        and ".kv-item dd.v15-path{word-break:normal;overflow-wrap:break-word;}" in admin14
+        and ".kv-item dd.v15-path .np{white-space:nowrap;}" in admin14,
+        "V1.5 admin local storage must hide S3-only fields, rename usage and avoid breaking path variables",
+    )
+    check(
+        "备份配置与手动执行" in admin14
+        and "备份加密密钥与归档下载" in admin14,
+        "V1.5 admin role matrix must include backup execution and key/archive permissions",
+    )
+    check(
+        "跳过失变化" not in admin14
+        and "mountRoot" not in admin14
+        and "dearbaby.app" not in admin14
+        and "v1.3.0" not in admin14
+        and "SQLite → PostgreSQL 不在自动迁移范围" not in admin14
+        and "就医长图" not in admin14
+        and "§5." not in admin14
+        and "§7.3" not in admin14,
+        "V1.5 admin must remove stale copy, dearbaby.app SaaS context, mountRoot and typo 跳过失变化",
+    )
+    sidebar_match = re.search(r'<aside class="sidebar"[^>]*>(.*?)</aside>', admin14, re.S)
+    sidebar_html = sidebar_match.group(1) if sidebar_match else ""
+    check(
+        "首次设置" not in sidebar_html
+        and 'data-view="setup"' not in sidebar_html
+        and 'data-setup="open"' in admin14
+        and "SaaS" not in admin14
+        and "付费套餐" not in admin14,
+        "V1.5 admin must hide completed setup from sidebar and remove SaaS subscription context",
+    )
+    for forbidden in (
+        "恢复密钥",
+        "生成并下载私钥",
+        "v15-snapshot",
+        "增量快照",
+        "recoveryKey",
+    ):
+        check(
+            forbidden not in admin14,
+            f"V1.5 admin must not keep the discarded recovery-key/snapshot model: {forbidden}",
+        )
+    for proto in (
+        "key-setup",
+        "destination-edit",
+        "local-destination",
+        "media-sync",
+        "backup-running",
+        "backup-failed",
+        "storage-s3",
+        "export-running",
+        "tls-cert",
+        "tls-expiring",
+    ):
+        check(
+            f"proto === '{proto}'" in admin14,
+            f"V1.5 admin missing ?proto= route: {proto}",
+        )
+    for phrase in (
+        "V1.5",
+        "页面与控件清单",
+        "状态矩阵",
+        "原型直达与截图",
+        "同步记录",
+        "design/prototypes/admin-v14",
+        "本地 / 挂载目录",
+        "通用 WebDAV",
+        "数据库与配置保存路径",
+        "媒体保存路径",
+    ):
+        check(
+            phrase in admin14_design,
+            f"V1.5 admin DESIGN.md missing section/phrase: {phrase}",
+        )
+    check(
+        "已按 V1.5 契约及第七节修订清单完成改造" in admin14_design
+        and "design/prototypes/admin-v14" in admin14_design
+        and "待原型" not in admin14_design
+        and "待重拍" not in admin14_design
+        and "待拍" not in admin14_design,
+        "V1.5 admin DESIGN.md must record completed prototype/screenshot sync",
+    )
+    check(
+        not re.search(r"AKIA[0-9A-Z]{16}", admin14),
+        "V1.5 admin prototype must not contain real-looking AWS access keys",
+    )
+
     for shot in SCREENSHOTS:
         check(shot.is_file(), f"missing screenshot: {shot.relative_to(ROOT)}")
-    for shot in V14_SCREENSHOTS + V13_SCREENSHOTS + ADMIN13_SCREENSHOTS:
+    for shot in (
+        V15_SCREENSHOTS
+        + V14_SCREENSHOTS
+        + V13_SCREENSHOTS
+        + ADMIN14_SCREENSHOTS
+        + ADMIN13_SCREENSHOTS
+    ):
         check(shot.is_file(), f"missing screenshot: {shot.relative_to(ROOT)}")
+    for shot in V15_SCREENSHOTS:
+        if shot.is_file():
+            check(
+                png_size(shot) == (824, 1830),
+                f"V1.5 mobile screenshot must be 412x915 @2x (824x1830): {shot.relative_to(ROOT)}",
+            )
+    for shot in ADMIN14_SCREENSHOTS:
+        if shot.is_file():
+            check(
+                png_size(shot) == (1440, 900),
+                f"V1.5 admin screenshot must be 1440x900: {shot.relative_to(ROOT)}",
+            )
 
     v12_source = Path(os.environ.get("OD_LEGACY_MOBILE_SOURCE", str(DEFAULT_SOURCE)))
     v13_source = Path(
         os.environ.get("OD_LEGACY_MOBILE_V13_SOURCE", str(DEFAULT_V13_MOBILE_SOURCE))
     )
     v14_source = Path(
+        os.environ.get("OD_LEGACY_MOBILE_V14_SOURCE", str(DEFAULT_V14_MOBILE_SOURCE))
+    )
+    v15_source = Path(
         os.environ.get(
             "OD_MOBILE_SOURCE",
-            os.environ.get("OD_PROTOTYPE_SOURCE", str(DEFAULT_V14_MOBILE_SOURCE)),
+            os.environ.get("OD_PROTOTYPE_SOURCE", str(DEFAULT_V15_MOBILE_SOURCE)),
         )
     )
-    admin_source = Path(os.environ.get("OD_ADMIN_SOURCE", str(DEFAULT_V13_ADMIN_SOURCE)))
+    admin13_source = Path(
+        os.environ.get("OD_LEGACY_ADMIN_V13_SOURCE", str(DEFAULT_V13_ADMIN_SOURCE))
+    )
+    admin14_source = Path(os.environ.get("OD_ADMIN_SOURCE", str(DEFAULT_V14_ADMIN_SOURCE)))
     for label, src, proto, design_path in (
         ("mobile-v12", v12_source, PROTO, DESIGN),
         ("mobile-v13", v13_source, V13_PROTO, V13_DESIGN),
         ("mobile-v14", v14_source, V14_PROTO, V14_DESIGN),
-        ("admin-v13", admin_source, ADMIN13_PROTO, ADMIN13_DESIGN),
+        ("mobile-v15", v15_source, V15_PROTO, V15_DESIGN),
+        ("admin-v13", admin13_source, ADMIN13_PROTO, ADMIN13_DESIGN),
+        ("admin-v14", admin14_source, ADMIN14_PROTO, ADMIN14_DESIGN),
     ):
         if (src / "index.html").is_file():
             check(

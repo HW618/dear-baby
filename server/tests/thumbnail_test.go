@@ -23,6 +23,20 @@ import (
 	"github.com/google/uuid"
 )
 
+// derivedThumbKey mirrors service.thumbnailObjectKey (V1.5 layout):
+// originals/{YYYY}/{MM}/... thumbs live under the parallel thumbnails/
+// root; legacy keys keep the ".thumb.jpg" suffix form.
+func derivedThumbKey(objectKey string) string {
+	if strings.HasPrefix(objectKey, "originals/") {
+		rest := strings.TrimPrefix(objectKey, "originals/")
+		if ext := filepath.Ext(rest); ext != "" {
+			rest = strings.TrimSuffix(rest, ext)
+		}
+		return "thumbnails/" + rest + ".thumb.jpg"
+	}
+	return objectKey + ".thumb.jpg"
+}
+
 func testPNGBytes(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -267,7 +281,7 @@ func TestV14ThumbnailLifecycle(t *testing.T) {
 	if err := h.pg.Pool.QueryRow(ctx, `SELECT object_key FROM storage_objects WHERE id = $1`, objID).Scan(&objectKey); err != nil {
 		t.Fatal(err)
 	}
-	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, objectKey+".thumb.jpg")
+	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, derivedThumbKey(objectKey))
 	if _, err := os.Stat(thumbPath); err != nil {
 		t.Fatalf("derived thumb missing before heal test: %v", err)
 	}
@@ -376,7 +390,7 @@ func TestV14ThumbnailOrphanCleanDeletesDerived(t *testing.T) {
 		t.Fatal(err)
 	}
 	origPath := filepath.Join(h.cfg.LocalStorageRoot, objectKey)
-	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, objectKey+".thumb.jpg")
+	thumbPath := filepath.Join(h.cfg.LocalStorageRoot, derivedThumbKey(objectKey))
 	if _, err := os.Stat(origPath); err != nil {
 		t.Fatalf("original missing: %v", err)
 	}
@@ -455,5 +469,58 @@ func TestV14ThumbnailOrphanCleanDeletesDerived(t *testing.T) {
 	}
 	if pdfStatus != "unavailable" {
 		t.Fatalf("legacy pdf thumb_status = %q, want unavailable", pdfStatus)
+	}
+}
+
+// TestV14ThumbnailResetGuardsConcurrentRegeneration verifies the conditional
+// thumbnail resets added for the V1.4 Bugbot findings: a missing-thumbnail
+// reset only clears the exact ready generation observed, and startup recovery
+// resets pending rows of any age.
+func TestV14ThumbnailResetGuardsConcurrentRegeneration(t *testing.T) {
+	h := setupSQLiteHarness(t)
+	_, famID, _, _ := h.registerTestFamily(fmt.Sprintf("v14reset_%d", time.Now().UnixNano()%1e9))
+	ctx := context.Background()
+	uploads := repo.NewUploadRepo(h.pg)
+	id := uuid.NewString()
+	if _, err := h.pg.Pool.Exec(ctx, `
+		INSERT INTO storage_objects (id, family_id, bucket, object_key, purpose, content_type, size_bytes, status, storage_backend, thumb_status, thumb_object_key, thumb_updated_at)
+		VALUES ($1, $2, 'bucket', $3, 'baby_album', 'image/jpeg', 10, 'active', 's3', 'ready', $4, $5)`,
+		id, famID, "families/"+famID+"/reset.jpg", "families/"+famID+"/reset.jpg.thumb.jpg", "2026-06-06T01:02:03.456Z"); err != nil {
+		t.Fatalf("insert storage object: %v", err)
+	}
+	obj, err := uploads.GetMediaObject(ctx, id)
+	if err != nil {
+		t.Fatalf("GetMediaObject: %v", err)
+	}
+	if obj.ThumbUpdatedAt == nil {
+		t.Fatal("ThumbUpdatedAt is nil")
+	}
+	// A stale generation token must not overwrite a ready row (e.g. after a
+	// concurrent request regenerated the thumbnail).
+	wrongGen := obj.ThumbUpdatedAt.Add(time.Second)
+	if updated, err := uploads.ResetReadyThumbnail(ctx, id, &wrongGen); err != nil || updated {
+		t.Fatalf("ResetReadyThumbnail(wrong generation) = (%v, %v), want (false, nil)", updated, err)
+	}
+	if got, _ := uploads.GetMediaObject(ctx, id); got.ThumbStatus != "ready" {
+		t.Fatalf("status after stale reset = %q, want ready", got.ThumbStatus)
+	}
+	// The exact observed generation resets to none.
+	if updated, err := uploads.ResetReadyThumbnail(ctx, id, obj.ThumbUpdatedAt); err != nil || !updated {
+		t.Fatalf("ResetReadyThumbnail(current generation) = (%v, %v), want (true, nil)", updated, err)
+	}
+	// ResetPendingThumbnail must not touch a non-pending row.
+	if updated, err := uploads.ResetPendingThumbnail(ctx, id); err != nil || updated {
+		t.Fatalf("ResetPendingThumbnail(none row) = (%v, %v), want (false, nil)", updated, err)
+	}
+	// A freshly-written pending row (younger than the 2-minute stale age) is
+	// still reset at startup because no worker from this process owns it.
+	if _, err := h.pg.Pool.Exec(ctx, `UPDATE storage_objects SET thumb_status = 'pending', thumb_updated_at = clock_timestamp() WHERE id = $1`, id); err != nil {
+		t.Fatalf("set pending: %v", err)
+	}
+	if n, err := uploads.ResetAllPendingThumbnails(ctx); err != nil || n < 1 {
+		t.Fatalf("ResetAllPendingThumbnails = (%d, %v), want >= 1", n, err)
+	}
+	if got, _ := uploads.GetMediaObject(ctx, id); got.ThumbStatus != "none" {
+		t.Fatalf("status after startup pending reset = %q, want none", got.ThumbStatus)
 	}
 }

@@ -45,8 +45,8 @@ func (r *CareRepo) CreateStorageObject(ctx context.Context, familyID, memberID, 
 	return insertStorageObject(ctx, r.pg.Pool, familyID, memberID, bucket, storageBackend, objectKey, purpose, contentType, sizeBytes, refType, refID)
 }
 
-func (r *CareRepo) GetStorageObjectByID(ctx context.Context, objectID string) (StorageObjectMeta, error) {
-	return getStorageObjectMetaByID(ctx, r.pg.Pool, objectID)
+func (r *CareRepo) GetStorageObjectsByIDs(ctx context.Context, objectIDs []string) (map[string]StorageObjectMeta, error) {
+	return getStorageObjectMetasByIDs(ctx, r.pg.Pool, objectIDs)
 }
 
 func (r *CareRepo) VerifyBabyInFamily(ctx context.Context, familyID, babyID string) error {

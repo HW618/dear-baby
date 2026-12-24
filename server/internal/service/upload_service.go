@@ -460,12 +460,19 @@ func (s *UploadService) EnqueueThumbnail(mediaID string) {
 // the derived file vanished while status stayed ready, so reset the status to
 // none and queue regeneration. The media handler then answers 404
 // MEDIA_THUMBNAIL_NOT_READY instead of serving a stale signed thumb_url.
-func (s *UploadService) MarkThumbnailMissing(ctx context.Context, mediaID string) {
+// The reset only matches the exact ready generation that was observed missing,
+// so a concurrent regeneration is never overwritten back to none.
+func (s *UploadService) MarkThumbnailMissing(ctx context.Context, mediaID string, expectedUpdatedAt *time.Time) {
 	if s == nil || s.uploads == nil {
 		return
 	}
-	if _, err := s.uploads.UpdateThumbStatus(ctx, mediaID, domain.ThumbStatusNone, nil, nil, nil, nil, nil); err != nil {
+	updated, err := s.uploads.ResetReadyThumbnail(ctx, mediaID, expectedUpdatedAt)
+	if err != nil {
 		slog.Warn("reset missing thumbnail status failed", "media_id", mediaID, "err", err)
+		return
+	}
+	if !updated {
+		return
 	}
 	s.EnqueueThumbnail(mediaID)
 }
@@ -547,5 +554,9 @@ func buildUploadObjectKey(familyID, purpose, contentType string) string {
 			ext = "pdf"
 		}
 	}
-	return fmt.Sprintf("families/%s/%s/%s.%s", familyID, purpose, uuid.NewString(), ext)
+	// V1.5 (§3.2): real storage is rooted at originals/{YYYY}/{MM} with the
+	// archive (ingest) month; the same logical prefix applies to S3. Legacy
+	// families/... keys remain readable through their stored object_key.
+	month := time.Now().In(shanghaiLocation).Format("2006/01")
+	return fmt.Sprintf("originals/%s/%s/%s/%s.%s", month, familyID, purpose, uuid.NewString(), ext)
 }

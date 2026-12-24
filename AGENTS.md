@@ -24,8 +24,8 @@
 
 当代码、注释、个人记忆与设计文档冲突时，严格按以下优先级裁决，**绝不静默偏离**：
 
-1. **[api/openapi.yaml](api/openapi.yaml)** — HTTP 接口、字段名、类型、枚举、错误码、`operationId` 的唯一契约（当前基线：142 paths / 176 operations / 146 schemas，以 `make validate-openapi` 输出为准）。
-2. **[server/migrations/](server/migrations/)** — 数据库表、约束、索引、触发器与种子数据的唯一结构基准（PostgreSQL `000001`–`000018`，SQLite 增量另见 `migrations/sqlite/`）。
+1. **[api/openapi.yaml](api/openapi.yaml)** — HTTP 接口、字段名、类型、枚举、错误码、`operationId` 的唯一契约（当前基线：157 paths / 195 operations / 162 schemas，以 `make validate-openapi` 输出为准）。
+2. **[server/migrations/](server/migrations/)** — 数据库表、约束、索引、触发器与种子数据的唯一结构基准（PostgreSQL `000001`–`000019`，SQLite 增量另见 `migrations/sqlite/`）。
 3. **[docs/API-SPEC.md](docs/API-SPEC.md)** — `detail_payload` JSONB 契约、原子 SQL 语义、Redis Key 规范、RBAC 权限矩阵与安全边界。
 4. **[docs/PRD.md](docs/PRD.md)** — V1.0 移动端 + v3.0 管理后台产品逻辑与交互细节。
 5. **[docs/design/README.md](docs/design/README.md)** — 当前版本界面与交互设计的唯一入口；版本设计契约见 [docs/superpowers/specs/](docs/superpowers/specs/)，原型事实源与同步规则见该文件。

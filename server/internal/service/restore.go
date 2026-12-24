@@ -28,11 +28,13 @@ type RestoreManifest struct {
 	StorageBackend  string `json:"storage_backend"`
 	IncludeMedia    bool   `json:"include_media"`
 	IncludesSecrets bool   `json:"includes_secrets"`
+	KeyID           string `json:"key_id"`
 }
 
 // RestoreResult summarises an offline restore.
 type RestoreResult struct {
 	ServerID        string
+	KeyID           string
 	DatabaseBackend string
 	StorageBackend  string
 	AdminsReset     int64
@@ -44,8 +46,19 @@ type RestoreResult struct {
 // It refuses a mismatched server_id, restores the database (SQLite file or
 // PostgreSQL SQL dump) and local media, then bumps every token_version so all
 // existing sessions are invalidated. The server must be stopped while this
-// runs; the CLI documents that requirement.
+// runs; the CLI documents that requirement. Legacy plaintext archives keep
+// working; V1.5 encrypted archives require RestoreBackupWithPassphrase.
 func RestoreBackup(ctx context.Context, archivePath string, rt *config.Runtime) (RestoreResult, error) {
+	return RestoreBackupWithPassphrase(ctx, archivePath, rt, "", "")
+}
+
+// RestoreBackupWithPassphrase additionally handles V1.5 encrypted db-config
+// archives (db-config-*.tar.gz.enc): the container is decrypted to a temp
+// file first, so a wrong key fails before anything is written to the data
+// directory. mediaSourceDir, when set, is the local_mount media backup root
+// whose originals/ (and thumbnails/ when present) tree is copied back under
+// the server media root preserving relative paths.
+func RestoreBackupWithPassphrase(ctx context.Context, archivePath string, rt *config.Runtime, passphrase, mediaSourceDir string) (RestoreResult, error) {
 	var out RestoreResult
 	if rt == nil {
 		return out, errors.New("runtime configuration is required")
@@ -53,6 +66,16 @@ func RestoreBackup(ctx context.Context, archivePath string, rt *config.Runtime) 
 	archivePath = strings.TrimSpace(archivePath)
 	if archivePath == "" {
 		return out, errors.New("backup archive path is required")
+	}
+	fromEncrypted := false
+	containerKeyID := ""
+	if header, plainPath, isContainer, derr := decryptV15ContainerIfNeeded(archivePath, passphrase, rt.ServerID); derr != nil {
+		return out, derr
+	} else if isContainer {
+		fromEncrypted = true
+		containerKeyID = header.KeyID
+		archivePath = plainPath
+		defer os.Remove(plainPath)
 	}
 	fh, err := os.Open(archivePath)
 	if err != nil {
@@ -128,8 +151,15 @@ func RestoreBackup(ctx context.Context, archivePath string, rt *config.Runtime) 
 	if manifest.SchemaVersion == 0 {
 		return out, errors.New("backup manifest missing")
 	}
-	if manifest.IncludesSecrets {
+	if manifest.IncludesSecrets && !fromEncrypted {
 		return out, errors.New("backup must not contain secrets")
+	}
+	if fromEncrypted && manifest.KeyID != "" && containerKeyID != "" && manifest.KeyID != containerKeyID {
+		return out, fmt.Errorf("backup manifest KeyID %s does not match archive header KeyID %s", manifest.KeyID, containerKeyID)
+	}
+	out.KeyID = containerKeyID
+	if out.KeyID == "" {
+		out.KeyID = manifest.KeyID
 	}
 	if rt.ServerID != "" && manifest.ServerID != "" && rt.ServerID != manifest.ServerID {
 		return out, domain.NewAppError(409, domain.ErrCodeServerIDMismatch,
@@ -162,7 +192,112 @@ func RestoreBackup(ctx context.Context, archivePath string, rt *config.Runtime) 
 	if rt.Storage.Backend == config.BackendLocal && manifest.IncludeMedia {
 		out.MediaFiles = mediaFiles
 	}
+	if strings.TrimSpace(mediaSourceDir) != "" && rt.Storage.Backend == config.BackendLocal {
+		copied, cerr := copyMediaTree(mediaSourceDir, rt)
+		if cerr != nil {
+			return out, fmt.Errorf("restore media backup: %w", cerr)
+		}
+		out.MediaFiles += copied
+	}
 	return out, nil
+}
+
+// decryptV15ContainerIfNeeded detects the V1.5 encrypted container by its
+// plaintext header. Non-container inputs are reported with isContainer=false
+// and left untouched. Container inputs are decrypted to a temp .tar.gz file
+// (removed by the caller); server_id is verified from the header before any
+// decryption output is produced.
+func decryptV15ContainerIfNeeded(archivePath, passphrase, currentServerID string) (backupContainerHeader, string, bool, error) {
+	fh, err := os.Open(archivePath)
+	if err != nil {
+		return backupContainerHeader{}, "", false, fmt.Errorf("open backup: %w", err)
+	}
+	defer fh.Close()
+	header, br, ok := readContainerHeader(fh)
+	if !ok {
+		return backupContainerHeader{}, "", false, nil
+	}
+	if strings.TrimSpace(currentServerID) != "" && header.ServerID != "" && header.ServerID != currentServerID {
+		return header, "", true, domain.NewAppError(409, domain.ErrCodeServerIDMismatch,
+			"备份的 server_id 与当前配置不一致，已停止恢复", map[string]any{
+				"backup_server_id": header.ServerID, "current_server_id": currentServerID,
+			})
+	}
+	if strings.TrimSpace(passphrase) == "" {
+		return header, "", true, fmt.Errorf("encrypted backup requires --backup-key (archive KeyID %s); pass the passphrase or --backup-key-file", header.KeyID)
+	}
+	key, err := deriveBackupEncryptionKey(passphrase, header.ServerID)
+	if err != nil {
+		return header, "", true, err
+	}
+	wantKeyID, err := deriveBackupKeyID(passphrase, header.ServerID)
+	if err == nil && wantKeyID != header.KeyID {
+		return header, "", true, domain.NewAppError(401, domain.ErrCodeBackupKeyMismatch,
+			fmt.Sprintf("备份密钥不匹配：归档需要 KeyID %s，与输入密钥派生的 KeyID %s 不一致", header.KeyID, wantKeyID))
+	}
+	tmp, err := os.CreateTemp("", "dearbaby-restore-plain-*.tar.gz")
+	if err != nil {
+		return header, "", true, err
+	}
+	tmpName := tmp.Name()
+	if err := decryptContainer(br, header, key, tmp); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return header, "", true, domain.NewAppError(401, domain.ErrCodeBackupDecryptionFailed,
+			"数据库与配置归档解密失败（密钥错误或归档损坏），未写入任何数据："+err.Error())
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return header, "", true, err
+	}
+	return header, tmpName, true, nil
+}
+
+// copyMediaTree copies a V1.5 media backup tree (originals/, thumbnails/ and
+// any legacy roots) into the server media root, preserving relative paths.
+func copyMediaTree(sourceDir string, rt *config.Runtime) (int, error) {
+	mediaRoot := strings.TrimSpace(rt.Storage.Local.RootDir)
+	if mediaRoot == "" {
+		mediaRoot = filepath.Join(rt.DataDir, "media")
+	}
+	count := 0
+	err := filepath.Walk(sourceDir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if strings.HasPrefix(info.Name(), ".") && p != sourceDir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(sourceDir, p)
+		if err != nil {
+			return err
+		}
+		dst, err := safeJoin(mediaRoot, filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		fh, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		copyErr := writeArchiveFile(fh, dst, 0o600)
+		_ = fh.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		count++
+		return nil
+	})
+	return count, err
 }
 
 func installSQLiteBackup(ctx context.Context, rt *config.Runtime, dbFile string, out *RestoreResult) error {
@@ -214,7 +349,7 @@ func restorePostgresDump(ctx context.Context, rt *config.Runtime, sqlFile string
 	if port == 0 {
 		port = 5432
 	}
-	cmd := exec.CommandContext(ctx, psql, "--no-owner", "--no-privileges", "--file", sqlFile)
+	cmd := exec.CommandContext(ctx, psql, "-v", "ON_ERROR_STOP=1", "--file", sqlFile)
 	cmd.Env = append(os.Environ(),
 		"PGHOST="+host, fmt.Sprintf("PGPORT=%d", port), "PGDATABASE="+p.DBName,
 		"PGUSER="+p.DBUser, "PGPASSWORD="+p.Password,

@@ -17,6 +17,7 @@ import 'package:dear_baby/core/utils/date_helpers.dart';
 import 'package:dear_baby/core/utils/units.dart';
 import 'package:dear_baby/core/widgets/avatar_picker.dart';
 import 'package:dear_baby/core/widgets/common.dart';
+import 'package:dear_baby/core/widgets/horizontal_swipe_detector.dart';
 import 'package:dear_baby/features/care/daily_sheet.dart';
 import 'package:dear_baby/features/care/diaper_sheet.dart';
 import 'package:dear_baby/features/care/feeding_sheet.dart';
@@ -57,7 +58,6 @@ class _HomePageState extends State<HomePage> {
   bool _stripHintVisible = false;
   bool _composerExpanded = false;
   bool _historyRecorderExpanded = false;
-  double _pageSwipeDx = 0;
   DateTime? _dateBarShownDate;
   int _dateBarDirection = 1;
   DateTime? _lastObservedDate;
@@ -124,34 +124,10 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           children: [
             Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                // Whole-page horizontal swipe switches the selected date
-                // (V1.4 §4.2): left = next day, right = previous day. This
-                // recognizer only wins the gesture arena against vertical
-                // scrolling when the drag starts horizontally; it must then
-                // travel >=72dp or end with a decisive flick. The bottom
-                // quick-action area sits outside this detector, and the
-                // reminder banner keeps its own inner horizontal drag.
-                onHorizontalDragStart: (_) => _pageSwipeDx = 0,
-                onHorizontalDragUpdate: (details) =>
-                    _pageSwipeDx += details.delta.dx,
-                onHorizontalDragCancel: () => _pageSwipeDx = 0,
-                onHorizontalDragEnd: (details) {
-                  final velocity = details.primaryVelocity ?? 0;
-                  final dx = _pageSwipeDx;
-                  _pageSwipeDx = 0;
-                  final traveled = dx.abs() >= 72;
-                  final flicked = velocity.abs() >= 500 &&
-                      dx.sign == velocity.sign &&
-                      dx.abs() >= 24;
-                  if (!traveled && !flicked) return;
-                  if (dx < 0) {
-                    _shiftSelectedDate(store, 1);
-                  } else {
-                    _shiftSelectedDate(store, -1);
-                  }
-                },
+              child: HorizontalSwipeDetector(
+                enabled: !store.selectedDateIsToday,
+                onSwipeLeft: () => _shiftSelectedDate(store, 1),
+                onSwipeRight: () => _shiftSelectedDate(store, -1),
                 child: RefreshIndicator(
                   onRefresh: store.syncNow,
                   child: SingleChildScrollView(
@@ -325,6 +301,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _shiftSelectedDate(AppStore store, int deltaDays) {
+    if (store.selectedDateIsToday) return;
     final first = dateOnly(store.baby.birthday);
     final today = dateOnly(DateTime.now());
     final current = dateOnly(store.selectedDate);
@@ -3069,7 +3046,7 @@ class _HomePageState extends State<HomePage> {
               context,
               icon: Icons.family_restroom_rounded,
               title: '我的家',
-              subtitle: '家庭 ID、宝宝档案、成员与本地设置',
+              subtitle: '家庭 ID、宝宝档案、成员与个性化设置',
               onTap: () {
                 Navigator.of(context).pop();
                 _push(context, const FamilyPage());
@@ -3232,6 +3209,8 @@ class _MonthCalendarSheetState extends State<_MonthCalendarSheet> {
   }
 
   void _shiftMonth(int delta) {
+    if (delta < 0 && !_canGoPrevMonth) return;
+    if (delta > 0 && !_canGoNextMonth) return;
     setState(() {
       _displayMonth =
           DateTime(_displayMonth.year, _displayMonth.month + delta, 1);
@@ -3244,6 +3223,15 @@ class _MonthCalendarSheetState extends State<_MonthCalendarSheet> {
       _pendingDate = today;
       _displayMonth = DateTime(today.year, today.month, 1);
     });
+  }
+
+  Widget _withMonthSwipe(Widget child) {
+    return HorizontalSwipeDetector(
+      enabled: _canGoPrevMonth || _canGoNextMonth,
+      onSwipeLeft: () => _shiftMonth(1),
+      onSwipeRight: () => _shiftMonth(-1),
+      child: child,
+    );
   }
 
   @override
@@ -3315,7 +3303,7 @@ class _MonthCalendarSheetState extends State<_MonthCalendarSheet> {
           ),
         ],
       ),
-      child: Column(
+      child: _withMonthSwipe(Column(
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -3472,7 +3460,7 @@ class _MonthCalendarSheetState extends State<_MonthCalendarSheet> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }

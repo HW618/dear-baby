@@ -740,6 +740,7 @@ class _FeedingSheetState extends State<FeedingSheet> {
               : '记录一笔，家人都会看到'),
       scrollPhysics:
           _draggingBottle ? const NeverScrollableScrollPhysics() : null,
+      errorText: _error,
       footer: SizedBox(
         width: double.infinity,
         child: FilledButton(
@@ -786,10 +787,6 @@ class _FeedingSheetState extends State<FeedingSheet> {
             maxLines: 3,
             decoration: const InputDecoration(hintText: '例如：喝完拍了拍嗝'),
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!, style: TextStyle(color: palette.danger, fontSize: 12.5)),
-          ],
         ],
       ),
     );

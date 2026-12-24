@@ -199,7 +199,10 @@ class ServerUrlPolicy {
     if (uri == null || uri.host.isEmpty) return null;
     if (uri.scheme != 'http' && uri.scheme != 'https') return null;
     final port = uri.hasPort ? ':${uri.port}' : '';
-    return '${uri.scheme}://${uri.host.toLowerCase()}$port';
+    final host = uri.host.toLowerCase();
+    // Uri.host strips IPv6 brackets; origin strings must keep them.
+    final hostPart = host.contains(':') ? '[$host]' : host;
+    return '${uri.scheme}://$hostPart$port';
   }
 
   /// RFC1918 private IPv4, loopback, `.local`, and IPv6 ULA/link-local.

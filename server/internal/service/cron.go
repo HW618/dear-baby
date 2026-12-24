@@ -23,6 +23,7 @@ type CronScheduler struct {
 	retentionMu      sync.Mutex
 	releaseSvc       *ReleaseService
 	lastReleasePrune time.Time
+	backupSvc        *AdminService
 	uploadRepo       *repo.UploadRepo
 	mu               sync.RWMutex
 	jobs             []domain.CronJobItem
@@ -142,6 +143,12 @@ func (c *CronScheduler) runRetentionPass(ctx context.Context) {
 // plus their staging files) into the maintenance pass. Call before Start.
 func (c *CronScheduler) SetUploadDeps(uploads *repo.UploadRepo) {
 	c.uploadRepo = uploads
+}
+
+// SetBackupDeps wires the V1.5 backup tick (scheduled backups, expired
+// export cleanup, certificate alerts). Call before Start.
+func (c *CronScheduler) SetBackupDeps(svc *AdminService) {
+	c.backupSvc = svc
 }
 
 // SetReleaseDeps wires the daily app release retention job. Call before Start.
@@ -290,6 +297,9 @@ func (c *CronScheduler) runMaintenancePass(ctx context.Context) {
 			c.jobs[i].DurationMs = &zero
 			c.jobs[i].Status = "ok"
 		}
+	}
+	if c.backupSvc != nil {
+		c.backupSvc.BackupTick(ctx)
 	}
 	slog.Debug("cron maintenance pass completed", "orphan_objects", orphanCnt, "newly_orphaned_uploads", flagged, "expired_upload_sessions", expiredUploads)
 }

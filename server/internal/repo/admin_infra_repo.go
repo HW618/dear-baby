@@ -292,9 +292,9 @@ func (r *AdminInfraRepo) RecordDBBackup(ctx context.Context, backupType, bucket,
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO storage_objects (
 				family_id, object_key, bucket, purpose, content_type, size_bytes,
-				ref_entity_type, ref_entity_id, status
-			) VALUES (NULL, $1, $2, 'db_backup', 'application/octet-stream', $3, 'db_backup', $4, 'active')
-		`, objectKey, bucket, sizeBytes, id); err != nil {
+				ref_entity_type, ref_entity_id, status, archive_month
+			) VALUES (NULL, $1, $2, 'db_backup', 'application/octet-stream', $3, 'db_backup', $4, 'active', $5)
+		`, objectKey, bucket, sizeBytes, id, domain.ArchiveMonthOf(startedAt)); err != nil {
 			return "", err
 		}
 	}

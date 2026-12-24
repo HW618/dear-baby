@@ -288,6 +288,7 @@ class _DailySheetState extends State<DailySheet> {
       subtitle: isPast
           ? '补录 ${formatMonthDay(_at)} · 保存后单独归档'
           : '轻轻记下，家人都会看到',
+      errorText: _error,
       footer: SizedBox(
         width: double.infinity,
         child: FilledButton(
@@ -337,10 +338,6 @@ class _DailySheetState extends State<DailySheet> {
             maxLines: 4,
             decoration: const InputDecoration(hintText: '备注（可选）'),
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!, style: TextStyle(color: palette.danger, fontSize: 12.5)),
-          ],
         ],
       ),
     );

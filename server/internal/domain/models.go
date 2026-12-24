@@ -961,6 +961,8 @@ type AdminSystemSettings struct {
 	NotifyFeedback              bool     `json:"notify_feedback"`
 	NotifyInvite                bool     `json:"notify_invite"`
 	NotifyFamily                bool     `json:"notify_family"`
+	NotifyBackupFailure         bool     `json:"notify_backup_failure"`
+	NotifyCertExpiring          bool     `json:"notify_cert_expiring"`
 	DisabledFamilyRetentionDays int      `json:"disabled_family_retention_days"`
 	AdminPath                   string   `json:"admin_path"`
 	SiteBrandTitle              string   `json:"site_brand_title"`
@@ -983,6 +985,8 @@ type UpdateAdminSystemSettingsRequest struct {
 	NotifyFeedback              *bool   `json:"notify_feedback"`
 	NotifyInvite                *bool   `json:"notify_invite"`
 	NotifyFamily                *bool   `json:"notify_family"`
+	NotifyBackupFailure         *bool   `json:"notify_backup_failure"`
+	NotifyCertExpiring          *bool   `json:"notify_cert_expiring"`
 	DisabledFamilyRetentionDays *int    `json:"disabled_family_retention_days"`
 	AdminPath                   *string `json:"admin_path"`
 	SiteBrandTitle              *string `json:"site_brand_title"`

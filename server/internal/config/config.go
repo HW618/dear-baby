@@ -42,7 +42,6 @@ type Config struct {
 	JWTAccessTTL              time.Duration
 	JWTRefreshTTL             time.Duration
 	AdminRefreshTTL           time.Duration
-	FamilyCodeSecretKey       string
 	TOTPEncKey                string
 	SMTPPassword              string
 	SMSAccessKey              string
@@ -64,6 +63,10 @@ type Config struct {
 	VoiceLLMModel             string
 	WeChatMiniAppID           string
 	WeChatMiniAppSecret       string
+
+	// V1.5 built-in TLS (optional; empty keeps plain HTTP or reverse-proxy TLS).
+	TLSCertFile string
+	TLSKeyFile  string
 
 	// V1.3 runtime identity, backend selection and setup state.
 	ServerID            string
@@ -132,7 +135,6 @@ func LoadFromEnv() Config {
 		JWTAccessTTL:              getDuration("JWT_ACCESS_TTL", 2*time.Hour),
 		JWTRefreshTTL:             getDuration("JWT_REFRESH_TTL", 720*time.Hour),
 		AdminRefreshTTL:           getDuration("ADMIN_REFRESH_TTL", 168*time.Hour),
-		FamilyCodeSecretKey:       getEnv("FAMILY_CODE_FEISTEL_KEY", "dev-feistel-secret-change-in-prod"),
 		TOTPEncKey:                getEnv("TOTP_ENC_KEY", "dev-32byte-aes-gcm-key-change-me"),
 		SMTPPassword:              os.Getenv("SMTP_PASSWORD"),
 		SMSAccessKey:              os.Getenv("SMS_ACCESS_KEY"),
@@ -140,7 +142,9 @@ func LoadFromEnv() Config {
 		BootstrapAdminPassword:    bootstrapPassword,
 		BootstrapAdminName:        getEnv("BOOTSTRAP_ADMIN_NAME", "周敏"),
 		BootstrapPasswordProvided: bootstrapPasswordProvided,
-		ServerVersion:             getEnv("SERVER_VERSION", "v1.3.0"),
+		ServerVersion:             getEnv("SERVER_VERSION", "v1.5.0"),
+		TLSCertFile:               strings.TrimSpace(os.Getenv("TLS_CERT_FILE")),
+		TLSKeyFile:                strings.TrimSpace(os.Getenv("TLS_KEY_FILE")),
 		BuildTime:                 getEnv("BUILD_TIME", "2026-12-08T20:00:00+08:00"),
 		LastDeployer:              getEnv("LAST_DEPLOYER", "dear-baby-ci"),
 		IOSAppID:                  getEnv("IOS_APP_ID", "TEAMID.com.dearbaby.app"),

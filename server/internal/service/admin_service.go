@@ -48,6 +48,9 @@ type AdminService struct {
 	backupRunner          func(ctx context.Context, databaseURL string) ([]byte, error)
 	onSiteSettingsChanged func()
 	runtime               *config.Runtime
+	activeBackupJobs      activeRunTracker
+	activeMediaRuns       activeRunTracker
+	activeExportJobs      activeRunTracker
 }
 
 func (s *AdminService) SetVoiceRepo(v *repo.VoiceRepo) {
@@ -160,6 +163,20 @@ func (s *AdminService) collectServiceNodes(ctx context.Context) []domain.Service
 	storageBackend := nonEmptyString(s.cfg.StorageBackend, "s3")
 	nodes := []domain.ServiceHealthNode{
 		{Key: "api", Name: "Go API 服务", Backend: "internal", State: "healthy", Meta: s.cfg.ServerVersion, LatencyMs: &zero},
+	}
+	// V1.5 (§7.1): certificate expiry alerts surface on the API node.
+	if tls := s.tlsCertificateInfo(); tls.AlertLevel == "expiring" || tls.AlertLevel == "expired" {
+		days := 0
+		if tls.DaysRemaining != nil {
+			days = *tls.DaysRemaining
+		}
+		if tls.AlertLevel == "expired" {
+			nodes[0].State = "down"
+			nodes[0].Meta = fmt.Sprintf("%s · HTTPS 证书已过期", s.cfg.ServerVersion)
+		} else {
+			nodes[0].State = "warning"
+			nodes[0].Meta = fmt.Sprintf("%s · HTTPS 证书 %d 天后到期", s.cfg.ServerVersion, days)
+		}
 	}
 
 	pgLat, pgErr := s.pg.Ping(ctx)

@@ -229,7 +229,7 @@ class FamilyPage extends StatelessWidget {
                 icon: Icons.tune_rounded,
                 tone: palette.amberSoft,
                 ink: palette.amberInk,
-                title: '本地设置',
+                title: '个性化与账号',
                 subtitle: '长辈关怀、夜间护眼、单位与快捷按钮',
                 onTap: () => _push(context, const SettingsPage()),
               ),

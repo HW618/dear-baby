@@ -20,7 +20,6 @@ class ServerProfileStore {
   String _activeServerId = '';
 
   List<ServerProfile> get profiles => List.unmodifiable(_profiles);
-  String get activeServerId => _activeServerId;
 
   ServerProfile? get activeProfile {
     for (final profile in _profiles) {

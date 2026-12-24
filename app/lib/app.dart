@@ -19,6 +19,13 @@ class DearBabyApp extends StatefulWidget {
 }
 
 class _DearBabyAppState extends State<DearBabyApp> with WidgetsBindingObserver {
+  // ThemeData depends only on the palette, so build each brightness once
+  // instead of on every store notification.
+  static final _lightTheme =
+      buildAppTheme(AppPalette.light, brightness: Brightness.light);
+  static final _darkTheme =
+      buildAppTheme(AppPalette.dark, brightness: Brightness.dark);
+
   @override
   void initState() {
     super.initState();
@@ -49,8 +56,8 @@ class _DearBabyAppState extends State<DearBabyApp> with WidgetsBindingObserver {
           return MaterialApp(
             title: '亲亲宝贝',
             debugShowCheckedModeBanner: false,
-            theme: buildAppTheme(AppPalette.light, brightness: Brightness.light),
-            darkTheme: buildAppTheme(AppPalette.dark, brightness: Brightness.dark),
+            theme: _lightTheme,
+            darkTheme: _darkTheme,
             themeMode: store.themeMode,
             locale: const Locale('zh', 'CN'),
             supportedLocales: const [Locale('zh', 'CN'), Locale('en')],

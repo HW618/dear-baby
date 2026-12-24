@@ -189,10 +189,10 @@ func insertStorageObject(ctx context.Context, db DBTX, familyID, memberID, bucke
 	err := db.QueryRow(ctx, `
 		INSERT INTO storage_objects (
 			family_id, object_key, bucket, purpose, content_type, size_bytes,
-			ref_entity_type, ref_entity_id, status, uploaded_by_member_id, storage_backend
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10)
+			ref_entity_type, ref_entity_id, status, uploaded_by_member_id, storage_backend, archive_month
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10, $11)
 		RETURNING id
-	`, familyID, objectKey, bucket, purpose, contentType, sizeBytes, refType, refID, memberID, storageBackend).Scan(&id)
+	`, familyID, objectKey, bucket, purpose, contentType, sizeBytes, refType, refID, memberID, storageBackend, domain.ArchiveMonthOf(time.Now())).Scan(&id)
 	return id, err
 }
 

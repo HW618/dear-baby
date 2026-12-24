@@ -18,10 +18,4 @@ void main() {
     );
     expect(at, DateTime(2026, 12, 12, 8));
   });
-
-  test('breast side reminder uses configured minutes', () {
-    final at = DateTime(2026, 12, 10, 10);
-    expect(breastSideReminderTime(sideStartedAt: at, maxMinutes: 15),
-        DateTime(2026, 12, 10, 10, 15));
-  });
 }

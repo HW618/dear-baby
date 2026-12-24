@@ -26,6 +26,17 @@ const (
 	PermOpsApprove               = "ops.approve"
 	PermAuditRead                = "audit.read"
 	PermAuditExport              = "audit.export"
+
+	// V1.5 backup permissions (design §4.1.7 matrix): configuration and
+	// manual execution are platform_super + ops; key management and archive
+	// download are platform_super only. Support has neither.
+	PermBackupConfigRead      = "backup.config.read"
+	PermBackupConfigWrite     = "backup.config.write"
+	PermBackupRun             = "backup.run"
+	PermBackupKeyManage       = "backup.key.manage"
+	PermBackupArchiveRead     = "backup.archive.read"
+	PermBackupArchiveDownload = "backup.archive.download"
+	PermBackupExportRun       = "backup.export.run"
 )
 
 var rolePermissions = map[string]map[string]bool{
@@ -40,6 +51,10 @@ var rolePermissions = map[string]map[string]bool{
 		PermAdminRead: true, PermAdminWrite: true,
 		PermAdminResetPassword: true, PermAdminTransferSuper: true,
 		PermOpsApprove: true, PermAuditRead: true, PermAuditExport: true,
+		PermBackupConfigRead: true, PermBackupConfigWrite: true,
+		PermBackupRun: true, PermBackupKeyManage: true,
+		PermBackupArchiveRead: true, PermBackupArchiveDownload: true,
+		PermBackupExportRun: true,
 	},
 	AdminRoleOps: {
 		PermDashboardRead: true, PermFamilyRead: true, PermFamilyStatusWrite: true,
@@ -51,6 +66,9 @@ var rolePermissions = map[string]map[string]bool{
 		PermSettingsRead: true, PermSettingsWrite: true,
 		PermAdminRead: true, PermOpsApprove: true,
 		PermAuditRead: true, PermAuditExport: true,
+		PermBackupConfigRead: true, PermBackupConfigWrite: true,
+		PermBackupRun: true, PermBackupArchiveRead: true,
+		PermBackupExportRun: true,
 	},
 	AdminRoleSupport: {
 		PermDashboardRead: true, PermFamilyRead: true, PermFamilyStatusWrite: true,

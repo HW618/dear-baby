@@ -240,9 +240,9 @@ func (r *UploadRepo) CreateUploadedObject(ctx context.Context, id, familyID, mem
 	_, err := r.pg.Pool.Exec(ctx, `
 		INSERT INTO storage_objects (
 			id, family_id, object_key, bucket, purpose, content_type, size_bytes,
-			status, uploaded_by_member_id, storage_backend, content_hash
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10)
-	`, id, familyID, objectKey, bucket, purpose, contentType, sizeBytes, memberID, storageBackend, nullableString(contentHash))
+			status, uploaded_by_member_id, storage_backend, content_hash, archive_month
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11)
+	`, id, familyID, objectKey, bucket, purpose, contentType, sizeBytes, memberID, storageBackend, nullableString(contentHash), domain.ArchiveMonthOf(time.Now()))
 	return err
 }
 
@@ -281,6 +281,63 @@ func (r *UploadRepo) UpdateThumbStatus(ctx context.Context, id, status string, o
 		WHERE id = $1
 		  AND status = 'active'
 	`, id, status, objectKey, contentType, sizeBytes, width, height)
+	if err != nil {
+		return false, err
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
+// ResetPendingThumbnail resets one active row from 'pending' back to 'none'.
+// The pending guard ensures a concurrent attempt that already reached 'ready'
+// or 'failed' is never overwritten. Used when a worker panics or fails to
+// persist the terminal state so the item can be picked up again.
+func (r *UploadRepo) ResetPendingThumbnail(ctx context.Context, id string) (bool, error) {
+	ct, err := r.pg.Pool.Exec(ctx, `
+		UPDATE storage_objects
+		SET thumb_status = 'none',
+		    thumb_updated_at = clock_timestamp()
+		WHERE id = $1
+		  AND status = 'active'
+		  AND thumb_status = 'pending'
+	`, id)
+	if err != nil {
+		return false, err
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
+// ResetAllPendingThumbnails resets every active 'pending' thumbnail to 'none'.
+// The server is single-instance, so at process startup no worker can own a
+// pending row; resetting all of them lets backfill regenerate immediately
+// instead of waiting for the stale-age timeout.
+func (r *UploadRepo) ResetAllPendingThumbnails(ctx context.Context) (int64, error) {
+	ct, err := r.pg.Pool.Exec(ctx, `
+		UPDATE storage_objects
+		SET thumb_status = 'none',
+		    thumb_updated_at = clock_timestamp()
+		WHERE status = 'active'
+		  AND thumb_status = 'pending'
+	`)
+	if err != nil {
+		return 0, err
+	}
+	return ct.RowsAffected(), nil
+}
+
+// ResetReadyThumbnail resets a 'ready' thumbnail to 'none' only when the row
+// still carries the exact generation (thumb_updated_at) the caller observed
+// missing. If a concurrent request already regenerated a newer ready row this
+// is a no-op, so a fresh thumbnail is never clobbered.
+func (r *UploadRepo) ResetReadyThumbnail(ctx context.Context, id string, expectedUpdatedAt *time.Time) (bool, error) {
+	ct, err := r.pg.Pool.Exec(ctx, `
+		UPDATE storage_objects
+		SET thumb_status = 'none',
+		    thumb_updated_at = clock_timestamp()
+		WHERE id = $1
+		  AND status = 'active'
+		  AND thumb_status = 'ready'
+		  AND (thumb_updated_at = $2 OR (thumb_updated_at IS NULL AND $2 IS NULL))
+	`, id, expectedUpdatedAt)
 	if err != nil {
 		return false, err
 	}

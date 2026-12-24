@@ -196,7 +196,10 @@
           <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg><span class="label">平台概览</span>
         </button>
         <button class="nav-item" data-view="services">
-          <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg><span class="label">服务状态</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg><span class="label">服务健康</span>
+        </button>
+        <button class="nav-item" data-view="backend">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span class="label">后端设置</span>
         </button>
         <button class="nav-item" data-view="database">
           <svg class="icon" aria-hidden="true"><use href="#i-database"></use></svg><span class="label">数据库</span>
@@ -207,14 +210,11 @@
         <button class="nav-item" data-view="storage">
           <svg class="icon" aria-hidden="true"><use href="#i-cloud"></use></svg><span class="label">对象存储</span>
         </button>
-        <button class="nav-item" data-view="backend">
-          <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span class="label">后端设置</span>
+        <button class="nav-item" data-view="messaging">
+          <svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg><span class="label">消息通道</span>
         </button>
         <button class="nav-item" data-view="backup">
-          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span class="label">备份</span>
-        </button>
-        <button class="nav-item" data-view="messaging">
-          <svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg><span class="label">邮件与短信</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span class="label">备份与恢复</span>
         </button>
       </div>
       <div class="nav-group">
@@ -263,7 +263,7 @@
         </button>
       </div>
     </nav>
-    <div class="sidebar-foot"><i class="status-dot"></i><span>系统运行正常 · v3.0 管理后台</span></div>
+    <div class="sidebar-foot"><i class="status-dot"></i><span>系统运行正常 · v1.5.0 管理后台</span></div>
   </aside>
 
   <header class="topbar">
@@ -556,7 +556,14 @@
           <article class="card config-card">
             <div class="config-head"><div><h2>存储配置</h2><p id="storageBackendLabel">S3 兼容 / MinIO</p></div><span class="badge badge-sage" id="storageStateBadge"><i class="dot"></i>读写正常</span></div>
             <dl class="kv-grid" id="storageConfigKV"></dl>
-            <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>后台只做聚合统计与孤儿清理，不提供文件内容预览。</div></div>
+            <div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>后台只做聚合统计与孤儿清理，不提供文件内容预览。用途分布统一按健康报告与护理照片、相册媒体与头像归类。</div></div>
+            <div style="margin-top:14px">
+              <strong style="font-size:12.5px">真实存储路径（按入档年月分目录）</strong>
+              <p class="cell-muted" style="margin-top:3px;font-size:11px">真实存储按入档年月分目录；修改拍摄时间不搬动真实文件；完整导出按拍摄或记录年月组织。</p>
+              <pre class="v15-path-tree" id="storagePathTree">DATA_DIR/media/
+├── originals/YYYY/MM/<span class="np">{family_id}</span>/<span class="np">{purpose}</span>/   # 原图与视频（健康报告与护理照片 / 相册 / 头像）
+└── thumbnails/YYYY/MM/<span class="np">{family_id}</span>/<span class="np">{purpose}</span>/  # 缩略图缓存（可由原图重建）</pre>
+            </div>
           </article>
           <div class="stack">
             <article class="card config-card">
@@ -615,28 +622,105 @@
       </div>
     </section>
 
-    <!-- 备份 -->
+    <!-- 备份与恢复 -->
     <section class="page-view" data-view="backup" hidden>
       <div class="page">
         <div class="page-head">
-          <div class="page-title"><h1>备份</h1><p>创建、下载与删除本地备份任务。备份包不包含 config.json、数据库 / Redis / S3 密钥；S3 后端只备份媒体清单。</p></div>
+          <div class="page-title"><h1>备份与恢复</h1><p>数据库与配置每次全量压缩加密；媒体按真实路径增量上传，不打包、不加密。</p></div>
           <div class="page-actions">
-            <button class="btn btn-primary" type="button" data-action="backup-create"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>创建备份</button>
+            <button class="btn btn-primary" type="button" id="v15BackupNowBtn" data-action="v15-backup-now"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>立即备份</button>
           </div>
         </div>
-        <div class="blocked-banner" style="background:var(--amber-soft);color:var(--amber-ink)">
-          <strong>恢复仅通过宿主机离线 CLI</strong>
-          <span>dear-baby restore --backup &lt;path&gt; --config &lt;target-config&gt;；后台不提供在线一键恢复。</span>
+
+        <div class="blocked-banner" id="v15BackupReadonlyBanner" hidden>
+          <strong>只读或无权限</strong>
+          <span>当前角色无权修改备份配置或执行备份操作。</span>
         </div>
-        <article class="card table-card">
-          <div class="card-head"><div><h2>备份任务</h2><p id="backupNotice">本地备份目录 DATA_DIR/backups</p></div><span class="badge badge-muted" id="backupCountBadge">0 个</span></div>
+
+        <div class="v15-grid-2" style="margin-top:0">
+          <!-- 备份配置概览 -->
+          <article class="card config-card">
+            <div class="config-head">
+              <div><h2>备份配置概览</h2><p id="v15DestSubtitle">读取目的地与保存路径…</p></div>
+              <span class="badge badge-muted" id="v15DestReadyBadge"><i class="dot"></i>加载中</span>
+            </div>
+            <dl class="kv-grid" id="v15DestConfigKV"></dl>
+            <div class="v15-inline-actions">
+              <button class="btn btn-ghost btn-sm" type="button" id="v15TestDestBtn" data-action="v15-test-dest"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>测试连接 / 写入</button>
+              <button class="btn btn-soft btn-sm" type="button" id="v15EditDestBtn" data-action="v15-edit-dest"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>编辑备份配置</button>
+            </div>
+            <div id="v15DestTestResult" hidden></div>
+            <div id="v15BackupRunProgress" hidden></div>
+          </article>
+
+          <!-- 备份加密密钥 -->
+          <article class="card config-card">
+            <div class="config-head">
+              <div><h2>备份加密密钥</h2><p>用于加密数据库与配置全量归档；媒体增量备份不加密。</p></div>
+              <span class="badge badge-amber" id="v15KeyBadge"><i class="dot"></i>未设置</span>
+            </div>
+            <div class="v15-key-state" id="v15KeyStateBox">
+              <div class="v15-key-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></div>
+              <div>
+                <strong id="v15KeyStateTitle">正在读取密钥状态…</strong>
+                <span id="v15KeyStateDesc">密钥只由管理员在后台设置，不回显、不写入备份包与日志；指纹由带 server_id 盐的 KDF 派生 KeyID 生成。</span>
+              </div>
+            </div>
+            <div class="note-strip is-warn" style="margin-top:10px"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div>密钥丢失不可恢复；更换密钥后，旧归档仍使用旧密钥解密。</div></div>
+            <div class="v15-inline-actions">
+              <button class="btn btn-primary btn-sm" type="button" id="v15KeyActionBtn" data-action="v15-open-key-modal"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>设置密钥</button>
+            </div>
+          </article>
+        </div>
+
+        <!-- 数据库与配置全量备份 -->
+        <article class="card table-card" style="margin-top:16px">
+          <div class="card-head">
+            <div><h2>数据库与配置全量备份</h2><p id="backupNotice">每次全量 · 压缩 · 加密（文件头记录派生 KeyID，不提供明文或数据库差异备份）。</p></div>
+            <span class="badge badge-muted" id="backupCountBadge">0 个</span>
+          </div>
           <div class="table-wrap">
             <table class="table">
-              <thead><tr><th>开始时间</th><th>类型</th><th>数据库 / 存储</th><th>大小</th><th>耗时</th><th>状态</th><th></th></tr></thead>
+              <thead><tr><th>归档文件名</th><th>时间</th><th>大小</th><th>KeyID</th><th>状态</th><th></th></tr></thead>
               <tbody id="backupTbody"></tbody>
             </table>
           </div>
           <div class="table-foot"><span id="backupFoot"></span><div class="pager" id="backupPager"></div></div>
+        </article>
+
+        <!-- 媒体增量备份 & 完整归档导出 -->
+        <div class="v15-grid-2">
+          <article class="card config-card">
+            <div class="config-head">
+              <div><h2>媒体增量备份</h2><p id="v15MediaSyncSubtitle">保留真实路径增量上传，不打包、不加密。</p></div>
+              <span class="badge badge-muted" id="v15MediaSyncBadge"><i class="dot"></i>加载中</span>
+            </div>
+            <div id="v15MediaSyncBody"></div>
+          </article>
+
+          <article class="card config-card">
+            <div class="config-head">
+              <div><h2>完整归档导出</h2><p>媒体按拍摄/记录年月组织且不加密；数据库、完整配置与对象关系清单使用当前管理员密钥加密。</p></div>
+              <span class="badge badge-muted" id="v15ExportCountBadge">0 个</span>
+            </div>
+            <div class="v15-inline-actions" style="align-items:center">
+              <select class="select" id="v15ExportLocation" style="min-height:34px;font-size:12px;width:auto">
+                <option value="host">宿主机导出目录（72 小时到期清理）</option>
+                <option value="destination">备份目的地子目录</option>
+              </select>
+              <button class="btn btn-soft btn-sm" type="button" id="v15ExportCreateBtn" data-action="v15-export-create"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>创建完整导出</button>
+            </div>
+            <div id="v15ExportList" style="margin-top:12px"></div>
+          </article>
+        </div>
+
+        <!-- 宿主机离线恢复 -->
+        <article class="card config-card" style="margin-top:16px">
+          <div class="config-head">
+            <div><h2>宿主机离线恢复指引</h2><p>后台不提供在线一键恢复；恢复前请停止服务，密钥错误必须失败，不得覆盖为空库。</p></div>
+            <span class="badge badge-amber"><i class="dot"></i>仅离线 CLI</span>
+          </div>
+          <div id="v15RestoreGuide"></div>
         </article>
       </div>
     </section>
@@ -904,7 +988,7 @@
         </article>
         <div class="split-grid" style="margin-top:16px">
           <article class="card config-card">
-            <div class="config-head"><div><h2>平台角色权限</h2><p>严格执行 API-SPEC §5.2 RBAC 守卫。</p></div></div>
+            <div class="config-head"><div><h2>平台角色权限</h2><p>按平台角色严格执行权限守卫，敏感操作需重新输入登录密码。</p></div></div>
             <div class="table-wrap">
               <table class="perm-table">
                 <thead><tr><th>能力</th><th>平台超管</th><th>运维</th><th>客服</th></tr></thead>
@@ -915,6 +999,8 @@
                   <tr><td>注册开关与注册邀请</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td></tr>
                   <tr><td>数据库 / 存储 / 通道配置修改</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td><td class="perm-no">—</td></tr>
                   <tr><td>服务重启、Redis 与缓存治理</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-no">—</td></tr>
+                  <tr><td>备份配置与手动执行</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-no">—</td></tr>
+                  <tr><td>备份加密密钥与归档下载</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td><td class="perm-no">—</td></tr>
                   <tr><td>管理员账号与角色</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td><td class="perm-no">—</td></tr>
                   <tr><td>操作日志导出</td><td class="perm-yes">✓</td><td class="perm-yes">✓</td><td class="perm-ro">只读</td></tr>
                 </tbody>
@@ -1061,28 +1147,43 @@
           </div>
         </div>
         <div class="settings-grid">
-          <article class="card settings-card" style="grid-column:1/-1">
-            <h2>服务器连接与二维码</h2>
-            <p class="settings-desc">连接二维码数据包含 server_id、显示名与 LAN / WAN 候选地址，不包含任何管理员或家庭密码。</p>
-            <div class="kv-inline" id="serverIdentity"><span id="settingsServerId">server_id · —</span><span id="settingsServerName">—</span><span id="settingsServerVersion">—</span></div>
-            <div class="candidate-list" id="serverCandidates"></div>
-            <div class="app-form" style="margin-top:12px">
-              <label class="field"><span class="field-label">LAN 候选地址</span><input class="input" id="settingsLanInput" type="url" placeholder="http://192.168.1.50:8080" /></label>
-              <label class="field"><span class="field-label">WAN 候选地址</span><input class="input" id="settingsWanInput" type="url" placeholder="https://baby.example.com" /></label>
-            </div>
-            <div class="config-actions" style="margin-top:12px">
-              <button class="btn btn-soft btn-sm" type="button" data-action="save-addresses">保存候选地址</button>
-              <button class="btn btn-ghost btn-sm" type="button" data-action="copy-connection">复制连接信息</button>
-            </div>
-            <div class="env-note" id="serverEnvNote" hidden></div>
-            <label class="field" style="margin-top:12px"><span class="field-label">连接二维码 payload（客户端据此生成二维码）</span><textarea class="textarea" id="connectQrPayload" rows="3" readonly></textarea></label>
-          </article>
+          <div class="v15-tls-grid">
+            <article class="card settings-card">
+              <h2>服务器连接与二维码</h2>
+              <p class="settings-desc">连接二维码数据包含 server_id、显示名与 LAN / WAN 候选地址，不包含任何管理员或家庭密码。</p>
+              <div class="kv-inline" id="serverIdentity"><span id="settingsServerId">server_id · —</span><span id="settingsServerName">—</span><span id="settingsServerVersion">—</span></div>
+              <div class="candidate-list" id="serverCandidates"></div>
+              <div class="app-form" style="margin-top:12px">
+                <label class="field"><span class="field-label">LAN 候选地址</span><input class="input" id="settingsLanInput" type="url" placeholder="http://192.168.1.50:8080" /></label>
+                <label class="field"><span class="field-label">WAN 候选地址</span><input class="input" id="settingsWanInput" type="url" placeholder="https://baby.example.com" /></label>
+              </div>
+              <div class="config-actions" style="margin-top:12px">
+                <button class="btn btn-soft btn-sm" type="button" data-action="save-addresses">保存候选地址</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-action="copy-connection">复制连接信息</button>
+              </div>
+              <div class="env-note" id="serverEnvNote" hidden></div>
+              <label class="field" style="margin-top:12px"><span class="field-label">连接二维码 payload（客户端据此生成二维码）</span><textarea class="textarea" id="connectQrPayload" rows="3" readonly></textarea></label>
+            </article>
+
+            <article class="card settings-card" id="settingsTLSCard">
+              <div class="v15-tls-head">
+                <div>
+                  <h2>HTTPS / TLS 证书</h2>
+                  <p class="settings-desc" style="margin-bottom:0">核对手机端显示的 SHA-256 指纹是否与此一致。</p>
+                </div>
+                <span class="badge badge-muted" id="tlsModeBadge"><i class="dot"></i>读取中</span>
+              </div>
+              <div id="tlsCertBody" style="margin-top:12px">
+                <div class="v15-tls-panel"><span class="cell-muted">正在读取服务器 TLS 证书信息…</span></div>
+              </div>
+            </article>
+          </div>
           <article class="card settings-card" id="settingsAccountCard"></article>
           <article class="card settings-card" id="settings2FACard"></article>
 
           <article class="card settings-card">
             <h2>通知设置</h2>
-            <p class="settings-desc">选择需要提醒的管理事件。</p>
+            <p class="settings-desc">选择需要提醒的管理事件，联动顶栏通知铃铛与已配置邮件通道。</p>
             <div class="setting-row">
               <div class="setting-copy"><strong>新反馈提醒</strong><span>有家庭提交新反馈时提示待办</span></div>
               <label class="switch"><input type="checkbox" id="notifyFeedback" /><span class="track"></span></label>
@@ -1094,6 +1195,14 @@
             <div class="setting-row">
               <div class="setting-copy"><strong>家庭状态变化</strong><span>家庭被停用或恢复时提醒</span></div>
               <label class="switch"><input type="checkbox" id="notifyFamily" /><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy"><strong>备份失败提醒</strong><span>定时或手动备份失败（含部分失败）时提醒</span></div>
+              <label class="switch"><input type="checkbox" id="notifyBackupFailure" /><span class="track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy"><strong>HTTPS 证书即将过期提醒</strong><span>证书剩余 ≤30 天或已过期时提醒</span></div>
+              <label class="switch"><input type="checkbox" id="notifyCertExpiring" /><span class="track"></span></label>
             </div>
           </article>
 

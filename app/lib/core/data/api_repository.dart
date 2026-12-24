@@ -15,7 +15,9 @@ import 'package:dear_baby/core/models/models.dart';
 import 'package:dear_baby/core/models/voice_models.dart';
 import 'package:dear_baby/core/network/api_client.dart';
 import 'package:dear_baby/core/network/api_error.dart';
+import 'package:dear_baby/core/network/server_certificate.dart';
 import 'package:dear_baby/core/network/server_info.dart';
+import 'package:dear_baby/core/network/server_tls_policy.dart';
 import 'package:dear_baby/core/upload/tus_client.dart';
 import 'package:dear_baby/core/utils/date_helpers.dart';
 
@@ -128,6 +130,7 @@ class ApiRepository implements TusUploadApi {
     BaseUrlProvider? baseUrlProvider,
     EndpointFailoverCallback? onEndpointFailover,
     bool Function()? tusUploadsEnabled,
+    ServerTlsPolicy? tlsPolicy,
   }) {
     return ApiRepository(
       ApiClient(
@@ -137,6 +140,7 @@ class ApiRepository implements TusUploadApi {
         writeTokens: writeTokens,
         onSessionExpired: onSessionExpired,
         onEndpointFailover: onEndpointFailover,
+        tlsPolicy: tlsPolicy,
       ),
       tusUploadsEnabled: tusUploadsEnabled,
     );
@@ -152,9 +156,15 @@ class ApiRepository implements TusUploadApi {
 
   /// Fetches `/api/v1/public/server-info` from a candidate address without
   /// auth or the active client base URL. Used by LAN/WAN probing.
+  ///
+  /// HTTPS probes run through [tlsPolicy]: a certificate the system rejects
+  /// surfaces as [ServerCertificateUntrustedException] carrying the presented
+  /// certificate, unless the policy holds an exact endpoint pin or an
+  /// explicit temporary approval for it. Probing never creates trust.
   static Future<ServerInfo> probeServerInfo(
     String baseUrl, [
     Duration timeout = const Duration(milliseconds: 2500),
+    ServerTlsPolicy? tlsPolicy,
   ]) async {
     final normalized = ServerUrlPolicy.normalize(baseUrl);
     if (normalized == null) {
@@ -164,15 +174,17 @@ class ApiRepository implements TusUploadApi {
         message: '服务器地址格式不正确',
       );
     }
-    final dio = Dio(
-      BaseOptions(
-        connectTimeout: timeout,
-        receiveTimeout: timeout,
-        sendTimeout: timeout,
-        headers: const {'Accept': 'application/json'},
-        validateStatus: (_) => true,
-      ),
+    final policy = tlsPolicy ?? ServerTlsPolicy.instance;
+    final options = BaseOptions(
+      connectTimeout: timeout,
+      receiveTimeout: timeout,
+      sendTimeout: timeout,
+      headers: const {'Accept': 'application/json'},
+      validateStatus: (_) => true,
     );
+    final dio = normalized.startsWith('https://')
+        ? policy.createDio(options: options)
+        : Dio(options);
     try {
       final resp = await dio.get<dynamic>(
         '$normalized/api/v1/public/server-info',
@@ -188,6 +200,10 @@ class ApiRepository implements TusUploadApi {
       }
       return ServerInfo.fromJson(data.cast<String, dynamic>());
     } on DioException catch (error) {
+      if (normalized.startsWith('https://') && _looksLikeTlsFailure(error)) {
+        final untrusted = policy.untrustedFor(normalized);
+        if (untrusted != null) throw untrusted;
+      }
       throw ApiException(
         statusCode: error.response?.statusCode ?? 0,
         code: 'NETWORK_ERROR',
@@ -198,13 +214,19 @@ class ApiRepository implements TusUploadApi {
     }
   }
 
-  /// Reads `server-info` through the active endpoint (auth-free).
-  Future<ServerInfo> getServerInfo() async {
-    final json = await client.getJson(
-      '/api/v1/public/server-info',
-      skipAuth: true,
-    );
-    return ServerInfo.fromJson(json);
+  static bool _looksLikeTlsFailure(Object error) {
+    Object? current = error;
+    for (var depth = 0; depth < 4 && current != null; depth++) {
+      final text = current.toString().toLowerCase();
+      if (text.contains('handshake') ||
+          text.contains('certificate') ||
+          text.contains('tls') ||
+          text.contains('ssl')) {
+        return true;
+      }
+      current = current is DioException ? current.error : null;
+    }
+    return false;
   }
 
   /// Offline reverse geocoding. A missing geo database (`503 GEO_NOT_AVAILABLE`)
@@ -254,15 +276,6 @@ class ApiRepository implements TusUploadApi {
   }
 
   // ------------------------------------------------------------------ Public
-
-  Future<bool> checkHealth() async {
-    try {
-      final resp = await client.getJson('/healthz', skipAuth: true);
-      return resp['status'] == 'ok';
-    } catch (_) {
-      return false;
-    }
-  }
 
   Future<PublicRegistrationPolicy> getRegistrationPolicy() async {
     final json = await client.getJson(
@@ -583,23 +596,6 @@ class ApiRepository implements TusUploadApi {
 
   // ------------------------------------------------------------------ Tags
 
-  Future<({List<String> names, Map<String, String> idsByName})>
-      getCustomTags() async {
-    final json = await client.getJson('/api/v1/family/tags');
-    final custom = (json['custom_tags'] as List?) ?? const [];
-    final names = <String>[];
-    final ids = <String, String>{};
-    for (final item in custom.whereType<Map>()) {
-      final name = item['name'] as String? ?? '';
-      final id = item['id'] as String? ?? '';
-      if (name.isNotEmpty) {
-        names.add(name);
-        if (id.isNotEmpty) ids[name] = id;
-      }
-    }
-    return (names: names, idsByName: ids);
-  }
-
   Future<({String id, String name})> createCustomTag(String name) async {
     final json = await client
         .postJson('/api/v1/family/tags', body: {'name': name.trim()});
@@ -707,11 +703,6 @@ class ApiRepository implements TusUploadApi {
       uploadToken: session.uploadToken,
       sha256: digest,
     );
-  }
-
-  Future<BabyProfile> getBaby(String babyId) async {
-    final json = await client.getJson('/api/v1/babies/$babyId');
-    return ApiMapper.babyFromApi(json);
   }
 
   Future<BabyProfile> updateBaby(BabyProfile profile) async {

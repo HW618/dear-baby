@@ -196,6 +196,7 @@ func applySQLiteMigrations(ctx context.Context, db *sql.DB) error {
 		{3, "0003_album_taken_month_update", "sqlite/0003_album_taken_month_update.sql"},
 		{4, "0004_app_releases", "sqlite/0004_app_releases.sql"},
 		{5, "0005_media_thumbnails", "sqlite/0005_media_thumbnails.sql"},
+		{6, "0006_v15_backup_reliability", "sqlite/0006_v15_backup_reliability.sql"},
 	}
 	for _, m := range list {
 		var exists int

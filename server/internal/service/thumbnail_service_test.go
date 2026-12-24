@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -508,5 +509,168 @@ func TestGenerateImageThumbRejectsDecompressionBombHeader(t *testing.T) {
 	svc := &ThumbnailService{storage: store}
 	if _, _, _, err := svc.generateImageThumb(context.Background(), repo.MediaObject{ObjectKey: "bomb.png", ContentType: "image/png"}); err == nil {
 		t.Fatal("400MP PNG header: want error, got nil")
+	}
+}
+
+// fakeThumbRepo implements thumbnailStore for deterministic worker failure
+// tests without a database.
+type fakeThumbRepo struct {
+	mu          sync.Mutex
+	obj         repo.MediaObject
+	status      string
+	transitions []string
+	readyErr    error
+	resetCalls  int
+	resetAll    int
+}
+
+func (f *fakeThumbRepo) GetMediaObject(_ context.Context, _ string) (repo.MediaObject, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	obj := f.obj
+	obj.ThumbStatus = f.status
+	return obj, nil
+}
+
+func (f *fakeThumbRepo) UpdateThumbStatus(_ context.Context, _ string, status string, _ *string, _ *string, _ *int64, _, _ *int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if status == domain.ThumbStatusReady && f.readyErr != nil {
+		return false, f.readyErr
+	}
+	f.status = status
+	f.transitions = append(f.transitions, status)
+	return true, nil
+}
+
+func (f *fakeThumbRepo) ResetPendingThumbnail(_ context.Context, _ string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resetCalls++
+	if f.status != domain.ThumbStatusPending {
+		return false, nil
+	}
+	f.status = domain.ThumbStatusNone
+	f.transitions = append(f.transitions, "reset-pending")
+	return true, nil
+}
+
+func (f *fakeThumbRepo) ResetAllPendingThumbnails(_ context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resetAll++
+	if f.status != domain.ThumbStatusPending {
+		return 0, nil
+	}
+	f.status = domain.ThumbStatusNone
+	return 1, nil
+}
+
+func (f *fakeThumbRepo) MarkIneligibleThumbnailsUnavailable(_ context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeThumbRepo) ListPendingThumbnailIDs(_ context.Context, _ string, _ int) ([]string, error) {
+	return nil, nil
+}
+
+func waitForThumbStatus(t *testing.T, repo *fakeThumbRepo, want string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		repo.mu.Lock()
+		got := repo.status
+		repo.mu.Unlock()
+		if got == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("thumb status never became %q", want)
+}
+
+func TestThumbnailReadyUpdateErrorResetsPending(t *testing.T) {
+	img := solidImage(16, 12, color.RGBA{R: 120, G: 40, B: 20, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	store := newFakeObjectStore()
+	store.objects["p.png"] = buf.Bytes()
+	fake := &fakeThumbRepo{
+		obj: repo.MediaObject{
+			ID: "m1", ObjectKey: "p.png", Bucket: "b", Status: "active",
+			Purpose: domain.StoragePurposeBabyAlbum, ContentType: "image/png",
+		},
+		readyErr: errors.New("ready update failed"),
+	}
+	svc := &ThumbnailService{uploads: fake, storage: store}
+	svc.process("m1")
+
+	if fake.status != domain.ThumbStatusNone {
+		t.Fatalf("status after ready-update failure = %q, want none", fake.status)
+	}
+	if fake.resetCalls != 1 {
+		t.Fatalf("resetPendingThumbnail calls = %d, want 1", fake.resetCalls)
+	}
+}
+
+func TestThumbnailWorkerPanicResetsPending(t *testing.T) {
+	store := newFakeObjectStore()
+	store.objects["v.mp4"] = []byte("fake-video")
+	fake := &fakeThumbRepo{
+		obj: repo.MediaObject{
+			ID: "v1", ObjectKey: "v.mp4", Bucket: "b", Status: "active",
+			Purpose: domain.StoragePurposeBabyAlbum, ContentType: "video/mp4",
+		},
+	}
+	svc := &ThumbnailService{
+		uploads:    fake,
+		storage:    store,
+		ffmpegPath: "/fake/ffmpeg",
+		queue:      make(chan string, 4),
+		inflight:   make(map[string]struct{}),
+		stopCh:     make(chan struct{}),
+	}
+	svc.frameExtractor = func(context.Context, string, string) ([]byte, error) {
+		panic("boom")
+	}
+	svc.wg.Add(1)
+	go svc.worker()
+	svc.Enqueue("v1")
+	waitForThumbStatus(t, fake, domain.ThumbStatusNone)
+	svc.Stop()
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	sawPending := false
+	for _, st := range fake.transitions {
+		if st == domain.ThumbStatusPending {
+			sawPending = true
+		}
+	}
+	if !sawPending || fake.resetCalls != 1 {
+		t.Fatalf("transitions=%v resetCalls=%d, want pending then reset", fake.transitions, fake.resetCalls)
+	}
+}
+
+func TestThumbnailBackfillResetsAllPendingOnStartup(t *testing.T) {
+	fake := &fakeThumbRepo{status: domain.ThumbStatusPending}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &ThumbnailService{
+		uploads:  fake,
+		storage:  newFakeObjectStore(),
+		queue:    make(chan string, 4),
+		inflight: make(map[string]struct{}),
+		stopCh:   make(chan struct{}),
+		stopCtx:  ctx,
+	}
+	svc.backfillExisting()
+	if fake.resetAll != 1 {
+		t.Fatalf("ResetAllPendingThumbnails calls = %d, want 1", fake.resetAll)
+	}
+	if fake.status != domain.ThumbStatusNone {
+		t.Fatalf("status after startup backfill = %q, want none", fake.status)
 	}
 }

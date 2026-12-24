@@ -40,12 +40,6 @@ extension UploadTaskStateLabel on UploadTaskState {
         return '已取消';
     }
   }
-
-  bool get isTerminal =>
-      this == UploadTaskState.completed ||
-      this == UploadTaskState.canceled ||
-      this == UploadTaskState.failed ||
-      this == UploadTaskState.expired;
 }
 
 /// Album-specific completion payload. The upload itself only produces a

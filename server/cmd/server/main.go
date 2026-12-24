@@ -158,7 +158,7 @@ func runSetupMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Lo
 		"server_id", runtimeCfg.ServerID,
 		"setup_url", "/setup",
 	)
-	serve(cfg.ServerAddr, handler, mdnsAdv, logger)
+	serve(cfg.ServerAddr, handler, mdnsAdv, logger, cfg.TLSCertFile, cfg.TLSKeyFile)
 }
 
 func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Logger) {
@@ -272,8 +272,10 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 	uploadSvc := service.NewUploadService(cfg, uploadRepo, babyRepo, albumRepo, authRepo, storage, thumbSvc)
 	adminAuthSvc := service.NewAdminAuthService(cfg, adminAuthRepo, pg, ephemeral, jwtSvc)
 	adminSvc := service.NewAdminService(cfg, pg, ephemeral, storage, adminAuthRepo, adminInfraRepo, adminOpsRepo, cronSched)
+	cronSched.SetBackupDeps(adminSvc)
 	adminSvc.SetVoiceRepo(voiceRepo)
 	adminSvc.SetRuntime(runtimeCfg)
+	adminSvc.RecoverInterruptedBackupJobs(bootCtx)
 	releaseSvc.SetSensitiveGuard(adminSvc)
 	if err := adminSvc.ApplyPersistedStorageConfig(bootCtx); err != nil {
 		logger.Warn("apply persisted storage config failed", "err", err)
@@ -327,7 +329,7 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 		"cache", runtimeCfg.Cache.Backend,
 		"storage", runtimeCfg.Storage.Backend,
 	)
-	serve(cfg.ServerAddr, handler, mdnsAdv, logger)
+	serve(cfg.ServerAddr, handler, mdnsAdv, logger, cfg.TLSCertFile, cfg.TLSKeyFile)
 }
 
 func startLANDiscovery(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.Logger) (*discovery.Advertiser, bool) {
@@ -364,7 +366,7 @@ func persistServerIdentity(ctx context.Context, pg *repo.Postgres, runtimeCfg *c
 	}
 }
 
-func serve(addr string, handler http.Handler, mdnsAdv *discovery.Advertiser, logger *slog.Logger) {
+func serve(addr string, handler http.Handler, mdnsAdv *discovery.Advertiser, logger *slog.Logger, certFile, keyFile string) {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
@@ -378,7 +380,17 @@ func serve(addr string, handler http.Handler, mdnsAdv *discovery.Advertiser, log
 	defer stop()
 
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		var err error
+		if strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != "" {
+			// V1.5: optional built-in TLS terminated by this process. When no
+			// cert/key is configured the server keeps serving plain HTTP for
+			// LAN or reverse-proxy deployments and never silently downgrades
+			// a TLS-configured listener.
+			err = srv.ListenAndServeTLS(certFile, keyFile)
+		} else {
+			err = srv.ListenAndServe()
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server listen failed", "err", err)
 			os.Exit(1)
 		}
@@ -402,8 +414,11 @@ func serve(addr string, handler http.Handler, mdnsAdv *discovery.Advertiser, log
 // The host must stop the server first; no HTTP listener is started.
 func runRestoreCLI(args []string) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
-	backupPath := fs.String("backup", "", "backup archive (.tar.gz)")
+	backupPath := fs.String("backup", "", "backup archive (.tar.gz or V1.5 .tar.gz.enc)")
 	configPath := fs.String("config", "", "path to config.json (defaults to DATA_DIR/config.json)")
+	backupKey := fs.String("backup-key", "", "backup passphrase for encrypted V1.5 archives")
+	backupKeyFile := fs.String("backup-key-file", "", "file containing the backup passphrase (.key)")
+	mediaPath := fs.String("media", "", "local media backup root to copy back (originals/ tree)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -416,13 +431,23 @@ func runRestoreCLI(args []string) int {
 		fmt.Fprintln(os.Stderr, "restore: load runtime configuration:", err)
 		return 1
 	}
-	result, err := service.RestoreBackup(context.Background(), *backupPath, rt)
+	passphrase := strings.TrimSpace(*backupKey)
+	if strings.TrimSpace(*backupKeyFile) != "" {
+		raw, rerr := os.ReadFile(*backupKeyFile)
+		if rerr != nil {
+			fmt.Fprintln(os.Stderr, "restore: read backup key file:", rerr)
+			return 1
+		}
+		passphrase = strings.TrimSpace(string(raw))
+	}
+	result, err := service.RestoreBackupWithPassphrase(context.Background(), *backupPath, rt, passphrase, *mediaPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "restore failed:", err)
 		return 1
 	}
 	payload, _ := json.MarshalIndent(map[string]any{
 		"server_id":        result.ServerID,
+		"key_id":           result.KeyID,
 		"database_backend": result.DatabaseBackend,
 		"storage_backend":  result.StorageBackend,
 		"admins_reset":     result.AdminsReset,

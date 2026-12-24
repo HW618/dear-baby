@@ -20,7 +20,6 @@ String twoDigits(int value) => value.toString().padLeft(2, '0');
 String formatClock(DateTime value) =>
     '${twoDigits(value.hour)}:${twoDigits(value.minute)}';
 
-String formatTime(DateTime value) => formatClock(value);
 
 String formatMonthDay(DateTime value) => '${value.month}月${value.day}日';
 

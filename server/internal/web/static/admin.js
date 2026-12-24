@@ -5,14 +5,14 @@
   const REMEMBER_EMAIL_KEY = 'db_admin_remember_email';
   const VIEW_TITLES = {
     dashboard: '平台概览',
-    services: '服务状态',
+    services: '服务健康',
     database: '数据库',
     redis: '缓存',
     storage: '对象存储',
     backend: '后端设置',
-    backup: '备份',
+    backup: '备份与恢复',
     apprelease: '应用升级',
-    messaging: '邮件与短信',
+    messaging: '消息通道',
     families: '家庭管理',
     registration: '注册与准入',
     reginvites: '注册邀请',
@@ -552,6 +552,7 @@
       return;
     }
     if (!VIEW_TITLES[view]) view = 'dashboard';
+    if (state.currentView === 'backup' && view !== 'backup') stopBackupPoll();
     state.currentView = view;
     $$('.nav-item[data-view]').forEach((el) => el.classList.toggle('is-active', el.dataset.view === view));
     $$('.page-view').forEach((sec) => {
@@ -824,27 +825,38 @@
   /* ============ Services & Ops Requests ============ */
   async function loadServices() {
     try {
-      const [svc, ops] = await Promise.all([
+      const [svc, ops, tls] = await Promise.all([
         apiFetch('/api/v1/admin/services'),
         hasRole('platform_super', 'ops')
           ? apiFetch(`/api/v1/admin/ops-requests?status=${state.opsFilter.status}&page=${state.opsFilter.page}&page_size=${state.opsFilter.pageSize}`)
           : Promise.resolve({ total: 0, items: [] }),
+        hasRole('platform_super', 'ops')
+          ? apiFetch('/api/v1/admin/system/tls-certificate').catch(() => null)
+          : Promise.resolve(null),
       ]);
       state.servicesData = svc;
       state.opsData = ops;
 
-      const hasDown = (svc.nodes || []).some((n) => n.state === 'down');
+      const tlsAlert = tls && (tls.alert_level === 'expiring' || tls.alert_level === 'expired') ? tls : null;
+      const hasDown = (svc.nodes || []).some((n) => n.state === 'down') || (tlsAlert && tlsAlert.alert_level === 'expired');
+      const hasWarn = !hasDown && Boolean(tlsAlert);
       const overallEl = $('#serviceOverallBadge');
-      overallEl.className = 'badge ' + (hasDown ? 'badge-danger' : 'badge-sage');
-      overallEl.innerHTML = `<i class="dot"></i>${hasDown ? '存在异常' : '运行正常'}`;
+      overallEl.className = 'badge ' + (hasDown ? 'badge-danger' : hasWarn ? 'badge-amber' : 'badge-sage');
+      overallEl.innerHTML = `<i class="dot"></i>${hasDown ? '存在异常' : hasWarn ? '存在告警' : '运行正常'}`;
 
       $('#serviceList').innerHTML = (svc.nodes || [])
-        .map(
-          (n) =>
-            `<div class="member-row">` +
-            `<div class="member-main"><strong>${esc(n.name)}${n.backend ? ` · <span class="mono">${esc(n.backend)}</span>` : ''}</strong><span>${esc(n.meta)}${typeof n.latency_ms === 'number' ? ` · ${n.latency_ms}ms` : ''}</span></div>` +
-            `${statusBadge(n.state)}</div>`,
-        )
+        .map((n, idx) => {
+          const isApiNode = idx === 0 || /api/i.test(String(n.name || ''));
+          const certNote = isApiNode && tlsAlert
+            ? ` · ${tlsAlert.alert_level === 'expired' ? 'HTTPS 证书已过期' : `HTTPS 证书将在 ${tlsAlert.days_remaining} 天后过期`}`
+            : '';
+          const nodeState = isApiNode && tlsAlert
+            ? (tlsAlert.alert_level === 'expired' ? 'down' : 'warning')
+            : n.state;
+          return `<div class="member-row">` +
+            `<div class="member-main"><strong>${esc(n.name)}${n.backend ? ` · <span class="mono">${esc(n.backend)}</span>` : ''}</strong><span>${esc(n.meta)}${typeof n.latency_ms === 'number' ? ` · ${n.latency_ms}ms` : ''}${esc(certNote)}</span></div>` +
+            `${statusBadge(nodeState)}</div>`;
+        })
         .join('');
 
       const v = svc.version_info || {};
@@ -1042,6 +1054,16 @@
       if (note) note.textContent = m.orphan_count ? `发现 ${m.orphan_count} 个无引用对象，清理需二次确认并写审计日志。` : '未发现孤儿对象。';
       const label = $('#storageBackendLabel');
       if (label) label.textContent = d.backend === 's3' ? 'S3 兼容 / MinIO' : '本地文件系统';
+      const tree = $('#storagePathTree');
+      if (tree) {
+        const root = d.backend === 's3'
+          ? `s3://${s3.bucket_masked || '<bucket>'}/media/`
+          : `${(local.root_dir || 'DATA_DIR/media').replace(/\/+$/, '')}/`;
+        tree.innerHTML =
+          `${esc(root)}\n` +
+          `├── originals/YYYY/MM/<span class="np">{family_id}</span>/<span class="np">{purpose}</span>/   # 原图与视频（健康报告与护理照片 / 相册 / 头像）\n` +
+          `└── thumbnails/YYYY/MM/<span class="np">{family_id}</span>/<span class="np">{purpose}</span>/  # 缩略图缓存（可由原图重建）`;
+      }
     } catch (err) {
       showToast(err.message, 'warn');
     }
@@ -1099,25 +1121,717 @@
     return { database: db, cache: cache, storage: storage };
   }
 
-  async function loadBackups() {
-    try {
-      const d = await apiFetch('/api/v1/admin/system/backups?page=1&page_size=20');
-      state.backupData = d;
-      $('#backupNotice').textContent = d.storage_backup_notice || '本地备份目录 DATA_DIR/backups';
-      $('#backupCountBadge').textContent = `${d.total || 0} 个`;
-      const rows = (d.items || []).map((b) => {
-        const actions = b.status === 'success'
-          ? `<button class="text-btn" data-action="backup-download" data-id="${esc(b.id)}">下载</button> <button class="text-btn" data-action="backup-delete" data-id="${esc(b.id)}">删除</button>`
-          : `<button class="text-btn" data-action="backup-delete" data-id="${esc(b.id)}">删除</button>`;
-        return `<tr><td class="mono">${esc(fmtDateTime(b.started_at))}</td><td>${esc(b.backup_type)}</td>` +
-          `<td class="mono">${esc(b.database_backend)} / ${esc(b.storage_backend)}</td><td class="mono">${esc(fmtBytes(b.size_bytes))}</td>` +
-          `<td class="mono">${esc(b.duration_ms)} ms</td><td>${statusBadge(b.status === 'success' ? 'healthy' : b.status === 'failed' ? 'down' : 'warning')}</td><td>${actions}</td></tr>`;
-      }).join('');
-      $('#backupTbody').innerHTML = rows || emptyRow(7, '暂无备份任务');
-      $('#backupFoot').textContent = `共 ${d.total || 0} 个备份任务`;
-    } catch (err) {
-      showToast(err.message, 'warn');
+  function stopBackupPoll() {
+    if (state.backupPollTimer) {
+      clearTimeout(state.backupPollTimer);
+      state.backupPollTimer = null;
     }
+  }
+
+  function scheduleBackupPoll() {
+    stopBackupPoll();
+    if (state.currentView !== 'backup') return;
+    state.backupPollTimer = setTimeout(() => {
+      state.backupPollTimer = null;
+      if (state.currentView === 'backup') loadBackups({ silent: true });
+    }, 3000);
+  }
+
+  window.addEventListener('beforeunload', stopBackupPoll);
+
+  function renderTLSCertificate(tls) {
+    const badge = $('#tlsModeBadge');
+    const body = $('#tlsCertBody');
+    if (!badge || !body) return;
+    if (!tls) {
+      badge.className = 'badge badge-muted';
+      badge.innerHTML = '<i class="dot"></i>无权限或未读取';
+      body.innerHTML = '<div class="v15-tls-panel"><span class="cell-muted">仅平台超管与运维可查看服务器 TLS 证书详情。</span></div>';
+      return;
+    }
+    const modeLabels = {
+      builtin_self_signed: '内置自签名证书',
+      builtin_custom: '内置自定义证书',
+      reverse_proxy: '反向代理终止 TLS',
+      disabled: '未开启 HTTPS',
+    };
+    const modeText = modeLabels[tls.tls_mode] || tls.tls_mode || '未知';
+    if (tls.tls_mode === 'disabled') {
+      badge.className = 'badge badge-muted';
+      badge.innerHTML = `<i class="dot"></i>${esc(modeText)}`;
+      body.innerHTML =
+        `<div class="v15-tls-panel"><strong>当前未开启 HTTPS</strong><p class="cell-muted" style="margin-top:6px;font-size:11.5px;line-height:1.6">服务端当前以明文 HTTP 运行。如需在局域网或公网启用加密传输，请配置内置自签名/自定义证书或在前置反向代理终止 TLS。</p></div>`;
+      return;
+    }
+    if (tls.tls_mode === 'reverse_proxy') {
+      badge.className = 'badge badge-blue';
+      badge.innerHTML = `<i class="dot"></i>${esc(modeText)}`;
+      body.innerHTML =
+        `<div class="v15-tls-panel"><strong>TLS 由反向代理终止</strong><p class="cell-muted" style="margin-top:6px;font-size:11.5px;line-height:1.6">${esc(tls.reverse_proxy_note || '应用服务器本身不持有公网 TLS 私钥，请在反向代理（Nginx / Caddy / Traefik）侧核对证书主题、有效期与 SHA-256 指纹。')}</p></div>`;
+      return;
+    }
+    const isExpired = tls.alert_level === 'expired';
+    const isExpiring = tls.alert_level === 'expiring';
+    badge.className = 'badge ' + (isExpired ? 'badge-danger' : isExpiring ? 'badge-amber' : 'badge-sage');
+    badge.innerHTML = `<i class="dot"></i>${esc(modeText)}`;
+    const sans = [].concat(tls.san_dns || [], tls.san_ip || []);
+    const daysText = typeof tls.days_remaining === 'number'
+      ? (tls.days_remaining < 0 ? `已过期 ${Math.abs(tls.days_remaining)} 天` : `剩余 ${tls.days_remaining} 天`)
+      : '—';
+    const alertHTML = isExpired
+      ? `<div class="v15-tls-warn is-danger">${icon('alert')}<div><strong>证书已过期</strong>：请立即更换服务器证书并重启服务，不会静默回退 HTTP。</div></div>`
+      : isExpiring
+        ? `<div class="v15-tls-warn">${icon('alert')}<div><strong>证书即将过期（${esc(daysText)}）</strong>：请尽快续期或重新签发，避免客户端连接受阻。</div></div>`
+        : '';
+    const fp = tls.sha256_fingerprint || '';
+    body.innerHTML =
+      `<dl class="kv-grid">` +
+      `<div class="kv-item"><dt>主题 (Subject)</dt><dd class="mono">${esc(tls.subject || '—')}</dd></div>` +
+      `<div class="kv-item"><dt>签发者 (Issuer)</dt><dd class="mono">${esc(tls.issuer || '—')}</dd></div>` +
+      `<div class="kv-item"><dt>SAN (DNS / IP)</dt><dd class="mono">${esc(sans.length ? sans.join(' · ') : '—')}</dd></div>` +
+      `<div class="kv-item"><dt>有效期</dt><dd class="mono">${esc(fmtDateTime(tls.not_before))} ~ ${esc(fmtDateTime(tls.not_after))}（${esc(daysText)}）</dd></div>` +
+      `</dl>` +
+      `<div style="margin-top:10px"><div class="v15-tls-head"><span class="field-label" style="margin:0">SHA-256 指纹</span>` +
+      (fp ? `<button class="btn btn-ghost btn-sm" type="button" data-action="v15-copy-tls-fp">${icon('copy')}复制指纹</button>` : '') +
+      `</div><div class="v15-fingerprint">${esc(fp || '—')}</div></div>` +
+      alertHTML;
+  }
+
+  async function loadBackups(opts = {}) {
+    const canOperate = hasRole('platform_super', 'ops');
+    const isSuper = hasRole('platform_super');
+    const roBanner = $('#v15BackupReadonlyBanner');
+    if (roBanner) roBanner.hidden = canOperate;
+    if (!canOperate) {
+      stopBackupPoll();
+      ['#v15BackupNowBtn', '#v15TestDestBtn', '#v15EditDestBtn', '#v15KeyActionBtn', '#v15ExportCreateBtn'].forEach((s) => {
+        const el = $(s);
+        if (el) el.disabled = true;
+      });
+      if ($('#v15DestConfigKV')) $('#v15DestConfigKV').innerHTML = '';
+      if ($('#backupTbody')) $('#backupTbody').innerHTML = emptyRow(6, '当前角色无权查看或操作备份');
+      if ($('#v15MediaSyncBody')) $('#v15MediaSyncBody').innerHTML = '<p class="cell-muted">仅平台超级管理员与运维可查看媒体备份状态。</p>';
+      if ($('#v15ExportList')) $('#v15ExportList').innerHTML = '<p class="cell-muted">无权限</p>';
+      if ($('#v15RestoreGuide')) $('#v15RestoreGuide').innerHTML = '';
+      return;
+    }
+
+    try {
+      const [cfg, keySt, list, mediaSt, exportsRes] = await Promise.all([
+        apiFetch('/api/v1/admin/system/backup-config'),
+        apiFetch('/api/v1/admin/system/backup-key'),
+        apiFetch('/api/v1/admin/system/backups?page=1&page_size=20'),
+        apiFetch('/api/v1/admin/system/backups/media-sync'),
+        apiFetch('/api/v1/admin/system/backup-exports?page=1&page_size=10'),
+      ]);
+      state.backupConfig = cfg;
+      state.backupKeyStatus = keySt;
+      state.backupData = list;
+      state.backupMediaSync = mediaSt;
+      state.backupExports = exportsRes;
+
+      renderV15BackupConfig(cfg, list, mediaSt);
+      renderV15BackupKey(keySt, isSuper);
+      renderV15BackupArchives(list, keySt, isSuper);
+      renderV15MediaSync(mediaSt, cfg, keySt);
+      renderV15Exports(exportsRes, isSuper);
+      renderV15RestoreGuide(cfg);
+
+      const backupRunning = (list.items || []).some((b) => b.status === 'running');
+      const mediaRunning = Boolean(mediaSt && mediaSt.latest_run && mediaSt.latest_run.status === 'running');
+      const exportRunning = (exportsRes.items || []).some((x) => x.status === 'queued' || x.status === 'running');
+
+      const nowBtn = $('#v15BackupNowBtn');
+      if (nowBtn) {
+        nowBtn.disabled = !keySt.configured || !cfg.destination_ready || backupRunning;
+        nowBtn.title = !keySt.configured
+          ? '请先设置备份加密密钥'
+          : !cfg.destination_ready
+            ? (cfg.not_ready_reason || '请先完善备份目的地与路径配置')
+            : '';
+      }
+
+      if (backupRunning || mediaRunning || exportRunning) {
+        scheduleBackupPoll();
+      } else {
+        stopBackupPoll();
+      }
+    } catch (err) {
+      stopBackupPoll();
+      if (!opts.silent) showToast(err.message, 'warn');
+    }
+  }
+
+  function renderV15BackupConfig(cfg, list, mediaSt) {
+    const isWebDAV = cfg.destination_type === 'webdav';
+    $('#v15DestSubtitle').textContent = isWebDAV
+      ? '通用 WebDAV（MKCOL / PUT / MOVE / PROPFIND / DELETE）'
+      : '本地 / 挂载目录（支持跨挂载点独立绝对路径）';
+    const badge = $('#v15DestReadyBadge');
+    badge.className = 'badge ' + (cfg.destination_ready ? 'badge-sage' : 'badge-amber');
+    badge.innerHTML = `<i class="dot"></i>${cfg.destination_ready ? '已就绪' : '待完善'}`;
+
+    const connSummary = isWebDAV
+      ? `${cfg.webdav_url || '未配置'} · 用户 ${cfg.webdav_username || '—'} · 密码${cfg.webdav_password_configured ? '已配置' : '未配置'} · ${cfg.webdav_skip_tls ? '已跳过证书校验' : '系统 TLS 校验'}`
+      : '宿主机本地路径或挂载目录';
+    const dbPathDisplay = isWebDAV ? (cfg.db_config_final_url || cfg.db_config_path || '—') : (cfg.db_config_path || '—');
+    const mediaPathDisplay = isWebDAV ? (cfg.media_final_url || cfg.media_path || '—') : (cfg.media_path || '—');
+    const lastSuccess = (list.items || []).find((b) => b.status === 'success' || b.status === 'partial');
+    const kv = [
+      ['目的地类型', isWebDAV ? '通用 WebDAV' : '本地 / 挂载目录'],
+      ['连接摘要', connSummary],
+      ['数据库与配置保存路径', dbPathDisplay],
+      ['媒体保存路径', mediaPathDisplay],
+      ['缩略图同步', cfg.sync_thumbnails ? '已开启（含 thumbnails/）' : '已关闭（默认仅同步 originals/）'],
+      ['计划 / 保留', `${cfg.schedule_cron || '未启用定时'} · 保留 ${cfg.retention_keep || 14} 份（另保留每月首份）`],
+      ['最近成功', lastSuccess ? fmtDateTime(lastSuccess.completed_at || lastSuccess.started_at) : '暂无'],
+    ];
+    if (!cfg.destination_ready && cfg.not_ready_reason) {
+      kv.push(['未就绪原因', cfg.not_ready_reason]);
+    }
+    $('#v15DestConfigKV').innerHTML = kv
+      .map(([k, v]) => `<div class="kv-item"><dt>${esc(k)}</dt><dd class="mono v15-path">${esc(v)}</dd></div>`)
+      .join('');
+
+    const runBox = $('#v15BackupRunProgress');
+    const activeJob = (list.items || []).find((b) => b.status === 'running');
+    const mediaRun = mediaSt && mediaSt.latest_run;
+    if (activeJob || (mediaRun && mediaRun.status === 'running')) {
+      const stepIdx = activeJob ? 1 : 3;
+      const steps = [
+        '生成数据库与配置压缩包',
+        '扫描媒体变化',
+        '上传新增或变化媒体',
+        '校验并提交结果',
+      ];
+      runBox.hidden = false;
+      runBox.innerHTML =
+        `<div class="v15-step-grid">` +
+        steps.map((label, i) => {
+          const n = i + 1;
+          const cls = n < stepIdx ? 'is-done' : n === stepIdx ? 'is-active' : '';
+          return `<div class="v15-step ${cls}"><i>${n}</i><span>${esc(label)}</span></div>`;
+        }).join('') +
+        `</div>`;
+    } else if (list.items && list.items[0] && (list.items[0].status === 'failed' || list.items[0].status === 'partial')) {
+      const latest = list.items[0];
+      runBox.hidden = false;
+      runBox.innerHTML =
+        `<div class="v15-tls-warn ${latest.status === 'failed' ? 'is-danger' : ''}">${icon('alert')}<div>` +
+        `<strong>${latest.status === 'failed' ? '最近一次备份失败' : '最近一次备份部分成功'}</strong>` +
+        `${latest.error_message ? `：${esc(latest.error_message)}` : ''}` +
+        `</div></div>`;
+    } else {
+      runBox.hidden = true;
+      runBox.innerHTML = '';
+    }
+  }
+
+  function renderV15BackupKey(keySt, isSuper) {
+    const badge = $('#v15KeyBadge');
+    const box = $('#v15KeyStateBox');
+    const btn = $('#v15KeyActionBtn');
+    const configured = Boolean(keySt && keySt.configured);
+    badge.className = 'badge ' + (configured ? 'badge-sage' : 'badge-amber');
+    badge.innerHTML = `<i class="dot"></i>${configured ? '已设置' : '未设置'}`;
+    box.classList.toggle('is-ok', configured);
+    $('#v15KeyStateTitle').textContent = configured
+      ? `已设置 · KeyID: ${keySt.key_id || '—'}${keySt.updated_at ? `（更新于 ${fmtDateTime(keySt.updated_at)}）` : ''}`
+      : '尚未设置备份加密密钥（未设置前不可触发全量加密备份）';
+    $('#v15KeyStateDesc').textContent = '密钥只由管理员在后台设置，不回显、不写入备份包与日志；指纹由带 server_id 盐的 KDF 派生 KeyID 生成。';
+    if (btn) {
+      btn.innerHTML = `${icon('lock')}${configured ? '更换密钥' : '设置密钥'}`;
+      btn.disabled = !isSuper;
+      btn.title = isSuper ? '' : '仅平台超级管理员可设置或更换加密密钥';
+    }
+  }
+
+  function renderV15BackupArchives(list, keySt, isSuper) {
+    const items = list.items || [];
+    $('#backupCountBadge').textContent = `${list.total || 0} 个`;
+    $('#backupNotice').textContent = '每次全量 · 压缩 · 加密（文件头记录派生 KeyID，不提供明文或数据库差异备份）。';
+    if (!items.length) {
+      const emptyMsg = keySt && !keySt.configured
+        ? '尚未设置备份加密密钥，暂无加密归档'
+        : '暂无数据库与配置归档';
+      $('#backupTbody').innerHTML = emptyRow(6, emptyMsg);
+      $('#backupFoot').textContent = '共 0 个归档';
+      return;
+    }
+    const rows = items.map((b) => {
+      const name = b.archive_filename || b.id;
+      const canDownload = b.status === 'success' || b.status === 'partial';
+      const dlBtn = canDownload
+        ? `<button class="text-btn" data-action="backup-download" data-id="${esc(b.id)}" ${isSuper ? '' : 'disabled title="仅平台超管可下载归档"'}>下载</button>`
+        : '';
+      const delBtn = `<button class="text-btn" data-action="backup-delete" data-id="${esc(b.id)}" ${isSuper ? '' : 'disabled title="仅平台超管可删除归档"'}>删除</button>`;
+      const st = b.status === 'success' ? 'healthy' : b.status === 'failed' ? 'down' : 'warning';
+      return `<tr>` +
+        `<td class="mono">${esc(name)}</td>` +
+        `<td class="mono cell-muted">${esc(fmtDateTime(b.started_at))}</td>` +
+        `<td class="mono">${esc(fmtBytes(b.size_bytes))}</td>` +
+        `<td class="mono cell-muted">${esc(b.key_id || '—')}</td>` +
+        `<td>${statusBadge(st)}${b.error_message ? `<div class="cell-muted" style="font-size:10.5px;margin-top:2px">${esc(b.error_message)}</div>` : ''}</td>` +
+        `<td class="ops-actions">${dlBtn} ${delBtn}</td></tr>`;
+    }).join('');
+    $('#backupTbody').innerHTML = rows;
+    $('#backupFoot').textContent = `共 ${list.total || 0} 个归档`;
+  }
+
+  function renderV15MediaSync(mediaSt, cfg, keySt) {
+    const badge = $('#v15MediaSyncBadge');
+    const body = $('#v15MediaSyncBody');
+    const sub = $('#v15MediaSyncSubtitle');
+    if (!mediaSt || mediaSt.storage_backend === 's3' || !mediaSt.media_sync_available) {
+      badge.className = 'badge badge-blue';
+      badge.innerHTML = '<i class="dot"></i>S3 容灾模式';
+      if (sub) sub.textContent = '当前对象存储为 S3 兼容后端，媒体本体不由应用服务器中转同步。';
+      body.innerHTML =
+        `<div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>` +
+        `${esc(mediaSt && mediaSt.unavailable_reason ? mediaSt.unavailable_reason : '当前对象存储为 S3 兼容后端：数据库与配置归档已包含对象元数据清单，媒体本体不由应用服务器中转同步，请依赖 S3 版本 / 生命周期或外部备份。')}` +
+        `</div></div>` +
+        `<div class="v15-inline-actions"><button class="btn btn-soft btn-sm" type="button" disabled title="S3 模式下禁用应用服务器中转媒体同步">立即同步媒体（S3 模式禁用）</button></div>`;
+      return;
+    }
+
+    const run = mediaSt.latest_run;
+    const isRunning = Boolean(run && run.status === 'running');
+    const hasFailed = Boolean(run && run.failed_count > 0);
+    badge.className = 'badge ' + (isRunning ? 'badge-blue' : hasFailed ? 'badge-amber' : run && run.status === 'success' ? 'badge-sage' : 'badge-muted');
+    badge.innerHTML = `<i class="dot"></i>${isRunning ? '同步中' : hasFailed ? `失败 ${run.failed_count} 项` : run ? '最近已同步' : '未运行'}`;
+    if (sub) sub.textContent = cfg.sync_thumbnails
+      ? '源目录 originals/ 与 thumbnails/ · 按相对路径 + 大小 + 修改时间 + 内容 SHA-256 增量上传。'
+      : '默认仅同步 originals/ · 按相对路径 + 大小 + 修改时间 + 内容 SHA-256 增量上传。';
+
+    const canSync = Boolean(keySt && keySt.configured && cfg && cfg.destination_ready && !isRunning);
+    const failures = (run && run.failures) || [];
+    const failedHTML = hasFailed
+      ? `<details class="v15-failed-details" open><summary>失败文件清单（${failures.length || run.failed_count} 项）</summary>` +
+        `<div class="v15-failed-list">` +
+        (failures.length
+          ? failures.map((f) => `<div class="v15-failed-row"><span class="mono">${esc(f.relative_path)}</span><span>${esc(f.status_code ? `HTTP ${f.status_code} · ` : '')}${esc(f.message)}</span></div>`).join('')
+          : `<div class="v15-failed-row"><span>${esc(run.error_message || '部分文件上传失败')}</span><span>失败</span></div>`) +
+        `</div></details>`
+      : '';
+
+    body.innerHTML =
+      `<div class="v15-mini-metrics">` +
+      `<div><strong>${esc(run ? run.added_count : 0)}</strong><span>新增</span></div>` +
+      `<div><strong>${esc(run ? run.changed_count : 0)}</strong><span>变化</span></div>` +
+      `<div><strong>${esc(run ? run.skipped_count : 0)}</strong><span>跳过未变化</span></div>` +
+      `<div><strong>${esc(run ? run.failed_count : 0)}</strong><span>失败</span></div>` +
+      `<div><strong>${esc(fmtBytes(run ? run.uploaded_bytes : 0))}</strong><span>本次上传</span></div>` +
+      `</div>` +
+      `<div class="note-strip" style="margin-top:10px"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>源文件删除不会自动删除备份目的地中的历史文件。${cfg.sync_thumbnails ? '当前已开启缩略图缓存同步。' : '缩略图缓存默认不同步（可由原图重建）。'}</div></div>` +
+      failedHTML +
+      `<div class="v15-inline-actions">` +
+      `<button class="btn btn-soft btn-sm" type="button" data-action="v15-media-sync" ${canSync ? '' : 'disabled'} title="${canSync ? '' : '需先设置密钥并确保目的地就绪'}">${icon('activity')}${isRunning ? '同步中…' : '立即同步媒体'}</button>` +
+      (hasFailed && !isRunning ? `<button class="btn btn-ghost btn-sm" type="button" data-action="v15-retry-failed">仅重试失败项</button>` : '') +
+      `</div>`;
+  }
+
+  function renderV15Exports(exportsRes, isSuper) {
+    const items = (exportsRes && exportsRes.items) || [];
+    $('#v15ExportCountBadge').textContent = `${(exportsRes && exportsRes.total) || items.length} 个`;
+    const box = $('#v15ExportList');
+    if (!items.length) {
+      box.innerHTML = '<div class="note-strip"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>暂无完整归档导出任务。导出不会阻塞日常写入，也不包含缩略图。</div></div>';
+      return;
+    }
+    box.innerHTML = items.map((j) => {
+      const locLabel = j.output_location === 'destination' ? '备份目的地子目录' : '宿主机导出目录';
+      if (j.status === 'queued' || j.status === 'running') {
+        const pct = j.total_objects > 0 ? Math.min(100, Math.round((j.done_objects / j.total_objects) * 100)) : 0;
+        return `<div class="v15-export-progress">` +
+          `<div class="ep-top"><span>${j.status === 'queued' ? '排队中…' : '正在生成完整归档…'}（${esc(locLabel)}）</span><span class="mono">${j.total_objects > 0 ? `${pct}%` : '计算中'}</span></div>` +
+          `<div class="meter" style="margin-top:8px"><i style="width:${pct}%"></i></div>` +
+          `<div class="ep-meta"><span>已处理 ${esc(j.done_objects)} / ${esc(j.total_objects)} 个对象 · 已写 ${esc(fmtBytes(j.bytes_written))}</span>` +
+          `<button class="text-btn" type="button" data-action="v15-export-cancel" data-id="${esc(j.id)}">取消导出</button></div></div>`;
+      }
+      if (j.status === 'success') {
+        return `<div class="v15-export-progress">` +
+          `<div class="ep-top"><span>导出完成 · ${esc(locLabel)}</span><span class="mono">${esc(fmtBytes(j.bytes_written))}</span></div>` +
+          `<div class="ep-meta"><span class="mono" style="overflow-wrap:anywhere">${esc(j.output_path || '—')}</span></div>` +
+          `<div class="ep-meta"><span>${j.expires_at ? `到期自动清理：${esc(fmtDateTime(j.expires_at))}` : `完成于 ${esc(fmtDateTime(j.completed_at || j.started_at))}`}</span>` +
+          `<span class="ops-actions">` +
+          `<button class="text-btn" type="button" data-action="v15-export-download" data-id="${esc(j.id)}" ${isSuper ? '' : 'disabled title="仅平台超管可下载"'}>下载</button>` +
+          `<button class="text-btn" type="button" data-action="v15-export-delete" data-id="${esc(j.id)}" ${isSuper ? '' : 'disabled title="仅平台超管可删除"'}>删除释放空间</button>` +
+          `</span></div></div>`;
+      }
+      return `<div class="v15-export-progress">` +
+        `<div class="ep-top"><span>${j.status === 'cancelled' ? '已取消' : '导出失败'} · ${esc(locLabel)}</span>` +
+        `<button class="text-btn" type="button" data-action="v15-export-delete" data-id="${esc(j.id)}" ${isSuper ? '' : 'disabled'}>删除</button></div>` +
+        `${j.error_message ? `<div class="ep-meta"><span style="color:var(--danger)">${esc(j.error_message)}</span></div>` : ''}</div>`;
+    }).join('');
+  }
+
+  function renderV15RestoreGuide(cfg) {
+    const box = $('#v15RestoreGuide');
+    if (!box) return;
+    if (cfg && cfg.destination_type === 'webdav') {
+      box.innerHTML =
+        `<div class="note-strip is-warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg><div>当前备份目的地为 <strong>通用 WebDAV</strong>：请先使用 rclone / WebDAV 挂载或同步工具，将远端归档文件与媒体目录拉取到宿主机本地目录，再执行下方离线恢复 CLI（切勿直接传入远端 WebDAV 相对路径）。</div></div>` +
+        `<pre class="v15-path-tree v15-cli"># 1. 停止服务并将 WebDAV 归档与媒体同步到宿主机本地，例如 /mnt/local-restore\n` +
+        `# 2. 执行离线恢复（按归档头 KeyID 校验密钥、server_id、数据库完整性与 SHA-256）：\n` +
+        `dear-baby restore \\\n  --backup /mnt/local-restore/db-config-YYYYMMDD-HHMMSS.tar.gz.enc \\\n  --media /mnt/local-restore/media \\\n  --config /etc/dear-baby/config.json</pre>`;
+    } else {
+      const dbDir = (cfg && cfg.db_config_path) ? cfg.db_config_path.replace(/\/+$/, '') : '/mnt/backup/db-config';
+      const mediaDir = (cfg && cfg.media_path) ? cfg.media_path.replace(/\/+$/, '') : '/mnt/backup/media';
+      box.innerHTML =
+        `<pre class="v15-path-tree v15-cli"># 停止服务后在宿主机执行离线恢复（按归档头 KeyID 校验密钥、server_id、数据库完整性与 SHA-256）：\n` +
+        `dear-baby restore \\\n  --backup ${esc(dbDir)}/db-config-YYYYMMDD-HHMMSS.tar.gz.enc \\\n  --media ${esc(mediaDir)} \\\n  --config /etc/dear-baby/config.json</pre>`;
+    }
+  }
+
+  function joinWebDAVPreview(base, sub) {
+    const b = String(base || '').trim().replace(/\/+$/, '');
+    const s = String(sub || '').trim().replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!b) return s ? `<请填写 WebDAV 地址>/${s}` : '<请填写 WebDAV 地址>';
+    return s ? `${b}/${s}` : b;
+  }
+
+  function validateV15DestDraft(draft, pwdConfigured) {
+    const norm = (p) => String(p || '').trim().replace(/\/+$/, '');
+    const dbPath = norm(draft.db_config_path);
+    const mediaPath = norm(draft.media_path);
+    if (!dbPath || !mediaPath) return '数据库与配置保存路径、媒体保存路径均为必填项';
+    if (dbPath.includes('..') || mediaPath.includes('..')) return '保存路径不得包含 ".." 路径遍历';
+    if (dbPath === mediaPath || dbPath.startsWith(mediaPath + '/') || mediaPath.startsWith(dbPath + '/')) {
+      return '两条保存路径不能相同或互相包含';
+    }
+    if (draft.destination_type === 'local_mount') {
+      if (!dbPath.startsWith('/') || !mediaPath.startsWith('/')) {
+        return '本地 / 挂载目录模式下，两条路径必须为宿主机绝对路径（以 / 开头）';
+      }
+      const forbidden = ['/data/media', '/data/incoming'];
+      if (forbidden.some((f) => dbPath === f || mediaPath === f)) {
+        return '本地保存路径不得与 DATA_DIR / media / incoming 重叠';
+      }
+    } else {
+      if (!String(draft.webdav_url || '').trim()) return '请填写 WebDAV 基础地址';
+      if (!pwdConfigured && !String(draft.webdav_password || '').trim()) {
+        return '首次配置 WebDAV 或未保存密码时，密码为必填项';
+      }
+    }
+    return '';
+  }
+
+  function openV15DestModal() {
+    const cur = state.backupConfig || {};
+    const drafts = {
+      local_mount: {
+        db_config_path: cur.destination_type === 'local_mount' ? (cur.db_config_path || '') : '',
+        media_path: cur.destination_type === 'local_mount' ? (cur.media_path || '') : '',
+      },
+      webdav: {
+        webdav_url: cur.webdav_url || '',
+        webdav_username: cur.webdav_username || '',
+        webdav_password: '',
+        db_config_path: cur.destination_type === 'webdav' ? (cur.db_config_path || 'config-backups') : 'config-backups',
+        media_path: cur.destination_type === 'webdav' ? (cur.media_path || 'media') : 'media',
+        webdav_skip_tls: Boolean(cur.webdav_skip_tls),
+      },
+    };
+    let activeType = cur.destination_type === 'webdav' ? 'webdav' : 'local_mount';
+    const origSkipTLS = Boolean(cur.webdav_skip_tls);
+
+    const bodyHTML =
+      `<form id="v15DestForm" class="v15-dest-grid">` +
+      `<div class="field span-2"><label class="field-label">目的地类型<span class="req">*</span></label>` +
+      `<select class="select" name="destination_type" id="v15DestType">` +
+      `<option value="local_mount" ${activeType === 'local_mount' ? 'selected' : ''}>本地 / 挂载目录</option>` +
+      `<option value="webdav" ${activeType === 'webdav' ? 'selected' : ''}>通用 WebDAV</option>` +
+      `</select></div>` +
+      `<div class="field span-2" data-webdav-only><label class="field-label">WebDAV 基础地址<span class="req">*</span></label><input class="input mono" name="webdav_url" id="v15WebdavUrl" type="url" placeholder="https://nas.home/dav/dear-baby" value="${esc(drafts.webdav.webdav_url)}" /></div>` +
+      `<div class="field" data-webdav-only><label class="field-label">用户名</label><input class="input" name="webdav_username" id="v15WebdavUser" type="text" value="${esc(drafts.webdav.webdav_username)}" /></div>` +
+      `<div class="field" data-webdav-only><label class="field-label">密码${cur.webdav_password_configured ? '（已保存，留空沿用）' : '<span class="req">*</span>'}</label><input class="input" name="webdav_password" id="v15WebdavPass" type="password" autocomplete="new-password" placeholder="${cur.webdav_password_configured ? '已配置 · 留空保持不变' : '请输入 WebDAV 密码'}" /></div>` +
+      `<div class="field"><label class="field-label">数据库与配置保存路径<span class="req">*</span></label><input class="input mono" name="db_config_path" id="v15DbPath" type="text" required /></div>` +
+      `<div class="field"><label class="field-label">媒体保存路径<span class="req">*</span></label><input class="input mono" name="media_path" id="v15MediaPath" type="text" required /></div>` +
+      `<div class="span-2" data-webdav-only><div class="v15-url-preview" id="v15UrlPreview"></div></div>` +
+      `<div class="field span-2" data-webdav-only><label class="check-line"><input type="checkbox" name="webdav_skip_tls" id="v15SkipTls" ${drafts.webdav.webdav_skip_tls ? 'checked' : ''} /><span>跳过该 WebDAV 的证书校验（仅对该目标生效，开启需二次验密）</span></label></div>` +
+      `<div class="field span-2"><label class="check-line"><input type="checkbox" name="sync_thumbnails" id="v15SyncThumbs" ${cur.sync_thumbnails ? 'checked' : ''} /><span>同时同步缩略图缓存（默认关闭）· 缩略图可由原图重建，关闭可显著减少请求数。</span></label></div>` +
+      `<div class="field"><label class="field-label">定时计划（5 段 Cron，留空关闭）</label><input class="input mono" name="schedule_cron" id="v15ScheduleCron" type="text" placeholder="0 3 * * *" value="${esc(cur.schedule_cron || '')}" /></div>` +
+      `<div class="field"><label class="field-label">数据库与配置保留份数</label><input class="input mono" name="retention_keep" id="v15RetentionKeep" type="number" min="1" max="365" value="${esc(cur.retention_keep || 14)}" /></div>` +
+      `<div class="note-strip span-2"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><div>两条保存路径不能相同或互相包含，且本地路径不能与 DATA_DIR 重叠。</div></div>` +
+      `<div class="inline-error span-2" id="modalErr" hidden></div>` +
+      `</form>`;
+
+    const footHTML =
+      `<button class="btn btn-ghost" type="button" data-modal-close>取消</button>` +
+      `<button class="btn btn-soft" type="button" id="v15ModalTestBtn">测试连接 / 写入</button>` +
+      `<button class="btn btn-primary" type="submit" form="v15DestForm">保存配置</button>`;
+
+    openModal('编辑备份配置', '配置目的地类型、两条独立保存路径、缩略图同步与保留策略', bodyHTML, footHTML);
+
+    const syncUI = () => {
+      const isWD = activeType === 'webdav';
+      $$('[data-webdav-only]').forEach((el) => { el.hidden = !isWD; });
+      $('#v15DbPath').value = drafts[activeType].db_config_path;
+      $('#v15MediaPath').value = drafts[activeType].media_path;
+      $('#v15DbPath').placeholder = isWD ? 'config-backups' : '/mnt/backup/db-config';
+      $('#v15MediaPath').placeholder = isWD ? 'media' : '/mnt/backup/media';
+      updatePreview();
+    };
+    const updatePreview = () => {
+      const box = $('#v15UrlPreview');
+      if (!box || activeType !== 'webdav') return;
+      const base = $('#v15WebdavUrl').value;
+      box.textContent =
+        `数据库与配置最终 URL：${joinWebDAVPreview(base, $('#v15DbPath').value)}\n` +
+        `媒体最终 URL：        ${joinWebDAVPreview(base, $('#v15MediaPath').value)}`;
+    };
+    const readDraft = () => {
+      const isWD = activeType === 'webdav';
+      const req = {
+        destination_type: activeType,
+        db_config_path: $('#v15DbPath').value.trim().replace(/\/+$/, ''),
+        media_path: $('#v15MediaPath').value.trim().replace(/\/+$/, ''),
+        sync_thumbnails: $('#v15SyncThumbs').checked,
+        schedule_cron: $('#v15ScheduleCron').value.trim() || null,
+        retention_keep: Number($('#v15RetentionKeep').value) || 14,
+        enabled: true,
+      };
+      if (isWD) {
+        req.webdav_url = $('#v15WebdavUrl').value.trim();
+        req.webdav_username = $('#v15WebdavUser').value.trim() || null;
+        const pwd = $('#v15WebdavPass').value;
+        if (pwd) req.webdav_password = pwd;
+        req.webdav_skip_tls = $('#v15SkipTls').checked;
+      }
+      return req;
+    };
+
+    $('#v15DestType').addEventListener('change', (e) => {
+      drafts[activeType].db_config_path = $('#v15DbPath').value;
+      drafts[activeType].media_path = $('#v15MediaPath').value;
+      activeType = e.target.value;
+      syncUI();
+    });
+    ['#v15WebdavUrl', '#v15DbPath', '#v15MediaPath'].forEach((s) => $(s)?.addEventListener('input', updatePreview));
+    syncUI();
+
+    $('#v15ModalTestBtn').addEventListener('click', async () => {
+      const req = readDraft();
+      const errMsg = validateV15DestDraft(req, cur.webdav_password_configured);
+      if (errMsg) {
+        $('#modalErr').textContent = errMsg;
+        $('#modalErr').hidden = false;
+        return;
+      }
+      $('#modalErr').hidden = true;
+      try {
+        const res = await apiFetch('/api/v1/admin/system/backup-config/test', { method: 'POST', body: req });
+        showToast(res.ok ? '连接与写入测试通过' : '连接测试未通过，请查看检查详情', res.ok ? 'ok' : 'warn');
+        renderV15DestTestResult(res);
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+
+    $('#v15DestForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const req = readDraft();
+      const errMsg = validateV15DestDraft(req, cur.webdav_password_configured);
+      if (errMsg) {
+        $('#modalErr').textContent = errMsg;
+        $('#modalErr').hidden = false;
+        return;
+      }
+      const enablingSkipTLS = req.destination_type === 'webdav' && req.webdav_skip_tls && !origSkipTLS;
+      if (enablingSkipTLS) {
+        closeModal();
+        return openSensitiveModal({
+          title: '确认开启跳过 WebDAV 证书校验',
+          subtitle: '仅对该 WebDAV 目标生效，将降低传输链路校验强度',
+          warnText: '开启后将跳过该 WebDAV 服务器的 TLS 证书校验。请确认该目标位于受控内网，并输入当前管理员密码完成二次验密。',
+          submitLabel: '验证并保存',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            await apiFetch('/api/v1/admin/system/backup-config', {
+              method: 'PUT',
+              body: Object.assign({}, req, { reason, admin_password, ack }),
+            });
+            showToast('备份配置已保存');
+            await loadBackups();
+          },
+        });
+      }
+      try {
+        await apiFetch('/api/v1/admin/system/backup-config', { method: 'PUT', body: req });
+        closeModal();
+        showToast('备份配置已保存');
+        await loadBackups();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
+  }
+
+  function renderV15DestTestResult(res) {
+    const box = $('#v15DestTestResult');
+    if (!box || !res) return;
+    box.hidden = false;
+    const checks = res.checks || [];
+    box.innerHTML =
+      `<div class="v15-check-list">` +
+      checks.map((c) => {
+        const b = c.status === 'ok' ? badgeHTML('sage', '通过') : c.status === 'failed' ? badgeHTML('danger', '失败') : badgeHTML('muted', '跳过');
+        return `<div class="v15-check-row"><span><strong>${esc(c.name)}</strong> · ${esc(c.detail)}</span>${b}</div>`;
+      }).join('') +
+      `</div>`;
+  }
+
+  function openV15KeyModal() {
+    const configured = Boolean(state.backupKeyStatus && state.backupKeyStatus.configured);
+    let mode = 'generate';
+    let generatedPlaintext = '';
+
+    const bodyHTML =
+      `<div class="v15-key-modes">` +
+      `<button type="button" class="v15-key-mode is-active" data-key-mode="generate"><strong>随机生成高强度密钥（推荐）</strong><span>一次性明文展示、复制与下载 .key 文件</span></button>` +
+      `<button type="button" class="v15-key-mode" data-key-mode="manual"><strong>手动输入 / 导入 .key 文件</strong><span>至少 16 位字符，带确认输入</span></button>` +
+      `</div>` +
+      `<form id="v15KeyForm" class="guard-form">` +
+      `<div id="v15KeyManualFields" hidden>` +
+      `<div class="field"><label class="field-label">备份加密密钥（≥16 位）<span class="req">*</span></label>` +
+      `<div style="display:flex;gap:8px"><input class="input mono" id="v15KeyInput" name="backup_key" type="password" minlength="16" autocomplete="new-password" placeholder="请输入至少 16 位高强度密钥" /><button class="btn btn-ghost btn-sm" type="button" id="v15ToggleKeyVis">显示</button></div></div>` +
+      `<div class="field" style="margin-top:8px"><label class="field-label">确认密钥<span class="req">*</span></label><input class="input mono" id="v15KeyConfirm" type="password" autocomplete="new-password" placeholder="再次输入以确认" /></div>` +
+      `<div class="field" style="margin-top:8px"><label class="field-label">或从本地 .key 文件导入</label><input class="input" id="v15KeyFile" type="file" accept=".key,.txt" /></div>` +
+      `</div>` +
+      `<div class="field"><label class="field-label">操作原因<span class="req">*</span></label><input class="input" name="reason" required minlength="4" maxlength="300" value="${configured ? '更换备份加密密钥' : '初始化备份加密密钥'}" /></div>` +
+      `<div class="field"><label class="field-label">当前管理员登录密码<span class="req">*</span></label><input class="input" name="admin_password" type="password" required placeholder="重新输入当前管理员密码完成二次验密" /></div>` +
+      `<label class="check-line"><input type="checkbox" name="ack" required /><span>我已了解密钥丢失不可恢复；更换密钥后旧归档仍需旧密钥解密</span></label>` +
+      `<div class="inline-error" id="modalErr" hidden></div>` +
+      `</form>` +
+      `<div id="v15KeyRevealWrap" hidden></div>`;
+
+    const footHTML =
+      `<button class="btn btn-ghost" type="button" id="v15KeyCloseBtn">关闭</button>` +
+      `<button class="btn btn-primary" type="submit" form="v15KeyForm" id="v15KeySubmitBtn">${configured ? '验证并生成新密钥' : '验证并生成密钥'}</button>`;
+
+    openModal(configured ? '更换备份加密密钥' : '设置备份加密密钥', '密钥由带 server_id 盐的 KDF 派生 KeyID，永不回显或写日志', bodyHTML, footHTML);
+
+    const clearPlaintextAndClose = () => {
+      generatedPlaintext = '';
+      const wrap = $('#v15KeyRevealWrap');
+      if (wrap) wrap.innerHTML = '';
+      closeModal(true);
+    };
+
+    $('#v15KeyCloseBtn').addEventListener('click', () => {
+      if (generatedPlaintext && !($('#v15KeySavedAck') && $('#v15KeySavedAck').checked)) {
+        $('#modalErr').textContent = '请先复制或下载 .key 文件，并勾选“我已离线保存该密钥”后再关闭';
+        $('#modalErr').hidden = false;
+        return;
+      }
+      clearPlaintextAndClose();
+    });
+
+    $$('[data-key-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (generatedPlaintext) return;
+        mode = btn.dataset.keyMode;
+        $$('[data-key-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.keyMode === mode));
+        $('#v15KeyManualFields').hidden = mode !== 'manual';
+        $('#v15KeySubmitBtn').textContent = mode === 'generate'
+          ? (configured ? '验证并生成新密钥' : '验证并生成密钥')
+          : (configured ? '验证并更换密钥' : '验证并保存密钥');
+      });
+    });
+
+    $('#v15ToggleKeyVis').addEventListener('click', () => {
+      const inp = $('#v15KeyInput');
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      $('#v15KeyConfirm').type = show ? 'text' : 'password';
+      $('#v15ToggleKeyVis').textContent = show ? '隐藏' : '显示';
+    });
+
+    $('#v15KeyFile').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const text = (await file.text()).trim();
+      $('#v15KeyInput').value = text;
+      $('#v15KeyConfirm').value = text;
+    });
+
+    $('#v15KeyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('#modalErr').hidden = true;
+      const fd = new FormData(e.target);
+      const reason = String(fd.get('reason') || '').trim();
+      const admin_password = String(fd.get('admin_password') || '');
+      const ack = Boolean(fd.get('ack'));
+
+      if (mode === 'manual') {
+        const keyVal = $('#v15KeyInput').value.trim();
+        const confirmVal = $('#v15KeyConfirm').value.trim();
+        if (keyVal.length < 16) {
+          $('#modalErr').textContent = '备份加密密钥长度至少为 16 位';
+          $('#modalErr').hidden = false;
+          return;
+        }
+        if (keyVal !== confirmVal) {
+          $('#modalErr').textContent = '两次输入的密钥不一致';
+          $('#modalErr').hidden = false;
+          return;
+        }
+        try {
+          await apiFetch('/api/v1/admin/system/backup-key', {
+            method: 'POST',
+            body: { backup_key: keyVal, reason, admin_password, ack },
+          });
+          $('#v15KeyInput').value = '';
+          $('#v15KeyConfirm').value = '';
+          clearPlaintextAndClose();
+          showToast('备份加密密钥已保存');
+          await loadBackups();
+        } catch (err) {
+          $('#modalErr').textContent = err.message;
+          $('#modalErr').hidden = false;
+        }
+        return;
+      }
+
+      try {
+        const res = await apiFetch('/api/v1/admin/system/backup-key/generate', {
+          method: 'POST',
+          body: { reason, admin_password, ack },
+        });
+        generatedPlaintext = res.backup_key || '';
+        $('#v15KeyForm').hidden = true;
+        $('#v15KeySubmitBtn').hidden = true;
+        const wrap = $('#v15KeyRevealWrap');
+        wrap.hidden = false;
+        wrap.innerHTML =
+          `<div class="v15-key-reveal">` +
+          `<div class="kr-label">一次性明文密钥（关闭后永不再回显） · KeyID: ${esc(res.key_id || '—')}</div>` +
+          `<code>${esc(generatedPlaintext)}</code>` +
+          `<div class="kr-actions">` +
+          `<button class="btn btn-ghost btn-sm" type="button" id="v15CopyGenKey">${icon('copy')}复制密钥</button>` +
+          `<button class="btn btn-ghost btn-sm" type="button" id="v15DlGenKey">${icon('download')}下载 .key 文件</button>` +
+          `</div></div>` +
+          `<label class="check-line" style="margin-top:12px"><input type="checkbox" id="v15KeySavedAck" /><span>我已离线保存该密钥（复制或下载 .key 文件）</span></label>`;
+        $('#v15CopyGenKey').addEventListener('click', () => copyText(generatedPlaintext, '密钥已复制，请妥善离线保存'));
+        $('#v15DlGenKey').addEventListener('click', () => {
+          const blob = new Blob([generatedPlaintext + '\n'], { type: 'text/plain;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `dear-baby-backup-${(res.key_id || 'key').replace(/[^a-zA-Z0-9_-]/g, '')}.key`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+        });
+        showToast('已生成并启用新的备份加密密钥');
+        await loadBackups();
+      } catch (err) {
+        $('#modalErr').textContent = err.message;
+        $('#modalErr').hidden = false;
+      }
+    });
   }
 
   async function loadReleases() {
@@ -1950,7 +2664,7 @@
   function renderServerConnection(settings) {
     if ($('#settingsServerId')) $('#settingsServerId').textContent = `server_id · ${settings.server_id || '—'}`;
     if ($('#settingsServerName')) $('#settingsServerName').textContent = settings.display_name || '—';
-    if ($('#settingsServerVersion')) $('#settingsServerVersion').textContent = settings.site_app_version || 'v1.3.0';
+    if ($('#settingsServerVersion')) $('#settingsServerVersion').textContent = settings.site_app_version || 'v1.5.0';
     const candidates = [];
     if (settings.lan_base_url) candidates.push(['LAN', settings.lan_base_url]);
     if (settings.wan_base_url) candidates.push(['WAN', settings.wan_base_url]);
@@ -1972,15 +2686,20 @@
 
   async function loadSettings() {
     try {
-      const [settings, twofa, logs] = await Promise.all([
+      const [settings, twofa, logs, tls] = await Promise.all([
         apiFetch('/api/v1/admin/settings'),
         apiFetch('/api/v1/admin/auth/2fa'),
         apiFetch('/api/v1/admin/audit-logs?page=1&page_size=50'),
+        hasRole('platform_super', 'ops')
+          ? apiFetch('/api/v1/admin/system/tls-certificate').catch(() => null)
+          : Promise.resolve(null),
       ]);
       state.settingsData = settings;
       state.twoFAStatus = twofa;
+      state.tlsCertData = tls;
       const admin = state.auth.admin;
       renderServerConnection(settings);
+      renderTLSCertificate(tls);
 
       $('#settingsAccountCard').innerHTML =
         `<h2>当前管理员账号</h2><p class="settings-desc">账号信息与权限范围。</p>` +
@@ -2068,6 +2787,8 @@
       $('#notifyFeedback').checked = settings.notify_feedback;
       $('#notifyInvite').checked = settings.notify_invite;
       $('#notifyFamily').checked = settings.notify_family;
+      if ($('#notifyBackupFailure')) $('#notifyBackupFailure').checked = settings.notify_backup_failure !== false;
+      if ($('#notifyCertExpiring')) $('#notifyCertExpiring').checked = settings.notify_cert_expiring !== false;
       $('#retentionSelect').value = String(settings.disabled_family_retention_days || 180);
       $('#retentionNote').textContent = `当前策略：停用家庭的数据保留 ${settings.disabled_family_retention_days || 180} 天。`;
       if ($('#siteAdminPath')) {
@@ -2313,16 +3034,33 @@
       pop.hidden = !pop.hidden;
       if (!pop.hidden) {
         try {
-          const [fb, reg] = await Promise.all([
+          const [fb, reg, sysNotifs] = await Promise.all([
             apiFetch('/api/v1/admin/feedback?status=pending&page=1&page_size=4'),
             apiFetch('/api/v1/admin/registration/invites?status=active&page=1&page_size=3'),
+            hasRole('platform_super', 'ops')
+              ? apiFetch('/api/v1/admin/notifications?unread_only=true').catch(() => ({ items: [] }))
+              : Promise.resolve({ items: [] }),
           ]);
           const list = [];
+          (sysNotifs.items || []).forEach((n) => {
+            const targetView = n.kind === 'backup_failure' ? 'backup' : 'settings';
+            list.push(
+              `<button class="notif-item is-unread" type="button" data-read-notif="${esc(n.id)}" data-goto="${targetView}">` +
+              `<span class="n-icon">${icon('alert')}</span>` +
+              `<div class="n-main"><div class="n-title">${esc(n.title)}</div><div class="n-time">${esc(n.body)} · ${fmtDateTime(n.created_at)}</div></div></button>`
+            );
+          });
           (fb.items || []).forEach((t) => list.push(`<button class="notif-item is-unread" type="button" data-open-feedback="${esc(t.id)}"><span class="n-icon">${icon('chat')}</span><div class="n-main"><div class="n-title">${esc(t.family_name)} 提交反馈：${esc(t.ticket_no)}</div><div class="n-time">${fmtDateTime(t.created_at)}</div></div></button>`));
           if (reg.stats && reg.stats.expiring_24h > 0) {
             list.push(`<button class="notif-item" type="button" data-goto="reginvites"><span class="n-icon">${icon('ticket')}</span><div class="n-main"><div class="n-title">有 ${reg.stats.expiring_24h} 条注册邀请将在 24h 内过期</div><div class="n-time">点击前往注册邀请管理</div></div></button>`);
           }
           $('#notifList').innerHTML = list.length ? list.join('') : '<div class="search-empty">暂无待办通知</div>';
+          $$('[data-read-notif]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const nid = btn.dataset.readNotif;
+              if (nid) apiFetch(`/api/v1/admin/notifications/${encodeURIComponent(nid)}/read`, { method: 'POST' }).catch(() => {});
+            });
+          });
         } catch (_) {}
       }
     });
@@ -2339,7 +3077,7 @@
         $('#userPop').hidden = true;
         const m = btn.dataset.menu;
         if (m === 'settings') navigate('settings');
-        else if (m === 'help') openModal('系统说明', '亲亲宝贝 v3.0 管理后台', '<p class="confirm-copy">本后台采用 Go SSR 骨架 + RESTful JSON API（/api/v1/admin/*）架构，全部操作写入不可篡改审计日志。App 联调请确保服务端监听 8080 端口。</p>', '<button class="btn btn-primary" type="button" data-modal-close>关闭</button>');
+        else if (m === 'help') openModal('系统说明', '亲亲宝贝 v1.5.0 管理后台', '<p class="confirm-copy">本后台采用 Go SSR 骨架 + RESTful JSON API（/api/v1/admin/*）架构，全部操作写入不可篡改审计日志。App 联调请确保服务端监听 8080 端口。</p>', '<button class="btn btn-primary" type="button" data-modal-close>关闭</button>');
         else if (m === 'logout') {
           try {
             await apiFetch('/api/v1/admin/auth/logout', { method: 'POST' });
@@ -2756,6 +3494,8 @@
           notify_feedback: $('#notifyFeedback').checked,
           notify_invite: $('#notifyInvite').checked,
           notify_family: $('#notifyFamily').checked,
+          notify_backup_failure: $('#notifyBackupFailure') ? $('#notifyBackupFailure').checked : true,
+          notify_cert_expiring: $('#notifyCertExpiring') ? $('#notifyCertExpiring').checked : true,
           disabled_family_retention_days: Number($('#retentionSelect').value),
         };
         if ($('#siteAdminPath')) {
@@ -3020,17 +3760,100 @@
         return;
       case 'copy-connection':
         return copyText($('#connectQrPayload').value || '', '连接信息已复制');
+      case 'v15-copy-tls-fp':
+        return copyText((state.tlsCertData && state.tlsCertData.sha256_fingerprint) || '', 'SHA-256 指纹已复制');
+      case 'v15-edit-dest':
+        return openV15DestModal();
+      case 'v15-open-key-modal':
+        return openV15KeyModal();
+      case 'v15-test-dest':
+        try {
+          const res = await apiFetch('/api/v1/admin/system/backup-config/test', { method: 'POST', body: {} });
+          renderV15DestTestResult(res);
+          showToast(res.ok ? '目的地连接与写入测试通过' : '目的地测试存在失败项', res.ok ? 'ok' : 'warn');
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'v15-backup-now':
       case 'backup-create':
         return openSensitiveModal({
-          title: '创建备份',
-          subtitle: '数据库快照 + manifest.json',
-          warnText: '备份包不包含 config.json、数据库/Redis/S3 密钥。S3 后端只备份媒体清单。',
-          extraFieldsHTML: '<label class="check-line"><input type="checkbox" name="include_media" checked /><span>包含本地媒体副本（仅 local 后端生效）</span></label>',
+          title: '立即执行全量备份',
+          subtitle: '数据库与配置全量压缩加密；local 存储同步增量媒体',
+          warnText: '将使用当前备份加密密钥生成新的全量压缩加密归档。',
           submitLabel: '开始备份',
-          onSubmit: async ({ reason, admin_password, ack, formData }) => {
-            const include_media = Boolean(formData.get('include_media'));
-            await apiFetch('/api/v1/admin/system/backups', { method: 'POST', body: { reason, admin_password, ack, include_media } });
-            showToast('备份任务已创建');
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            await apiFetch('/api/v1/admin/system/backups', { method: 'POST', body: { reason, admin_password, ack, include_media: true } });
+            showToast('备份任务已触发');
+            await loadBackups();
+          },
+        });
+      case 'v15-media-sync':
+        try {
+          await apiFetch('/api/v1/admin/system/backups/media-sync', { method: 'POST' });
+          showToast('媒体增量同步已启动');
+          await loadBackups();
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'v15-retry-failed':
+        try {
+          await apiFetch('/api/v1/admin/system/backups/media-sync/retry-failed', { method: 'POST' });
+          showToast('已开始重试失败媒体项');
+          await loadBackups();
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'v15-export-create':
+        try {
+          const output_location = $('#v15ExportLocation') ? $('#v15ExportLocation').value : 'host';
+          await apiFetch('/api/v1/admin/system/backup-exports', { method: 'POST', body: { output_location } });
+          showToast('完整归档导出任务已创建');
+          await loadBackups();
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'v15-export-cancel':
+        try {
+          const target = state.pendingBackupId;
+          await apiFetch(`/api/v1/admin/system/backup-exports/${encodeURIComponent(target)}/cancel`, { method: 'POST' });
+          showToast('导出任务已取消');
+          await loadBackups();
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+        return;
+      case 'v15-export-download':
+        return openSensitiveModal({
+          title: '下载完整归档导出',
+          subtitle: '一次性下载票据，写入审计日志',
+          warnText: '完整归档包含家庭媒体与加密数据库快照，请妥善保存。',
+          submitLabel: '验证并下载',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            const target = state.pendingBackupId;
+            const ticket = await apiFetch(`/api/v1/admin/system/backup-exports/${encodeURIComponent(target)}/download-ticket`, {
+              method: 'POST',
+              body: { reason, admin_password, ack },
+            });
+            window.location.href = ticket.download_url;
+          },
+        });
+      case 'v15-export-delete':
+        return openSensitiveModal({
+          title: '删除完整导出并释放空间',
+          subtitle: '删除导出产物与任务记录',
+          warnText: '删除后无法恢复，操作会写入审计日志。',
+          submitLabel: '确认删除',
+          onSubmit: async ({ reason, admin_password, ack }) => {
+            const target = state.pendingBackupId;
+            await apiFetch(`/api/v1/admin/system/backup-exports/${encodeURIComponent(target)}/delete`, {
+              method: 'POST',
+              body: { reason, admin_password, ack },
+            });
+            showToast('导出已删除并释放空间');
             await loadBackups();
           },
         });
