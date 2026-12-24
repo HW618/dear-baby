@@ -275,6 +275,7 @@ func runNormalMode(cfg config.Config, runtimeCfg *config.Runtime, logger *slog.L
 	cronSched.SetBackupDeps(adminSvc)
 	adminSvc.SetVoiceRepo(voiceRepo)
 	adminSvc.SetRuntime(runtimeCfg)
+	adminSvc.RecoverInterruptedBackupJobs(bootCtx)
 	releaseSvc.SetSensitiveGuard(adminSvc)
 	if err := adminSvc.ApplyPersistedStorageConfig(bootCtx); err != nil {
 		logger.Warn("apply persisted storage config failed", "err", err)

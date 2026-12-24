@@ -48,6 +48,9 @@ type AdminService struct {
 	backupRunner          func(ctx context.Context, databaseURL string) ([]byte, error)
 	onSiteSettingsChanged func()
 	runtime               *config.Runtime
+	activeBackupJobs      activeRunTracker
+	activeMediaRuns       activeRunTracker
+	activeExportJobs      activeRunTracker
 }
 
 func (s *AdminService) SetVoiceRepo(v *repo.VoiceRepo) {

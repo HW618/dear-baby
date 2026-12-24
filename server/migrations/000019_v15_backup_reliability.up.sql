@@ -8,14 +8,14 @@ BEGIN;
 
 -- 1) storage_objects.archive_month ------------------------------------------
 ALTER TABLE storage_objects
-    ADD COLUMN IF NOT EXISTS archive_month CHAR(7) NOT NULL
-        DEFAULT (to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM'));
+    ADD COLUMN IF NOT EXISTS archive_month CHAR(7);
 
 UPDATE storage_objects
 SET archive_month = to_char((created_at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM')
 WHERE archive_month IS NULL;
 
 ALTER TABLE storage_objects
+    ALTER COLUMN archive_month SET DEFAULT to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM'),
     ALTER COLUMN archive_month SET NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_storage_objects_archive_month

@@ -23,6 +23,86 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// activeRunTracker remembers job IDs currently owned by this process so the
+// interrupted-job recovery pass can distinguish a live job from a row left
+// behind by a crash or restart.
+type activeRunTracker struct {
+	mu  sync.Mutex
+	ids map[string]struct{}
+}
+
+func (t *activeRunTracker) add(id string) {
+	if id == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.ids == nil {
+		t.ids = map[string]struct{}{}
+	}
+	t.ids[id] = struct{}{}
+	t.mu.Unlock()
+}
+
+func (t *activeRunTracker) remove(id string) {
+	t.mu.Lock()
+	delete(t.ids, id)
+	t.mu.Unlock()
+}
+
+func (t *activeRunTracker) has(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.ids[id]
+	return ok
+}
+
+const (
+	interruptedJobMessage     = "服务重启或异常退出，任务已中断"
+	backupJobCreateLockKey    = int64(7_260_091_102)
+	backupExportCreateLockKey = int64(7_260_091_101)
+)
+
+// RecoverInterruptedBackupJobs marks persisted running jobs that are not owned
+// by this process as failed. It is called once at startup and on every
+// maintenance tick, so a crash cannot leave a stale row blocking future
+// backups, media syncs or exports forever.
+func (s *AdminService) RecoverInterruptedBackupJobs(ctx context.Context) {
+	s.recoverInterruptedBackupJobs(ctx)
+}
+
+func (s *AdminService) recoverInterruptedBackupJobs(ctx context.Context) {
+	now := time.Now().UTC()
+	recover := func(query string, tracker *activeRunTracker, update string) {
+		rows, err := s.pg.Pool.Query(ctx, query)
+		if err != nil {
+			return
+		}
+		ids := []string{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err == nil && !tracker.has(id) {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		for _, id := range ids {
+			_, _ = s.pg.Pool.Exec(ctx, update, id, interruptedJobMessage, now)
+		}
+	}
+	recover(`SELECT CAST(id AS TEXT) FROM backup_jobs WHERE status = 'running'`,
+		&s.activeBackupJobs,
+		`UPDATE backup_jobs SET status='failed', error_message=$2, completed_at=$3
+		 WHERE id=$1 AND status='running'`)
+	recover(`SELECT CAST(id AS TEXT) FROM backup_media_runs WHERE status = 'running'`,
+		&s.activeMediaRuns,
+		`UPDATE backup_media_runs SET status='failed', error_message=$2, completed_at=$3
+		 WHERE id=$1 AND status='running'`)
+	recover(`SELECT CAST(id AS TEXT) FROM backup_export_jobs WHERE status IN ('queued','running')`,
+		&s.activeExportJobs,
+		`UPDATE backup_export_jobs SET status='failed', error_message=$2, completed_at=$3
+		 WHERE id=$1 AND status IN ('queued','running')`)
+}
+
 var shanghaiLocation = func() *time.Location {
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
@@ -331,6 +411,7 @@ func (s *AdminService) deleteBackupArchiveRef(ctx context.Context, destinationTy
 // first, then (local storage + includeMedia) incremental media sync. Archive
 // success with media failures yields status "partial".
 func (s *AdminService) createBackupInternal(ctx context.Context, actor *domain.AdminPrincipal, includeMedia bool, trigger string) (BackupJob, error) {
+	s.recoverInterruptedBackupJobs(ctx)
 	databaseBackend := nonEmptyString(s.cfg.DatabaseBackend, "postgres")
 	storageBackend := nonEmptyString(s.cfg.StorageBackend, "s3")
 	if databaseBackend == "postgres" {
@@ -338,11 +419,6 @@ func (s *AdminService) createBackupInternal(ctx context.Context, actor *domain.A
 			return BackupJob{}, domain.NewAppError(http.StatusServiceUnavailable, domain.ErrCodeBackendUnavailable,
 				"宿主机缺少 pg_dump，无法创建 PostgreSQL 备份", map[string]any{"backend": "database", "missing_tool": "pg_dump"})
 		}
-	}
-	var running int
-	_ = s.pg.Pool.QueryRow(ctx, `SELECT count(*)::int FROM backup_jobs WHERE status = 'running'`).Scan(&running)
-	if running > 0 {
-		return BackupJob{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeBackupInProgress, "已有备份任务正在运行")
 	}
 	derivedKey, keyID, _, configured, err := s.loadBackupKey(ctx)
 	if err != nil {
@@ -387,13 +463,29 @@ func (s *AdminService) createBackupInternal(ctx context.Context, actor *domain.A
 	if actor != nil && strings.TrimSpace(actor.AdminID) != "" {
 		createdBy = &actor.AdminID
 	}
-	if _, err := s.pg.Pool.Exec(ctx, `
-		INSERT INTO backup_jobs (id, backup_type, database_backend, storage_backend, include_media,
-			archive_path, archive_filename, key_id, destination_type, status, created_by, started_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10,$11)
-	`, job.ID, job.BackupType, job.DatabaseBackend, job.StorageBackend, job.IncludeMedia,
-		job.ArchivePath, job.ArchiveFilename, job.KeyID, job.DestinationType, createdBy, job.StartedAt); err != nil {
-		return BackupJob{}, err
+	s.activeBackupJobs.add(job.ID)
+	defer s.activeBackupJobs.remove(job.ID)
+	locked, lockErr := s.pg.WithAdvisoryLock(ctx, backupJobCreateLockKey, func(lockCtx context.Context) error {
+		var running int
+		if err := s.pg.Pool.QueryRow(lockCtx, `SELECT count(*)::int FROM backup_jobs WHERE status = 'running'`).Scan(&running); err != nil {
+			return err
+		}
+		if running > 0 {
+			return domain.NewAppError(http.StatusConflict, domain.ErrCodeBackupInProgress, "已有备份任务正在运行")
+		}
+		_, err := s.pg.Pool.Exec(lockCtx, `
+			INSERT INTO backup_jobs (id, backup_type, database_backend, storage_backend, include_media,
+				archive_path, archive_filename, key_id, destination_type, status, created_by, started_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10,$11)
+		`, job.ID, job.BackupType, job.DatabaseBackend, job.StorageBackend, job.IncludeMedia,
+			job.ArchivePath, job.ArchiveFilename, job.KeyID, job.DestinationType, createdBy, job.StartedAt)
+		return err
+	})
+	if lockErr != nil {
+		return BackupJob{}, lockErr
+	}
+	if !locked {
+		return BackupJob{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeBackupInProgress, "已有备份任务正在运行")
 	}
 
 	started := time.Now()
@@ -426,7 +518,11 @@ func (s *AdminService) createBackupInternal(ctx context.Context, actor *domain.A
 	// Media incremental sync (local only) runs after the archive commits.
 	if archiveErr == nil && job.IncludeMedia {
 		run, merr := s.runMediaSyncInternal(ctx, trigger, createdBy, nil)
-		if merr == nil {
+		if merr != nil {
+			status = "partial"
+			msg := "媒体同步失败：" + sanitizeBackupError(merr)
+			job.ErrorMessage = &msg
+		} else {
 			job.MediaAdded = run.AddedCount
 			job.MediaChanged = run.ChangedCount
 			job.MediaSkipped = run.SkippedCount
@@ -551,6 +647,7 @@ func (s *AdminService) TriggerMediaSync(ctx context.Context, p domain.AdminPrinc
 	if !domain.HasPermission(p.Role, domain.PermBackupRun) {
 		return BackupMediaRun{}, domain.ErrForbidden("仅平台超管或运维可执行媒体同步")
 	}
+	s.recoverInterruptedBackupJobs(ctx)
 	if s.storageBackend() == "s3" {
 		return BackupMediaRun{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeMediaSyncS3Unavailable, "当前对象存储为 S3，媒体本体不经由应用服务器中转同步，请依赖 S3 版本/生命周期或外部备份")
 	}
@@ -567,13 +664,16 @@ func (s *AdminService) TriggerMediaSync(ctx context.Context, p domain.AdminPrinc
 	}
 	runID := uuid.NewString()
 	actor := p.AdminID
+	s.activeMediaRuns.add(runID)
 	if _, err := s.pg.Pool.Exec(ctx, `
 		INSERT INTO backup_media_runs (id, status, trigger_type, created_by, started_at)
 		VALUES ($1,'running','manual',$2,$3)
 	`, runID, actor, time.Now().UTC()); err != nil {
+		s.activeMediaRuns.remove(runID)
 		return BackupMediaRun{}, err
 	}
 	go func() {
+		defer s.activeMediaRuns.remove(runID)
 		_, _ = s.runMediaSyncExisting(context.Background(), runID, nil)
 	}()
 	return BackupMediaRun{ID: runID, Status: "running", TriggerType: "manual", StartedAt: time.Now().UTC()}, nil
@@ -584,6 +684,7 @@ func (s *AdminService) RetryMediaSyncFailed(ctx context.Context, p domain.AdminP
 	if !domain.HasPermission(p.Role, domain.PermBackupRun) {
 		return BackupMediaRun{}, domain.ErrForbidden("仅平台超管或运维可执行媒体同步")
 	}
+	s.recoverInterruptedBackupJobs(ctx)
 	if s.storageBackend() == "s3" {
 		return BackupMediaRun{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeMediaSyncS3Unavailable, "当前对象存储为 S3，媒体同步不可用")
 	}
@@ -601,13 +702,16 @@ func (s *AdminService) RetryMediaSyncFailed(ctx context.Context, p domain.AdminP
 		return BackupMediaRun{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeMediaSyncInProgress, "已有媒体同步正在运行")
 	}
 	runID := uuid.NewString()
+	s.activeMediaRuns.add(runID)
 	if _, err := s.pg.Pool.Exec(ctx, `
 		INSERT INTO backup_media_runs (id, status, trigger_type, created_by, started_at)
 		VALUES ($1,'running','retry_failed',$2,$3)
 	`, runID, p.AdminID, time.Now().UTC()); err != nil {
+		s.activeMediaRuns.remove(runID)
 		return BackupMediaRun{}, err
 	}
 	go func() {
+		defer s.activeMediaRuns.remove(runID)
 		_, _ = s.runMediaSyncExisting(context.Background(), runID, only)
 	}()
 	return BackupMediaRun{ID: runID, Status: "running", TriggerType: "retry_failed", StartedAt: time.Now().UTC()}, nil
@@ -678,12 +782,15 @@ func (s *AdminService) runMediaSyncInternal(ctx context.Context, trigger string,
 	if trigger != "manual" && trigger != "scheduled" && trigger != "retry_failed" {
 		trigger = "manual"
 	}
+	s.activeMediaRuns.add(runID)
 	if _, err := s.pg.Pool.Exec(ctx, `
 		INSERT INTO backup_media_runs (id, status, trigger_type, created_by, started_at)
 		VALUES ($1,'running',$2,$3,$4)
 	`, runID, trigger, actorID, time.Now().UTC()); err != nil {
+		s.activeMediaRuns.remove(runID)
 		return BackupMediaRun{}, err
 	}
+	defer s.activeMediaRuns.remove(runID)
 	return s.runMediaSyncExisting(ctx, runID, onlyPaths)
 }
 
@@ -998,6 +1105,7 @@ func (s *AdminService) CreateBackupExport(ctx context.Context, p domain.AdminPri
 	if !domain.HasPermission(p.Role, domain.PermBackupExportRun) {
 		return BackupExportJob{}, domain.ErrForbidden("仅平台超管或运维可创建完整导出")
 	}
+	s.recoverInterruptedBackupJobs(ctx)
 	if outputLocation != "host" && outputLocation != "destination" {
 		return BackupExportJob{}, domain.ErrValidation("output_location 仅支持 host / destination")
 	}
@@ -1010,11 +1118,6 @@ func (s *AdminService) CreateBackupExport(ctx context.Context, p domain.AdminPri
 		if ready, reason := backupDestinationReady(row); !ready {
 			return BackupExportJob{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeBackupDestinationNotReady, "备份目的地未就绪："+reason)
 		}
-	}
-	var running int
-	_ = s.pg.Pool.QueryRow(ctx, `SELECT count(*)::int FROM backup_export_jobs WHERE status = 'running'`).Scan(&running)
-	if running > 0 {
-		return BackupExportJob{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeExportInProgress, "已有完整导出正在运行")
 	}
 	needed, available, err := s.estimateExportSpace(ctx, outputLocation, row)
 	if err != nil {
@@ -1029,11 +1132,29 @@ func (s *AdminService) CreateBackupExport(ctx context.Context, p domain.AdminPri
 		ID: uuid.NewString(), Status: "queued", OutputLocation: outputLocation,
 		KeyID: &keyID, StartedAt: time.Now().UTC(),
 	}
-	if _, err := s.pg.Pool.Exec(ctx, `
-		INSERT INTO backup_export_jobs (id, status, output_location, key_id, created_by, started_at)
-		VALUES ($1,'queued',$2,$3,$4,$5)
-	`, job.ID, outputLocation, keyID, p.AdminID, job.StartedAt); err != nil {
-		return BackupExportJob{}, err
+	s.activeExportJobs.add(job.ID)
+	locked, lockErr := s.pg.WithAdvisoryLock(ctx, backupExportCreateLockKey, func(lockCtx context.Context) error {
+		var active int
+		if err := s.pg.Pool.QueryRow(lockCtx,
+			`SELECT count(*)::int FROM backup_export_jobs WHERE status IN ('queued','running')`).Scan(&active); err != nil {
+			return err
+		}
+		if active > 0 {
+			return domain.NewAppError(http.StatusConflict, domain.ErrCodeExportInProgress, "已有完整导出正在运行")
+		}
+		_, err := s.pg.Pool.Exec(lockCtx, `
+			INSERT INTO backup_export_jobs (id, status, output_location, key_id, created_by, started_at)
+			VALUES ($1,'queued',$2,$3,$4,$5)
+		`, job.ID, outputLocation, keyID, p.AdminID, job.StartedAt)
+		return err
+	})
+	if lockErr != nil {
+		s.activeExportJobs.remove(job.ID)
+		return BackupExportJob{}, lockErr
+	}
+	if !locked {
+		s.activeExportJobs.remove(job.ID)
+		return BackupExportJob{}, domain.NewAppError(http.StatusConflict, domain.ErrCodeExportInProgress, "已有完整导出正在运行")
 	}
 	reason := "创建完整归档导出"
 	s.RecordConfigAudit(ctx, p, "创建完整导出", &reason, clientIP, map[string]any{
@@ -1041,6 +1162,7 @@ func (s *AdminService) CreateBackupExport(ctx context.Context, p domain.AdminPri
 	})
 	jobID := job.ID
 	go func() {
+		defer s.activeExportJobs.remove(jobID)
 		runCtx, cancel := context.WithCancel(context.Background())
 		exportCancels.Lock()
 		exportCancels.m[jobID] = cancel
@@ -1182,7 +1304,22 @@ func (s *AdminService) runBackupExport(ctx context.Context, jobID, outputLocatio
 		job.ErrorMessage = &msg
 		return job, err
 	}
-	_, _ = s.pg.Pool.Exec(ctx, `UPDATE backup_export_jobs SET status='running' WHERE id=$1`, jobID)
+	startTag, startErr := s.pg.Pool.Exec(ctx, `
+		UPDATE backup_export_jobs SET status='running', started_at=$2
+		WHERE id=$1 AND status='queued'
+	`, jobID, time.Now().UTC())
+	if startErr != nil {
+		return fail(fmt.Errorf("start export job: %w", startErr))
+	}
+	if startTag.RowsAffected() == 0 {
+		// The queued job was cancelled (or otherwise transitioned) before it
+		// started; never revive it.
+		current, lerr := s.loadExportJob(context.Background(), jobID)
+		if lerr != nil {
+			return job, fmt.Errorf("export job %s is no longer queued", jobID)
+		}
+		return current, nil
+	}
 
 	objects, err := s.listExportObjects(ctx)
 	if err != nil {
@@ -1485,8 +1622,31 @@ func (s *AdminService) CancelBackupExport(ctx context.Context, p domain.AdminPri
 	}
 	switch job.Status {
 	case "queued":
-		_, _ = s.pg.Pool.Exec(ctx, `UPDATE backup_export_jobs SET status='cancelled', completed_at=$2 WHERE id=$1`, exportID, time.Now().UTC())
-		job.Status = "cancelled"
+		tag, err := s.pg.Pool.Exec(ctx, `
+			UPDATE backup_export_jobs SET status='cancelled', completed_at=$2
+			WHERE id=$1 AND status='queued'
+		`, exportID, time.Now().UTC())
+		if err != nil {
+			return BackupExportJob{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			fresh, lerr := s.loadExportJob(ctx, exportID)
+			if lerr != nil {
+				return BackupExportJob{}, lerr
+			}
+			if fresh.Status == "running" {
+				exportCancels.Lock()
+				cancel, ok := exportCancels.m[exportID]
+				exportCancels.Unlock()
+				if ok && cancel != nil {
+					cancel()
+				}
+			} else if fresh.Status != "cancelled" {
+				return BackupExportJob{}, domain.ErrConflict(domain.ErrCodeConflict, "当前状态不可取消")
+			}
+		} else {
+			job.Status = "cancelled"
+		}
 	case "running":
 		exportCancels.Lock()
 		cancel, ok := exportCancels.m[exportID]
@@ -1659,6 +1819,7 @@ func (s *AdminService) BackupTick(ctx context.Context) {
 			// Background tick must never crash the maintenance loop.
 		}
 	}()
+	s.recoverInterruptedBackupJobs(ctx)
 	s.cleanupExpiredExports(ctx)
 	s.notifyCertAlert(ctx, s.tlsCertificateInfo())
 
@@ -1676,14 +1837,15 @@ func (s *AdminService) BackupTick(ctx context.Context) {
 		if row.LastScheduleKey == key {
 			return
 		}
-		fresh, lerr := s.loadBackupConfig(ctx)
-		if lerr == nil {
-			fresh.LastScheduleKey = key
-			_ = s.saveBackupConfig(ctx, domain.AdminPrincipal{}, fresh)
-		}
-		go func() {
-			_, _ = s.createBackupInternal(context.Background(), nil, true, "scheduled")
-		}()
+		go func(scheduleKey string) {
+			if _, berr := s.createBackupInternal(context.Background(), nil, true, "scheduled"); berr != nil {
+				// Do not consume the scheduled slot when the backup could not
+				// start or failed, so a later tick in the look-back window can
+				// retry it.
+				return
+			}
+			_ = s.setBackupLastScheduleKey(context.Background(), scheduleKey)
+		}(key)
 		return
 	}
 }

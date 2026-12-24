@@ -158,13 +158,22 @@ func (s *AdminService) saveBackupConfig(ctx context.Context, p domain.AdminPrinc
 			schedule_cron = EXCLUDED.schedule_cron,
 			retention_keep = EXCLUDED.retention_keep,
 			enabled = EXCLUDED.enabled,
-			last_schedule_key = EXCLUDED.last_schedule_key,
 			updated_by = EXCLUDED.updated_by,
 			updated_at = CURRENT_TIMESTAMP
 	`, row.DestinationType, row.DBConfigPath, row.MediaPath,
 		nullIfEmpty(row.WebDAVURL), nullIfEmpty(row.WebDAVUsername), nullIfEmpty(row.WebDAVPasswordEnc),
 		row.WebDAVSkipTLS, row.SyncThumbnails, nullIfEmpty(row.ScheduleCron),
 		row.RetentionKeep, row.Enabled, nullIfEmpty(row.LastScheduleKey), by)
+	return err
+}
+
+// setBackupLastScheduleKey records the consumed scheduled slot in isolation so
+// the scheduler never writes back a stale snapshot of the backup config, and
+// admin saves never overwrite the scheduler's progress.
+func (s *AdminService) setBackupLastScheduleKey(ctx context.Context, key string) error {
+	_, err := s.pg.Pool.Exec(ctx, `
+		UPDATE backup_configs SET last_schedule_key = $1 WHERE id = 1
+	`, key)
 	return err
 }
 

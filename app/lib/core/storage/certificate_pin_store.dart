@@ -24,13 +24,17 @@ class CertificatePinStore {
   final FlutterSecureStorage _secure;
 
   Future<List<CertificatePin>> loadAll() async {
-    String? raw;
-    try {
-      raw = await _secure.read(key: _key);
-    } catch (_) {
-      raw = null;
+    // The fallback is written only when the secure-store write fails, and is
+    // cleared whenever a secure-store write succeeds, so a present fallback is
+    // newer than whatever older value the secure store still holds.
+    String? raw = _prefs.getString(_fallbackKey);
+    if (raw == null || raw.isEmpty) {
+      try {
+        raw = await _secure.read(key: _key);
+      } catch (_) {
+        raw = null;
+      }
     }
-    raw ??= _prefs.getString(_fallbackKey);
     if (raw == null || raw.isEmpty) return const [];
     try {
       final list = (jsonDecode(raw) as List).whereType<Map>();
